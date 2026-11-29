@@ -1,0 +1,409 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MOC-03-B — synthetic work and local history",
+  "$comment": "history pagination binds the canonical scope, collection and journal head to the cursor. Jobs, invocations and reports have separate authorities and status vocabularies.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "scope",
+        "manifest_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "object",
+          "required": [
+            "partition",
+            "instrument_id",
+            "agent_id",
+            "evidence_kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "partition": {
+              "type": "string",
+              "pattern": "^syn-[A-Za-z0-9]{1,36}$"
+            },
+            "instrument_id": {
+              "enum": [
+                "kraken:spot:BTC/USDT",
+                "kraken:spot:ETH/USDT"
+              ]
+            },
+            "agent_id": {
+              "enum": [
+                "A01",
+                "A02",
+                "A03",
+                "A04",
+                "A05",
+                "A06"
+              ]
+            },
+            "evidence_kind": {
+              "enum": [
+                "SYNTHETIC"
+              ]
+            }
+          }
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "scope",
+        "collection",
+        "head",
+        "state",
+        "items",
+        "next_cursor"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "cat.moc.history/0.1"
+        },
+        "scope": {
+          "type": "object",
+          "required": [
+            "partition",
+            "instrument_id",
+            "agent_id",
+            "evidence_kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "partition": {
+              "type": "string",
+              "pattern": "^syn-[A-Za-z0-9]{1,36}$"
+            },
+            "instrument_id": {
+              "enum": [
+                "kraken:spot:BTC/USDT",
+                "kraken:spot:ETH/USDT"
+              ]
+            },
+            "agent_id": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "A01",
+                    "A02",
+                    "A03",
+                    "A04",
+                    "A05",
+                    "A06"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidence_kind": {
+              "enum": [
+                "SYNTHETIC"
+              ]
+            }
+          }
+        },
+        "collection": {
+          "const": "REPORTS"
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "state": {
+          "enum": [
+            "EMPTY",
+            "AVAILABLE"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "seq",
+              "status",
+              "instrument_id",
+              "agent_id",
+              "logical_id",
+              "revision_id",
+              "quality",
+              "completeness",
+              "type"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "seq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "status": {
+                "enum": [
+                  "COMMITTED",
+                  "CONFLICT"
+                ]
+              },
+              "instrument_id": {
+                "enum": [
+                  "kraken:spot:BTC/USDT",
+                  "kraken:spot:ETH/USDT"
+                ]
+              },
+              "agent_id": {
+                "enum": [
+                  "A01",
+                  "A02",
+                  "A03",
+                  "A04",
+                  "A05",
+                  "A06"
+                ]
+              },
+              "logical_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "revision_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "quality": {
+                "enum": [
+                  "VERIFIED",
+                  "DEGRADED",
+                  "RESYNCING",
+                  "INVALID",
+                  "UNKNOWN",
+                  "NOT_AVAILABLE",
+                  "UNRESOLVED"
+                ]
+              },
+              "completeness": {
+                "enum": [
+                  "PENDING",
+                  "PARTIAL",
+                  "COMPLETE",
+                  "UNAVAILABLE"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "WINDOW",
+                  "EVENT",
+                  "DIAGNOSTIC"
+                ]
+              }
+            }
+          },
+          "maxItems": 100,
+          "minItems": 0
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "scope",
+        "collection",
+        "head",
+        "state",
+        "items",
+        "next_cursor"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "cat.moc.history/0.1"
+        },
+        "scope": {
+          "type": "object",
+          "required": [
+            "partition",
+            "instrument_id",
+            "agent_id",
+            "evidence_kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "partition": {
+              "type": "string",
+              "pattern": "^syn-[A-Za-z0-9]{1,36}$"
+            },
+            "instrument_id": {
+              "enum": [
+                "kraken:spot:BTC/USDT",
+                "kraken:spot:ETH/USDT"
+              ]
+            },
+            "agent_id": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "A01",
+                    "A02",
+                    "A03",
+                    "A04",
+                    "A05",
+                    "A06"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "evidence_kind": {
+              "enum": [
+                "SYNTHETIC"
+              ]
+            }
+          }
+        },
+        "collection": {
+          "const": "INVOCATIONS"
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "state": {
+          "enum": [
+            "EMPTY",
+            "AVAILABLE"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "seq",
+              "task_id",
+              "instrument",
+              "agent",
+              "event",
+              "reason",
+              "execution",
+              "epoch",
+              "utc_ns",
+              "mono_ns"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "seq": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "task_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "instrument": {
+                "enum": [
+                  "kraken:spot:BTC/USDT",
+                  "kraken:spot:ETH/USDT"
+                ]
+              },
+              "agent": {
+                "enum": [
+                  "A01",
+                  "A02",
+                  "A03",
+                  "A04",
+                  "A05",
+                  "A06"
+                ]
+              },
+              "event": {
+                "enum": [
+                  "QUEUED",
+                  "LEASED",
+                  "RUNNING",
+                  "WORKER_EXIT",
+                  "PUBLISHING",
+                  "ACKED",
+                  "FAILED",
+                  "REFUSED",
+                  "CONFLICT",
+                  "ABANDONED",
+                  "DEFERRED",
+                  "PUBLICATION_UNCERTAIN"
+                ]
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]{1,80}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "execution": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "utc_ns": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "mono_ns": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              }
+            }
+          },
+          "maxItems": 100,
+          "minItems": 0
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

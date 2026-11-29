@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cat.moc.activity/0.1 — bounded synthetic projection",
+  "$comment": "Segments describe computation attested by the supervisor. Do not extend them after observed_through_utc. Discard the result after valid_until_utc. The ordinary view is unconnected.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "partition",
+    "instrument_id",
+    "source_id",
+    "source_version",
+    "evidence_kind",
+    "demonstration",
+    "window_start_utc",
+    "window_end_utc",
+    "server_observed_at_utc",
+    "valid_until_utc",
+    "coverage",
+    "availability",
+    "lines"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "cat.moc.activity/0.1"
+    },
+    "partition": {
+      "type": "string",
+      "pattern": "^syn-[A-Za-z0-9]{1,36}$"
+    },
+    "instrument_id": {
+      "enum": [
+        "kraken:spot:BTC/USDT",
+        "kraken:spot:ETH/USDT"
+      ]
+    },
+    "source_id": {
+      "type": "string",
+      "pattern": "^fixture:[A-Za-z0-9][A-Za-z0-9_.:-]{0,150}$"
+    },
+    "source_version": {
+      "const": "1"
+    },
+    "evidence_kind": {
+      "enum": [
+        "SYNTHETIC"
+      ]
+    },
+    "demonstration": {
+      "type": "boolean"
+    },
+    "window_start_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "window_end_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "server_observed_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "valid_until_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "coverage": {
+      "enum": [
+        "UNKNOWN",
+        "PARTIAL"
+      ]
+    },
+    "availability": {
+      "enum": [
+        "AVAILABLE",
+        "NOT_CONNECTED"
+      ]
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "agent_id",
+          "agent_role",
+          "name",
+          "track",
+          "label",
+          "connection_state",
+          "current_state",
+          "last_activity_at",
+          "last_report_at",
+          "segments",
+          "markers",
+          "coverage"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "enum": [
+              "A01",
+              "A02",
+              "A03",
+              "A04",
+              "A05",
+              "A06"
+            ]
+          },
+          "agent_role": {
+            "const": "MOC_OBSERVER"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "track": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "connection_state": {
+            "enum": [
+              "SYNTHETIC",
+              "NOT_CONNECTED"
+            ]
+          },
+          "current_state": {
+            "enum": [
+              "UNKNOWN",
+              "NOT_CONNECTED"
+            ]
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_report_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "execution_id",
+                "state",
+                "started_at_utc",
+                "ended_at_utc",
+                "observed_through_utc",
+                "evidence_refs",
+                "clock_basis"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "execution_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "state": {
+                  "const": "RUNNING"
+                },
+                "started_at_utc": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "ended_at_utc": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "observed_through_utc": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "evidence_refs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "clock_basis": {
+                  "const": "HOST_UTC_MONOTONIC_CHECKED"
+                }
+              }
+            },
+            "maxItems": 256,
+            "minItems": 0
+          },
+          "markers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "state",
+                "at_utc",
+                "reason_code",
+                "evidence_ref"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "const": "ERROR"
+                },
+                "at_utc": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "reason_code": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{1,80}$"
+                },
+                "evidence_ref": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "maxItems": 256,
+            "minItems": 0
+          },
+          "coverage": {
+            "enum": [
+              "UNKNOWN",
+              "PARTIAL"
+            ]
+          },
+          "reason_code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,80}$"
+          }
+        }
+      },
+      "maxItems": 6,
+      "minItems": 6
+    }
+  }
+}
