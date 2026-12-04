@@ -1,0 +1,124 @@
+{
+  "source_commit": "50ef0acfaed10d4231496443cf926d64928628a2",
+  "node": "v24.22.3",
+  "npm": "11.19.1",
+  "install": "npm ci --ignore-scripts --no-audit --no-fund",
+  "build": "VITE_CARTOGRAPHER_INVOCATION=1 npm run build",
+  "package_sha256": "b3f0f57502649cb28aecc744f058d95adae8a4cbc430d184bbdd8130f0cddeb2",
+  "files": [
+    {
+      "path": "agents/giro-gray.png",
+      "size": 10271,
+      "sha256": "cec51766ad4695e4db631599c459ccc4c57f713724a96462f140537b741fc3ab",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "agents/giro-green.png",
+      "size": 14655,
+      "sha256": "cb8e2d41ea6d28bc83bc1d82e00fb7e6af51075741cfec9e7ae25c6d269f9946",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "agents/giro-red.png",
+      "size": 14477,
+      "sha256": "8822b77605a41073e41e09b48806434dcf7fa13fdbf4c40afda78eb4fe30c00f",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "assets/index-2xJwT7RS.js",
+      "size": 617755,
+      "sha256": "a95b0c42681291f74668510e6ec0e2882251724c6350219fef8a7dd9f6067cbb",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "assets/index-BeEBFGFH.js",
+      "size": 614240,
+      "sha256": "8bcc850df927ca1ccd205d26ae5c00ce9cdd7109b3bbd03f8dbd5a49f336a888",
+      "clean_build": "NOT_IN_CLEAN_BUILD"
+    },
+    {
+      "path": "assets/index-Dh6H_Kgj.css",
+      "size": 164771,
+      "sha256": "0af2852b502c3eba806f0c342d6f8783aee56046b6dd81cebc56d54d0d1f081f",
+      "clean_build": "NOT_IN_CLEAN_BUILD"
+    },
+    {
+      "path": "assets/index-Dujc0z5S.js",
+      "size": 605822,
+      "sha256": "ac34538317244fe7a2626d6aecc0ed3e5e68f63d69bbd6710112ef4767f1e465",
+      "clean_build": "NOT_IN_CLEAN_BUILD"
+    },
+    {
+      "path": "assets/index-V_lns5J-.css",
+      "size": 173098,
+      "sha256": "886e2be8683eea37a385d07e1d3e8863060c323aa0e3d22e1dd12834df8154c7",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "assets/index-j94007Rf.css",
+      "size": 170143,
+      "sha256": "28bbe2a53f1e0a86c525ea07fac619a9a6cc0843685eb2a0322778b0af8d4add",
+      "clean_build": "NOT_IN_CLEAN_BUILD"
+    },
+    {
+      "path": "icons/operator-192.png",
+      "size": 9036,
+      "sha256": "5f8e38bca670a96916ed4089375ee0d6209c4d19161222489b30b756d4b2d411",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "icons/operator-512.png",
+      "size": 24776,
+      "sha256": "48308c17cac212c82b1d84f6c53571642249f3283cf62862f06cad13f1bc75b1",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "icons/operator-agents-48308c17cac2-512.png",
+      "size": 24776,
+      "sha256": "48308c17cac212c82b1d84f6c53571642249f3283cf62862f06cad13f1bc75b1",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "icons/operator-agents-5f8e38bca670-192.png",
+      "size": 9036,
+      "sha256": "5f8e38bca670a96916ed4089375ee0d6209c4d19161222489b30b756d4b2d411",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "index.html",
+      "size": 800,
+      "sha256": "0fc79dc46b52a8785a9f775f07d797be63bd3d8022391f4c029b00ac4fa5a294",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "manifest.webmanifest",
+      "size": 666,
+      "sha256": "ff3aa4c977780cb1111273d1e91416ad652e04b1e50abf0b4b76754333a8daa5",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "observations/btc-atom-book-v1.json",
+      "size": 1017,
+      "sha256": "0488e8390645d429a60fb43ae6adfe5a8fa4d1a31b43c538ff5e729d78f47bfe",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "observations/footprint/mexc-btc_usdt-perp-replay-v1.json",
+      "size": 10854,
+      "sha256": "a41c608814c02a10e5a9369b11806196b770ad578db0d5037368413c4cce391f",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "pwa-policy.js",
+      "size": 1832,
+      "sha256": "ff9d4dbc9cce8c06809ea33ad474886b2e095d8609db1136fdadb44ca859ec39",
+      "clean_build": "MATCH"
+    },
+    {
+      "path": "sw.js",
+      "size": 2670,
+      "sha256": "4b3b7928bdd199254793d76252134b3b79e7d10099689641a87361bc071dfc6f",
+      "clean_build": "MATCH"
+    }
+  ]
+}
