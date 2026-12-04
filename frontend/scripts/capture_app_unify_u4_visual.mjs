@@ -60,8 +60,11 @@ try {
       await card.click();
       await page.waitForURL(/\/research$/);
       const lab = page.getByTestId("research-lab-view"); await lab.waitFor();
-      if (scenario === "missing") { await page.getByText("Source, dernière preuve et diagnostic",{exact:true}).click(); assert((await lab.innerText()).includes("indisponible"), "Home hides independent Research"); }
-      else assert((await lab.innerText()).includes("NON AUTORITAIRE") && await page.getByTestId("research-metric-card").count() > 0, "Home hides independent Research");
+      // The view mounts before its GET settles: wait for the published or
+      // unavailable state to render instead of reading the first paint.
+      const settled = async (locator) => locator.first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+      if (scenario === "missing") { await page.getByText("Source, dernière preuve et diagnostic",{exact:true}).click(); assert(await settled(lab.getByText(/indisponible/)), "Home hides independent Research"); }
+      else assert(await settled(lab.getByText(/NON AUTORITAIRE/)) && await settled(page.getByTestId("research-metric-card")), "Home hides independent Research");
       await lab.screenshot({ path: path.join(out, `direction-research-${scenario}-${width}.png`), style: ".operator-header, .direction-header { visibility: hidden !important; }" });
       await page.goto(`${base}/direction`, { waitUntil: "networkidle" });
       await page.waitForURL(/\/paper-live\/market\/radar$/);
