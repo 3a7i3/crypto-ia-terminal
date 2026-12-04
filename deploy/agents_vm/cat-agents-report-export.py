@@ -9,7 +9,11 @@ lus sous /srv/cat-agents. Liens symboliques et fichiers spéciaux ignorés.
 Tout autre méthode ou chemin -> 403/405. Aucune écriture disque.
 L'adresse source est filtrée par systemd (IPAddressAllow=10.128.0.2).
 """
-import http.server, io, os, sys, tarfile
+import http.server
+import io
+import os
+import sys
+import tarfile
 
 ROOT = "/srv/cat-agents"
 TREES = ("reports", "follow", "agent-reports/observation")
@@ -27,7 +31,9 @@ def build():
                     if os.path.islink(p) or not os.path.isfile(p) or f.endswith(".partial"):
                         continue
                     ti = t.gettarinfo(p, arcname=os.path.relpath(p, ROOT))
-                    ti.uid = ti.gid = 0; ti.uname = ti.gname = ""; ti.mode = 0o640
+                    ti.uid = ti.gid = 0
+                    ti.uname = ti.gname = ""
+                    ti.mode = 0o640
                     with open(p, "rb") as fh:
                         t.addfile(ti, fh)
                     if buf.tell() > MAX_BYTES:
@@ -37,7 +43,9 @@ def build():
 class H(http.server.BaseHTTPRequestHandler):
     server_version = "cat-agents-report-export"
     def _deny(self, code):
-        self.send_response(code); self.send_header("Content-Length", "0"); self.end_headers()
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
     def do_GET(self):
         if self.path != "/reports.tar":
             return self._deny(403)
@@ -47,12 +55,13 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._deny(500)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-tar")
-        self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
         self.wfile.write(body)
     def _no(self): self._deny(405)
     do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _no
     def log_message(self, fmt, *a):
-        sys.stderr.write("%s %s\n" % (self.client_address[0], fmt % a))
+        sys.stderr.write(f"{self.client_address[0]} {fmt % a}\n")
 
 if __name__ == "__main__":
     http.server.HTTPServer((sys.argv[1], int(sys.argv[2])), H).serve_forever()
