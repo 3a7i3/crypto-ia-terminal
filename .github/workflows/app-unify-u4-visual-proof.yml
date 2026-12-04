@@ -25,7 +25,7 @@ jobs:
           python-version: "3.11"
       - name: Generate fixture through Research publication, U4 builder and API
         run: |
-          pip install fastapi httpx pytest
+          pip install fastapi==0.136.1 httpx pytest
           python -m tests.cross_stack.generate_research_publication_fixture --out frontend/.cross-stack-fixtures
       - uses: actions/setup-node@v4
         with:
