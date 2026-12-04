@@ -1,10 +1,7 @@
 // ── État de planification des agents d'observation ──
-// SEULE écriture de l'interface (exception gouvernée, opérateur, 2026-11-22 07:23Z, ratifiée
-// P6-GOV-01 ; cartographe seulement ; identité opérateur exigée par le serveur depuis P6-GOV-02).
-// Le bouton dépose une DEMANDE de rythme (liste fermée) ; un applicateur root sur le serveur
-// l'applique au timer et publie l'état appliqué. L'interface n'affiche comme « appliqué » que
-// ce que le serveur publie ; une demande non encore appliquée est montrée « en attente ».
-import React, { useCallback, useEffect, useRef, useState } from "react";
+// Lecture seule : le bouton de rythme et la route POST sont retirés (décision opérateur
+// 2026-12-04 20:32Z). L'interface affiche seulement l'état publié par le serveur.
+import React, { useEffect, useRef, useState } from "react";
 import { CARTOGRAPHER_INVOCATION_URL, parseUtc } from "./invocationEvidence";
 
 export const CARTOGRAPHER_SCHEDULE_URL = `${CARTOGRAPHER_INVOCATION_URL}/schedule`;
@@ -38,8 +35,8 @@ export interface ScheduleState {
 
 export function useAgentSchedule(enabled: boolean, pollMs = SCHEDULE_POLL_MS, url = CARTOGRAPHER_SCHEDULE_URL) {
   const [state, setState] = useState<ScheduleState | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const error: string | null = null;
+  const sending = false;
   const kick = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -73,27 +70,7 @@ export function useAgentSchedule(enabled: boolean, pollMs = SCHEDULE_POLL_MS, ur
     };
   }, [enabled, pollMs, url]);
 
-  const request = useCallback(async (rhythm: string) => {
-    setSending(true);
-    setError(null);
-    try {
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-cat-operator": "schedule" },
-        body: JSON.stringify({ rhythm }),
-      });
-      if (r.status !== 202 && r.status !== 200) setError(REFUSAL[r.status] ?? `demande refusée (HTTP ${r.status})`);
-    } catch {
-      setError("demande non transmise (coupure)");
-    } finally {
-      setSending(false);
-      kick.current();
-      // L'applicateur agit en quelques secondes : relire peu après.
-      setTimeout(() => kick.current(), 3_000);
-    }
-  }, [url]);
-
-  return { schedule: state, error, sending, request };
+  return { schedule: state, error, sending };
 }
 
 const fmt = (utc: string) =>

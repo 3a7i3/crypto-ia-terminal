@@ -119,12 +119,12 @@ describe("bloc du Data Provenance Auditor", () => {
     expect(carto.getByTestId("miniterm-giro")).toHaveAttribute("data-light", "GRAY");
   });
 
-  it("consulte les trois rythmes et réserve la demande au cartographe", async () => {
+  it("consulte les trois rythmes en lecture seule, sans aucune demande", async () => {
     vi.useFakeTimers({ now: T0 });
-    const posts: { url: string; body: string }[] = [];
+    const posts: string[] = [];
     vi.stubGlobal("fetch", (u: string, init?: RequestInit) => {
       if (init?.method === "POST") {
-        posts.push({ url: String(u), body: String(init.body) });
+        posts.push(String(u));
         return Promise.resolve(new Response("{}", { status: 202 }));
       }
       if (String(u).endsWith("/schedule")) return respond({ applied: "1h", next_utc: "2026-11-23T01:30:00Z", connection: "AVAILABLE" });
@@ -135,21 +135,13 @@ describe("bloc du Data Provenance Auditor", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    for (const agent of ["data-provenance-auditor", "market-observer"]) {
+    for (const agent of ["data-provenance-auditor", "market-observer", "repository-cartographer"]) {
       const block = within(screen.getByTestId(`live-agent-${agent}`));
       expect(block.getByTestId("schedule-label")).toHaveTextContent("1 h");
       expect(block.getByTestId("schedule-label")).toHaveTextContent("Lecture seule");
       expect(block.queryByTestId("schedule-clock")).toBeNull();
     }
-    const carto = within(screen.getByTestId("live-agent-repository-cartographer"));
-    await act(async () => {
-      carto.getByTestId("schedule-clock").click();
-    });
-    await act(async () => {
-      carto.getByTestId("schedule-10min").click();
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(posts).toEqual([{ url: `${BASE}/repository-cartographer/schedule`, body: '{"rhythm":"10min"}' }]);
+    expect(posts).toEqual([]);
   });
 });
 
