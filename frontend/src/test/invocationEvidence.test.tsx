@@ -74,7 +74,7 @@ describe("validation à l'exécution de la réponse", () => {
     ["date absente", { ...running, server_observed_at_utc: undefined }],
     ["date invalide", { ...running, server_observed_at_utc: "2026-02-31T00:00:00Z" }],
     ["date non UTC", { ...running, server_observed_at_utc: "2026-11-22T01:00:00+02:00" }],
-    ["voyant inconnu", { ...running, display: { ...running.display, light: "BLUE" } }],
+    ["voyant inconnu", { ...running, display: { ...running.display, light: "PURPLE" } }],
     ["affichage absent", { ...running, display: undefined }],
     ["activité inconnue", { ...running, activity: "ACTIF" }],
     ["vie non booléenne", { ...running, life_observed: "yes" }],
@@ -96,6 +96,18 @@ describe("contrat d'affichage partagé : le serveur décide, l'interface filtre"
     const v = effectiveVerdict(rec(terminated), wired, T0 + 1_000);
     expect(v.light).toBe("RED");
     expect(v.label).toBe("Inactif · fin normale");
+  });
+
+  it("R-NEXT : attente normale (bleu) acceptée seulement pour une fin normale attestée", () => {
+    const waiting = { ...terminated, display: { light: "BLUE" as const, label: "En attente · fin normale", reason: "prochain passage attendu avant …", valid_until_utc: iso(T0 + 90_000) } };
+    expect(parseInvocationSummary(waiting).ok).toBe(true);
+    const v = effectiveVerdict(rec(waiting), wired, T0 + 1_000);
+    expect(v.light).toBe("BLUE");
+    expect(v.label).toBe("En attente · fin normale");
+    expect(effectiveVerdict(rec(waiting), wired, T0 + 90_000).light).toBe("GRAY");
+    expect(effectiveVerdict(rec({ ...waiting, last_state: "FAILED" }), wired, T0).light).toBe("GRAY");
+    expect(effectiveVerdict(rec({ ...waiting, activity: "INDETERMINE" }), wired, T0).light).toBe("GRAY");
+    expect(effectiveVerdict(rec({ ...waiting, connection: "INVALID" }), wired, T0).light).toBe("GRAY");
   });
 
   it("en cours attesté : vert tant que l'échéance n'est pas atteinte", () => {

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from agent_bench.observation import invocation as inv
 from agent_bench.observation import invocation_reader as rd
+from observability.operator_api import agent_schedule as sch
 
 DEFAULT_REPORTS_PATH = Path(os.getenv("AGENT_INVOCATION_REPORTS_PATH", "/srv/cat-obs/reports"))
 # Suivi de main (décision Mathieu 2026-11-22 10:28Z) : l'unité de suivi publie ici l'identifiant
@@ -52,6 +53,62 @@ TARGETS = {
         "profile_blob_sha1": "d7a4946e6064d8e50b42b308f465aff3b3c78d5f",
     },
 }
+
+
+# R-NEXT (opérateur, 2026-12-04) : une fin normale n'est pas une panne. Le serveur distingue
+# « en attente du prochain passage » (BLUE) de « en retard » (RED) d'après la cadence appliquée
+# publiée par l'applicateur root, à défaut d'après la cadence de référence de l'unité installée
+# (audit VM 2026-12-03 : Observateur Marché toutes les 10 min, cartographe et DPA toutes les heures).
+REFERENCE_PERIOD_S = {
+    "repository-cartographer": 3600,
+    "data-provenance-auditor": 3600,
+    "market-observer": 600,
+}
+
+
+def late_after_s(period_s: int) -> int:
+    """Délai après la fin d'un passage au-delà duquel le suivant est en retard."""
+    return period_s + max(300, period_s // 4)
+
+
+def _cadence(agent_id: str, now: float) -> tuple[int | None, str]:
+    """(période en secondes, source) ; période None si arrêté (Off) ou inconnue."""
+    try:
+        applied = sch.read_schedule(agent_id, now_ts=now).get("applied")
+    except Exception:  # noqa: BLE001 — l'état de cadence ne doit jamais casser la lecture
+        applied = None
+    if applied == "off":
+        return None, "off"
+    if applied in sch.SLOT_S:
+        return sch.SLOT_S[applied], "appliquée"
+    period = REFERENCE_PERIOD_S.get(agent_id)
+    return period, ("de référence" if period else "inconnue")
+
+
+def _with_waiting(summary: dict, now: float) -> dict:
+    """Affine une fin normale attestée : attente normale (BLUE) ou retard (RED). Ne verdit rien d'autre."""
+    d = summary.get("display") or {}
+    if not (summary.get("activity") == "TERMINE" and summary.get("connection") == "AVAILABLE"
+            and d.get("light") == "RED" and summary.get("last_state") not in inv.FAILED_STATES):
+        return summary
+    period, source = _cadence(summary["agent_id"], now)
+    ended = inv.parse_utc(summary.get("last_activity_utc"))
+    summary["cadence"] = {"period_s": period, "source": source, "late_after_utc": None}
+    if period is None or ended is None:
+        return summary
+    deadline = ended + late_after_s(period)
+    summary["cadence"]["late_after_utc"] = inv.utc_iso(deadline)
+    if now <= deadline and not summary.get("mission_overdue"):
+        summary["display"] = {
+            "light": "BLUE", "label": "En attente · fin normale",
+            "reason": f"prochain passage attendu avant {inv.utc_iso(deadline)} (cadence {source})",
+            "valid_until_utc": inv.utc_iso(min(now + inv.DISPLAY_TTL_S, deadline))}
+    else:
+        summary["display"] = {
+            "light": "RED", "label": "En retard · " + d.get("label", "Inactif · fin normale"),
+            "reason": f"aucun nouveau passage depuis {inv.utc_iso(deadline)} (cadence {source})",
+            "valid_until_utc": d.get("valid_until_utc")}
+    return summary
 
 
 def _paths(agent_id: str) -> tuple[Path, Path]:
@@ -92,6 +149,7 @@ def read_agent_invocation(target: str, *, reports: Path | None = None, now_ts: f
                    "last_result": None, "last_state": None, "invocation_id": None,
                    "display": {"light": "GRAY", "label": "Non attesté", "reason": "lecture impossible",
                                "valid_until_utc": None}}
+    summary = _with_waiting(summary, now)
     summary["read_only"] = True
     return summary
 

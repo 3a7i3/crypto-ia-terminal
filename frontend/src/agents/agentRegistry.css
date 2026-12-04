@@ -26,6 +26,8 @@
 .agent-light-green .agent-light-dot { background: var(--ok); }
 .agent-light-red { color: var(--danger); }
 .agent-light-red .agent-light-dot { background: var(--danger); }
+.agent-light-blue { color: var(--accent); }
+.agent-light-blue .agent-light-dot { background: var(--accent); }
 .agent-light-gray { color: var(--neutral); }
 .agent-light-gray .agent-light-dot { background: transparent; }
 .agent-facts { display: grid; gap: 6px; margin: 10px 0 0; }
@@ -47,6 +49,7 @@
 .invocation-light { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; margin-right: 0.4rem; vertical-align: middle; background: #8c959f; }
 .invocation-light-green { background: #1a7f37; }
 .invocation-light-red { background: #cf222e; }
+.invocation-light-blue { background: #2f6fde; }
 .invocation-light-gray { background: #8c959f; }
 
 /* Mini terminal du cartographe */
