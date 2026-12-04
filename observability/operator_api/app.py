@@ -162,6 +162,17 @@ def get_storage_inventory() -> Any:
     return JSONResponse(content=snapshot, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/operator/v1/data-catalogue")
+def get_data_catalogue() -> Any:
+    """DATA-03: serve the reviewed catalogue; a review date, not a live measurement."""
+    from observability.data_catalogue import read_catalogue
+
+    doc, error = read_catalogue()
+    if doc is None:
+        return JSONResponse(status_code=503, content={"error_code": error}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
+
+
 
 @app.get("/api/operator/v1/lab-experiments")
 def get_lab_experiments() -> Any:
