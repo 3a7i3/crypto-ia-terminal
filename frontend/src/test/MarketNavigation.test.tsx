@@ -93,6 +93,15 @@ describe("M1-C1 deep Market routes", () => {
     expect(screen.queryByTestId("market-workspace")).toBeNull();
   });
 
+  it("opens the MEO deep link disconnected without requesting data", async () => {
+    at("/paper-live/market/meo");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
+    expect(tab("Terminal MEO")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("NOT_CONNECTED")).toBeInTheDocument();
+    expect(urls()).toEqual([]);
+  });
+
   it("shows an explicit unknown Market view that loads nothing", async () => {
     at("/paper-live/market/inconnue");
     render(<App />);
@@ -220,8 +229,8 @@ describe("M1-C1 keyboard and links", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Moniteur de marché" });
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Scanner", "Microstructure"]);
-    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Scanner", "Microstructure", "Terminal MEO"]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
     expect(screen.getByRole("tablist", { name: "Vues du marché" })).toBeInTheDocument();
     tab("Scanner").focus();
     fireEvent.keyDown(tab("Scanner"), { key: "ArrowRight" });
@@ -229,14 +238,14 @@ describe("M1-C1 keyboard and links", () => {
     await waitFor(() => expect(tab("Microstructure")).toHaveFocus());
     expect(tab("Microstructure")).toHaveAttribute("tabindex", "0");
     fireEvent.keyDown(tab("Microstructure"), { key: "End" });
-    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/market/lmi"));
-    await waitFor(() => expect(tab("Microstructure")).toHaveFocus());
-    fireEvent.keyDown(tab("Microstructure"), { key: "ArrowRight" });
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/market/meo"));
+    await waitFor(() => expect(tab("Terminal MEO")).toHaveFocus());
+    fireEvent.keyDown(tab("Terminal MEO"), { key: "ArrowRight" });
     await waitFor(() => expect(window.location.pathname).toBe(RADAR));
     await waitFor(() => expect(tab("Scanner")).toHaveFocus());
     fireEvent.keyDown(tab("Scanner"), { key: "ArrowLeft" });
-    await waitFor(() => expect(tab("Microstructure")).toHaveFocus());
-    fireEvent.keyDown(tab("Microstructure"), { key: "Home" });
+    await waitFor(() => expect(tab("Terminal MEO")).toHaveFocus());
+    fireEvent.keyDown(tab("Terminal MEO"), { key: "Home" });
     await waitFor(() => expect(window.location.pathname).toBe(RADAR));
     await waitFor(() => expect(tab("Scanner")).toHaveFocus());
     const before = window.history.length;
