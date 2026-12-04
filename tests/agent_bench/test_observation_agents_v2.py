@@ -342,4 +342,3 @@ def test_dpa_api_reads_its_own_folder_pointer_and_chain(tmp_path, monkeypatch):
     assert h["items"][0]["summary"]["seen"]["sources"] == len(env["report"]["content"]["sources_consulted"])
     carto = c.get("/api/operator/v1/agent-invocations/repository-cartographer").json()
     assert carto["connection"] == "ABSENT"
-
