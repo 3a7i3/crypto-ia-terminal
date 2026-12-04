@@ -77,6 +77,6 @@ describe("AgentRegistryView", () => {
     render(<AgentRegistryPanel registry={reg} evidence={{ status: "OK", records }} nowMs={NOW} />);
     expect(within(screen.getByTestId("agent-profile-system-diagnostic")).getByTestId("agent-activity")).toHaveAttribute("data-light", "GREEN");
     expect(within(screen.getByTestId("agent-profile-repo-architect")).getByTestId("agent-activity")).toHaveAttribute("data-light", "GRAY");
-    expect(within(screen.getByTestId("agent-family-MAINTENANCE")).getByTestId("agent-family-count")).toHaveTextContent("1 profil · 1 vert · 0 rouge · 0 gris");
+    expect(within(screen.getByTestId("agent-family-MAINTENANCE")).getByTestId("agent-family-count")).toHaveTextContent("1 profil · 1 vert · 0 en attente · 0 rouge · 0 gris");
   });
 });

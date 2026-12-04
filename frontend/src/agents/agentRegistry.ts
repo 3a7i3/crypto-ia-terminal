@@ -171,7 +171,8 @@ export type EvidenceSource =
 /** Aucune source de preuve runtime n'existe à ce jour : état honnête par défaut. */
 export const RUNTIME_EVIDENCE_SOURCE: EvidenceSource = { status: "NOT_CONNECTED" };
 
-export type ActivityLight = "GREEN" | "RED" | "GRAY";
+/** BLUE (R-NEXT) : fin normale attestée, prochain passage pas encore dû. Jamais une panne. */
+export type ActivityLight = "GREEN" | "BLUE" | "RED" | "GRAY";
 
 export interface ActivityVerdict {
   light: ActivityLight;

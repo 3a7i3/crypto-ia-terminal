@@ -172,7 +172,7 @@ const Bubble: React.FC<{ item: HistoryItem; previous?: HistoryItem }> = ({ item,
   );
 };
 
-const GIRO_CLASS: Record<ActivityLight, string> = { GREEN: "green", RED: "red", GRAY: "gray" } as Record<ActivityLight, string>;
+const GIRO_CLASS: Record<ActivityLight, string> = { GREEN: "green", BLUE: "gray", RED: "red", GRAY: "gray" } as Record<ActivityLight, string>;
 
 export const CartographerMiniTerminal: React.FC<{ title?: string; light: ActivityLight; lightReason: string; history: HistoryState; controls?: React.ReactNode; info?: React.ReactNode; footer?: React.ReactNode }> = ({
   title = "Repository Cartographer",

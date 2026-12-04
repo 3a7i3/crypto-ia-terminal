@@ -54,19 +54,56 @@ def test_route_never_exposes_the_reports_path(client):
     assert str(genv.root) not in r.text
 
 
-def test_valid_terminal_invocation_is_red_and_never_refreshed(client):
+def test_valid_terminal_invocation_waits_then_turns_late_and_is_never_refreshed(client):
     c, genv = client
     env, _ = ex.run_once(**genv.kwargs())
     body = c.get(URL).json()
     assert body["connection"] == "AVAILABLE"
     assert body["last_result"] == env["result_status"]
-    assert body["activity"] == "TERMINE" and body["display"]["light"] == "RED"
-    assert body["display"]["label"].startswith("Inactif · fin normale")
+    # R-NEXT : une fin normale récente est une attente normale (BLUE), jamais une panne ni du vert.
+    assert body["activity"] == "TERMINE" and body["display"]["light"] == "BLUE"
+    assert body["display"]["label"] == "En attente · fin normale"
+    assert body["cadence"]["period_s"] == 3600 and body["cadence"]["source"] == "de référence"
     assert body["last_activity_utc"] == env["ended_utc"]
     later = air.read_agent_invocation("repository-cartographer", reports=genv.reports,
                                       now_ts=inv.parse_utc(env["ended_utc"]) + 86400)
     assert later["last_activity_utc"] == env["ended_utc"]
     assert later["server_observed_at_utc"] != body["server_observed_at_utc"]
+    assert later["display"]["light"] == "RED"
+    assert later["display"]["label"].startswith("En retard · Inactif · fin normale")
+
+
+def test_waiting_threshold_follows_the_applied_rhythm(client, monkeypatch, tmp_path):
+    from observability.operator_api import agent_schedule as sch
+    _, genv = client
+    env, _ = ex.run_once(**genv.kwargs())
+    ended = inv.parse_utc(env["ended_utc"])
+    monkeypatch.setattr(sch, "SCHEDULE_ROOT", tmp_path)
+    (tmp_path / "state").mkdir()
+    state = tmp_path / "state" / "repository-cartographer.json"
+
+    def at(rhythm, dt):
+        state.write_text(json.dumps({"applied": rhythm}), encoding="ascii")
+        return air.read_agent_invocation("repository-cartographer", reports=genv.reports, now_ts=ended + dt)
+
+    assert air.late_after_s(600) == 900 and air.late_after_s(3600) == 4500
+    assert at("10min", 899)["display"]["light"] == "BLUE"
+    late = at("10min", 901)
+    assert late["display"]["light"] == "RED" and late["display"]["label"].startswith("En retard")
+    assert late["cadence"]["source"] == "appliquée"
+    assert at("1h", 901)["display"]["light"] == "BLUE"
+    off = at("off", 60)
+    assert off["display"]["light"] == "RED" and off["display"]["label"] == "Inactif · fin normale"
+    assert off["cadence"] == {"period_s": None, "source": "off", "late_after_utc": None}
+
+
+def test_waiting_valid_until_never_passes_the_late_deadline(client):
+    _, genv = client
+    env, _ = ex.run_once(**genv.kwargs())
+    ended = inv.parse_utc(env["ended_utc"])
+    s = air.read_agent_invocation("repository-cartographer", reports=genv.reports, now_ts=ended + 4480)
+    assert s["display"]["light"] == "BLUE"
+    assert inv.parse_utc(s["display"]["valid_until_utc"]) == ended + 4500
 
 
 def test_running_invocation_is_green_only_with_kernel_lock(client, holders):
@@ -125,3 +162,18 @@ def test_history_unknown_agent_404(client):
     c, _ = client
     r = c.get("/api/operator/v1/agent-invocations/sniper-engine/history")
     assert r.status_code == 404 and r.headers["cache-control"] == "no-store"
+
+
+def test_failure_and_unattested_states_are_left_untouched():
+    base = {"agent_id": "market-observer", "activity": "TERMINE", "connection": "AVAILABLE",
+            "last_state": "FAILED", "last_activity_utc": "2026-12-04T00:00:00Z", "mission_overdue": False,
+            "display": {"light": "RED", "label": "Inactif · échec", "reason": "x", "valid_until_utc": None}}
+    now = inv.parse_utc("2026-12-04T00:01:00Z")
+    assert air._with_waiting(dict(base), now)["display"]["label"] == "Inactif · échec"
+    gray = dict(base, last_state="COMPLETED", connection="INVALID",
+                display={"light": "GRAY", "label": "Non attesté", "reason": "x", "valid_until_utc": None})
+    assert air._with_waiting(dict(gray), now)["display"]["light"] == "GRAY"
+    ok = dict(base, last_state="COMPLETED",
+              display={"light": "RED", "label": "Inactif · fin normale", "reason": "x", "valid_until_utc": None})
+    out = air._with_waiting(dict(ok), now)
+    assert out["display"]["light"] == "BLUE" and out["cadence"]["period_s"] == 600

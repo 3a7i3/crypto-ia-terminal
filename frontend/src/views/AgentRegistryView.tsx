@@ -38,6 +38,7 @@ import {
 
 const LIGHT_TEXT: Record<ActivityVerdict["light"], string> = {
   GREEN: "Vert",
+  BLUE: "Bleu",
   RED: "Rouge",
   GRAY: "Gris",
 };
@@ -118,7 +119,7 @@ const AgentProfile: React.FC<{ agent: AgentIdentity; verdict: ActivityVerdict; s
 };
 
 const countLights = (verdicts: ActivityVerdict[]) => {
-  const c = { GREEN: 0, RED: 0, GRAY: 0 };
+  const c = { GREEN: 0, BLUE: 0, RED: 0, GRAY: 0 };
   verdicts.forEach((v) => (c[v.light] += 1));
   return c;
 };
@@ -160,7 +161,7 @@ export const AgentRegistryPanel: React.FC<{
                 <span className="agent-family-count" data-testid="agent-family-count">
                   {agents.length === 0
                     ? "Aucun profil qualifié"
-                    : `${agents.length} profil${agents.length > 1 ? "s" : ""} · ${c.GREEN} vert · ${c.RED} rouge · ${c.GRAY} gris`}
+                    : `${agents.length} profil${agents.length > 1 ? "s" : ""} · ${c.GREEN} vert · ${c.BLUE} en attente · ${c.RED} rouge · ${c.GRAY} gris`}
                 </span>
                 <span className="agent-family-summary">{family.summary}</span>
               </summary>
@@ -236,7 +237,7 @@ const RESULT_LABEL: Record<string, string> = {
   FAILED: "FAILED",
 };
 
-const LIGHT_CLASS: Record<string, string> = { GREEN: "green", RED: "red", GRAY: "gray" };
+const LIGHT_CLASS: Record<string, string> = { GREEN: "green", BLUE: "blue", RED: "red", GRAY: "gray" };
 
 /**
  * Trois états séparés : connexion et preuve, activité (voyant du contrat partagé, retiré à

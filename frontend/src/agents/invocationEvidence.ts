@@ -48,7 +48,7 @@ export type ExpectedIdentity = { id: string; runner_id: string | null };
 
 const CONNECTIONS = ["AVAILABLE", "ABSENT", "ACCESS_DENIED", "UNREADABLE", "INCOMPLETE", "INVALID"] as const;
 const ACTIVITIES = ["EN_COURS", "TERMINE", "INDETERMINE"] as const;
-const LIGHTS = ["GREEN", "RED", "GRAY"] as const;
+const LIGHTS = ["GREEN", "BLUE", "RED", "GRAY"] as const;
 const RESULTS = ["COMPLETE", "PARTIAL", "BLOCKED", "FAILED"] as const;
 const STATES = ["COMPLETED", "FAILED", "TIMEOUT", "INTERRUPTED", "ABANDONED"] as const;
 const UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -158,6 +158,8 @@ export function effectiveVerdict(rec: Received | null, agent: ExpectedIdentity, 
     return grayVerdict("Voyant vert sans exécution en cours attestée.", seen);
   if (d.light === "RED" && !(s.activity === "TERMINE" && s.connection === "AVAILABLE"))
     return grayVerdict("Voyant rouge sans fin attestée.", seen);
+  if (d.light === "BLUE" && !(s.activity === "TERMINE" && s.connection === "AVAILABLE" && s.last_state === "COMPLETED"))
+    return grayVerdict("Voyant d'attente sans fin normale attestée.", seen);
   const until = parseUtc(d.valid_until_utc);
   if (until === null) return grayVerdict("Durée de validité absente.", seen);
   const span = Math.min(until - observed, DISPLAY_TTL_S * 1000);
