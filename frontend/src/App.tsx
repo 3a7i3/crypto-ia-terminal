@@ -20,7 +20,6 @@ import {
   SystemRoute,
 } from "./router/PaperLiveRoutes";
 
-import { MachineWorkboardView } from "./views/MachineWorkboardView";
 import { EventsView } from "./views/EventsView";
 import { NotFoundView } from "./views/NotFoundView";
 import { ResearchStrategyBoardView } from "./views/ResearchStrategyBoardView";
@@ -64,7 +63,12 @@ const App: React.FC = () => (
         </Route>
         <Route path="/direction" element={<DirectionShell />}>
           <Route index element={<HomeRedirect />} />
-          <Route path="travaux" element={<MachineWorkboardView />} />
+          {/* R-NEXT: the "Travaux et roadmap" page is retired (operator
+              direction 2026-12-04). Old bookmarks land on Système. */}
+          <Route
+            path="travaux"
+            element={<Navigate to="/paper-live/system" replace />}
+          />
         </Route>
         <Route path="/research" element={<ResearchShell />}>
           <Route index element={<ResearchLabView />} />

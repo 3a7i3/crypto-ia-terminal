@@ -80,17 +80,23 @@ describe("M1-C1 deep Market routes", () => {
       expect(urls().some((u) => u.includes("/burn-in"))).toBe(false);
     });
 
-  it("keeps /direction/travaux and the other modules on their own routes", async () => {
+  it("keeps the modules on their own routes and sends the retired /direction/travaux to Système", async () => {
     at("/paper-live/decisions");
     render(<App />);
     await screen.findByTestId("paper-live-shell");
     expect(window.location.pathname).toBe("/paper-live/decisions");
     expect(screen.queryByTestId("market-workspace")).toBeNull();
     cleanup();
+    // R-NEXT: "Travaux et roadmap" is retired; an old bookmark lands on Système
+    // with replace, and nothing in the sidebar points to it any more.
     at("/direction/travaux");
+    const before = window.history.length;
     render(<App />);
-    await waitFor(() => expect(window.location.pathname).toBe("/direction/travaux"));
-    expect(screen.queryByTestId("market-workspace")).toBeNull();
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/system"));
+    expect(window.history.length).toBe(before);
+    expect(screen.queryByTestId("machine-workboard")).toBeNull();
+    expect(screen.queryByText("Travaux et roadmap")).toBeNull();
+    expect(screen.queryByText("PROJET")).toBeNull();
   });
 
   it("shows an explicit unknown Market view that loads nothing", async () => {
