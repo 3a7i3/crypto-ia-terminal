@@ -1,0 +1,25 @@
+[Unit]
+Description=VM agents : lire main (lecture seule GitHub)
+[Service]
+Type=oneshot
+User=cat-obs-ro
+Group=cat-obs-ro
+UMask=0027
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/srv/cat-agents/upstream /srv/cat-agents/follow
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=512M
+TasksMax=32
+TimeoutStartSec=120
+ExecStart=/usr/local/sbin/cat-obs-follow /srv/cat-agents/checkout/@CODE_SHA@

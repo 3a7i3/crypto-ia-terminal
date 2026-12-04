@@ -329,12 +329,11 @@ interface LiveAgentData {
 
 /**
  * Preuve, historique et rythme publié sont consultables pour chaque agent branché.
- * La demande de rythme est réservée au cartographe, comme dans l’API Operator.
+ * Le rythme est en lecture seule pour tous les agents (bouton retiré, décision opérateur 2026-12-04).
  */
 function useLiveAgent(agent: LiveAgent, pollMs?: number): LiveAgentData {
   const base = invocationUrl(agent.identity.id);
   const sched = useAgentSchedule(true, undefined, `${base}/schedule`);
-  const canRequestSchedule = agent.identity.id === EXPECTED_IDENTITY.id;
   // Le passage dure moins d'une seconde : lecture rapprochée autour de l'heure prévue pour
   // que le vert (exécution attestée par le verrou noyau) soit visible.
   const [burst, setBurst] = React.useState(false);
@@ -362,7 +361,6 @@ function useLiveAgent(agent: LiveAgent, pollMs?: number): LiveAgentData {
             schedule={sched.schedule}
             error={sched.error}
             sending={sched.sending}
-            onPick={canRequestSchedule ? sched.request : undefined}
           />
         }
         footer={

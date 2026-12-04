@@ -76,5 +76,5 @@ def test_recovered_agents_are_readable_without_extending_legacy_write(monkeypatc
         assert client.get(path).status_code == 200
         assert client.post(path, headers={"x-cat-operator": "schedule",
                                           "x-cat-operator-identity": "operator@example.test"},
-                           json={"rhythm": "off"}).status_code == 404
+                           json={"rhythm": "off"}).status_code == 405
     assert not list((tmp_path / "requests").iterdir()) and not list((tmp_path / "state").iterdir())
