@@ -1,0 +1,14 @@
+#!/bin/bash
+# VM agents — déclenchement à chaque commit (décision opérateur 2026-12-04) : relit main
+# (cat-obs-follow) et ne lance le DPA et le Cartographer que si le SHA de main a changé
+# depuis le dernier déclenchement. Aucun accès réseau ici ; GitHub est lu par cat-obs-follow.
+set -uo pipefail
+ENV=/srv/cat-agents/follow/current.env
+MARK=/var/lib/cat-agents-on-commit/last_sha
+sha() { sed -n 's/^ANALYSED_SHA=\([0-9a-f]\{40\}\)$/\1/p' "$ENV" 2>/dev/null; }
+systemctl start cat-obs-follow.service || exit 0
+NOW=$(sha); [ -n "$NOW" ] || exit 0
+[ "$(cat "$MARK" 2>/dev/null)" = "$NOW" ] && exit 0
+logger -t cat-agents-on-commit "nouveau commit sur main : $NOW -> DPA + Cartographer"
+systemctl start cat-obs-dpa.service cat-obs-cartographer.service
+echo "$NOW" > "$MARK.tmp" && mv -f "$MARK.tmp" "$MARK"

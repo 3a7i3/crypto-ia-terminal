@@ -1,0 +1,7 @@
+[Unit]
+Description=VM agents : lancer DPA et Cartographer quand main reçoit un nouveau commit
+[Service]
+Type=oneshot
+StateDirectory=cat-agents-on-commit
+ExecStart=/usr/local/sbin/cat-agents-on-commit
+TimeoutStartSec=600

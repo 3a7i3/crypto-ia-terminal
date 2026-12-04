@@ -1,0 +1,8 @@
+[Unit]
+Description=VM agents : proxy 127.0.0.1:18906 -> 10.128.0.2:28906
+[Service]
+ExecStart=/lib/systemd/systemd-socket-proxyd 10.128.0.2:28906
+DynamicUser=yes
+PrivateTmp=yes
+IPAddressDeny=any
+IPAddressAllow=10.128.0.2 127.0.0.1

@@ -1,0 +1,6 @@
+[Unit]
+Description=VM agents : 127.0.0.1:8090 -> operateur 10.128.0.2:18090 (relais GET-only)
+[Socket]
+ListenStream=127.0.0.1:8090
+[Install]
+WantedBy=sockets.target
