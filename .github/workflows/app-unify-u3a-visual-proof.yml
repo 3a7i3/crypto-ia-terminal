@@ -25,7 +25,7 @@ jobs:
           python-version: "3.11"
       - name: Generate fixture through real passive producer and API
         run: |
-          pip install fastapi httpx
+          pip install fastapi==0.136.1 httpx
           python -m tests.cross_stack.generate_scanner_fixture --out frontend/.cross-stack-fixtures
       - uses: actions/setup-node@v4
         with:
