@@ -16,7 +16,8 @@
   "dependencies": {
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-router-dom": "7.18.4"
+    "react-router-dom": "^7.18.7",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "6.9.1",
