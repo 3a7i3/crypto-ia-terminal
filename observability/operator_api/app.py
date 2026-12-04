@@ -162,6 +162,17 @@ def get_storage_inventory() -> Any:
     return JSONResponse(content=snapshot, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/operator/v1/data-catalogue")
+def get_data_catalogue() -> Any:
+    """DATA-03: serve the reviewed catalogue; a review date, not a live measurement."""
+    from observability.data_catalogue import read_catalogue
+
+    doc, error = read_catalogue()
+    if doc is None:
+        return JSONResponse(status_code=503, content={"error_code": error}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
+
+
 
 @app.get("/api/operator/v1/lab-experiments")
 def get_lab_experiments() -> Any:
@@ -686,6 +697,21 @@ def get_burn_in_statistics() -> Any:
     payload["snapshot_age_s"] = result.snapshot_age_s
     payload["freshness_classification"] = result.freshness_classification
     return payload
+
+
+@app.get("/api/operator/v1/market-publication")
+def get_market_publication() -> Any:
+    """DATA-05: is the served MARKET artifact a declared historical publication?
+
+    Additive and separate from ``/market``, whose contract and STALE
+    classification stay unchanged.
+    """
+    from observability.market_publication import qualify
+
+    doc, error = qualify(get_market_reader().path)
+    if doc is None:
+        return JSONResponse(status_code=503, content={"error_code": error}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/operator/v1/market")

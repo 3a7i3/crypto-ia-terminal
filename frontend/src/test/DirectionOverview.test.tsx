@@ -223,9 +223,11 @@ describe("WEB-DIR-01 D4B/D4C/D4D/D4E DirectionOverview", () => {
     expect(research).toHaveTextContent("0");
     expect(research).toHaveTextContent("ne remplissent jamais les métriques PAPER actives");
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
+    // DATA-05 adds one GET: the historical qualification of the served market artifact.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual(
       expect.arrayContaining([
+        "/api/operator/v1/market-publication",
         "/api/operator/v1/snapshot",
         "/api/operator/v1/financial-reconciliation",
         "/api/operator/v1/market",

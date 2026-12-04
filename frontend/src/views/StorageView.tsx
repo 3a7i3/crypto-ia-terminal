@@ -2,6 +2,7 @@ import React from "react";
 import { useStorage, type StorageState } from "../lib/storage";
 import { PublicationStamp } from "../components/PublicationStamp";
 import { StorageInventory } from "./StorageInventory";
+import { DataCatalogueView } from "./DataCatalogueCard";
 
 const statuses = { PRESENT: "Capture disponible", NOT_CONFIGURED: "Source non configurée", MISSING: "Répertoire absent", READ_ERROR: "Lecture impossible", INVALID_PATH: "Chemin ou fichier non régulier", OUTPUT_LIMIT: "Limite de lecture dépassée", SOURCE_CHANGED: "Source modifiée pendant la capture", INVALID_METADATA: "Métadonnées invalides" };
 export const StorageCard: React.FC<{ state: StorageState }> = ({ state }) => {
@@ -32,5 +33,5 @@ export const StorageCard: React.FC<{ state: StorageState }> = ({ state }) => {
 };
 export const StorageView: React.FC = () => {
   const state = useStorage();
-  return <div><StorageInventory packets={state} /><StorageCard state={state} /></div>;
+  return <div><StorageInventory packets={state} /><StorageCard state={state} /><DataCatalogueView /></div>;
 };

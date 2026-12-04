@@ -1,0 +1,765 @@
+{
+ "schema_version": "1.0.0",
+ "product": "DataCatalogue",
+ "authority": "DATA_GOVERNANCE_REVIEW",
+ "mode": "READ_ONLY",
+ "revision": "R2",
+ "source": {
+  "name": "CAT_DATA_01_CATALOGUE_R2.csv",
+  "sha256": "ffe85687654d591623a2b08ca3f866cfe90c0c0b3ef1b282b9424846ba8e8212"
+ },
+ "catalogue_observed_at_utc": "2026-12-03T17:24:00Z",
+ "decision_status": "PENDING_OPERATOR_ARBITRATION",
+ "entries": [
+  {
+   "id": "D01",
+   "label": "Paquets de décision et états Advisor migrés (DecisionPackets JSONL; PPL; FIN; SQLite)",
+   "temporal_nature": "HISTORICAL",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-10-29T05:46:44Z (dernière écriture de fichier)",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": "manifeste et sha256 de transfert présents",
+    "result": "U (non recalculés)"
+   },
+   "retention": {
+    "category": "Expériences gelées / autorité / preuves scellées",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "INDISPENSABLE; aucune copie hors VPS observée (≠ preuve d absence ailleurs)",
+    "restore_level": "2 (et 1 pour le corpus minimal)",
+    "export_required": "oui",
+    "method": "méthode cohérente à établir: écrivains et journaux SQLite (-wal/-journal) à prouver au moment de la copie; manifeste"
+   },
+   "off_vps_copy": "NONE_OBSERVED",
+   "profile_p": {
+    "status": "INCLUDED",
+    "note": "Reconstitué depuis l’archive reçue D03 si son manifeste correspond ; sinon exporté tel quel."
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D02",
+   "label": "Reste de l'arborescence migrée (analysis; research; evidence; logs; etc.)",
+   "temporal_nature": "HISTORICAL",
+   "catalogue_status": "RECENSEE",
+   "status_detail": "Taille mesurée le 3 déc. (12,7 Go) ; contenu non classé.",
+   "last_production": "2026-10-29T05:47Z",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": "idem D01",
+    "result": null
+   },
+   "retention": {
+    "category": "Expériences gelées / preuves scellées (H)",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "INDISPENSABLE (H); aucune copie hors VPS observée (≠ preuve d absence ailleurs)",
+    "restore_level": "2",
+    "export_required": "oui (périmètre à classer)",
+    "method": "idem D01"
+   },
+   "off_vps_copy": "NONE_OBSERVED",
+   "profile_p": {
+    "status": "INCLUDED",
+    "note": "Même règle que D01."
+   },
+   "evidence": "V",
+   "evidence_detail": "V liste; U contenu"
+  },
+  {
+   "id": "D03",
+   "label": "Archives reçues et compléments chiffrés du transfert",
+   "temporal_nature": "HISTORICAL",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-10-29T06:29Z",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": "sha256 fournis",
+    "result": null
+   },
+   "retention": {
+    "category": "Preuves scellées",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "INDISPENSABLE; aucune copie hors VPS observée (≠ preuve d absence ailleurs)",
+    "restore_level": "2",
+    "export_required": "oui",
+    "method": "copie à froid; tester la récupération des clés des compléments .gpg existants (un second chiffrement ne récupère pas une clé perdue)"
+   },
+   "off_vps_copy": "NONE_OBSERVED",
+   "profile_p": {
+    "status": "INCLUDED",
+    "note": "Les deux compléments .gpg sont copiés tels quels ; leur clé reste à retrouver."
+   },
+   "evidence": "V",
+   "evidence_detail": "V liste"
+  },
+  {
+   "id": "D04",
+   "label": "Catalogue marché historique CryptoRadar présenté par /market",
+   "temporal_nature": "HISTORICAL",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-10-31T08:05:27Z",
+   "observed_at": "2026-12-03T11:14Z",
+   "quality": {
+    "controls": "validate_market_snapshot à la lecture; classement de fraîcheur API",
+    "result": "STALE pour un usage courant; usage attendu HISTORICAL_FROZEN (#535)"
+   },
+   "retention": {
+    "category": "Publications et caches",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECONSTRUCTIBLE depuis D01 (H)",
+    "restore_level": "1",
+    "export_required": "oui (petit; avec sha aed28d38…)",
+    "method": "copie + sha; ou régénération vérifiée depuis D01"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "INCLUDED",
+    "note": "Avec son empreinte sha256."
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D05",
+   "label": "Dossier de publication #535 (baseline; journal d'activation; résultat)",
+   "temporal_nature": "HISTORICAL",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-10-31T08:11Z",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Preuves scellées",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "INDISPENSABLE; aucune copie hors VPS observée (≠ preuve d absence ailleurs)",
+    "restore_level": "1",
+    "export_required": "oui",
+    "method": "copie à froid"
+   },
+   "off_vps_copy": "NONE_OBSERVED",
+   "profile_p": {
+    "status": "INCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V liste"
+  },
+  {
+   "id": "D06",
+   "label": "Magasin live du scanner OR (raw; candles; generations)",
+   "temporal_nature": "LIVE",
+   "catalogue_status": "INACCESSIBLE",
+   "status_detail": "Contenu illisible pour le compte d’audit ; tailles connues par D08.",
+   "last_production": "2026-12-03T11:13:41Z (raw)",
+   "observed_at": "2026-12-03T11:13Z",
+   "quality": {
+    "controls": "état collecteur (failures; reason)",
+    "result": "PUBLIC_REST_OK; failures 0 (11:12Z)"
+   },
+   "retention": {
+    "category": "Flux bruts courants",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RÉALIMENTABLE; historique perdu non nécessairement reproductible",
+    "restore_level": "aucun",
+    "export_required": "non",
+    "method": "laisser le collecteur reprendre; nouvelle session sans continuité inventée"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V (inventaire + journal)"
+  },
+  {
+   "id": "D07",
+   "label": "Univers scanner commun (scanner-universe.json + runs/)",
+   "temporal_nature": "LIVE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-12-03T11:07Z",
+   "observed_at": "2026-12-03T11:12Z",
+   "quality": {
+    "controls": null,
+    "result": "535 actifs à 11:13Z"
+   },
+   "retention": {
+    "category": "Publications et caches",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RÉALIMENTABLE; runs passés perdus non nécessairement reproductibles",
+    "restore_level": "aucun",
+    "export_required": "non",
+    "method": "laisser le timer reprendre"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D08",
+   "label": "Inventaire de stockage du scanner et du disque",
+   "temporal_nature": "LIVE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-12-03T11:13:43Z",
+   "observed_at": "2026-12-03T11:13Z",
+   "quality": {
+    "controls": "bornes 50 000 entrées et profondeur 32",
+    "result": "COMPLETE à 11:13Z"
+   },
+   "retention": {
+    "category": "Publications et caches",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECALCULE",
+    "restore_level": "aucun",
+    "export_required": "non",
+    "method": "timer"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D09",
+   "label": "Inventaire des DecisionPackets historiques",
+   "temporal_nature": "MIXED",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-12-03T11:13:43Z",
+   "observed_at": "2026-12-03T11:12Z",
+   "quality": {
+    "controls": "motif decision_packets_*.jsonl; enfants directs",
+    "result": "PRESENT; 8 fichiers; 267 344 327 o"
+   },
+   "retention": {
+    "category": "Publications et caches",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECALCULE",
+    "restore_level": "aucun",
+    "export_required": "non",
+    "method": "timer"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D10",
+   "label": "Rapports des trois observateurs: terminés COMPLETE; PARTIAL ou en échec; dépendances de preuve; traces d exécutions interrompues candidates à une capture stable",
+   "temporal_nature": "LIVE",
+   "catalogue_status": "INACCESSIBLE",
+   "status_detail": "Fichiers bruts illisibles pour le compte d’audit ; résumés lisibles par l’API d’historique des invocations.",
+   "last_production": "11:13:01Z marché; 11:00:02Z cartographe; 10:30:01Z DPA",
+   "observed_at": "2026-12-03T11:13Z",
+   "quality": {
+    "controls": "U (contenu inaccessible)",
+    "result": "COMPLETE marché; PARTIAL DPA et cartographe"
+   },
+   "retention": {
+    "category": "Rapports et incidents",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "IRREMPLAÇABLE (observations passées non recréées par de nouveaux rapports)",
+    "restore_level": "P (préservation); C non requis pour démarrer",
+    "export_required": "à arbitrer (budget)",
+    "method": "identifier le jeu de fichiers; sa génération; ses références et la règle des écritures concurrentes (publication atomique d un fichier ≠ cohérence du dossier); instantané disque ≠ cohérence applicative"
+   },
+   "off_vps_copy": "NONE_OBSERVED",
+   "profile_p": {
+    "status": "PENDING_DECISION",
+    "note": "Lecture limitée à décider, ou exclusion de ce premier export."
+   },
+   "evidence": "V",
+   "evidence_detail": "V statut / R taille"
+  },
+  {
+   "id": "D11",
+   "label": "Inventaire des rapports d'agents",
+   "temporal_nature": "LIVE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-12-03T11:09:45Z",
+   "observed_at": "2026-12-03T11:12Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Publications et caches",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECALCULE",
+    "restore_level": "aucun",
+    "export_required": "non",
+    "method": "timer"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D12",
+   "label": "Checkouts figés des agents",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-11-23T01:53Z",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Code; contrats; configuration",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECONSTRUCTIBLE si les SHA sont sur GitHub",
+    "restore_level": "1",
+    "export_required": "manifeste des SHA seulement",
+    "method": "git archive par SHA"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D13",
+   "label": "Programmation du cartographe (demandes et état publié)",
+   "temporal_nature": "LIVE",
+   "catalogue_status": "INACCESSIBLE",
+   "status_detail": "Contenu illisible pour le compte d’audit.",
+   "last_production": "2026-11-27T03:01Z (dossier state)",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": "applicateur root",
+    "result": null
+   },
+   "retention": {
+    "category": "État de reprise applicatif",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECONSTRUCTIBLE par nouvelle décision opérateur (rythme)",
+    "restore_level": "2 (sinon 1 avec rythme par défaut)",
+    "export_required": "non par défaut",
+    "method": "copie inerte de preuve possible (assainie ou chiffrée); jamais rechargée comme état actif; anciennes demandes jamais rejouées"
+   },
+   "off_vps_copy": "NONE_OBSERVED",
+   "profile_p": {
+    "status": "PENDING_DECISION",
+    "note": "Copie inerte seulement, jamais rechargée comme état actif."
+   },
+   "evidence": "V",
+   "evidence_detail": "V droits"
+  },
+  {
+   "id": "D14",
+   "label": "Suivi des agents (mission.json; current.env)",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "INACCESSIBLE",
+   "status_detail": null,
+   "last_production": "2026-12-03T11:00Z",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Code; contrats; configuration (sans secrets; à vérifier)",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "U",
+    "restore_level": "1",
+    "export_required": "oui si sans secret",
+    "method": "copie assainie"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V existence"
+  },
+  {
+   "id": "D15",
+   "label": "Dossier amont des agents (97 entrées)",
+   "temporal_nature": "UNKNOWN",
+   "catalogue_status": "INACCESSIBLE",
+   "status_detail": null,
+   "last_production": "2026-11-26T20:00Z",
+   "observed_at": "2026-12-03T11:16Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "U (à classer)",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "U",
+    "restore_level": "U",
+    "export_required": "U",
+    "method": "U"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V existence"
+  },
+  {
+   "id": "D16",
+   "label": "Session PAPER de réconciliation financière (snapshot; ppl/; reader-paths; session)",
+   "temporal_nature": "HISTORICAL",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-11-20T07:46Z",
+   "observed_at": "2026-12-03T11:13Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "État de reprise applicatif (identité de session)",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECONSTRUCTIBLE au démarrage si ses entrées existent (U)",
+    "restore_level": "aucun (ne pas restaurer une identité de session)",
+    "export_required": "non",
+    "method": "dépendance de démarrage de l API via ExecStartPre à établir; toute adaptation sur la cible déclarée et revue; pas de contournement silencieux"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D17",
+   "label": "Observations de solde PAPER du web",
+   "temporal_nature": "UNKNOWN",
+   "catalogue_status": "RECENSEE",
+   "status_detail": "Contenu non lu.",
+   "last_production": "2026-11-20T22:04:30Z",
+   "observed_at": "2026-12-03T11:13Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "État de reprise applicatif (H)",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "U",
+    "restore_level": "2",
+    "export_required": "à arbitrer",
+    "method": "copie à froid"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V métadonnées"
+  },
+  {
+   "id": "D18",
+   "label": "Releases API (cwd CAT-P7-58e84ce2-api; venv 85376c5e; PYTHONPATH 1da73768)",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": "Taille mesurée le 3 déc. ; correspondance avec main non établie.",
+   "last_production": "2026-11-27T00:40Z",
+   "observed_at": "2026-12-03T11:13Z",
+   "quality": {
+    "controls": "HEAD interne 85376c5e + 19 entrées modifiées; app.py; agent_invocation_reader.py; runtime_service_snapshot.py; runtime_service_contract.py = main (sha; R MOC-INFRA-01 02/12)",
+    "result": "ne décrit pas la release"
+   },
+   "retention": {
+    "category": "Code; contrats; configuration",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "RECONSTRUCTIBLE en partie (prod ≠ main)",
+    "restore_level": "1",
+    "export_required": "oui (manifeste de release; pas les venv)",
+    "method": "copie exacte des releases chargées et de leur configuration; dépendances verrouillées seulement si leurs sources restent récupérables; sinon préserver les artefacts (venv) nécessaires"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D19",
+   "label": "Release web CAT-FOOTPRINT-FINANCE-V6-RC1: dist + scripts sans src; servie par socket /run/cat-operator-web.sock et Tailscale Serve",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": null,
+   "observed_at": "2026-12-03T11:12Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Code; contrats; configuration",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "IRREMPLAÇABLE à l identique tant que bundle → commit reste U (fonctions distinctes de main)",
+    "restore_level": "1",
+    "export_required": "oui (manifeste)",
+    "method": "préserver le bundle exact + script serveur + unité socket; reconstruction depuis main ≠ même interface"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V chemin; R hashes et socket (MOC-INFRA-01)"
+  },
+  {
+   "id": "D20",
+   "label": "Release scanner OR D1-RC1 et maintenance OR1",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": null,
+   "observed_at": "2026-12-03T11:12Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Code; contrats; configuration",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "U",
+    "restore_level": "1",
+    "export_required": "oui (manifeste)",
+    "method": "à établir"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V chemins"
+  },
+  {
+   "id": "D21",
+   "label": "Unités systemd CAT; 16 drop-ins empilés de crypto-operator-api; socket crypto-operator-web.socket",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-11-27T03:01Z (dernier drop-in)",
+   "observed_at": "2026-12-03T11:14Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Code; contrats; configuration",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "MIXTE: unités en partie versionnées (scripts/systemd; deploy/) et configuration locale unique (drop-ins empilés) à séparer",
+    "restore_level": "1",
+    "export_required": "oui (sans valeurs sensibles)",
+    "method": "copie assainie de la configuration locale + renvoi aux fichiers versionnés; ordre d empilement"
+   },
+   "off_vps_copy": "NONE_OBSERVED",
+   "profile_p": {
+    "status": "INCLUDED",
+    "note": "Partie locale, sans fichiers d’environnement."
+   },
+   "evidence": "V",
+   "evidence_detail": "V"
+  },
+  {
+   "id": "D22",
+   "label": "Fichiers d'environnement et jeton relais",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "RECENSEE",
+   "status_detail": "Contenu volontairement non lu.",
+   "last_production": null,
+   "observed_at": "2026-12-03T11:14Z",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Secrets et accès",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "HORS PAQUET GÉNÉRAL; récupération par procédure séparée requise pour les capacités qui les utilisent",
+    "restore_level": "1 (procédure secrets)",
+    "export_required": "non (jamais dans l'export)",
+    "method": "procédure secrets distincte"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V noms"
+  },
+  {
+   "id": "D23",
+   "label": "Laboratoire C1 et préproduction (envs; a0–a3; s1; s2; preprod)",
+   "temporal_nature": "MIXED",
+   "catalogue_status": "RECENSEE",
+   "status_detail": "Métadonnées seulement.",
+   "last_production": "2026-11-14 (s1; s2)",
+   "observed_at": "2026-12-03T11:15Z",
+   "quality": {
+    "controls": "SHA256SUMS A0",
+    "result": null
+   },
+   "retention": {
+    "category": "Expériences gelées (A0) / temporaires (envs) (H)",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "PARTIEL",
+    "restore_level": "hors périmètre",
+    "export_required": "preuves A0 seulement (à décider)",
+    "method": "à définir"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "V",
+   "evidence_detail": "V du/ps (11:15Z); unité utilisateur R (contre-revue 03/12)"
+  },
+  {
+   "id": "D24",
+   "label": "Registres MOC (moc-b2*)",
+   "temporal_nature": "NOT_APPLICABLE",
+   "catalogue_status": "NON_RECENSEE",
+   "status_detail": "Hors périmètre.",
+   "last_production": null,
+   "observed_at": "2026-12-03",
+   "quality": {
+    "controls": null,
+    "result": null
+   },
+   "retention": {
+    "category": "Expériences gelées / autorité / preuves scellées",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "EXCLU",
+    "restore_level": "aucune restauration automatique d'autorité",
+    "export_required": "exclu",
+    "method": "exclu par mandat"
+   },
+   "off_vps_copy": "UNKNOWN",
+   "profile_p": {
+    "status": "EXCLUDED",
+    "note": null
+   },
+   "evidence": "R",
+   "evidence_detail": "R mémoire projet"
+  },
+  {
+   "id": "D25",
+   "label": "Corpus MEO de référence (capture Kraken L3)",
+   "temporal_nature": "HISTORICAL",
+   "catalogue_status": "RECENSEE",
+   "status_detail": null,
+   "last_production": "2026-11-28",
+   "observed_at": "2026-12-03T17:24Z",
+   "quality": {
+    "controls": "MEO-02 admission PROBATION",
+    "result": "PROBATION (rapporté MEO-02); pas un certificat; distinct des autres corpus MEO"
+   },
+   "retention": {
+    "category": "Corpus de référence",
+    "approved": null
+   },
+   "recovery": {
+    "criticality": "candidat corpus hors connexion; ne bloque pas P; manifeste et qualification applicable requis avant usage comme preuve de reconstruction",
+    "restore_level": "1",
+    "export_required": "déjà hors VPS",
+    "method": "une seule copie connue (fichiers du projet); sauvegarde propre à décider"
+   },
+   "off_vps_copy": "OUTSIDE_VPS",
+   "profile_p": {
+    "status": "NOT_IN_P",
+    "note": "Déjà présent hors du VPS ; ne bloque pas P."
+   },
+   "evidence": "V",
+   "evidence_detail": "V présence et sha complet dans les fichiers du projet (2026-12-03T17:24Z); R qualification"
+  }
+ ]
+}

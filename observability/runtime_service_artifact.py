@@ -9,7 +9,7 @@ from pathlib import Path
 from observability.runtime_service_contract import MAX_BYTES
 
 
-def read_document(path: Path) -> tuple[dict, bytes]:
+def read_document(path: Path, *, max_bytes: int = MAX_BYTES) -> tuple[dict, bytes]:
     """Bounded non-symlink JSON read; duplicate keys and constants rejected."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     import stat
@@ -17,8 +17,8 @@ def read_document(path: Path) -> tuple[dict, bytes]:
     with os.fdopen(os.open(path, flags), "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError("INVALID_PATH")
-        raw = source.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
+        raw = source.read(max_bytes + 1)
+    if len(raw) > max_bytes:
         raise ValueError("OUTPUT_LIMIT")
 
     def pairs(items):

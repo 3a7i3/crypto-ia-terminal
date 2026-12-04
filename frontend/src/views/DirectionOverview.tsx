@@ -8,6 +8,7 @@ import type { BurnInState } from "../lib/burnInStatusClient";
 import { useFinancialReconciliation } from "../lib/financialReconciliationClient";
 import type { FinancialReconciliationState } from "../lib/financialReconciliationClient";
 import { useMarketSnapshot } from "../lib/marketClient";
+import { MarketPublicationNotice } from "../components/MarketPublicationNotice";
 import type { MarketState } from "../lib/marketClient";
 import { useResearchLabSnapshot } from "../lib/researchLabClient";
 import type { ResearchLabState } from "../lib/researchLabClient";
@@ -602,6 +603,7 @@ export const DirectionOverview: React.FC = () => {
           <div><dt>Couverture du scanner</dt><dd>{market ? `${market.top_opportunities.length} lignes / ${market.actionable_count} au seuil` : "Non disponible"}</dd></div>
         </dl>
         <p className="source-date">{market?.generated_at_utc ?? "Date non disponible"} · observations sans permission de trading.</p>
+        {market && <MarketPublicationNotice generatedAt={market.generated_at_utc} />}
         {market && market.top_opportunities.length < market.actionable_count && <p className="attention-line">Couverture partielle : recherche limitée aux lignes publiées.</p>}
         <details className="section-evidence"><summary>Contexte du marché et provenance</summary><MarketCard state={marketState} /></details>
         <a className="section-link" href="/paper-live/market">Explorer CryptoRadar →</a>

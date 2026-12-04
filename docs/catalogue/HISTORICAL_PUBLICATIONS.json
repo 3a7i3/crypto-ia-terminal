@@ -1,0 +1,16 @@
+{
+ "schema_version": "1.0.0",
+ "product": "HistoricalPublicationRegistry",
+ "authority": "DATA_GOVERNANCE_REVIEW",
+ "publications": [
+  {
+   "artifact_sha256": "aed28d3835188b4722ac0abb697ad62d2ba75519f043f5553518953398117501",
+   "reference": "#535",
+   "catalogue_id": "D04",
+   "intended_use": "HISTORICAL_FROZEN",
+   "data_generated_at_utc": "2026-10-29T05:32:36Z",
+   "published_at_utc": "2026-10-31T08:05:27Z",
+   "note": "Catalogue marché figé, construit depuis les DecisionPackets migrés jusqu’au 29 octobre 2026. Aucun producteur courant ne le met à jour. Ce n’est pas le marché courant."
+  }
+ ]
+}
