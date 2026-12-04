@@ -13,7 +13,7 @@ import json
 import re
 import sys
 
-src = sys.argv[1]; out = sys.argv[2]
+src, out = sys.argv[1], sys.argv[2]
 with open(src, 'rb') as handle:
     raw = handle.read()
 with open(src, encoding='utf-8', newline='') as handle:
@@ -39,11 +39,16 @@ DETAIL = {"D02":"Taille mesurée le 3 déc. (12,7 Go) ; contenu non classé.",
           "D23":"Métadonnées seulement.",
           "D24":"Hors périmètre."}
 def temporal(v):
-    if v.startswith("HISTORICAL"): return "HISTORICAL"
-    if v.startswith("LIVE (métadonnées) sur"): return "MIXED"
-    if v.startswith("LIVE"): return "LIVE"
-    if v.startswith("SYNTHETIC"): return "MIXED"
-    if v == "n/a": return "NOT_APPLICABLE"
+    if v.startswith("HISTORICAL"):
+        return "HISTORICAL"
+    if v.startswith("LIVE (métadonnées) sur"):
+        return "MIXED"
+    if v.startswith("LIVE"):
+        return "LIVE"
+    if v.startswith("SYNTHETIC"):
+        return "MIXED"
+    if v == "n/a":
+        return "NOT_APPLICABLE"
     return "UNKNOWN"
 def evidence(v):
     head = v.split()[0]
@@ -53,7 +58,8 @@ def clean(v):
     return v if v and v not in ("n/a",) else None
 def stamp(v):
     m = re.match(r"^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::(\d{2}))?Z)?$", v)
-    if not m: return None
+    if not m:
+        return None
     return f"{m[1]}T{m[2] or '00:00'}:{m[3] or '00'}Z"
 entries = []
 for r in rows:
