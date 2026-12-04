@@ -699,6 +699,21 @@ def get_burn_in_statistics() -> Any:
     return payload
 
 
+@app.get("/api/operator/v1/market-publication")
+def get_market_publication() -> Any:
+    """DATA-05: is the served MARKET artifact a declared historical publication?
+
+    Additive and separate from ``/market``, whose contract and STALE
+    classification stay unchanged.
+    """
+    from observability.market_publication import qualify
+
+    doc, error = qualify(get_market_reader().path)
+    if doc is None:
+        return JSONResponse(status_code=503, content={"error_code": error}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/operator/v1/market")
 def get_market() -> Any:
     """Return only the validated CryptoRadar presentation artifact.
