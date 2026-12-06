@@ -64,7 +64,7 @@ export function MeoActivityRibbon({ now, activity, publication, reportId }: {
     {selected && <div className="meo-ribbon-selection" role="status">
       {window.marker !== undefined ? <span>{window.historical ? "Historique · " : ""}Publication à <time dateTime={dateTime(window.marker)}>{utc(window.marker)} UTC</time></span>
         : <span>{publication ? "Publication hors de la couverture du ruban." : "Heure de publication non renseignée."}</span>}
-      {window.historical && <button type="button" onClick={() => setDismissedReport(reportId)}>Revenir au présent</button>}
+      {window.historical && <button className="meo-button" type="button" onClick={() => setDismissedReport(reportId)}>Revenir au présent</button>}
     </div>}
   </section>;
 }
