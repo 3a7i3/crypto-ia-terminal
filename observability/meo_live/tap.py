@@ -165,8 +165,10 @@ class Tap:
         snapshot = doc.get("type") == "snapshot"
         for item in doc["data"]:
             self._item(item, recv_ns, snapshot)
-        if not snapshot and self.first_minute is None:
-            self.first_minute = iso_ms(recv_ns)[:16]
+            if not snapshot and self.first_minute is None and isinstance(item, dict) \
+                    and isinstance(item.get("timestamp"), str) and _TIME.fullmatch(item["timestamp"]):
+                # Minutes up to the one of the first live trade are only partly seen (Kraken time axis).
+                self.first_minute = _TIME.fullmatch(item["timestamp"]).group(1)
 
     def _item(self, item, recv_ns: int, snapshot: bool) -> None:
         if not isinstance(item, dict) or item.get("symbol") != SYMBOL:
