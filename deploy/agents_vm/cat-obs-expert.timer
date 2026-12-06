@@ -1,0 +1,8 @@
+[Unit]
+Description=Expert Agent (VM agents), toutes les 2 minutes : avis sur chaque nouveau cycle
+[Timer]
+OnCalendar=*:0/2:30
+Persistent=false
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

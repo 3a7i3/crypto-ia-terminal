@@ -17,6 +17,7 @@ import {
 } from "./invocationEvidence";
 import { AGENT_REGISTRY, type ActivityVerdict } from "./agentRegistry";
 import { useInvocationHistory, type HistoryState } from "./invocationHistory";
+import { useExpertReviews, type ExpertState } from "./expertReviews";
 
 export interface ProductionAgent {
   identity: ExpectedIdentity;
@@ -79,6 +80,8 @@ export interface ProductionAgentState {
   mission: string | null;
   /** Historique des rapports (GET …/history) ; absent dans les rendus de test sans lecture. */
   history?: HistoryState;
+  /** Avis de l'Expert Agent (GET …/expert-reviews) ; absent dans les rendus de test sans lecture. */
+  expert?: ExpertState;
 }
 
 const HISTORY_DISABLED: HistoryState = { status: "UNREACHABLE", reason: "lecture des rapports désactivée dans cette version" };
@@ -89,7 +92,8 @@ function useOne(agent: ProductionAgent, pollMs?: number): ProductionAgentState {
   const { verdict, state } = useInvocationEvidence(INVOCATION_FLAG_ON, { pollMs, agent: agent.identity });
   const live = useInvocationHistory(INVOCATION_FLAG_ON, pollMs, `${invocationUrl(agent.identity.id)}/history`);
   const history = INVOCATION_FLAG_ON ? live : HISTORY_DISABLED;
-  return { agent, verdict, state, display: displayStateOf(verdict), mission: missionOf(agent.identity.id), history };
+  const expert = useExpertReviews(INVOCATION_FLAG_ON, agent.identity.id, pollMs);
+  return { agent, verdict, state, display: displayStateOf(verdict), mission: missionOf(agent.identity.id), history, expert };
 }
 
 export function useProductionAgents(pollMs?: number): ProductionAgentState[] {

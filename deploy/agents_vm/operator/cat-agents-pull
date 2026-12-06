@@ -1,0 +1,16 @@
+#!/bin/bash
+# Opérateur — rapatrie les rapports des agents depuis la VM agents (GET) et les recopie
+# dans les dossiers que l'API lit déjà (/srv/cat-obs/reports et agent-reports/observation/*).
+# L'opérateur lit ; la VM agents n'écrit jamais ici. Échec réseau -> rien n'est modifié.
+set -euo pipefail
+umask 0027
+W=$(mktemp -d /var/tmp/cat-agents-pull.XXXXXX); trap 'rm -rf "$W"' EXIT
+curl -fsS --max-time 60 --max-filesize 268435456 -o "$W/r.tar" http://10.128.0.3:18950/reports.tar
+mkdir "$W/x"; tar -x --no-same-owner --no-same-permissions -f "$W/r.tar" -C "$W/x"
+[ -d "$W/x/reports" ] || { echo "archive sans reports/"; exit 1; }
+rsync -rt --delete --exclude='*.partial' "$W/x/reports/" /srv/cat-obs/reports/
+[ -d "$W/x/follow" ] && rsync -rt --delete "$W/x/follow/" /srv/cat-obs/follow/
+for a in data-provenance-auditor market-observer expert-agent; do
+  [ -d "$W/x/agent-reports/observation/$a" ] && rsync -rt --delete "$W/x/agent-reports/observation/$a/" "/srv/cat-obs/agent-reports/observation/$a/"
+done
+echo "rapports rapatriés : $(find "$W/x" -type f | wc -l) fichiers"

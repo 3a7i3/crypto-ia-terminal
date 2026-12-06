@@ -59,3 +59,23 @@
 .general-agent-console h4 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
 .general-agent-console .miniterm-win { margin: 6px 0 0; }
 .general-agent-console .miniterm-term { max-height: 18rem; overflow: auto; }
+
+/* ── Avis de l'Expert Agent (MOC-EXPERT-01) ── */
+.expert-review { margin-top: 10px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--bg-border); background: var(--bg-card-soft); }
+.expert-review h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 0.95rem; }
+.expert-pill { display: inline-block; padding: 2px 9px; border-radius: 9px; font-size: 0.8rem; font-weight: 650; border: 1px solid currentColor; }
+.expert-pill-RAS { color: var(--ok); background: var(--ok-dim); }
+.expert-pill-A_SURVEILLER { color: var(--warn); background: var(--warn-dim); }
+.expert-pill-ANOMALIE { color: var(--danger); background: var(--danger-dim); }
+.expert-pill-INDETERMINE { color: var(--neutral); background: var(--neutral-dim); }
+.expert-lecture { margin: 0 0 6px; padding-left: 18px; display: grid; gap: 3px; overflow-wrap: anywhere; }
+.expert-rules summary { cursor: pointer; color: var(--text-muted); min-height: 44px; display: flex; align-items: center; }
+.expert-rules ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 0.85rem; overflow-wrap: anywhere; }
+.expert-rules li[data-outcome="ALERT"] strong { color: var(--danger); }
+.expert-rules li[data-outcome="WARN"] strong { color: var(--warn); }
+.expert-review-muted { margin: 4px 0 0; color: var(--text-muted); font-size: 0.85rem; }
+.expert-review-bad { margin: 0 0 6px; color: var(--danger-text); }
+.moc-live-list li[data-verdict="RAS"] span { color: var(--ok); }
+.moc-live-list li[data-verdict="A_SURVEILLER"] span { color: var(--warn); }
+.moc-live-list li[data-verdict="ANOMALIE"] span { color: var(--danger); }
+.moc-live-list li[data-verdict="UNATTESTED"] span, .moc-live-list li[data-verdict="INDETERMINE"] span { color: var(--text-muted); }

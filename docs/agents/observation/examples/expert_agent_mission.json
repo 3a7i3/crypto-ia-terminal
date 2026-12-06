@@ -1,0 +1,37 @@
+{
+  "agent_id": "expert-agent",
+  "budget": {
+    "max_reviews_per_run": 20,
+    "max_wall_ms": 60000
+  },
+  "contract": "cat.observation.expert-mission.v1",
+  "domain": "AGENT_CYCLE_REVIEW",
+  "mission_id": "ca0097e5cb3697945f280ded4c980d32165827f689634dfb0d38ff0c4d4d945d",
+  "profile": {
+    "blob_sha1": "57edb1dacdab3d9760f6feaeede40444980cad1c",
+    "source_path": ".github/agents/expert-agent.agent.md"
+  },
+  "targets": [
+    {
+      "agent_id": "market-observer",
+      "profile_blob_sha1": "d7a4946e6064d8e50b42b308f465aff3b3c78d5f",
+      "reports": "agent-reports/observation/market-observer",
+      "rhythm_s": 600,
+      "runner_id": "obs-market-ro-01"
+    },
+    {
+      "agent_id": "data-provenance-auditor",
+      "profile_blob_sha1": "45447863514be83fa0b5830f4e1491b35a9b24b1",
+      "reports": "agent-reports/observation/data-provenance-auditor",
+      "rhythm_s": 86400,
+      "runner_id": "obs-data-provenance-ro-01"
+    },
+    {
+      "agent_id": "repository-cartographer",
+      "profile_blob_sha1": "dd414cad0c9b73c5106d6593dd603966db14ec83",
+      "reports": "reports",
+      "rhythm_s": 86400,
+      "runner_id": "obs-repo-cartographer-ro-01"
+    }
+  ]
+}
