@@ -24,7 +24,6 @@ const routes = [
   ["ppl","/paper-live/lifecycle","ppl-comparison-view"], ["finance","/paper-live/finance","financial-reconciliation-view"],
   ["research","/research","research-lab-view"], ["strategies","/research/strategies","strategy-board-view"],
   ["system","/paper-live/system","runtime-service-view"], ["events","/paper-live/events","events-view"],
-  ["project","/direction/travaux","machine-workboard"],
 ];
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const checks=[], errors=[], requests=[], blocked=[];
@@ -104,7 +103,6 @@ try {
         await page.getByRole("button",{name:"Réinitialiser",exact:true}).click();
       }
       if(name === "positions" && scenario === "loaded" && width===390) assert(await page.getByTestId("portfolio-mobile-positions").isVisible(),label+": position cards hidden");
-      if(name === "project")assert(await page.locator("tbody tr").count()===8,"Project pagination missing");
       await checkLayout(page,label);await watermark(page);
       await page.screenshot({path:path.join(out,label+".png"),fullPage:true});
       if(name === "home" && scenario === "loaded") {

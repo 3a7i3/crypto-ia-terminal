@@ -1,0 +1,62 @@
+/* Style des touches MOC (décision opérateur 2026-12-06) : chaque bouton d'action
+   et chaque onglet est encadré, 44 px de haut, coins 9 px ; l'état choisi est
+   marqué par la couleur d'accent. Les fonds clair et sombre restent inchangés :
+   seules les variables du thème courant sont utilisées.
+   Portée : boutons sans classe propre (les touches d'action), groupes de choix
+   et onglets de sous-navigation. Les boutons spécialisés (bulles, cellules de
+   carte, lignes de liste, icônes) gardent leur style. */
+.app-frame button:not([class]):not(td > button),
+.app-frame .module-subnav a,
+.app-frame .intraday-refresh,
+.app-frame .wb-sync-button,
+.app-frame .su-more {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--touch-min, 44px);
+  min-width: var(--touch-min, 44px);
+  padding: 10px 14px;
+  border: 1px solid var(--bg-border-strong);
+  border-radius: 9px;
+  background: var(--bg-card-soft);
+  color: var(--text-pri);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s, color .15s;
+}
+.app-frame button:not([class]):not(td > button):hover:not(:disabled),
+.app-frame .module-subnav a:hover,
+.app-frame .intraday-refresh:hover,
+.app-frame .wb-sync-button:hover:not(:disabled),
+.app-frame .su-more:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+.app-frame button:not([class]):not(td > button)[aria-pressed="true"],
+.app-frame .module-subnav a.active,
+.app-frame .module-subnav a[aria-current="page"] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 650;
+}
+.app-frame button:not([class]):not(td > button):disabled,
+.app-frame .wb-sync-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.app-frame button:not([class]):not(td > button):focus-visible,
+.app-frame .module-subnav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+/* Placement des touches : groupes alignés, même espacement partout. */
+.app-frame .module-subnav { gap: 8px; }
+.app-frame .market-display-choice,
+.app-frame .intraday-switch,
+.app-frame .moc-controls { display: flex; flex-wrap: wrap; gap: 8px; }

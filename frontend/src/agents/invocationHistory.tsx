@@ -172,6 +172,56 @@ const Bubble: React.FC<{ item: HistoryItem; previous?: HistoryItem }> = ({ item,
   );
 };
 
+/** Nom de dossier affiché dans l'invite de la console (décoratif). */
+const promptSlug = (title: string) => title.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/**
+ * Console des rapports d'un agent, façon terminal Windows : fond toujours sombre,
+ * barre d'onglet et invite décoratives (aucune commande n'est saisissable ni envoyée).
+ */
+export const MiniTermConsole: React.FC<{ history: HistoryState; title: string }> = ({ history, title }) => {
+  const chrono = history.status === "OK" ? [...history.items].reverse() : [];
+  let lastDay = "";
+  const slug = promptSlug(title);
+  return (
+    <div className="miniterm-win" data-testid="miniterm-win">
+      <div className="miniterm-winbar" aria-hidden="true">
+        <span className="miniterm-wintab">
+          <span className="miniterm-winicon">&gt;_</span> {title}
+        </span>
+        <span className="miniterm-winctl">
+          <span>─</span>
+          <span>☐</span>
+          <span>✕</span>
+        </span>
+      </div>
+      <div className="miniterm-term" data-testid="miniterm-term">
+          {history.status === "LOADING" ? <div className="miniterm-day">Lecture en cours…</div> : null}
+          {history.status === "UNREACHABLE" ? (
+            <div className="miniterm-msg miniterm-msg-bad" data-testid="miniterm-unreachable">Historique illisible · {history.reason}</div>
+          ) : null}
+          {history.status === "OK" && history.connection !== "AVAILABLE" ? (
+            <div className="miniterm-day">{history.connection === "ABSENT" ? "Aucun rapport pour l'instant" : `Historique ${history.connection} · ${history.connection_reason ?? ""}`}</div>
+          ) : null}
+          {chrono.map((it, i) => {
+            const day = it.ended_utc ? fmtDay(it.ended_utc) : "";
+            const sep = day && day !== lastDay ? <div className="miniterm-day">{day}</div> : null;
+            if (day) lastDay = day;
+            return (
+              <React.Fragment key={it.invocation_id ?? `x${i}`}>
+                {sep}
+                <Bubble item={it} previous={chrono[i - 1]} />
+              </React.Fragment>
+            );
+          })}
+        </div>
+      <div className="miniterm-prompt" aria-hidden="true">
+        PS C:\cat\agents\{slug}&gt; <span className="miniterm-cursor" />
+      </div>
+    </div>
+  );
+};
+
 const GIRO_CLASS: Record<ActivityLight, string> = { GREEN: "green", RED: "red", GRAY: "gray" } as Record<ActivityLight, string>;
 
 export const CartographerMiniTerminal: React.FC<{ title?: string; light: ActivityLight; lightReason: string; history: HistoryState; controls?: React.ReactNode; info?: React.ReactNode; footer?: React.ReactNode }> = ({
@@ -183,8 +233,6 @@ export const CartographerMiniTerminal: React.FC<{ title?: string; light: Activit
   info,
   footer,
 }) => {
-  const chrono = history.status === "OK" ? [...history.items].reverse() : [];
-  let lastDay = "";
   return (
     <section className="miniterm" data-testid="miniterm" aria-label={`Mini terminal du ${title}`}>
       <header className="miniterm-hd">
@@ -202,26 +250,7 @@ export const CartographerMiniTerminal: React.FC<{ title?: string; light: Activit
       </header>
       {info ? <div className="miniterm-info" data-testid="miniterm-info">{info}</div> : null}
       {controls}
-      <div className="miniterm-term" data-testid="miniterm-term">
-        {history.status === "LOADING" ? <div className="miniterm-day">Lecture en cours…</div> : null}
-        {history.status === "UNREACHABLE" ? (
-          <div className="miniterm-msg miniterm-msg-bad" data-testid="miniterm-unreachable">Historique illisible · {history.reason}</div>
-        ) : null}
-        {history.status === "OK" && history.connection !== "AVAILABLE" ? (
-          <div className="miniterm-day">{history.connection === "ABSENT" ? "Aucun rapport pour l'instant" : `Historique ${history.connection} · ${history.connection_reason ?? ""}`}</div>
-        ) : null}
-        {chrono.map((it, i) => {
-          const day = it.ended_utc ? fmtDay(it.ended_utc) : "";
-          const sep = day && day !== lastDay ? <div className="miniterm-day">{day}</div> : null;
-          if (day) lastDay = day;
-          return (
-            <React.Fragment key={it.invocation_id ?? `x${i}`}>
-              {sep}
-              <Bubble item={it} previous={chrono[i - 1]} />
-            </React.Fragment>
-          );
-        })}
-      </div>
+      <MiniTermConsole history={history} title={title} />
       {history.status === "OK" && history.total !== null && history.total > history.items.length ? (
         <p className="miniterm-foot">{history.items.length} plus récents affichés sur {history.total}.</p>
       ) : null}

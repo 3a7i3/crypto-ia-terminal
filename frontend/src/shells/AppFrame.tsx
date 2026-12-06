@@ -20,6 +20,7 @@ export const AppFrame: React.FC = () => {
       (m.testId !== "tab-overview" && m.to === pathname) ||
       (m.testId === "tab-market" && pathname.startsWith("/paper-live/market/")) ||
       (m.to === "/research" && pathname.startsWith("/research/")) ||
+      (m.testId === "tab-system" && pathname.startsWith("/paper-live/system/")) ||
       (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history"))),
   );
   return (
@@ -56,8 +57,7 @@ export const AppFrame: React.FC = () => {
           </span>
         </Link>
         <span className="app-current">
-          {active?.label ??
-            (pathname === "/direction/travaux" ? "Projet" : "Exploration")}
+          {active?.label ?? "Exploration"}
         </span>
         <span className="app-readonly">Lecture seule</span>
         <AppearanceSettings />
@@ -84,18 +84,6 @@ export const AppFrame: React.FC = () => {
             </NavLink>
           ))}
         </nav>
-        <div className="sidebar-project">
-          <span className="sidebar-label">PROJET</span>
-          <NavLink
-            to="/direction/travaux"
-            className={({ isActive }) =>
-              `module-link ${isActive ? "is-active" : ""}`
-            }
-          >
-            <AppIcon name="project" />
-            <span>Travaux et roadmap</span>
-          </NavLink>
-        </div>
         <div className="sidebar-foot">
           <span>Observer. Comprendre. Rechercher.</span>
           <small>Les sources gardent leur propre date et leur autorité.</small>

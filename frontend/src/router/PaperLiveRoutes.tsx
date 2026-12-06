@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link, NavLink, useOutletContext } from "react-router-dom";
 import type { PaperLiveOutletContext } from "../shells/PaperLiveShell";
 import { DecisionsView } from "../views/DecisionsView";
 import { FinancialReconciliationView } from "../views/FinancialReconciliationView";
@@ -13,6 +13,8 @@ import { SystemView } from "../views/SystemView";
 import { RuntimeServiceView } from "../views/RuntimeServiceView";
 import { StorageView } from "../views/StorageView";
 import { AgentRegistryView } from "../views/AgentRegistryView";
+import { GeneralAgentsView } from "../views/GeneralAgentsView";
+import { MocVisualLab } from "../views/MocVisualLab";
 import { SnapshotStatusBanner } from "../components/SnapshotStatusBanner";
 import { PublicationStamp } from "../components/PublicationStamp";
 import { useOperatorSnapshot } from "../lib/snapshotClient";
@@ -117,10 +119,37 @@ const AdvisorDiagnostics: React.FC = () => {
     <SnapshotStatusBanner state={state} />
   );
 };
+/** Sous-navigation du domaine Système : trois vues, de vrais liens. */
+export const SystemSubnav: React.FC = () => (
+  <nav className="module-subnav" aria-label="Vues Système" data-testid="system-subnav">
+    <NavLink to="/paper-live/system" end data-testid="tab-system-machine">
+      Vue machine
+    </NavLink>
+    <NavLink to="/paper-live/system/agents" data-testid="tab-system-agents">
+      Agents généraux
+    </NavLink>
+    <NavLink to="/paper-live/system/moc" data-testid="tab-system-moc">
+      MOC Visual
+    </NavLink>
+  </nav>
+);
+export const SystemAgentsRoute: React.FC = () => (
+  <>
+    <SystemSubnav />
+    <GeneralAgentsView />
+  </>
+);
+export const SystemMocRoute: React.FC = () => (
+  <>
+    <SystemSubnav />
+    <MocVisualLab />
+  </>
+);
 export const SystemRoute: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState(false);
   return (
     <>
+      <SystemSubnav />
       <div className="system-source-grid">
         <RuntimeServiceView />
         <StorageView />
