@@ -93,13 +93,13 @@ describe("M1-C1 deep Market routes", () => {
     expect(screen.queryByTestId("market-workspace")).toBeNull();
   });
 
-  it("opens the MEO deep link disconnected without requesting data", async () => {
+  it("opens the MEO deep link and reads only the MEO publication feed (MEO-BTC-01)", async () => {
     at("/paper-live/market/meo");
     render(<App />);
     expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
     expect(tab("Terminal MEO")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("NOT_CONNECTED")).toBeInTheDocument();
-    expect(urls()).toEqual([]);
+    expect(await screen.findByText("INDISPONIBLE")).toBeInTheDocument();
+    expect(urls()).toEqual(["/api/operator/v1/meo/publications"]);
   });
 
   it("shows an explicit unknown Market view that loads nothing", async () => {

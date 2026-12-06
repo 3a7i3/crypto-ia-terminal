@@ -1,0 +1,42 @@
+# CAT MEO-BTC-01 — collecte publique Kraken Spot BTC/USDT (trades) en tranches scellées de 15 min.
+# Données publiques seulement : aucune clé, aucun compte, aucun ordre, aucune écriture exchange.
+# Installé par deploy/operator_meo/install.sh ; démarré seulement sur GO opérateur (étape 4).
+[Unit]
+Description=CAT MEO-BTC-01 - Kraken BTC/USDT trades, tranches scellees (HISTORICAL)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=cat-meo
+Group=cat-meo
+WorkingDirectory=/opt/cat-meo/current
+EnvironmentFile=/etc/cat-meo/meo-btc.env
+ExecStart=/usr/bin/python3 -B -s -E -m observability.meo_btc loop --base /srv/cat-meo --code-sha256 ${CODE_SHA256} --confirm-public-collection MEO01-TRADES
+Restart=on-failure
+RestartSec=120s
+TimeoutStopSec=60s
+Nice=10
+CPUQuota=25%
+MemoryMax=512M
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/cat-meo
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+SyslogIdentifier=cat-meo-btc
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

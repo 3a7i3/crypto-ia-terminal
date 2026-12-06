@@ -11,7 +11,7 @@ import { normalizeQuery, parseCoverage, withAssetSearch } from "../lib/scannerAs
 import React, { useEffect, useRef, useState } from "react";
 import { Link, MemoryRouter, Navigate, Route, Routes, useInRouterContext, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { MarketMicrostructureView } from "./MarketMicrostructureView";
-import { MeoTerminalView } from "./MeoTerminalView";
+import { MeoTerminalRoute } from "./MeoTerminalView";
 import { MARKET_BASE, MARKET_RADAR_PATH } from "../lib/moduleNavigation";
 import "../market-catalogue.css";
 import "../market-venues.css";
@@ -151,7 +151,7 @@ const MarketWorkspace: React.FC = () => {
         <Route path="venues" element={<Navigate to={MARKET_RADAR_PATH} replace />} />
         <Route path="flow" element={<Navigate to={MARKET_RADAR_PATH} replace />} />
         <Route path="lmi" element={<MarketMicrostructureView />} />
-        <Route path="meo" element={<MeoTerminalView />} />
+        <Route path="meo" element={<MeoTerminalRoute />} />
         <Route path="*" element={<UnknownMarketView />} />
       </Routes>
     </div>
