@@ -3,7 +3,7 @@ import { DISCONNECTED, producerLabel, readMeoCollection, reportFilename, type Me
 import { fetchMeoFeed } from "../lib/meoFeedClient";
 import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
-import { MeoObserverBoard, sliceLabel } from "./MeoObserverBoard";
+import { MeoObserverBoard, sliceLabel, sliceOf } from "./MeoObserverBoard";
 import type { SyntheticActivity } from "../lib/meoActivity";
 
 const clock = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", timeStyle: "medium" });
@@ -145,11 +145,14 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
         {search && <p className="meo-secondary" role="status">{filtered.length} résultat(s)</p>}
         {!!reports.length && !filtered.length && <p className="meo-empty">Aucun rapport ne correspond à la recherche.</p>}
         {!!filtered.length && <ol className="meo-reports">
-          {filtered.flatMap(({ publication }, i) => [
-            ...(publication.slice_id && publication.slice_id !== filtered[i - 1]?.publication.slice_id
-              ? [<li key={`slice-${publication.slice_id}`} role="presentation" className="meo-slice-separator">
-                <span>Tranche {sliceLabel(publication.slice_id)}</span>
-                <small>{filtered.filter(r => r.publication.slice_id === publication.slice_id).length} rapport(s)</small>
+          {filtered.flatMap((report, i) => {
+            const { publication } = report;
+            const slice = sliceOf(report);
+            return [
+            ...(slice && slice !== (filtered[i - 1] && sliceOf(filtered[i - 1]))
+              ? [<li key={`slice-${slice}`} role="presentation" className="meo-slice-separator">
+                <span>Tranche {sliceLabel(slice)}</span>
+                <small>{filtered.filter(r => sliceOf(r) === slice).length} rapport(s)</small>
               </li>] : []),
             <li key={publication.report_id}>
             <button type="button" ref={selectedId === publication.report_id ? previousSelection : undefined}
@@ -160,7 +163,8 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
               <span className="meo-fiction" data-nature={publication.nature}>{natureLabel(publication)}</span>
               <span className="meo-entry-body">{publication.content.body}</span>
             </button>
-          </li>])}
+          </li>];
+          })}
         </ol>}
       </section>
       {selected && <ReportDetail key={selected.publication.report_id} report={selected} showRibbon={demo && activity ? () =>

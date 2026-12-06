@@ -134,3 +134,10 @@
 .meo-reports .meo-slice-separator { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; margin-top: .55rem; padding: .3rem .1rem; border-bottom: 1px dashed var(--meo-line); font: 600 .8rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meo-accent); }
 .meo-reports .meo-slice-separator small { margin: 0; color: var(--meo-muted); font-weight: 400; }
 .meo-reports .meo-slice-separator:first-child { margin-top: 0; }
+.meo-board td { white-space: nowrap; }
+.meo-board td:last-child { white-space: normal; }
+@media (max-width: 560px) {
+  .meo-board { padding: .7rem .6rem; }
+  .meo-board th, .meo-board td { padding: .4rem .35rem; }
+  .meo-board-published { display: none; }
+}

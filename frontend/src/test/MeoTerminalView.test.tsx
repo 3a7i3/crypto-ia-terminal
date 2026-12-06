@@ -145,6 +145,7 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
       pub("20261206T130000Z", "A06", "Qualité", "2026-12-06T13:16:00Z"),
       pub("20261206T124741Z", "A01", "Prix et structure", "2026-12-06T13:02:00Z"),
       pub("20261206T124741Z", "A04", "Activité", "2026-12-06T13:02:00Z"),
+      JSON.stringify({ ...JSON.parse(real), report_id: "MEO-BTC-20261206T121500Z" }),
     )} />);
     const board = screen.getByRole("region", { name: "Observateurs" });
     const row = (label: RegExp) => within(board).getByRole("row", { name: label });
@@ -158,6 +159,8 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
     expect(screen.queryByRole("region", { name: "Historique d’activité" })).toBeNull();
     expect(screen.getByText("Tranche 13:00 UTC")).toBeInTheDocument();
     expect(screen.getByText("Tranche 12:47 UTC")).toBeInTheDocument();
+    // A 0.1 report has no slice_id: its slice is read from its id, never invented.
+    expect(screen.getByText("Tranche 12:15 UTC")).toBeInTheDocument();
     fireEvent.click(within(row(/A04 Activité/)).getByRole("button", { name: "Ouvrir" }));
     expect(screen.getByRole("article")).toHaveTextContent("Activité · tranche 20261206T124741Z.");
   });
