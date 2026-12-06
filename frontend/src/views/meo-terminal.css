@@ -171,7 +171,7 @@
 .meo-live-muted, .meo-live-note { color: var(--meo-muted); font-size: .8rem; margin: .5rem 0 0; }
 @media (max-width: 560px) {
   .meo-live { padding: .7rem .6rem; }
-  .meo-live-lines li { grid-template-columns: 6.6em 3.9em 6.2em auto; gap: .4rem; font-size: .74rem; }
+  .meo-live-lines li { grid-template-columns: 7.8em 3.9em 5.9em auto; gap: .45rem; font-size: .72rem; }
   .meo-live-lines small { display: none; }
   .meo-live-state { margin-inline-start: 0; }
 }
