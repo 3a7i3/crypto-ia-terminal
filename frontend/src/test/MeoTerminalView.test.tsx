@@ -165,6 +165,14 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
     expect(screen.getByRole("article")).toHaveTextContent("Activité · tranche 20261206T124741Z.");
   });
 
+  it("keeps its own button style: no MEO button falls under the app-wide rule for unclassed buttons", () => {
+    const { container } = render(<MeoTerminalView collection={connected(real)} />);
+    fireEvent.click(screen.getByRole("button", { name: /MEO-BTC-20261206T103000Z/ }));
+    const buttons = [...container.querySelectorAll(".meo-terminal button")];
+    expect(buttons.length).toBeGreaterThan(2);
+    expect(buttons.filter(b => !b.hasAttribute("class"))).toEqual([]);
+  });
+
   it("keeps a feed failure visible instead of an empty journal", () => {
     render(<MeoTerminalView collection={{ kind: "unavailable", code: "MEO_PUBLICATIONS_MISSING" }} />);
     expect(screen.getByText("INDISPONIBLE")).toBeInTheDocument();

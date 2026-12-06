@@ -54,7 +54,7 @@ export function MeoObserverBoard({ reports, onOpen }: { reports: MeoReport[]; on
             <td>{report ? sliceLabel(sliceOf(report) ?? report.publication.report_id) : "—"}</td>
             <td className="meo-board-published">{published ? `${hhmm.format(new Date(published))} UTC` : "—"}</td>
             <td>{report
-              ? <button type="button" onClick={() => onOpen(report.publication.report_id)}>Ouvrir</button>
+              ? <button className="meo-button" type="button" onClick={() => onOpen(report.publication.report_id)}>Ouvrir</button>
               : <span className="meo-board-missing">{missing ? `Non raccordé · ${missing}` : "Aucun rapport publié"}</span>}
             </td>
           </tr>;

@@ -175,3 +175,6 @@
   .meo-live-lines small { display: none; }
   .meo-live-state { margin-inline-start: 0; }
 }
+/* MEO keeps its own dark buttons: the app-wide MOC rule targets buttons without a class only
+   (moc-controls.css); every MEO button carries "meo-button" so the journal cards stay full-width. */
+.meo-terminal .meo-button { font: inherit; }

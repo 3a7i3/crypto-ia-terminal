@@ -71,7 +71,7 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
 
   return <article className="meo-card meo-detail" aria-labelledby="meo-report-title">
     <button className="meo-back" type="button" onClick={back}>Retour au journal</button>
-    {showRibbon && <button type="button" onClick={showRibbon}>Voir sur le ruban</button>}
+    {showRibbon && <button className="meo-button" type="button" onClick={showRibbon}>Voir sur le ruban</button>}
     <h2 id="meo-report-title" ref={heading} tabIndex={-1}>Rapport {publication.report_id}</h2>
     <span className="meo-fiction" data-nature={publication.nature}>{natureLabel(publication)}</span>
     <dl className="meo-report-data">
@@ -88,8 +88,8 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
     {publication.limitations?.length ? <><h3>Limites</h3><ul>{publication.limitations.map((value, i) =>
       <li key={i}>{value}</li>)}</ul></> : null}
     <div className="meo-actions">
-      <button type="button" onClick={() => void copy()}>Copier le rapport</button>
-      <button type="button" onClick={download}>Exporter l’original</button>
+      <button className="meo-button" type="button" onClick={() => void copy()}>Copier le rapport</button>
+      <button className="meo-button" type="button" onClick={download}>Exporter l’original</button>
     </div>
     <div role="status">{feedback}</div>
   </article>;
@@ -158,7 +158,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live }: {
                 <small>{filtered.filter(r => sliceOf(r) === slice).length} rapport(s)</small>
               </li>] : []),
             <li key={publication.report_id}>
-            <button type="button" ref={selectedId === publication.report_id ? previousSelection : undefined}
+            <button className="meo-button" type="button" ref={selectedId === publication.report_id ? previousSelection : undefined}
               aria-pressed={selectedId === publication.report_id} onClick={() => setSelectedId(publication.report_id)}>
               <small>{publication.published_at ? inUtc(publication.published_at) : "Heure non renseignée"}</small>
               <span className="meo-entry-source">{producerLabel(publication)}</span>
