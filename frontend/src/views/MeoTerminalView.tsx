@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DISCONNECTED, producerLabel, readMeoCollection, reportFilename, type MeoCollection, type MeoPublication, type MeoReport } from "../lib/meoPublication";
 import { fetchMeoFeed } from "../lib/meoFeedClient";
+import { fetchMeoLive, MEO_LIVE_REFRESH_MS, type MeoLive } from "../lib/meoLive";
+import { MeoLiveTape } from "./MeoLiveTape";
 import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
 import { MeoObserverBoard, sliceLabel, sliceOf } from "./MeoObserverBoard";
@@ -93,8 +95,8 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
   </article>;
 }
 
-export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
-  collection?: MeoCollection; activity?: SyntheticActivity;
+export function MeoTerminalView({ collection = DISCONNECTED, activity, live }: {
+  collection?: MeoCollection; activity?: SyntheticActivity; live?: MeoLive;
 }) {
   const { reports, errors } = useMemo(() => readMeoCollection(collection), [collection]);
   const [query, setQuery] = useState("");
@@ -125,10 +127,11 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
       {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
       {collection.kind === "connected" && <>
         <div><dt>COLLECTE</dt><dd>Kraken · trades · tranches scellées de 15 min</dd></div>
-        <div><dt>RETARD</dt><dd>~15 min (HISTORICAL, jamais LIVE)</dd></div>
+        <div><dt>RETARD DES RAPPORTS</dt><dd>~15 min (HISTORICAL, jamais LIVE)</dd></div>
         <div><dt>FLUX GÉNÉRÉ</dt><dd>{inUtc(collection.generatedAt)}</dd></div>
       </>}
     </dl>
+    {!demo && live && <MeoLiveTape live={live} />}
     {connected && <MeoObserverBoard reports={reports} onOpen={id => { setQuery(""); setSelectedId(id); }} />}
     {collection.kind === "unavailable" && <p role="alert">Flux MEO indisponible ({collection.code}). Ce n’est pas une absence de publication.</p>}
     {errors > 0 && <p role="alert">{errors} publication(s) refusée(s) ou indisponible(s).</p>}
@@ -177,16 +180,20 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
     {!demo && <footer className="meo-footer">
       <span><span>{reports.length}</span> rapport{reports.length > 1 ? "s" : ""}</span>
       <span className="meo-footer-label">PUBLICATIONS</span>
-      <span>MEO V0.2</span>
+      <span>MEO V0.3</span>
     </footer>}
   </section>;
 }
 
-/** Route of the Terminal: reads the GET-only feed now and every minute; a failure stays visible. */
-export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REFRESH_MS }: {
+/** Route of the Terminal: reads the GET-only report feed every minute and the raw live tape every
+ * 2 s (paused while the page is hidden); a failure of either stays visible. */
+export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REFRESH_MS,
+  loadLive = fetchMeoLive, liveRefreshMs = MEO_LIVE_REFRESH_MS }: {
   load?: (signal?: AbortSignal) => Promise<MeoCollection>; refreshMs?: number;
+  loadLive?: (signal?: AbortSignal) => Promise<MeoLive>; liveRefreshMs?: number;
 }) {
   const [collection, setCollection] = useState<MeoCollection>({ kind: "loading" });
+  const [live, setLive] = useState<MeoLive>({ kind: "loading" });
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
@@ -199,5 +206,19 @@ export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REF
     void tick();
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [load, refreshMs]);
-  return <MeoTerminalView collection={collection} />;
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const tick = async () => {
+      if (!document.hidden) {
+        const next = await loadLive(controller.signal);
+        if (controller.signal.aborted) return;
+        setLive(next);
+      }
+      timer = window.setTimeout(() => void tick(), liveRefreshMs);
+    };
+    void tick();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [loadLive, liveRefreshMs]);
+  return <MeoTerminalView collection={collection} live={live} />;
 }

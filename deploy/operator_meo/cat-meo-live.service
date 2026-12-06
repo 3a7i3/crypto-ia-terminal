@@ -1,0 +1,44 @@
+# CAT MEO-LIVE-01 — ruban live brut (affichage seulement) des trades BTC/USDT en cours de capture.
+# Lit la tranche que cat-meo-btc écrit (/srv/cat-meo/captures), sans aucune connexion réseau ;
+# écrit un seul fichier remplacé, /srv/cat-meo/live/trades.json. N'alimente aucun rapport (B02 v0.2).
+# Installé par deploy/operator_meo/install.sh ; démarré avec --enable-loop (GO opérateur).
+[Unit]
+Description=CAT MEO-LIVE-01 - ruban live brut BTC/USDT (affichage, non analyse)
+After=cat-meo-btc.service
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=cat-meo
+Group=cat-meo
+WorkingDirectory=/opt/cat-meo/current
+ExecStart=/usr/bin/python3 -B -s -E -m observability.meo_live tap --base /srv/cat-meo
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=10s
+Nice=10
+CPUQuota=10%
+MemoryMax=256M
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/srv/cat-meo
+ReadWritePaths=/srv/cat-meo/live
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+SyslogIdentifier=cat-meo-live
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
