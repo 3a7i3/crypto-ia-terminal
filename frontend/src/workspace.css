@@ -204,13 +204,6 @@
   background: var(--accent-dim);
   font-weight: 650;
 }
-.sidebar-project {
-  margin-top: 20px;
-  padding-top: 24px;
-  border-top: 1px solid var(--bg-border);
-  display: grid;
-  gap: 12px;
-}
 .sidebar-foot {
   margin-top: auto;
   padding: 48px 12px 0;
@@ -750,11 +743,6 @@
   .app-sidebar nav {
     grid-template-columns: 1fr 1fr;
     gap: 5px;
-  }
-  .sidebar-project {
-    margin-top: 4px;
-    padding-top: 14px;
-    gap: 7px;
   }
   .sidebar-foot {
     display: none;

@@ -1,0 +1,292 @@
+{
+ "_provenance": {
+  "evidence_kind": "SYNTHETIC",
+  "source": "MOC_VISUAL_LAB1 1.html (remis par l'opérateur le 2026-12-06)",
+  "source_sha256": "31dbd4fa76242708ce41828556f33aa41d06c94dfb05dc37c498a76e1040cdeb",
+  "evidence_commit": "8e388c5c35a1ce3b1d4cf7481f98f0b1dc91392b",
+  "evidence_commit_on_github": false,
+  "note": "Copie telle quelle du bloc #evidence. Démonstration SYNTHETIC : ni preuve runtime, ni qualification physique (BLOCKED)."
+ },
+ "commit": "8e388c5c35a1ce3b1d4cf7481f98f0b1dc91392b",
+ "run": "68/68",
+ "tests": [
+  "test_C02_mandated_fixture_identity (tests.moc.test_contracts.ContractTests.test_C02_mandated_fixture_identity) ... ok",
+  "test_C03_p06_golden_ids_and_arrays (tests.moc.test_contracts.ContractTests.test_C03_p06_golden_ids_and_arrays) ... ok",
+  "test_C03_strict_unicode_duplicates_and_numbers (tests.moc.test_contracts.ContractTests.test_C03_strict_unicode_duplicates_and_numbers) ... ok",
+  "test_C07_refuses_admission_promotion_and_live (tests.moc.test_contracts.ContractTests.test_C07_refuses_admission_promotion_and_live) ... ok",
+  "test_C08_attested_zero_unknown_bound_and_incomplete_window (tests.moc.test_contracts.ContractTests.test_C08_attested_zero_unknown_bound_and_incomplete_window) ... ok",
+  "test_C01_C18_same_code_distinct_instruments_and_partitions (tests.moc.test_executor.Acceptance.test_C01_C18_same_code_distinct_instruments_and_partitions) ... ok",
+  "test_C02_C09_corrupt_or_missing_proof_is_never_a_publication (tests.moc.test_executor.Acceptance.test_C02_C09_corrupt_or_missing_proof_is_never_a_publication) ... ok",
+  "test_C02_candidate_without_matching_attestation_is_refused (tests.moc.test_executor.Acceptance.test_C02_candidate_without_matching_attestation_is_refused) ... ok",
+  "test_C02_read_budget_and_symlink_refuse_without_publication (tests.moc.test_executor.Acceptance.test_C02_read_budget_and_symlink_refuse_without_publication) ... ok",
+  "test_C04_same_science_under_distinct_attempts_no_op (tests.moc.test_executor.Acceptance.test_C04_same_science_under_distinct_attempts_no_op) ... ok",
+  "test_C05_parent_fork_and_no_duplicate_conflict (tests.moc.test_executor.Acceptance.test_C05_parent_fork_and_no_duplicate_conflict) ... ok",
+  "test_C06_late_evidence_and_cursor_scope (tests.moc.test_executor.Acceptance.test_C06_late_evidence_and_cursor_scope) ... ok",
+  "test_C06_same_knowledge_other_series_or_anchor_is_refused (tests.moc.test_executor.Acceptance.test_C06_same_knowledge_other_series_or_anchor_is_refused) ... ok",
+  "test_C11_worker_operating_system_denies_file_and_network (tests.moc.test_executor.Acceptance.test_C11_worker_operating_system_denies_file_and_network) ... MOC_TRACE {\"kind\": \"rights\", \"network_socket\": 1, \"read_file\": 1, \"role\": \"proof\", \"write_file\": 1}",
+  "test_C12_kill_at_publication_boundaries (tests.moc.test_executor.Acceptance.test_C12_kill_at_publication_boundaries) ... MOC_TRACE {\"after_recovery\": \"QUEUED\", \"before_recovery\": \"PUBLISHING\", \"exit_code\": 77, \"final_state\": \"ACKED\", \"kind\": \"process_death\", \"phase\": \"after_grant\", \"scientific_records\": 1}",
+  "test_C12_uncertain_corrupt_record_cannot_be_acknowledged (tests.moc.test_executor.Acceptance.test_C12_uncertain_corrupt_record_cannot_be_acknowledged) ... ok",
+  "test_C12_uncertainty_blocks_all_progress_until_verified (tests.moc.test_executor.Acceptance.test_C12_uncertainty_blocks_all_progress_until_verified) ... ok",
+  "test_C13_global_exclusion_expiry_and_restart_fence (tests.moc.test_executor.Acceptance.test_C13_global_exclusion_expiry_and_restart_fence) ... ok",
+  "test_C13_supervisor_death_terminates_real_worker_before_restart (tests.moc.test_executor.Acceptance.test_C13_supervisor_death_terminates_real_worker_before_restart) ... MOC_TRACE {\"final_state\": \"ACKED\", \"initial_state\": \"RUNNING\", \"kind\": \"worker_parent_death\", \"scientific_records\": 1, \"state_after_restart\": \"QUEUED\", \"worker_terminated\": true}",
+  "test_C13_wall_timeout_rlimit_as_and_bounded_retries (tests.moc.test_executor.Acceptance.test_C13_wall_timeout_rlimit_as_and_bounded_retries) ... ok",
+  "test_C14_cardinality_bytes_and_quality_reserve (tests.moc.test_executor.Acceptance.test_C14_cardinality_bytes_and_quality_reserve) ... ok",
+  "test_C14_full_default_limits_and_threshold (tests.moc.test_executor.Acceptance.test_C14_full_default_limits_and_threshold) ... MOC_TRACE {\"kind\": \"queue\", \"ordinary_admitted\": 224, \"reserved_admitted\": 32, \"state\": {\"metadata_bytes\": 52080, \"pending\": 256, \"queue_warning\": true, \"state\": \"READY\", \"storage_bytes\": 237948}, \"warning_first_task\": 205}",
+  "test_C14_storage_quota_leaves_last_publication_readable (tests.moc.test_executor.Acceptance.test_C14_storage_quota_leaves_last_publication_readable) ... ok",
+  "test_C15_index_inconsistency_and_durable_ack_witness (tests.moc.test_executor.Acceptance.test_C15_index_inconsistency_and_durable_ack_witness) ... ok",
+  "test_C16_C17_error_point_no_fabricated_duration (tests.moc.test_executor.Acceptance.test_C16_C17_error_point_no_fabricated_duration) ... ok",
+  "test_C16_C17_synthetic_activity_clock_and_nonconnected_state (tests.moc.test_executor.Acceptance.test_C16_C17_synthetic_activity_clock_and_nonconnected_state) ... ok",
+  "test_C17_activity_clips_to_left_edge_and_never_extends (tests.moc.test_executor.Acceptance.test_C17_activity_clips_to_left_edge_and_never_extends) ... ok",
+  "test_R01_R08_kernel_peer_and_packet_credentials (tests.moc.test_rv01.RV01.test_R01_R08_kernel_peer_and_packet_credentials) ... ok",
+  "test_R01_requires_distinct_uids_and_gids (tests.moc.test_rv01.RV01.test_R01_requires_distinct_uids_and_gids) ... ok",
+  "test_R02_R07_grant_binding_boot_and_exact_expiry (tests.moc.test_rv01.RV01.test_R02_R07_grant_binding_boot_and_exact_expiry) ... ok",
+  "test_R02_consumption_survives_new_publisher_process (tests.moc.test_rv01.RV01.test_R02_consumption_survives_new_publisher_process) ... ok",
+  "test_R03_R08_death_of_publisher_and_reconciliation (tests.moc.test_rv01.RV01.test_R03_R08_death_of_publisher_and_reconciliation) ... RV01_TRACE {\"phase\": \"before_temp\", \"publisher_exit\": 77, \"reconciled\": false, \"records\": 0}",
+  "test_R08_revocation_at_last_check_prevents_link (tests.moc.test_rv01.RV01.test_R08_revocation_at_last_check_prevents_link) ... ok",
+  "test_R09_ordinary_workspace_is_not_a_physical_recipe (tests.moc.test_rv01.RV01.test_R09_ordinary_workspace_is_not_a_physical_recipe) ... ok",
+  "test_R10_worker_and_publisher_take_remaining_budget (tests.moc.test_rv01.RV01.test_R10_worker_and_publisher_take_remaining_budget) ... ok",
+  "test_T02_rv02_before_ack (tests.moc.test_rv03.RV03.test_T02_rv02_before_ack) ... MOC_TRACE {\"expired\": true, \"kind\": \"rv03_after\", \"phase\": \"before_ack\", \"result\": \"PUBLICATION_UNCERTAIN\", \"seals\": 1, \"sqlite\": \"PUBLICATION_UNCERTAIN\"}",
+  "test_T03_expiry_inside_transaction_and_after_commit (tests.moc.test_rv03.RV03.test_T03_expiry_inside_transaction_and_after_commit) ... MOC_TRACE {\"expired\": true, \"kind\": \"rv03_after\", \"phase\": \"ack_transaction\", \"result\": \"PUBLICATION_UNCERTAIN\", \"seals\": 1, \"sqlite\": \"PUBLICATION_UNCERTAIN\"}",
+  "test_T04_T09_expired_seal_reconciled_once (tests.moc.test_rv03.RV03.test_T04_T09_expired_seal_reconciled_once) ... MOC_TRACE {\"expired\": true, \"kind\": \"rv03_after\", \"phase\": \"ack_provisional_committed\", \"result\": \"PUBLICATION_UNCERTAIN\", \"seals\": 1, \"sqlite\": \"PUBLICATION_UNCERTAIN\"}",
+  "test_T04_attested_materialization_may_finish_after_expiry (tests.moc.test_rv03.RV03.test_T04_attested_materialization_may_finish_after_expiry) ... ok",
+  "test_T04_cut_after_confirmation_and_before_proof (tests.moc.test_rv03.RV03.test_T04_cut_after_confirmation_and_before_proof) ... ok",
+  "test_T05_absence_and_corruption_are_distinct (tests.moc.test_rv03.RV03.test_T05_absence_and_corruption_are_distinct) ... MOC_TRACE {\"expired\": true, \"kind\": \"rv03_after\", \"phase\": \"before_ack\", \"result\": \"PUBLICATION_UNCERTAIN\", \"seals\": 1, \"sqlite\": \"PUBLICATION_UNCERTAIN\"}",
+  "test_T06_cpu_exhaustion_is_persistent (tests.moc.test_rv03.RV03.test_T06_cpu_exhaustion_is_persistent) ... ok",
+  "test_T07_wall_exhaustion_during_provisional_recovery_ack (tests.moc.test_rv03.RV03.test_T07_wall_exhaustion_during_provisional_recovery_ack) ... MOC_TRACE {\"expired\": true, \"kind\": \"rv03_after\", \"phase\": \"before_ack\", \"result\": \"PUBLICATION_UNCERTAIN\", \"seals\": 1, \"sqlite\": \"PUBLICATION_UNCERTAIN\"}",
+  "test_T08_new_boot_refuses_held_incident (tests.moc.test_rv03.RV03.test_T08_new_boot_refuses_held_incident) ... ok",
+  "test_T08_repeated_restarts_cannot_refill_interrupted_recovery (tests.moc.test_rv03.RV03.test_T08_repeated_restarts_cannot_refill_interrupted_recovery) ... MOC_TRACE {\"expired\": true, \"kind\": \"rv03_after\", \"phase\": \"before_ack\", \"result\": \"PUBLICATION_UNCERTAIN\", \"seals\": 1, \"sqlite\": \"PUBLICATION_UNCERTAIN\"}",
+  "test_P01_canonical_preparation (tests.moc.test_rv05.RecoveryFormats.test_P01_canonical_preparation) ... ok",
+  "test_P02_closed_fields_and_distinct_receipt_parser (tests.moc.test_rv05.RecoveryFormats.test_P02_closed_fields_and_distinct_receipt_parser) ... ok",
+  "test_closure_requires_exact_partition_coverage (tests.moc.test_rv05.RecoveryFormats.test_closure_requires_exact_partition_coverage) ... ok",
+  "test_decision_structure_and_sample (tests.moc.test_rv05.RecoveryFormats.test_decision_structure_and_sample) ... ok",
+  "test_closure_persisted_then_process_dies_does_not_publish_ready (tests.moc.test_rv05.RecoveryIntegration.test_closure_persisted_then_process_dies_does_not_publish_ready) ... ok",
+  "test_consumed_grant_survives_loss_of_volume (tests.moc.test_rv05.RecoveryIntegration.test_consumed_grant_survives_loss_of_volume) ... ok",
+  "test_expiry_after_receipt_leaves_uncertain_to_independent_reader (tests.moc.test_rv05.RecoveryIntegration.test_expiry_after_receipt_leaves_uncertain_to_independent_reader) ... ok",
+  "test_expiry_on_closure_return_never_reopens_without_mandate (tests.moc.test_rv05.RecoveryIntegration.test_expiry_on_closure_return_never_reopens_without_mandate) ... ok",
+  "test_fork_cannot_inherit_ready_or_recovery_authority (tests.moc.test_rv05.RecoveryIntegration.test_fork_cannot_inherit_ready_or_recovery_authority) ... ok",
+  "test_identical_projected_receipt_reused_without_another_event (tests.moc.test_rv05.RecoveryIntegration.test_identical_projected_receipt_reused_without_another_event) ... ok",
+  "test_ipc_timeout_with_live_peer_immobilizes_reservation (tests.moc.test_rv05.RecoveryIntegration.test_ipc_timeout_with_live_peer_immobilizes_reservation) ... ok",
+  "test_projecting_commit_engaged_on_time_can_finish_late (tests.moc.test_rv05.RecoveryIntegration.test_projecting_commit_engaged_on_time_can_finish_late) ... ok",
+  "test_ready_authority_is_invalidated_by_lock_loss (tests.moc.test_rv05.RecoveryIntegration.test_ready_authority_is_invalidated_by_lock_loss) ... ok",
+  "test_real_death_on_each_side_of_receipt_commit_keeps_no_ack (tests.moc.test_rv05.RecoveryIntegration.test_real_death_on_each_side_of_receipt_commit_keeps_no_ack) ... ok",
+  "test_reconciliation_projects_validated_receipt_with_one_event_and_seal (tests.moc.test_rv05.RecoveryIntegration.test_reconciliation_projects_validated_receipt_with_one_event_and_seal) ... ok",
+  "test_rehashed_substitution_and_preparation_refused_by_terminal_reader (tests.moc.test_rv05.RecoveryIntegration.test_rehashed_substitution_and_preparation_refused_by_terminal_reader) ... ok",
+  "test_reservation_sync_overrun_keeps_original_episode (tests.moc.test_rv05.RecoveryIntegration.test_reservation_sync_overrun_keeps_original_episode) ... ok",
+  "test_restored_predecessor_cannot_issue_second_successor (tests.moc.test_rv05.RecoveryIntegration.test_restored_predecessor_cannot_issue_second_successor) ... ok",
+  "test_synthetic_mandate_never_opens_operational_roles (tests.moc.test_rv05.RecoveryIntegration.test_synthetic_mandate_never_opens_operational_roles) ... ok",
+  "test_M01_first_probe_and_delta (tests.moc.test_rv05.RecoveryReadMeterTests.test_M01_first_probe_and_delta) ... ok",
+  "test_M02_probe_refused_before_read (tests.moc.test_rv05.RecoveryReadMeterTests.test_M02_probe_refused_before_read) ... ok",
+  "test_M03_unknown_retains_reservation (tests.moc.test_rv05.RecoveryReadMeterTests.test_M03_unknown_retains_reservation) ... ok",
+  "test_M04_controls_do_not_call_counter_and_credit_does_not_reload (tests.moc.test_rv05.RecoveryReadMeterTests.test_M04_controls_do_not_call_counter_and_credit_does_not_reload) ... ok"
+ ],
+ "probes": "test_projecting_commit_engaged_on_time_can_finish_late (tests.moc.test_rv05.RecoveryIntegration.test_projecting_commit_engaged_on_time_can_finish_late) ... ok\ntest_closure_persisted_then_process_dies_does_not_publish_ready (tests.moc.test_rv05.RecoveryIntegration.test_closure_persisted_then_process_dies_does_not_publish_ready) ... ok\ntest_reservation_sync_overrun_keeps_original_episode (tests.moc.test_rv05.RecoveryIntegration.test_reservation_sync_overrun_keeps_original_episode) ... ok\ntest_ipc_timeout_with_live_peer_immobilizes_reservation (tests.moc.test_rv05.RecoveryIntegration.test_ipc_timeout_with_live_peer_immobilizes_reservation) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 0.100s\n\nOK\nF01-lock PUBLICATION_UNCERTAIN seals 1\nF01-cut-after-proof PUBLICATION_UNCERTAIN durable proof True reconciled 1\n",
+ "reports": {
+  "A02": {
+   "admission": {
+    "ref": "fixture:admission:1",
+    "state": "PROBATION",
+    "use_id": "TRADE_FLOW"
+   },
+   "agent_id": "A02",
+   "binding_ref": "fixture:binding:spot-btc-usdt",
+   "completeness": {
+    "missing": [],
+    "required": [
+     "volume_base.value",
+     "delta_base.bounds"
+    ],
+    "state": "COMPLETE"
+   },
+   "coverage": {
+    "gaps": [],
+    "ratio": "1",
+    "state": "COVERED"
+   },
+   "evidence_kind": "SYNTHETIC",
+   "instrument_id": "kraken:spot:BTC/USDT",
+   "logical_id": "13bbbbc8d4c3666bad68e484ac121adc6e128abaae547492c40d104013de18ff",
+   "method": {
+    "id": "FLOW_PROJECTION",
+    "numeric_profile": "fixture:exact-decimal",
+    "producer_ref": "fixture:code:1",
+    "version": "1"
+   },
+   "payload": {
+    "code": "FLOW_WINDOW",
+    "measures": [
+     {
+      "measure_id": "volume_base",
+      "proof_id": "p1",
+      "quality_proof_id": "q1",
+      "status": "VALUE",
+      "unit": "BTC",
+      "value": "6"
+     },
+     {
+      "bounds": {
+       "hi": "4",
+       "lo": "0"
+      },
+      "measure_id": "delta_base",
+      "proof_id": "p1",
+      "quality_proof_id": "q1",
+      "reason_code": "AGGRESSOR_SIDE_UNKNOWN",
+      "status": "BOUNDED",
+      "unit": "BTC",
+      "value": null
+     }
+    ]
+   },
+   "proof_refs": [
+    {
+     "id": "p1",
+     "ref": "fixture:meo03:window:1",
+     "role": "SOURCE_REPORT"
+    },
+    {
+     "id": "q1",
+     "ref": "fixture:trade-quality:1",
+     "role": "OBSERVATION_QUALITY"
+    }
+   ],
+   "quality": {
+    "proof_ids": [
+     "q1"
+    ],
+    "reason_codes": [
+     "NATIVE_TIME_UNATTESTED",
+     "SIDE_UNKNOWN_IN_PART"
+    ],
+    "state": "DEGRADED"
+   },
+   "revision_id": "470a85134fb0b29869a8928d679178181f380d4cd6c2e7115dbc1ef106bd09c7",
+   "schema_version": "cat.moc.report/0.1",
+   "scope": {
+    "anchor": {
+     "end_ns": "600000000000",
+     "kind": "WINDOW",
+     "segment_id": "0",
+     "session_id": "fixture:trade-session:1",
+     "start_ns": "300000000000"
+    },
+    "channel": "trade",
+    "use_id": "TRADE_FLOW"
+   },
+   "source_evidence_kind": "SYNTHETIC",
+   "source_series_id": "fixture:trade-series:1",
+   "supersedes": null,
+   "time": {
+    "axis": "NATIVE",
+    "basis": "UNATTESTED",
+    "knowledge_seq": "1",
+    "receipt_bounds": [
+     {
+      "channel": "trade",
+      "session_id": "fixture:trade-session:1",
+      "through_seq": "26"
+     }
+    ]
+   },
+   "type": "WINDOW"
+  },
+  "A06": {
+   "admission": {
+    "ref": "fixture:admission:2",
+    "state": "PROBATION",
+    "use_id": "TRADE_FLOW"
+   },
+   "agent_id": "A06",
+   "binding_ref": "fixture:binding:spot-btc-usdt",
+   "completeness": {
+    "missing": [],
+    "required": [
+     "transport_event"
+    ],
+    "state": "COMPLETE"
+   },
+   "coverage": {
+    "gaps": null,
+    "ratio": null,
+    "state": "UNKNOWN"
+   },
+   "evidence_kind": "SYNTHETIC",
+   "instrument_id": "kraken:spot:BTC/USDT",
+   "logical_id": "e4a91c0d41406c05b549ac94e393c8975f80e3b166ebf556a9a4974c2510793f",
+   "method": {
+    "id": "QUALITY_PROJECTION",
+    "numeric_profile": "fixture:exact-decimal",
+    "producer_ref": "fixture:code:1",
+    "version": "1"
+   },
+   "payload": {
+    "code": "SOURCE_TRANSPORT_INTERRUPTED",
+    "measures": [
+     {
+      "measure_id": "missing_trade_count",
+      "proof_id": "p1",
+      "quality_proof_id": "q1",
+      "reason_code": "TRADE_COVERAGE_UNPROVEN",
+      "status": "UNKNOWN",
+      "unit": "count",
+      "value": null
+     }
+    ],
+    "transport_event": {
+     "proof_id": "p1",
+     "state": "CLOSED"
+    }
+   },
+   "proof_refs": [
+    {
+     "id": "p1",
+     "ref": "fixture:transport:receipt:41",
+     "role": "TRANSPORT_RECEIPT"
+    },
+    {
+     "id": "q1",
+     "ref": "fixture:trade-quality:2",
+     "role": "OBSERVATION_QUALITY"
+    }
+   ],
+   "quality": {
+    "proof_ids": [
+     "q1"
+    ],
+    "reason_codes": [
+     "TRADE_COVERAGE_UNPROVEN"
+    ],
+    "state": "UNKNOWN"
+   },
+   "revision_id": "f263b92dc4feeacac0a6953600f8b1a6eef18006179a50b70497602e67d17246",
+   "schema_version": "cat.moc.report/0.1",
+   "scope": {
+    "anchor": {
+     "event_code": "SOURCE_TRANSPORT_INTERRUPTED",
+     "item_index": "0",
+     "kind": "RECEIPT",
+     "receipt_seq": "41",
+     "session_id": "fixture:trade-session:2"
+    },
+    "channel": "trade",
+    "use_id": "QUALITY_DIAGNOSTIC"
+   },
+   "source_evidence_kind": "SYNTHETIC",
+   "source_series_id": "fixture:trade-series:2",
+   "supersedes": null,
+   "time": {
+    "axis": "RECEIPT_SEQ",
+    "basis": "UNATTESTED",
+    "knowledge_seq": "2",
+    "receipt_bounds": [
+     {
+      "channel": "trade",
+      "session_id": "fixture:trade-session:2",
+      "through_seq": "41"
+     }
+    ]
+   },
+   "type": "EVENT"
+  }
+ },
+ "golden": "A02 13bbbbc8d4c3666bad68e484ac121adc6e128abaae547492c40d104013de18ff 470a85134fb0b29869a8928d679178181f380d4cd6c2e7115dbc1ef106bd09c7\nA06 e4a91c0d41406c05b549ac94e393c8975f80e3b166ebf556a9a4974c2510793f f263b92dc4feeacac0a6953600f8b1a6eef18006179a50b70497602e67d17246\n"
+}

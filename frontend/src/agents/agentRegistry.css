@@ -85,3 +85,40 @@
 .miniterm-info .agent-mission { margin: 0 0 0.5rem; }
 .miniterm-footer{padding:.6rem 1rem;border-top:1px solid var(--bg-border)}
 .miniterm-footer .invocation-details{margin:0}
+
+/* ── Console des rapports : style terminal Windows (décision opérateur 2026-12-06).
+   Fond toujours sombre, en mode clair comme en mode sombre. Barre et invite décoratives. */
+.miniterm-win { --wt-bg: #0c0c0c; --wt-bar: #1f1f1f; --wt-fg: #cccccc; --wt-dim: #8a8a8a; --wt-line: #333333;
+  --wt-green: #16c60c; --wt-yellow: #f9f1a5; --wt-red: #e74856; --wt-blue: #3b78ff; --wt-cyan: #61d6d6;
+  margin: 0.75rem; border: 1px solid #3c3c3c; border-radius: 9px; overflow: hidden; background: var(--wt-bg);
+  color: var(--wt-fg); box-shadow: 0 4px 16px rgb(0 0 0 / 25%); color-scheme: dark; }
+.miniterm-winbar { display: flex; align-items: stretch; justify-content: space-between; background: var(--wt-bar);
+  font: 12px "Segoe UI", system-ui, sans-serif; color: var(--wt-fg); min-height: 34px; }
+.miniterm-wintab { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 0 8px; padding: 0 14px;
+  background: var(--wt-bg); border-radius: 7px 7px 0 0; max-width: 70%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.miniterm-winicon { font: 700 11px "Cascadia Mono", Consolas, ui-monospace, monospace; color: var(--wt-cyan); }
+.miniterm-winctl { display: inline-flex; }
+.miniterm-winctl span { display: inline-grid; place-items: center; width: 40px; color: var(--wt-dim); font-size: 11px; }
+.miniterm-win .miniterm-term { background: var(--wt-bg); color: var(--wt-fg); gap: 0.45rem; padding: 0.7rem 0.85rem;
+  font-family: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, Menlo, monospace; font-size: 0.78rem; line-height: 1.45; }
+.miniterm-win .miniterm-day { align-self: flex-start; opacity: 1; color: var(--wt-dim); font-size: 0.72rem; }
+.miniterm-win .miniterm-day::before { content: "# "; }
+.miniterm-win .miniterm-msg { background: transparent; border: 0; border-left: 2px solid var(--wt-line); border-radius: 0;
+  padding: 0.15rem 0 0.15rem 0.7rem; max-width: 100%; }
+.miniterm-win .miniterm-msg-bad { border-left-color: var(--wt-red); color: var(--wt-red); }
+.miniterm-win .miniterm-title { color: #ffffff; }
+.miniterm-win .miniterm-title::before { content: "> "; color: var(--wt-green); }
+.miniterm-win .miniterm-msg b { color: var(--wt-cyan); font-weight: 600; }
+.miniterm-win .miniterm-status-COMPLETE { color: var(--wt-green); }
+.miniterm-win .miniterm-status-PARTIAL { color: var(--wt-yellow); }
+.miniterm-win .miniterm-status-FAILED, .miniterm-win .miniterm-status-BLOCKED { color: var(--wt-red); }
+.miniterm-win .miniterm-check-WARN b { color: var(--wt-yellow); }
+.miniterm-win .miniterm-check-ALERT b { color: var(--wt-red); }
+.miniterm-win .miniterm-check-UNKNOWN b { color: var(--wt-dim); }
+.miniterm-win .miniterm-meta, .miniterm-win .miniterm-ft { color: var(--wt-dim); opacity: 1; }
+.miniterm-win .miniterm-ft { text-align: left; }
+.miniterm-prompt { padding: 0 0.85rem 0.7rem; font: 0.78rem "Cascadia Mono", Consolas, ui-monospace, monospace; color: var(--wt-fg); }
+.miniterm-cursor { display: inline-block; width: 0.55em; height: 1em; vertical-align: -0.15em; background: var(--wt-fg);
+  animation: miniterm-blink 1s steps(1) infinite; }
+@keyframes miniterm-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .miniterm-cursor { animation: none; } }

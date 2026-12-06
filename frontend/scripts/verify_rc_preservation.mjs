@@ -103,8 +103,7 @@ try {
     await shot("bbo-historique");
 
     await page.goto(`${base}/direction/travaux`, { waitUntil: "load" });
-    check(`${vp.name} Workboard synchronisation GitHub`, await page.getByRole("heading", { name: "Synchronisation GitHub" }).isVisible() && await noHScroll(), { url: page.url() });
-    await shot("workboard");
+    check(`${vp.name} ancien lien Travaux redirigé vers Système`, new URL(page.url()).pathname === "/paper-live/system" && await noHScroll(), { url: page.url() });
 
     const footprintRequests = [];
     page.on("request", (r) => { if (/footprint/i.test(r.url())) footprintRequests.push(r.url()); });
