@@ -55,3 +55,7 @@
 .general-agent dt { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
 .general-agent dd { margin: 0; font-size: 13px; color: var(--text-pri); overflow-wrap: anywhere; }
 .general-agents-foot { font-size: 12px; color: var(--text-muted) !important; }
+.general-agent-console { margin-top: 12px; }
+.general-agent-console h4 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.general-agent-console .miniterm-win { margin: 6px 0 0; }
+.general-agent-console .miniterm-term { max-height: 18rem; overflow: auto; }

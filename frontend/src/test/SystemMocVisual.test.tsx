@@ -63,6 +63,19 @@ describe("Agents généraux — classement d'affichage", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
+  it("affiche les rapports live dans une console style terminal Windows, sans saisie", () => {
+    const withHistory = rows().map((r) => ({
+      ...r,
+      history: { status: "OK" as const, connection: "ABSENT", connection_reason: null, total: 0, items: [] },
+    }));
+    render(<GeneralAgentsPanel rows={withHistory} connected />);
+    const consoles = screen.getAllByTestId("miniterm-win");
+    expect(consoles).toHaveLength(3);
+    expect(consoles[0]).toHaveTextContent("PS C:\\cat\\agents\\market-observer>");
+    expect(consoles[0]).toHaveTextContent("Aucun rapport pour l'instant");
+    expect(document.querySelectorAll(".miniterm-win input, .miniterm-win textarea, .miniterm-win button")).toHaveLength(0);
+  });
+
   it("sans lecture branchée, tout reste gris et le dit", () => {
     const gray = rows().map((r) => ({ ...r, verdict: verdict("GRAY", "Non attesté"), display: "UNATTESTED" as const }));
     render(<GeneralAgentsPanel rows={gray} connected={false} />);

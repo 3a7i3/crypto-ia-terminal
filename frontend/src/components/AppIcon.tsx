@@ -11,7 +11,6 @@ export type IconName =
   | "settings"
   | "menu"
   | "close"
-  | "project"
   | "arrow"
   | "sun"
   | "moon";
@@ -63,11 +62,6 @@ const paths: Record<IconName, React.ReactNode> = {
   ),
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
   close: <path d="m6 6 12 12M6 18 18 6" />,
-  project: (
-    <>
-      <path d="M3 7h7l2 2h9v12H3ZM3 7V4h7l2 3" />
-    </>
-  ),
   arrow: <path d="M4 12h16m-6-6 6 6-6 6" />,
   sun: (
     <>

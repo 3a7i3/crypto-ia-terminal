@@ -16,6 +16,8 @@ import {
   type ProductionAgentState,
 } from "../agents/liveAgents";
 import { INVOCATION_FLAG_ON } from "../agents/invocationEvidence";
+import { MiniTermConsole } from "../agents/invocationHistory";
+import "../agents/agentRegistry.css";
 
 const STATE_COLOR: Record<AgentDisplayState, string> = {
   ACTIVE: "var(--ok)",
@@ -118,6 +120,12 @@ const AgentRow: React.FC<{ row: ProductionAgentState }> = ({ row }) => (
         <dd>{row.agent.identity.runner_id ?? "—"}</dd>
       </div>
     </dl>
+    {row.history ? (
+      <div className="general-agent-console" data-testid="general-agent-console">
+        <h4>Rapports live</h4>
+        <MiniTermConsole history={row.history} title={row.agent.title} />
+      </div>
+    ) : null}
   </article>
 );
 
