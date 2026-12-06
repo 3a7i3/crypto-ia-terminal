@@ -45,7 +45,9 @@ export const PaperLiveShell: React.FC = () => {
   const key =
     pathname === "/paper-live/market" || pathname.startsWith("/paper-live/market/")
       ? "market"
-      : (pathname.split("/").at(-1) ?? "");
+      : pathname.startsWith("/paper-live/system/")
+        ? "system"
+        : (pathname.split("/").at(-1) ?? "");
   const headings: Record<string, [string, string]> = {
     market: ["Marché", "Scanner et microstructure"],
     decisions: [
@@ -71,7 +73,7 @@ export const PaperLiveShell: React.FC = () => {
     ],
     system: [
       "Système",
-      "Preuves de service et de stockage ; aucune santé globale déduite.",
+      "Services, stockage, agents généraux et MOC ; aucune santé globale déduite.",
     ],
   };
   const [title, description] = headings[key] ?? [

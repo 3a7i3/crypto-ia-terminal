@@ -20,6 +20,7 @@ export const AppFrame: React.FC = () => {
       (m.testId !== "tab-overview" && m.to === pathname) ||
       (m.testId === "tab-market" && pathname.startsWith("/paper-live/market/")) ||
       (m.to === "/research" && pathname.startsWith("/research/")) ||
+      (m.testId === "tab-system" && pathname.startsWith("/paper-live/system/")) ||
       (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history"))),
   );
   return (
