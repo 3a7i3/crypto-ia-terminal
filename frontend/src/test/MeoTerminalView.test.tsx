@@ -24,7 +24,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Terminal MEO", () => {
   it("displays a disconnected and empty terminal by default", () => {
     render(<MeoTerminalView />);
-    expect(screen.getByText("EXPERT AGENT")).toBeInTheDocument();
+    expect(screen.getByText("OBSERVATEURS MEO · A01 A02 A04 A06")).toBeInTheDocument();
+    expect(screen.queryByText("EXPERT AGENT")).toBeNull();
     expect(screen.getByText("NOT_CONNECTED")).toBeInTheDocument();
     expect(screen.getByText("PUBLICATIONS")).toBeInTheDocument();
     expect(screen.getByText("0")).toBeInTheDocument();
@@ -111,6 +112,57 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
     expect(readMeoCollection(connected(real, original)).errors).toBe(1);
     expect(readMeoCollection({ ...connected(real, original), evidenceKind: "SYNTHETIC" }).reports
       .map(r => r.publication.report_id)).toEqual(["DEMO-002"]);
+  });
+
+  it("names each MEO observer as producer and never calls the real 0.1 report an Expert Agent", () => {
+    const observer = JSON.stringify({
+      ...publication, schema_version: "cat.meo.expert-publication/0.2", report_id: "MEO-BTC-20261206T124741Z-A01",
+      slice_id: "20261206T124741Z", nature: "REAL", extension: undefined,
+      producer: { kind: "OBSERVER", id: "A01 Prix et structure", method: "STRUCT-OHLC-1 v1", family: "STRUCTURE",
+        reporter: "meo-btc-rapporteur-deterministe/2" },
+      content: { media_type: "text/plain", body: "Prix et structure · tranche 20261206T124741Z." },
+    });
+    render(<MeoTerminalView collection={connected(real, observer)} />);
+    expect(screen.getByText("Observateur A01 Prix et structure · STRUCT-OHLC-1 v1")).toBeInTheDocument();
+    expect(screen.getByText(/ancienne étiquette « Expert Agent » \(rapporteur, pas un agent\)/)).toBeInTheDocument();
+    expect(screen.queryByText("EXPERT AGENT")).toBeNull();
+    // A 0.2 publication cannot claim the Expert Agent, and a 0.1 one cannot claim an observer.
+    expect(readMeoCollection(connected(
+      JSON.stringify({ ...JSON.parse(observer), producer: { kind: "EXPERT_AGENT", id: "x" } }),
+      JSON.stringify({ ...JSON.parse(real), producer: JSON.parse(observer).producer }))).errors).toBe(2);
+  });
+
+  it("shows the observer mini table and one separator per slice in the journal", () => {
+    const pub = (sid: string, code: string, name: string, published: string) => JSON.stringify({
+      ...publication, schema_version: "cat.meo.expert-publication/0.2", report_id: `MEO-BTC-${sid}-${code}`,
+      slice_id: sid, nature: "REAL", extension: undefined, published_at: published,
+      producer: { kind: "OBSERVER", id: `${code} ${name}`, method: "M-1 v1", family: "X",
+        reporter: "meo-btc-rapporteur-deterministe/2" },
+      content: { media_type: "text/plain", body: `${name} · tranche ${sid}.` },
+    });
+    render(<MeoTerminalView collection={connected(
+      pub("20261206T130000Z", "A01", "Prix et structure", "2026-12-06T13:16:00Z"),
+      pub("20261206T130000Z", "A06", "Qualité", "2026-12-06T13:16:00Z"),
+      pub("20261206T124741Z", "A01", "Prix et structure", "2026-12-06T13:02:00Z"),
+      pub("20261206T124741Z", "A04", "Activité", "2026-12-06T13:02:00Z"),
+      JSON.stringify({ ...JSON.parse(real), report_id: "MEO-BTC-20261206T121500Z" }),
+    )} />);
+    const board = screen.getByRole("region", { name: "Observateurs" });
+    const row = (label: RegExp) => within(board).getByRole("row", { name: label });
+    expect(row(/A01 Structure/)).toHaveTextContent("13:00 UTC");
+    expect(row(/A04 Activité/)).toHaveTextContent("12:47 UTC");
+    expect(row(/A03 Liquidité/)).toHaveTextContent("Non raccordé · carnet d’ordres pas encore capturé");
+    expect(row(/A05 Volatilité/)).toHaveTextContent("Non raccordé · méthode à décider");
+    expect(row(/A02 Flux/)).toHaveTextContent("Aucun rapport publié");
+    expect(row(/A02 Flux/)).toHaveAttribute("data-state", "NONE");
+    // The synthetic activity histogram is gone outside the demo.
+    expect(screen.queryByRole("region", { name: "Historique d’activité" })).toBeNull();
+    expect(screen.getByText("Tranche 13:00 UTC")).toBeInTheDocument();
+    expect(screen.getByText("Tranche 12:47 UTC")).toBeInTheDocument();
+    // A 0.1 report has no slice_id: its slice is read from its id, never invented.
+    expect(screen.getByText("Tranche 12:15 UTC")).toBeInTheDocument();
+    fireEvent.click(within(row(/A04 Activité/)).getByRole("button", { name: "Ouvrir" }));
+    expect(screen.getByRole("article")).toHaveTextContent("Activité · tranche 20261206T124741Z.");
   });
 
   it("keeps a feed failure visible instead of an empty journal", () => {

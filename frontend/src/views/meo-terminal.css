@@ -88,3 +88,90 @@
   .meo-instrument time { font-size: 1rem; }
   .meo-status dd, .meo-status dt { font-size: .75rem; }
 }
+
+/* MEO-OBS-01 O4 · Terminal MEO toujours sombre (demande Mathieu 2026-12-06 13:12Z), en mode clair comme en
+   mode sombre ; le reste de l'application garde ses thèmes. Les jetons de l'app sont redéfinis ici
+   seulement, pour que tout le contenu du terminal (ruban de démo compris) suive. */
+.meo-terminal, :root[data-theme="dark"] .meo-terminal {
+  color-scheme: dark;
+  --text-pri: #e6edf3;
+  --text-muted: #9fb0c3;
+  --bg-border: #263646;
+  --bg-card: #111b26;
+  --focus-ring: #5fd4a8;
+  --meo-line: #263646;
+  --meo-surface: #111b26;
+  --meo-panel: #0a1119;
+  --meo-muted: #9fb0c3;
+  --meo-accent: #5fd4a8;
+  --meo-ok: #5fd4a8;
+  --meo-warn: #f2c46d;
+  color: var(--text-pri);
+  background: var(--meo-panel);
+  border-color: var(--meo-line);
+}
+.meo-terminal .meo-ribbon { --meo-track: #26384a; --meo-running: #318f78; --meo-expert: #ac97e9; --meo-publication: #ff89bb; --meo-error: #cd5c69; }
+.meo-terminal .meo-fiction[data-nature="REAL"] { color: var(--meo-ok); border-color: color-mix(in srgb, var(--meo-ok) 45%, transparent); }
+.meo-terminal .meo-entry-source { color: var(--meo-accent); font: .78rem ui-monospace, SFMono-Regular, Consolas, monospace; }
+.meo-terminal .meo-reports button { background: var(--meo-surface); }
+.meo-terminal .meo-reports button:hover { border-color: color-mix(in srgb, var(--meo-accent) 55%, var(--meo-line)); }
+
+/* Mini-tableau des observateurs : une ligne par famille B02, le dernier rapport de chacune. */
+.meo-board { margin: .25rem 0 1rem; padding: .85rem 1rem; border: 1px solid var(--meo-line); border-radius: .6rem; background: var(--meo-surface); overflow-x: auto; }
+.meo-board h2 { margin: 0 0 .6rem; font-size: .95rem; letter-spacing: .02em; }
+.meo-board table { inline-size: 100%; border-collapse: collapse; font: .84rem ui-monospace, SFMono-Regular, Consolas, monospace; }
+.meo-board th, .meo-board td { text-align: left; padding: .42rem .55rem; border-top: 1px solid var(--meo-line); vertical-align: middle; }
+.meo-board thead th { border-top: 0; color: var(--meo-muted); font-weight: 400; font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; }
+.meo-board tbody th { font-weight: 600; white-space: nowrap; }
+.meo-board-code { color: var(--meo-accent); }
+.meo-board tr[data-state="NOT_CONNECTED"] th, .meo-board tr[data-state="NONE"] th { color: var(--meo-muted); }
+.meo-board-missing { color: var(--meo-muted); }
+.meo-board tr[data-state="NOT_CONNECTED"] .meo-board-missing { color: var(--meo-warn); }
+.meo-board button { color: inherit; background: transparent; border: 1px solid var(--meo-line); border-radius: .4rem; font: inherit; min-block-size: 36px; padding: .3rem .7rem; cursor: pointer; }
+.meo-board button:focus-visible { outline: 2px solid var(--meo-accent); outline-offset: 2px; }
+
+/* Séparateur de tranche dans le journal. */
+.meo-reports .meo-slice-separator { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; margin-top: .55rem; padding: .3rem .1rem; border-bottom: 1px dashed var(--meo-line); font: 600 .8rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meo-accent); }
+.meo-reports .meo-slice-separator small { margin: 0; color: var(--meo-muted); font-weight: 400; }
+.meo-reports .meo-slice-separator:first-child { margin-top: 0; }
+.meo-board td { white-space: nowrap; }
+.meo-board td:last-child { white-space: normal; }
+@media (max-width: 560px) {
+  .meo-board { padding: .7rem .6rem; }
+  .meo-board th, .meo-board td { padding: .4rem .35rem; }
+  .meo-board-published { display: none; }
+}
+/* MEO-LIVE-01: raw live tape (display only). */
+.meo-terminal { --meo-buy: #5fd4a8; --meo-sell: #f07c86; }
+.meo-live { margin: .25rem 0 1rem; padding: .85rem 1rem; border: 1px solid var(--meo-line); border-radius: .6rem; background: var(--meo-surface); min-inline-size: 0; }
+.meo-live header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; margin-bottom: .7rem; }
+.meo-live h2 { margin: 0; font-size: .95rem; letter-spacing: .02em; }
+.meo-live-label { font: .74rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meo-warn); border: 1px solid currentColor; border-radius: .3rem; padding: .08rem .35rem; }
+.meo-live-state { margin-inline-start: auto; font: .8rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meo-muted); }
+.meo-live-dot { display: inline-block; inline-size: .55rem; block-size: .55rem; border-radius: 50%; background: var(--meo-muted); vertical-align: middle; }
+.meo-live[data-state="RECEIVING"] .meo-live-dot { background: var(--meo-buy); box-shadow: 0 0 0 3px rgb(95 212 168 / .18); }
+.meo-live[data-state="RECEIVING"] .meo-live-state { color: var(--meo-buy); }
+.meo-live[data-state="INTERRUPTED"] .meo-live-dot, .meo-live[data-state="unavailable"] .meo-live-dot { background: var(--meo-warn); }
+.meo-live[data-state="INTERRUPTED"] .meo-live-state, .meo-live[data-state="unavailable"] .meo-live-state { color: var(--meo-warn); }
+.meo-live-minute { display: flex; flex-wrap: wrap; gap: .5rem 1.6rem; margin: 0 0 .7rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.meo-live-minute dt { font-size: .72rem; color: var(--meo-muted); letter-spacing: .06em; }
+.meo-live-minute dd { margin: .15rem 0 0; font-size: .9rem; }
+.meo-buy { color: var(--meo-buy); }
+.meo-sell { color: var(--meo-sell); }
+.meo-live-chart { margin: 0 0 .7rem; }
+.meo-live-chart svg { display: block; inline-size: 100%; block-size: 64px; border-block: 1px solid var(--meo-line); }
+.meo-live-chart polyline { stroke: var(--meo-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.meo-live-chart figcaption { display: flex; justify-content: space-between; gap: .5rem; font: .72rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meo-muted); margin-top: .25rem; }
+.meo-live-lines { list-style: none; margin: 0; padding: .35rem .5rem; max-block-size: 18rem; overflow-y: auto; background: #070d14; border: 1px solid var(--meo-line); border-radius: .4rem; font: .8rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.meo-live-lines li { display: grid; grid-template-columns: 7.2em 4.5em 7.5em 8.5em auto; justify-content: start; gap: .6rem 1rem; white-space: nowrap; }
+.meo-live-lines time { color: var(--meo-muted); }
+.meo-live-lines li[data-side="buy"] .meo-live-side { color: var(--meo-buy); }
+.meo-live-lines li[data-side="sell"] .meo-live-side { color: var(--meo-sell); }
+.meo-live-lines small { color: var(--meo-muted); }
+.meo-live-muted, .meo-live-note { color: var(--meo-muted); font-size: .8rem; margin: .5rem 0 0; }
+@media (max-width: 560px) {
+  .meo-live { padding: .7rem .6rem; }
+  .meo-live-lines li { grid-template-columns: 7.8em 3.9em 5.9em auto; gap: .45rem; font-size: .72rem; }
+  .meo-live-lines small { display: none; }
+  .meo-live-state { margin-inline-start: 0; }
+}

@@ -29,6 +29,7 @@ from observability.operator_api.event_center_reader import EventCenterReader
 from observability.operator_api.storage_reader import StorageSnapshotReader, read_storage_inventory
 from observability.operator_api.venue_comparison_reader import VenueComparisonReader
 from observability.operator_api.market_flow_reader import MarketFlowReader
+from observability.operator_api.meo_live_reader import MeoLiveReader
 from observability.operator_api.meo_publications_reader import MeoPublicationsReader
 from observability.operator_api.bbo_history_reader import BboHistoryReader
 from observability.operator_api.scanner_universe_reader import ScannerUniverseReader
@@ -735,6 +736,22 @@ def configure_meo_publications_reader(path=None):
 @app.get("/api/operator/v1/meo/publications")
 def get_meo_publications():
     result = _meo_publications_reader.read()
+    if not result.ok:
+        return JSONResponse(status_code=503, content={"error_code": result.error_code}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=result.snapshot, headers={"Cache-Control": "no-store"})
+
+
+# MEO-LIVE-01: raw live tape written by the display-only tap; never an input of a report.
+_meo_live_reader = MeoLiveReader()
+
+def configure_meo_live_reader(path=None, **kwargs):
+    global _meo_live_reader
+    _meo_live_reader = MeoLiveReader(path, **kwargs)
+    return _meo_live_reader
+
+@app.get("/api/operator/v1/meo/live")
+def get_meo_live():
+    result = _meo_live_reader.read()
     if not result.ok:
         return JSONResponse(status_code=503, content={"error_code": result.error_code}, headers={"Cache-Control": "no-store"})
     return JSONResponse(content=result.snapshot, headers={"Cache-Control": "no-store"})

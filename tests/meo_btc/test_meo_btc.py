@@ -41,12 +41,16 @@ def test_synthetic_slice_end_to_end(base):
     feed = json.loads((base / "publications" / "feed.json").read_text())
     check_feed(feed)
     assert feed["evidence_kind"] == "SYNTHETIC" and feed["retention_days"] == 7
-    pub = json.loads(feed["originals"][0])
-    assert pub["nature"] == "FICTIVE" and pub["content"]["body"].startswith("Rapport fictif.")
-    assert pub["report_id"] == "MEO-BTC-" + entry["slice_id"]
-    assert any("HISTORICAL, jamais LIVE" in x for x in pub["limitations"])
-    assert rp.canonical(pub).decode() == feed["originals"][0]
-    assert ledger(base)[-1]["publication_sha256"] == entry["publication_sha256"]
+    pubs = {json.loads(o)["report_id"]: json.loads(o) for o in feed["originals"]}
+    assert sorted(pubs) == ["MEO-BTC-" + entry["slice_id"] + "-" + a for a in ("A01", "A02", "A04", "A06")]
+    for raw in feed["originals"]:
+        pub = json.loads(raw)
+        assert pub["schema_version"] == "cat.meo.expert-publication/0.2" and pub["slice_id"] == entry["slice_id"]
+        assert pub["producer"]["kind"] == "OBSERVER" and "EXPERT" not in json.dumps(pub["producer"])
+        assert pub["nature"] == "FICTIVE" and pub["content"]["body"].startswith("Rapport fictif.")
+        assert any("HISTORICAL, jamais LIVE" in x for x in pub["limitations"])
+        assert rp.canonical(pub).decode() == raw
+    assert ledger(base)[-1]["publications"] == entry["publications"] and len(entry["publications"]) == 4
 
 
 def test_report_leaves_out_snapshot_windows_and_keeps_exact_values():
@@ -60,8 +64,12 @@ def test_report_leaves_out_snapshot_windows_and_keeps_exact_values():
     reading = {"schema": "meo-03-reading/0.1", "windows": [pre, w], "first_desalignment": None,
                "quality": {"state": "DEGRADED", "reason_codes": ["PROBATION"]}, "admission": {"instrument_admission": "PROBATION"},
                "rule": {"id": "DESALIGN-1", "version": "1"}, "time_basis": "UNATTESTED", "limits": ["L"]}
-    pub = rp.build(slice_id="S", published_ns=T0, synthetic=False, capture={"status": "COMPLETED", "frames": 3},
-                   reading=reading, memory={"reading_sha256": "r", "result": "IMPORTED"}, failure=None)
+    report = {"windows": [], "trade_coverage": {}, "transport_continuity": {}, "ledger": {}}
+    pubs = rp.build(slice_id="S", published_ns=T0, synthetic=False, capture={"status": "COMPLETED", "frames": 3},
+                    reading=reading, memory={"reading_sha256": "r", "result": "IMPORTED"}, failure=None, report=report)
+    pub = next(p for p in pubs if p["report_id"] == "MEO-BTC-S-A02")
+    assert pub["producer"] == {"kind": "OBSERVER", "id": "A02 Flux transactionnel", "method": "DESALIGN-1 v1",
+                               "family": "FLOW", "reporter": "meo-btc-rapporteur-deterministe/2"}
     body = pub["content"]["body"]
     assert pub["nature"] == "REAL" and not body.startswith("Rapport fictif.")
     assert "31 trades" not in body and "7 trades" in body
@@ -76,8 +84,12 @@ def test_failure_is_published_not_hidden(base, monkeypatch):
     monkeypatch.setattr(sl.me, "verify_capture", refuse)
     entry = sl.run_slice(base, synthetic=True, now_ns=clock(T0, T0 + 1))
     assert entry["failure"] == "MEMORY_PROOF_CORRUPT:TEST"
-    pub = json.loads(json.loads((base / "publications" / "feed.json").read_text())["originals"][0])
-    assert "sans lecture" in pub["content"]["body"] and "pas une absence d'activité" in pub["content"]["body"]
+    originals = json.loads((base / "publications" / "feed.json").read_text())["originals"]
+    assert len(originals) == 1  # only the quality observer speaks when nothing was read
+    pub = json.loads(originals[0])
+    assert pub["report_id"].endswith("-A06") and pub["producer"]["family"] == "QUALITY"
+    assert "MEMORY_PROOF_CORRUPT:TEST" in pub["content"]["body"]
+    assert "pas une absence d'activité" in pub["content"]["body"]
 
 
 def test_real_run_refuses_a_code_digest_mismatch(base):
@@ -90,7 +102,7 @@ def test_two_slices_same_day_and_retention(base):
     second = sl.run_slice(base, synthetic=True, now_ns=clock(T0 + 900 * 10**9, T0 + 901 * 10**9))
     assert second["memory"]["knowledge_seq"] == 2
     feed = json.loads((base / "publications" / "feed.json").read_text())
-    assert [json.loads(o)["report_id"] for o in feed["originals"]][0] == second["report_id"]
+    assert json.loads(feed["originals"][0])["slice_id"] == second["slice_id"]
     old = base / "captures" / "20200101"
     old.mkdir()
     (base / "memory" / "20200101").mkdir()
@@ -102,7 +114,7 @@ def test_two_slices_same_day_and_retention(base):
     assert sl.purge(base, now_ns=T0) == ["captures/20200101", "memory/20200101"]
     assert not old.exists() and (base / "captures" / second["slice_id"][:8]).exists()
     assert ledger(base)[-1]["type"] == "PURGE" and ledger(base)[-1]["reason"] == "RETENTION_7_DAYS"
-    assert len(list((base / "publications" / "items").iterdir())) == 2  # report texts are kept
+    assert len(list((base / "publications" / "items").iterdir())) == 8  # report texts are kept
 
 
 def test_backoff_and_lock(base):
@@ -144,7 +156,7 @@ def test_get_route_serves_the_feed_read_only(base):
 
 def test_no_engine_import_outside_the_memory_bridge():
     import ast
-    allowed = {"__future__", "errno", "fcntl", "hashlib", "json", "os", "shutil", "signal", "stat", "time",
+    allowed = {"__future__", "decimal", "errno", "fcntl", "hashlib", "json", "os", "shutil", "signal", "stat", "time",
                "datetime", "pathlib", "argparse", "sys", "observability.meo_memory", "observability.meo_memory.store",
                "observability.radar_composite"}
     for p in Path("observability/meo_btc").glob("*.py"):
