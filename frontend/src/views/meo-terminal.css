@@ -163,7 +163,7 @@
 .meo-live-chart polyline { stroke: var(--meo-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .meo-live-chart figcaption { display: flex; justify-content: space-between; gap: .5rem; font: .72rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meo-muted); margin-top: .25rem; }
 .meo-live-lines { list-style: none; margin: 0; padding: .35rem .5rem; max-block-size: 18rem; overflow-y: auto; background: #070d14; border: 1px solid var(--meo-line); border-radius: .4rem; font: .8rem/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
-.meo-live-lines li { display: grid; grid-template-columns: 7.2em 4.5em 1fr 1fr auto; gap: .6rem; white-space: nowrap; }
+.meo-live-lines li { display: grid; grid-template-columns: 7.2em 4.5em 7.5em 8.5em auto; justify-content: start; gap: .6rem 1rem; white-space: nowrap; }
 .meo-live-lines time { color: var(--meo-muted); }
 .meo-live-lines li[data-side="buy"] .meo-live-side { color: var(--meo-buy); }
 .meo-live-lines li[data-side="sell"] .meo-live-side { color: var(--meo-sell); }
@@ -171,7 +171,7 @@
 .meo-live-muted, .meo-live-note { color: var(--meo-muted); font-size: .8rem; margin: .5rem 0 0; }
 @media (max-width: 560px) {
   .meo-live { padding: .7rem .6rem; }
-  .meo-live-lines li { grid-template-columns: 6.6em 3.9em 1fr 1fr; gap: .4rem; font-size: .74rem; }
+  .meo-live-lines li { grid-template-columns: 6.6em 3.9em 6.2em auto; gap: .4rem; font-size: .74rem; }
   .meo-live-lines small { display: none; }
   .meo-live-state { margin-inline-start: 0; }
 }
