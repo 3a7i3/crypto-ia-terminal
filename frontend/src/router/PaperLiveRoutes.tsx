@@ -12,7 +12,6 @@ import { PplComparisonView } from "../views/PplComparisonView";
 import { SystemView } from "../views/SystemView";
 import { RuntimeServiceView } from "../views/RuntimeServiceView";
 import { StorageView } from "../views/StorageView";
-import { AgentRegistryView } from "../views/AgentRegistryView";
 import { GeneralAgentsView } from "../views/GeneralAgentsView";
 import { MocVisualLab } from "../views/MocVisualLab";
 import { SnapshotStatusBanner } from "../components/SnapshotStatusBanner";
@@ -119,25 +118,17 @@ const AdvisorDiagnostics: React.FC = () => {
     <SnapshotStatusBanner state={state} />
   );
 };
-/** Sous-navigation du domaine Système : trois vues, de vrais liens. */
+/** Sous-navigation du domaine Système : deux vues, de vrais liens.
+ *  « Vue machine » est fusionnée dans « Agents généraux » (décision opérateur 2026-12-06 21:09Z). */
 export const SystemSubnav: React.FC = () => (
   <nav className="module-subnav" aria-label="Vues Système" data-testid="system-subnav">
-    <NavLink to="/paper-live/system" end data-testid="tab-system-machine">
-      Vue machine
-    </NavLink>
-    <NavLink to="/paper-live/system/agents" data-testid="tab-system-agents">
+    <NavLink to="/paper-live/system" end data-testid="tab-system-agents">
       Agents généraux
     </NavLink>
     <NavLink to="/paper-live/system/moc" data-testid="tab-system-moc">
       MOC Visual
     </NavLink>
   </nav>
-);
-export const SystemAgentsRoute: React.FC = () => (
-  <>
-    <SystemSubnav />
-    <GeneralAgentsView />
-  </>
 );
 export const SystemMocRoute: React.FC = () => (
   <>
@@ -150,11 +141,12 @@ export const SystemRoute: React.FC = () => {
   return (
     <>
       <SystemSubnav />
+      <GeneralAgentsView />
+      <h2 className="system-section-title">Services et stockage</h2>
       <div className="system-source-grid">
         <RuntimeServiceView />
         <StorageView />
       </div>
-      <AgentRegistryView />
       <details
         className="module-details"
         onToggle={(e) => setDiagnostics(e.currentTarget.open)}

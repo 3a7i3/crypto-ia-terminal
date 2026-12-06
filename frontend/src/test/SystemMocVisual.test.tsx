@@ -132,19 +132,22 @@ describe("Domaine Système — trois vues", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("ouvre Agents généraux et MOC Visual sous Système, en GET seulement", async () => {
+  it("Système = Agents généraux (avec services et stockage) + MOC Visual, en GET seulement", async () => {
     window.history.replaceState({}, "", "/paper-live/system/agents");
     render(<App />);
     await screen.findByTestId("general-agents");
+    // L'ancien lien /system/agents revient sur Système, onglet Agents généraux.
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/system"));
     expect(screen.getByTestId("tab-system-agents")).toHaveClass("active");
+    expect(screen.queryByText("Vue machine")).toBeNull();
+    expect(screen.queryByTestId("agent-registry")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Services et stockage" })).toBeInTheDocument();
     expect(screen.getByTestId("tab-system")).toHaveClass("is-active");
-    expect(screen.getByRole("heading", { level: 1, name: "Système" })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("tab-system-moc"));
     await screen.findByTestId("moc-visual-lab");
     expect(window.location.pathname).toBe("/paper-live/system/moc");
-    fireEvent.click(screen.getByTestId("tab-system-machine"));
+    fireEvent.click(screen.getByTestId("tab-system-agents"));
     await waitFor(() => expect(window.location.pathname).toBe("/paper-live/system"));
-    expect(screen.getByTestId("agent-registry")).toBeInTheDocument();
     for (const call of fetchMock.mock.calls) {
       const init = call[1] as RequestInit | undefined;
       expect((init?.method ?? "GET").toUpperCase()).toBe("GET");

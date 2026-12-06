@@ -19,7 +19,6 @@ import {
   PortfolioRoute,
   PaperOrderHistoryRoute,
   SystemRoute,
-  SystemAgentsRoute,
   SystemMocRoute,
 } from "./router/PaperLiveRoutes";
 
@@ -59,7 +58,7 @@ const App: React.FC = () => (
           <Route path="finance" element={<FinanceRoute />} />
           <Route path="events" element={<EventsView />} />
           <Route path="system" element={<SystemRoute />} />
-          <Route path="system/agents" element={<SystemAgentsRoute />} />
+          <Route path="system/agents" element={<Navigate to="/paper-live/system" replace />} />
           <Route path="system/moc" element={<SystemMocRoute />} />
           <Route
             path="scores"

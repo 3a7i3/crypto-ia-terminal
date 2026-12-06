@@ -79,3 +79,4 @@
 .moc-live-list li[data-verdict="A_SURVEILLER"] span { color: var(--warn); }
 .moc-live-list li[data-verdict="ANOMALIE"] span { color: var(--danger); }
 .moc-live-list li[data-verdict="UNATTESTED"] span, .moc-live-list li[data-verdict="INDETERMINE"] span { color: var(--text-muted); }
+.system-section-title { margin: 28px 0 12px; font-size: 18px; color: var(--heading); }
