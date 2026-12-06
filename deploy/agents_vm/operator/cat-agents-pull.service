@@ -1,0 +1,23 @@
+# Opérateur — rapatrie les rapports des agents (GET vers la VM agents) pour l'app (G4).
+[Unit]
+Description=Rapatrier les rapports des agents depuis la VM agents (lecture GET)
+[Service]
+Type=oneshot
+User=cat-obs-ro
+Group=cat-obs-ro
+UMask=0027
+ExecStart=/usr/local/sbin/cat-agents-pull
+IPAddressDeny=any
+IPAddressAllow=10.128.0.3
+RestrictAddressFamilies=AF_INET AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=/srv/cat-obs/reports /srv/cat-obs/follow /srv/cat-obs/agent-reports/observation/data-provenance-auditor /srv/cat-obs/agent-reports/observation/market-observer /srv/cat-obs/agent-reports/observation/expert-agent /var/tmp
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryMax=512M
+TimeoutStartSec=120
+# Root (+) : aligne le groupe des fichiers rapatries sur celui du dossier, pour que l'API (groupe cat-obs-read) les lise comme avant.
+ExecStartPost=+/bin/sh -c 'for d in /srv/cat-obs/reports /srv/cat-obs/follow /srv/cat-obs/agent-reports/observation/data-provenance-auditor /srv/cat-obs/agent-reports/observation/market-observer /srv/cat-obs/agent-reports/observation/expert-agent; do [ -d "$$d" ] && chgrp -R --no-dereference "$$(stat -c %%G "$$d")" "$$d" && chmod -R g+rX "$$d"; done'

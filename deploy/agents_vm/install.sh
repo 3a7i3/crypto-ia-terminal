@@ -4,7 +4,8 @@
 # - checkout git détaché /srv/cat-agents/checkout/<SHA> (les anciens restent : retour arrière
 #   = relancer ce script avec l'ancien SHA) ;
 # - unités rendues avec ce SHA, timers : Market Observer 10 min, DPA/Cartographer à chaque
-#   commit (vérification toutes les 2 min) + passage quotidien ; export GET des rapports.
+#   commit (vérification toutes les 2 min) + passage quotidien ; Expert Agent toutes les 2 min
+#   (un avis par nouveau cycle, sans réseau) ; export GET des rapports.
 set -euo pipefail
 SHA=${1:?SHA requis}; [[ $SHA =~ ^[0-9a-f]{40}$ ]] || { echo "SHA invalide"; exit 1; }
 [ "$(hostname)" = agents ] || { echo "ERREUR : ce n'est pas la VM agents"; exit 1; }
@@ -14,7 +15,7 @@ id cat-obs-ro >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /n
 install -d -o root -g root -m 755 $R $R/checkout
 for d in upstream follow reports agent-reports agent-reports/observation \
          agent-reports/observation/data-provenance-auditor agent-reports/observation/data-provenance-auditor/mission \
-         agent-reports/observation/market-observer; do install -d -o cat-obs-ro -g cat-obs-ro -m 750 "$R/$d"; done
+         agent-reports/observation/market-observer agent-reports/observation/expert-agent; do install -d -o cat-obs-ro -g cat-obs-ro -m 750 "$R/$d"; done
 if [ ! -d "$CK/.git" ]; then
   git clone -q --no-checkout https://github.com/3a7i3/crypto-ia-terminal.git "$CK.new"
   git -C "$CK.new" -c advice.detachedHead=false checkout -q --detach "$SHA"
@@ -27,10 +28,10 @@ if [ ! -d $R/upstream/.git ]; then
 fi
 install -o root -g root -m 755 cat-obs-follow cat-obs-prune cat-agents-on-commit /usr/local/sbin/
 install -o root -g root -m 755 cat-agents-report-export.py /usr/local/sbin/cat-agents-report-export
-for u in cat-obs-follow.service cat-obs-dpa.service cat-obs-cartographer.service cat-obs-market.service; do
+for u in cat-obs-follow.service cat-obs-dpa.service cat-obs-cartographer.service cat-obs-market.service cat-obs-expert.service; do
   sed "s/@CODE_SHA@/$SHA/g" "$u" > "/etc/systemd/system/$u"; chmod 644 "/etc/systemd/system/$u"
 done
-install -o root -g root -m 644 cat-obs-dpa.timer cat-obs-cartographer.timer cat-obs-market.timer \
+install -o root -g root -m 644 cat-obs-dpa.timer cat-obs-cartographer.timer cat-obs-market.timer cat-obs-expert.timer \
   cat-agents-on-commit.service cat-agents-on-commit.timer cat-agents-report-export.service \
   cat-agents-proxy-8090.socket cat-agents-proxy-8090.service cat-agents-proxy-18906.socket cat-agents-proxy-18906.service \
   /etc/systemd/system/
@@ -38,7 +39,8 @@ systemctl daemon-reload
 systemctl enable --now cat-agents-proxy-8090.socket cat-agents-proxy-18906.socket cat-agents-report-export.service
 systemctl restart cat-agents-report-export.service
 systemctl start cat-obs-market.service cat-obs-dpa.service cat-obs-cartographer.service || true
-journalctl -u cat-obs-market -u cat-obs-dpa -u cat-obs-cartographer -n 12 --no-pager -o cat | grep -o '"outcome": "[A-Z]*"\|"code_sha": "[0-9a-f]*"' | sort | uniq -c
-systemctl enable --now cat-obs-market.timer cat-obs-dpa.timer cat-obs-cartographer.timer cat-agents-on-commit.timer
+systemctl start cat-obs-expert.service || true
+journalctl -u cat-obs-market -u cat-obs-dpa -u cat-obs-cartographer -u cat-obs-expert -n 16 --no-pager -o cat | grep -o '"outcome": "[A-Z]*"\|"code_sha": "[0-9a-f]*"' | sort | uniq -c
+systemctl enable --now cat-obs-market.timer cat-obs-dpa.timer cat-obs-cartographer.timer cat-obs-expert.timer cat-agents-on-commit.timer
 systemctl list-timers 'cat-*' --no-pager
 echo "INSTALL-OK $SHA"

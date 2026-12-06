@@ -34,7 +34,7 @@ from observability.operator_api.meo_publications_reader import MeoPublicationsRe
 from observability.operator_api.bbo_history_reader import BboHistoryReader
 from observability.operator_api.scanner_universe_reader import ScannerUniverseReader
 from observability.operator_api.radar_projection_reader import RadarProjectionReader
-from observability.operator_api import agent_schedule, operator_identity
+from observability.operator_api import agent_schedule, expert_review_reader, operator_identity
 from observability.operator_api.agent_invocation_reader import TARGETS as AGENT_INVOCATION_TARGETS, read_agent_invocation, read_agent_history
 
 from observability.operator_api.market_microstructure_reader import (
@@ -563,6 +563,21 @@ def get_agent_invocation_history(agent_id: str) -> Any:
         return JSONResponse(status_code=404, content={"error_code": "AGENT_NOT_ALLOWED"},
                             headers={"Cache-Control": "no-store"})
     return JSONResponse(content=read_agent_history(agent_id), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/operator/v1/agent-invocations/{agent_id}/expert-reviews")
+def get_agent_expert_reviews(agent_id: str) -> Any:
+    """Lecture seule des avis de l'Expert Agent sur les cycles d'un agent (20 plus récents)."""
+    if agent_id not in expert_review_reader.REVIEWED_AGENTS:
+        return JSONResponse(status_code=404, content={"error_code": "AGENT_NOT_ALLOWED"},
+                            headers={"Cache-Control": "no-store"})
+    try:
+        body = expert_review_reader.read_reviews(agent_id)
+    except Exception:  # noqa: BLE001 — jamais une exception brute vers le client
+        body = {"contract": expert_review_reader.EXPERT_CONTRACT, "target_agent_id": agent_id,
+                "connection": "UNREADABLE", "connection_reason": "lecture impossible", "total": None,
+                "pending_cycles": None, "items": []}
+    return JSONResponse(content=body, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/operator/v1/agent-invocations/{agent_id}/schedule")

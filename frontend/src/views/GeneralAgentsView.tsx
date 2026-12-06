@@ -17,6 +17,7 @@ import {
 } from "../agents/liveAgents";
 import { INVOCATION_FLAG_ON } from "../agents/invocationEvidence";
 import { MiniTermConsole } from "../agents/invocationHistory";
+import { EXPERT_VERDICT_LABEL, ExpertReviewBlock, latestReview } from "../agents/expertReviews";
 import "../agents/agentRegistry.css";
 
 const STATE_COLOR: Record<AgentDisplayState, string> = {
@@ -120,6 +121,7 @@ const AgentRow: React.FC<{ row: ProductionAgentState }> = ({ row }) => (
         <dd>{row.agent.identity.runner_id ?? "—"}</dd>
       </div>
     </dl>
+    {row.expert ? <ExpertReviewBlock state={row.expert} /> : null}
     {row.history ? (
       <div className="general-agent-console" data-testid="general-agent-console">
         <h4>Rapports live</h4>
@@ -128,6 +130,61 @@ const AgentRow: React.FC<{ row: ProductionAgentState }> = ({ row }) => (
     ) : null}
   </article>
 );
+
+/** Carte de l'Expert Agent : sa propre activité, lue à travers les avis publiés. */
+export const ExpertAgentCard: React.FC<{ rows: ProductionAgentState[] }> = ({ rows }) => {
+  const withExpert = rows.filter((r) => r.expert);
+  if (withExpert.length === 0) return null;
+  const latest = withExpert
+    .map((r) => latestReview(r.expert))
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .map((x) => x.published_utc)
+    .sort()
+    .pop();
+  const unreachable = withExpert.filter((r) => r.expert?.status === "UNREACHABLE").length;
+  const pending = withExpert.reduce<number | null>((n, r) => {
+    const p = r.expert && (r.expert.status === "OK" || r.expert.status === "NONE") ? r.expert.pending : null;
+    return n === null || p === null ? null : n + p;
+  }, 0);
+  return (
+    <article className="general-agent expert-agent-card" data-testid="expert-agent-card">
+      <header>
+        <span className="general-agent-dot" style={{ background: latest ? "var(--cyan)" : "var(--neutral)" }} aria-hidden="true" />
+        <h3>Expert Agent</h3>
+        <span className="general-agent-state">{latest ? "Avis publiés" : "Non attesté"}</span>
+      </header>
+      <p>
+        Donne un avis déterministe sur chaque cycle des agents ci-dessus, à partir de leurs rapports scellés. Il ne lance,
+        n’arrête ni ne règle rien.
+      </p>
+      <dl>
+        <div>
+          <dt>Dernier avis</dt>
+          <dd data-testid="expert-agent-latest">{latest ?? "Aucun avis lisible"}</dd>
+        </div>
+        <div>
+          <dt>Avis par agent</dt>
+          <dd>
+            {withExpert
+              .map((r) => {
+                const l = latestReview(r.expert);
+                return `${r.agent.title} : ${l ? EXPERT_VERDICT_LABEL[l.verdict] : "—"}`;
+              })
+              .join(" · ")}
+          </dd>
+        </div>
+        <div>
+          <dt>Cycles en attente d’avis</dt>
+          <dd data-testid="expert-agent-pending">{pending === null ? "Inconnu" : pending}</dd>
+        </div>
+        <div>
+          <dt>Où et quand</dt>
+          <dd>VM agents · toutes les 2 min · sans réseau{unreachable ? ` · ${unreachable} lecture(s) en échec` : ""}</dd>
+        </div>
+      </dl>
+    </article>
+  );
+};
 
 export const GeneralAgentsPanel: React.FC<{ rows: ProductionAgentState[]; connected: boolean }> = ({ rows, connected }) => {
   const counts = countDisplayStates(rows);
@@ -152,6 +209,7 @@ export const GeneralAgentsPanel: React.FC<{ rows: ProductionAgentState[]; connec
         {rows.map((row) => (
           <AgentRow key={row.agent.identity.id} row={row} />
         ))}
+        <ExpertAgentCard rows={rows} />
       </div>
       <p className="general-agents-foot">
         Le graphique compte les agents par état publié par le serveur. Il ne résume pas la santé de la machine.

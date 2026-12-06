@@ -11,6 +11,7 @@ import React, { useState } from "react";
 import "./moc-visual.css";
 import evidenceJson from "../demo/mocVisualLab-rv05-synthetic.json";
 import { DISPLAY_STATE_LABEL, useProductionAgents, type ProductionAgentState } from "../agents/liveAgents";
+import { EXPERT_VERDICT_LABEL, latestReview } from "../agents/expertReviews";
 import { INVOCATION_FLAG_ON } from "../agents/invocationEvidence";
 
 interface Evidence {
@@ -151,6 +152,25 @@ const ProductionAgents: React.FC<{ rows: ProductionAgentState[]; connected: bool
   </section>
 );
 
+/** Avis réels publiés par l'Expert Agent (production), séparés de la démo synthétique. */
+const ExpertLiveList: React.FC<{ rows: ProductionAgentState[] }> = ({ rows }) => (
+  <section className="moc-live" data-testid="moc-expert-live" aria-label="Avis réels de l’Expert Agent">
+    <h3>Avis réels (production)</h3>
+    <ul className="moc-live-list">
+      {rows.map((r) => {
+        const l = latestReview(r.expert);
+        return (
+          <li key={r.agent.identity.id} data-verdict={l?.verdict ?? "UNATTESTED"} data-testid={`moc-expert-${r.agent.identity.id}`}>
+            <strong>{r.agent.title}</strong>
+            <span>{l ? EXPERT_VERDICT_LABEL[l.verdict] : "Non attesté"}</span>
+            <small>{l ? l.lecture.slice(1, 3).join(" ") || l.lecture[0] : "Aucun avis lisible."}</small>
+          </li>
+        );
+      })}
+    </ul>
+  </section>
+);
+
 export const MocVisualLabPanel: React.FC<{ rows: ProductionAgentState[]; connected: boolean }> = ({ rows, connected }) => {
   const [tab, setTab] = useState(0);
   const [component, setComponent] = useState(0);
@@ -282,7 +302,8 @@ export const MocVisualLabPanel: React.FC<{ rows: ProductionAgentState[]; connect
     body = (
       <>
         <h2>Expert Agent</h2>
-        <p className="moc-warning">Aperçu cible · aucune exécution d’agent</p>
+        <ExpertLiveList rows={rows} />
+        <p className="moc-warning">Aperçu cible ci-dessous · démonstration SYNTHETIC</p>
         <Choices items={EXPERT.map((r) => r[0])} active={expert} onPick={setExpert} label="Étapes Expert Agent" />
         <Card title={EXPERT[expert][0]}>
           <p>{EXPERT[expert][1]}</p>
