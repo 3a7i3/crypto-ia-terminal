@@ -29,6 +29,7 @@ from observability.operator_api.event_center_reader import EventCenterReader
 from observability.operator_api.storage_reader import StorageSnapshotReader, read_storage_inventory
 from observability.operator_api.venue_comparison_reader import VenueComparisonReader
 from observability.operator_api.market_flow_reader import MarketFlowReader
+from observability.operator_api.meo_publications_reader import MeoPublicationsReader
 from observability.operator_api.bbo_history_reader import BboHistoryReader
 from observability.operator_api.scanner_universe_reader import ScannerUniverseReader
 from observability.operator_api.radar_projection_reader import RadarProjectionReader
@@ -718,6 +719,22 @@ def configure_market_flow_reader(path=None):
 @app.get("/api/operator/v1/market-flow")
 def get_market_flow():
     result = _market_flow_reader.read()
+    if not result.ok:
+        return JSONResponse(status_code=503, content={"error_code": result.error_code}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=result.snapshot, headers={"Cache-Control": "no-store"})
+
+
+# MEO-BTC-01: one explicitly configured feed of sealed-slice reports; no collection or calculation here.
+_meo_publications_reader = MeoPublicationsReader()
+
+def configure_meo_publications_reader(path=None):
+    global _meo_publications_reader
+    _meo_publications_reader = MeoPublicationsReader(path)
+    return _meo_publications_reader
+
+@app.get("/api/operator/v1/meo/publications")
+def get_meo_publications():
+    result = _meo_publications_reader.read()
     if not result.ok:
         return JSONResponse(status_code=503, content={"error_code": result.error_code}, headers={"Cache-Control": "no-store"})
     return JSONResponse(content=result.snapshot, headers={"Cache-Control": "no-store"})

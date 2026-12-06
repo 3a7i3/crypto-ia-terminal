@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DISCONNECTED, readMeoCollection, reportFilename, type MeoCollection, type MeoReport } from "../lib/meoPublication";
+import { DISCONNECTED, readMeoCollection, reportFilename, type MeoCollection, type MeoPublication, type MeoReport } from "../lib/meoPublication";
+import { fetchMeoFeed } from "../lib/meoFeedClient";
 import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
 import type { SyntheticActivity } from "../lib/meoActivity";
@@ -7,6 +8,18 @@ import type { SyntheticActivity } from "../lib/meoActivity";
 const clock = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", timeStyle: "medium" });
 const date = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", dateStyle: "medium", timeStyle: "medium" });
 const inUtc = (value: string) => `${date.format(new Date(value))} UTC`;
+const natureLabel = (p: MeoPublication) => p.nature === "REAL" ? "RÉEL · HISTORICAL" : "FICTIVE";
+export const MEO_FEED_REFRESH_MS = 60_000;
+
+function connectionLabel(c: MeoCollection): string {
+  switch (c.kind) {
+    case "demo": return "DEMO";
+    case "connected": return `CONNECTÉ · ${c.evidenceKind}`;
+    case "unavailable": return "INDISPONIBLE";
+    case "loading": return "CHARGEMENT";
+    default: return "NOT_CONNECTED";
+  }
+}
 
 function TerminalClock({ instrumentId, activity, publication, reportId }: {
   instrumentId: string; activity?: SyntheticActivity; publication?: string; reportId?: string;
@@ -57,7 +70,7 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
     <button className="meo-back" type="button" onClick={back}>Retour au journal</button>
     {showRibbon && <button type="button" onClick={showRibbon}>Voir sur le ruban</button>}
     <h2 id="meo-report-title" ref={heading} tabIndex={-1}>Rapport {publication.report_id}</h2>
-    <span className="meo-fiction">FICTIVE</span>
+    <span className="meo-fiction" data-nature={publication.nature}>{natureLabel(publication)}</span>
     <dl className="meo-report-data">
       <div><dt>Producteur</dt><dd>{publication.producer.id}</dd></div>
       <div><dt>Instrument</dt><dd>{publication.market.venue} · {publication.market.market_type} · {publication.market.instrument_id}</dd></div>
@@ -99,7 +112,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
     <header className="meo-header" ref={header}>
       <div className="meo-title-line">
         <h1 id="meo-title"><span aria-hidden="true" className="meo-prompt">›_</span> MEO</h1>
-        <span className="meo-connection">{demo ? "DEMO" : "NOT_CONNECTED"}</span>
+        <span className="meo-connection">{connectionLabel(collection)}</span>
       </div>
       <TerminalClock instrumentId="BTC/USDT" activity={demo ? activity : undefined}
         publication={selected?.publication.published_at} reportId={selectedId} />
@@ -108,12 +121,18 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
     <dl className="meo-status">
       <div><dt>SOURCE</dt><dd>EXPERT AGENT</dd></div>
       {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
+      {collection.kind === "connected" && <>
+        <div><dt>COLLECTE</dt><dd>Kraken · trades · tranches scellées de 15 min</dd></div>
+        <div><dt>RETARD</dt><dd>~15 min (HISTORICAL, jamais LIVE)</dd></div>
+        <div><dt>FLUX GÉNÉRÉ</dt><dd>{inUtc(collection.generatedAt)}</dd></div>
+      </>}
     </dl>
+    {collection.kind === "unavailable" && <p role="alert">Flux MEO indisponible ({collection.code}). Ce n’est pas une absence de publication.</p>}
     {errors > 0 && <p role="alert">{errors} publication(s) refusée(s) ou indisponible(s).</p>}
     {!reports.length && !errors ? <div className="meo-empty-screen">
       <div className="meo-document-icon" aria-hidden="true"><span /><span /></div>
-      <h2>Aucune publication</h2>
-      <p>En attente des premiers rapports Expert Agent.</p>
+      <h2>{collection.kind === "unavailable" ? "Publications indisponibles" : "Aucune publication"}</h2>
+      <p>{collection.kind === "connected" ? "La collecte n’a encore rien publié." : "En attente des premiers rapports Expert Agent."}</p>
     </div> : <div className="meo-layout" data-selected={Boolean(selected)}>
       <section className="meo-card meo-journal" aria-labelledby="meo-journal-title">
         <h2 id="meo-journal-title">Journal des publications</h2>
@@ -129,7 +148,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
               <small>{publication.published_at ? inUtc(publication.published_at) : "Heure non renseignée"}</small>
               <span className="meo-entry-source">{publication.producer.id}</span>
               <strong>{publication.report_id}</strong>
-              <span className="meo-fiction">FICTIVE</span>
+              <span className="meo-fiction" data-nature={publication.nature}>{natureLabel(publication)}</span>
               <span className="meo-entry-body">{publication.content.body}</span>
             </button>
           </li>)}
@@ -148,4 +167,24 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
       <span>MEO V0.1</span>
     </footer>}
   </section>;
+}
+
+/** Route of the Terminal: reads the GET-only feed now and every minute; a failure stays visible. */
+export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REFRESH_MS }: {
+  load?: (signal?: AbortSignal) => Promise<MeoCollection>; refreshMs?: number;
+}) {
+  const [collection, setCollection] = useState<MeoCollection>({ kind: "loading" });
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const tick = async () => {
+      const next = await load(controller.signal);
+      if (controller.signal.aborted) return;
+      setCollection(next);
+      timer = window.setTimeout(() => void tick(), refreshMs);
+    };
+    void tick();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [load, refreshMs]);
+  return <MeoTerminalView collection={collection} />;
 }

@@ -19,7 +19,16 @@ export type MeoReport = { publication: MeoPublication; original: string };
 
 export type MeoCollection =
   | { kind: "disconnected" }
-  | { kind: "demo"; originals: readonly string[] };
+  | { kind: "loading" }
+  | { kind: "unavailable"; code: string }
+  | { kind: "demo"; originals: readonly string[] }
+  | {
+      kind: "connected";
+      originals: readonly string[];
+      /** HISTORICAL = sealed real slices (nature REAL); SYNTHETIC = preprod venue (nature FICTIVE). */
+      evidenceKind: "HISTORICAL" | "SYNTHETIC";
+      generatedAt: string;
+    };
 
 export const DISCONNECTED: MeoCollection = { kind: "disconnected" };
 
@@ -69,7 +78,8 @@ function order(a: MeoReport, b: MeoReport): number {
 }
 
 export function readMeoCollection(collection: MeoCollection): { reports: MeoReport[]; errors: number } {
-  if (collection.kind === "disconnected") return { reports: [], errors: 0 };
+  if (collection.kind !== "demo" && collection.kind !== "connected") return { reports: [], errors: 0 };
+  const expected = collection.kind === "connected" && collection.evidenceKind === "HISTORICAL" ? "REAL" : "FICTIVE";
   if (collection.originals.length > MAX_REPORTS) return { reports: [], errors: collection.originals.length };
   const reports = new Map<string, MeoReport>();
   const conflicts = new Set<string>();
@@ -79,8 +89,8 @@ export function readMeoCollection(collection: MeoCollection): { reports: MeoRepo
     try {
       if (original.length > MAX_BYTES || encoder.encode(original).length > MAX_BYTES) throw new Error();
       const publication: unknown = JSON.parse(original);
-      if (!valid(publication) || publication.nature !== "FICTIVE" ||
-        !publication.content.body.startsWith("Rapport fictif.")) throw new Error();
+      if (!valid(publication) || publication.nature !== expected ||
+        (expected === "FICTIVE" && !publication.content.body.startsWith("Rapport fictif."))) throw new Error();
 
       const id = publication.report_id;
       const previous = reports.get(id);
@@ -96,5 +106,5 @@ export function readMeoCollection(collection: MeoCollection): { reports: MeoRepo
 
 export function reportFilename(report: MeoReport): string {
   const safeId = report.publication.report_id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
-  return `demo-meo-${safeId}.json`;
+  return `${report.publication.nature === "REAL" ? "meo" : "demo-meo"}-${safeId}.json`;
 }

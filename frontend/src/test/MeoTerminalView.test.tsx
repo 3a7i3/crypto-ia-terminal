@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MeoTerminalView } from "../views/MeoTerminalView";
+import { MeoTerminalRoute, MeoTerminalView } from "../views/MeoTerminalView";
+import { fetchMeoFeed } from "../lib/meoFeedClient";
 import { readMeoCollection, type MeoCollection } from "../lib/meoPublication";
 
 const publication = {
@@ -86,5 +87,60 @@ describe("Terminal MEO", () => {
     } finally {
       click.mockRestore();
     }
+  });
+});
+
+describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
+  const real = JSON.stringify({
+    ...publication, report_id: "MEO-BTC-20261206T103000Z", nature: "REAL", extension: undefined,
+    content: { media_type: "text/plain", body: "Tranche BTC/USDT Kraken Spot. 10:30–10:35 : 42 trades." },
+  });
+  const connected = (...originals: string[]) => ({ kind: "connected" as const, originals,
+    evidenceKind: "HISTORICAL" as "HISTORICAL" | "SYNTHETIC", generatedAt: "2026-12-06T10:45:00Z" });
+
+  it("shows real sealed-slice reports as HISTORICAL, never as fictive", () => {
+    render(<MeoTerminalView collection={connected(real)} />);
+    expect(screen.getByText("CONNECTÉ · HISTORICAL")).toBeInTheDocument();
+    expect(screen.getByText("~15 min (HISTORICAL, jamais LIVE)")).toBeInTheDocument();
+    expect(screen.getByText("RÉEL · HISTORICAL")).toBeInTheDocument();
+    expect(screen.queryByText("FICTIVE")).toBeNull();
+    expect(screen.queryByText(/Démonstration/)).toBeNull();
+  });
+
+  it("refuses fictive publications in a real feed and real ones in a synthetic feed", () => {
+    expect(readMeoCollection(connected(real, original)).errors).toBe(1);
+    expect(readMeoCollection({ ...connected(real, original), evidenceKind: "SYNTHETIC" }).reports
+      .map(r => r.publication.report_id)).toEqual(["DEMO-002"]);
+  });
+
+  it("keeps a feed failure visible instead of an empty journal", () => {
+    render(<MeoTerminalView collection={{ kind: "unavailable", code: "MEO_PUBLICATIONS_MISSING" }} />);
+    expect(screen.getByText("INDISPONIBLE")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("MEO_PUBLICATIONS_MISSING");
+    expect(screen.getByRole("heading", { name: "Publications indisponibles" })).toBeInTheDocument();
+  });
+
+  it("reads the GET feed through the route component", async () => {
+    const load = vi.fn(async () => connected(real));
+    render(<MeoTerminalRoute load={load} refreshMs={60_000} />);
+    expect(await screen.findByText("RÉEL · HISTORICAL")).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("fetchMeoFeed", () => {
+  const body = { schema: "cat.meo.publication-feed/0.1", generated_at: "2026-12-06T10:45:00Z",
+    evidence_kind: "HISTORICAL", retention_days: 7, originals: ["{}"] };
+  const respond = (status: number, value: unknown) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(value), { status })));
+
+  it("maps 200 to connected and keeps the server code of a 503", async () => {
+    respond(200, body);
+    expect(await fetchMeoFeed()).toEqual({ kind: "connected", originals: ["{}"], evidenceKind: "HISTORICAL",
+      generatedAt: "2026-12-06T10:45:00Z" });
+    respond(503, { error_code: "MEO_PUBLICATIONS_NOT_CONFIGURED" });
+    expect(await fetchMeoFeed()).toEqual({ kind: "unavailable", code: "MEO_PUBLICATIONS_NOT_CONFIGURED" });
+    respond(200, { ...body, extra: 1 });
+    expect(await fetchMeoFeed()).toEqual({ kind: "unavailable", code: "CONTRACT_INVALID" });
   });
 });
