@@ -16,7 +16,9 @@ describe("MEO activity ribbon", () => {
     render(<MeoTerminalView activity={activity} />);
     expect(screen.getByText("NOT_CONNECTED")).toBeInTheDocument();
     expect(screen.queryByText("DEMO")).toBeNull();
-    expect(screen.getByLabelText("Expert · Non raccordé")).toBeInTheDocument();
+    // Hors démo, l'histogramme synthétique n'est plus affiché du tout (O4).
+    expect(screen.queryByRole("region", { name: "Historique d’activité" })).toBeNull();
+    expect(screen.queryByLabelText("Expert · Démo")).toBeNull();
   });
 
   it("uses the selected report timestamp even when no Expert execution overlaps it", () => {

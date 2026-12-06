@@ -132,6 +132,36 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
       JSON.stringify({ ...JSON.parse(real), producer: JSON.parse(observer).producer }))).errors).toBe(2);
   });
 
+  it("shows the observer mini table and one separator per slice in the journal", () => {
+    const pub = (sid: string, code: string, name: string, published: string) => JSON.stringify({
+      ...publication, schema_version: "cat.meo.expert-publication/0.2", report_id: `MEO-BTC-${sid}-${code}`,
+      slice_id: sid, nature: "REAL", extension: undefined, published_at: published,
+      producer: { kind: "OBSERVER", id: `${code} ${name}`, method: "M-1 v1", family: "X",
+        reporter: "meo-btc-rapporteur-deterministe/2" },
+      content: { media_type: "text/plain", body: `${name} · tranche ${sid}.` },
+    });
+    render(<MeoTerminalView collection={connected(
+      pub("20261206T130000Z", "A01", "Prix et structure", "2026-12-06T13:16:00Z"),
+      pub("20261206T130000Z", "A06", "Qualité", "2026-12-06T13:16:00Z"),
+      pub("20261206T124741Z", "A01", "Prix et structure", "2026-12-06T13:02:00Z"),
+      pub("20261206T124741Z", "A04", "Activité", "2026-12-06T13:02:00Z"),
+    )} />);
+    const board = screen.getByRole("region", { name: "Observateurs" });
+    const row = (label: RegExp) => within(board).getByRole("row", { name: label });
+    expect(row(/A01 Structure/)).toHaveTextContent("13:00 UTC");
+    expect(row(/A04 Activité/)).toHaveTextContent("12:47 UTC");
+    expect(row(/A03 Liquidité/)).toHaveTextContent("Non raccordé · carnet d’ordres pas encore capturé");
+    expect(row(/A05 Volatilité/)).toHaveTextContent("Non raccordé · méthode à décider");
+    expect(row(/A02 Flux/)).toHaveTextContent("Aucun rapport publié");
+    expect(row(/A02 Flux/)).toHaveAttribute("data-state", "NONE");
+    // The synthetic activity histogram is gone outside the demo.
+    expect(screen.queryByRole("region", { name: "Historique d’activité" })).toBeNull();
+    expect(screen.getByText("Tranche 13:00 UTC")).toBeInTheDocument();
+    expect(screen.getByText("Tranche 12:47 UTC")).toBeInTheDocument();
+    fireEvent.click(within(row(/A04 Activité/)).getByRole("button", { name: "Ouvrir" }));
+    expect(screen.getByRole("article")).toHaveTextContent("Activité · tranche 20261206T124741Z.");
+  });
+
   it("keeps a feed failure visible instead of an empty journal", () => {
     render(<MeoTerminalView collection={{ kind: "unavailable", code: "MEO_PUBLICATIONS_MISSING" }} />);
     expect(screen.getByText("INDISPONIBLE")).toBeInTheDocument();

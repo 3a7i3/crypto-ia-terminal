@@ -3,6 +3,7 @@ import { DISCONNECTED, producerLabel, readMeoCollection, reportFilename, type Me
 import { fetchMeoFeed } from "../lib/meoFeedClient";
 import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
+import { MeoObserverBoard, sliceLabel } from "./MeoObserverBoard";
 import type { SyntheticActivity } from "../lib/meoActivity";
 
 const clock = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", timeStyle: "medium" });
@@ -21,8 +22,8 @@ function connectionLabel(c: MeoCollection): string {
   }
 }
 
-function TerminalClock({ instrumentId, activity, publication, reportId }: {
-  instrumentId: string; activity?: SyntheticActivity; publication?: string; reportId?: string;
+function TerminalClock({ instrumentId, activity, publication, reportId, ribbon }: {
+  instrumentId: string; activity?: SyntheticActivity; publication?: string; reportId?: string; ribbon: boolean;
 }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -36,7 +37,7 @@ function TerminalClock({ instrumentId, activity, publication, reportId }: {
       <div><strong>{instrumentId}</strong><small>Kraken · Spot</small></div>
       <span><time dateTime={time.toISOString()}>{clock.format(time)} UTC</time><small>{simulation ? "Temps simulé" : "Horloge du terminal"}</small></span>
     </div>
-    <MeoActivityRibbon key={reportId} now={time.getTime()} activity={simulation} publication={publication} reportId={reportId} />
+    {ribbon && <MeoActivityRibbon key={reportId} now={time.getTime()} activity={simulation} publication={publication} reportId={reportId} />}
   </>;
 }
 
@@ -107,6 +108,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
   ].some(value => value.toLocaleLowerCase("fr").includes(search)));
   const selected = filtered.find(({ publication }) => publication.report_id === selectedId);
   const demo = collection.kind === "demo";
+  const connected = collection.kind === "connected";
 
   return <section className="meo-terminal" aria-labelledby="meo-title">
     <header className="meo-header" ref={header}>
@@ -114,7 +116,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
         <h1 id="meo-title"><span aria-hidden="true" className="meo-prompt">›_</span> MEO</h1>
         <span className="meo-connection">{connectionLabel(collection)}</span>
       </div>
-      <TerminalClock instrumentId="BTC/USDT" activity={demo ? activity : undefined}
+      <TerminalClock instrumentId="BTC/USDT" activity={demo ? activity : undefined} ribbon={demo}
         publication={selected?.publication.published_at} reportId={selectedId} />
     </header>
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
@@ -127,6 +129,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
         <div><dt>FLUX GÉNÉRÉ</dt><dd>{inUtc(collection.generatedAt)}</dd></div>
       </>}
     </dl>
+    {connected && <MeoObserverBoard reports={reports} onOpen={id => { setQuery(""); setSelectedId(id); }} />}
     {collection.kind === "unavailable" && <p role="alert">Flux MEO indisponible ({collection.code}). Ce n’est pas une absence de publication.</p>}
     {errors > 0 && <p role="alert">{errors} publication(s) refusée(s) ou indisponible(s).</p>}
     {!reports.length && !errors ? <div className="meo-empty-screen">
@@ -142,7 +145,13 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
         {search && <p className="meo-secondary" role="status">{filtered.length} résultat(s)</p>}
         {!!reports.length && !filtered.length && <p className="meo-empty">Aucun rapport ne correspond à la recherche.</p>}
         {!!filtered.length && <ol className="meo-reports">
-          {filtered.map(({ publication }) => <li key={publication.report_id}>
+          {filtered.flatMap(({ publication }, i) => [
+            ...(publication.slice_id && publication.slice_id !== filtered[i - 1]?.publication.slice_id
+              ? [<li key={`slice-${publication.slice_id}`} role="presentation" className="meo-slice-separator">
+                <span>Tranche {sliceLabel(publication.slice_id)}</span>
+                <small>{filtered.filter(r => r.publication.slice_id === publication.slice_id).length} rapport(s)</small>
+              </li>] : []),
+            <li key={publication.report_id}>
             <button type="button" ref={selectedId === publication.report_id ? previousSelection : undefined}
               aria-pressed={selectedId === publication.report_id} onClick={() => setSelectedId(publication.report_id)}>
               <small>{publication.published_at ? inUtc(publication.published_at) : "Heure non renseignée"}</small>
@@ -151,7 +160,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
               <span className="meo-fiction" data-nature={publication.nature}>{natureLabel(publication)}</span>
               <span className="meo-entry-body">{publication.content.body}</span>
             </button>
-          </li>)}
+          </li>])}
         </ol>}
       </section>
       {selected && <ReportDetail key={selected.publication.report_id} report={selected} showRibbon={demo && activity ? () =>
