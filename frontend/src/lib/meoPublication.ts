@@ -1,11 +1,20 @@
-const VERSION = "cat.meo.expert-publication/0.1";
+const VERSION_01 = "cat.meo.expert-publication/0.1";
+const VERSION_02 = "cat.meo.expert-publication/0.2";
 const MAX_BYTES = 256 * 1024;
-const MAX_REPORTS = 100;
+const MAX_REPORTS = 400;
+
+/** 0.1: one report per slice, producer labelled EXPERT_AGENT (the label was wrong for real slices:
+ * no Expert Agent exists). 0.2: one report per MEO observer (A01 Structure, A02 Flux, A04 Activité,
+ * A06 Qualité), producer kind OBSERVER, formatted by the deterministic reporter. */
+export type MeoProducer =
+  | { kind: "EXPERT_AGENT"; id: string }
+  | { kind: "OBSERVER"; id: string; method: string; family: string; reporter: string };
 
 export type MeoPublication = {
-  schema_version: typeof VERSION;
+  schema_version: typeof VERSION_01 | typeof VERSION_02;
   report_id: string;
-  producer: { kind: "EXPERT_AGENT"; id: string };
+  producer: MeoProducer;
+  slice_id?: string;
   market: { venue: string; market_type: string; instrument_id: string };
   published_at?: string;
   analysis_period?: { start_at: string; end_at: string };
@@ -51,8 +60,12 @@ function timestamp(value: unknown): value is string {
 function valid(value: unknown): value is MeoPublication {
   if (!record(value)) return false;
   const { producer, market, content, published_at, analysis_period } = value;
-  return value.schema_version === VERSION && label(value.report_id) &&
-    record(producer) && producer.kind === "EXPERT_AGENT" && label(producer.id) &&
+  const producerOk = record(producer) && label(producer.id) && (
+    value.schema_version === VERSION_01 ? producer.kind === "EXPERT_AGENT"
+      : value.schema_version === VERSION_02 && producer.kind === "OBSERVER" &&
+        label(producer.method) && label(producer.family) && label(producer.reporter));
+  return producerOk && label(value.report_id) &&
+    (value.slice_id === undefined || label(value.slice_id)) &&
     record(market) && label(market.venue) && label(market.market_type) && label(market.instrument_id) &&
     record(content) && content.media_type === "text/plain" && typeof content.body === "string" &&
     (published_at === undefined || timestamp(published_at)) &&
@@ -102,6 +115,14 @@ export function readMeoCollection(collection: MeoCollection): { reports: MeoRepo
   }
   for (const id of conflicts) reports.delete(id);
   return { reports: [...reports.values()].sort(order), errors: errors + conflicts.size };
+}
+
+/** Who produced a report, as shown to the operator. A real 0.1 report was made by the deterministic
+ * reporter, never by an Expert Agent: its old label is named as such, not repeated. */
+export function producerLabel(p: MeoPublication): string {
+  if (p.producer.kind === "OBSERVER") return `Observateur ${p.producer.id} · ${p.producer.method}`;
+  return p.nature === "REAL" ? `${p.producer.id} · ancienne étiquette « Expert Agent » (rapporteur, pas un agent)`
+    : `Expert Agent (démo) · ${p.producer.id}`;
 }
 
 export function reportFilename(report: MeoReport): string {

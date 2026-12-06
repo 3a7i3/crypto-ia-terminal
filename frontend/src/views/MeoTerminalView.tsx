@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DISCONNECTED, readMeoCollection, reportFilename, type MeoCollection, type MeoPublication, type MeoReport } from "../lib/meoPublication";
+import { DISCONNECTED, producerLabel, readMeoCollection, reportFilename, type MeoCollection, type MeoPublication, type MeoReport } from "../lib/meoPublication";
 import { fetchMeoFeed } from "../lib/meoFeedClient";
 import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
@@ -72,7 +72,7 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
     <h2 id="meo-report-title" ref={heading} tabIndex={-1}>Rapport {publication.report_id}</h2>
     <span className="meo-fiction" data-nature={publication.nature}>{natureLabel(publication)}</span>
     <dl className="meo-report-data">
-      <div><dt>Producteur</dt><dd>{publication.producer.id}</dd></div>
+      <div><dt>Producteur</dt><dd>{producerLabel(publication)}</dd></div>
       <div><dt>Instrument</dt><dd>{publication.market.venue} · {publication.market.market_type} · {publication.market.instrument_id}</dd></div>
       <div><dt>Publié le</dt><dd>{publication.published_at ? inUtc(publication.published_at) : "Heure non renseignée"}</dd></div>
       <div><dt>Période analysée</dt><dd>{publication.analysis_period
@@ -103,7 +103,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
   const searchInput = useRef<HTMLInputElement>(null);
   const search = query.trim().toLocaleLowerCase("fr");
   const filtered = reports.filter(({ publication }) => [
-    publication.report_id, publication.producer.id, publication.content.body,
+    publication.report_id, producerLabel(publication), publication.content.body,
   ].some(value => value.toLocaleLowerCase("fr").includes(search)));
   const selected = filtered.find(({ publication }) => publication.report_id === selectedId);
   const demo = collection.kind === "demo";
@@ -119,7 +119,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
     </header>
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
     <dl className="meo-status">
-      <div><dt>SOURCE</dt><dd>EXPERT AGENT</dd></div>
+      <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A04 A06"}</dd></div>
       {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
       {collection.kind === "connected" && <>
         <div><dt>COLLECTE</dt><dd>Kraken · trades · tranches scellées de 15 min</dd></div>
@@ -132,7 +132,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
     {!reports.length && !errors ? <div className="meo-empty-screen">
       <div className="meo-document-icon" aria-hidden="true"><span /><span /></div>
       <h2>{collection.kind === "unavailable" ? "Publications indisponibles" : "Aucune publication"}</h2>
-      <p>{collection.kind === "connected" ? "La collecte n’a encore rien publié." : "En attente des premiers rapports Expert Agent."}</p>
+      <p>{collection.kind === "connected" ? "La collecte n’a encore rien publié." : (demo ? "En attente des premiers rapports Expert Agent." : "En attente des premiers rapports des observateurs MEO.")}</p>
     </div> : <div className="meo-layout" data-selected={Boolean(selected)}>
       <section className="meo-card meo-journal" aria-labelledby="meo-journal-title">
         <h2 id="meo-journal-title">Journal des publications</h2>
@@ -146,7 +146,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
             <button type="button" ref={selectedId === publication.report_id ? previousSelection : undefined}
               aria-pressed={selectedId === publication.report_id} onClick={() => setSelectedId(publication.report_id)}>
               <small>{publication.published_at ? inUtc(publication.published_at) : "Heure non renseignée"}</small>
-              <span className="meo-entry-source">{publication.producer.id}</span>
+              <span className="meo-entry-source">{producerLabel(publication)}</span>
               <strong>{publication.report_id}</strong>
               <span className="meo-fiction" data-nature={publication.nature}>{natureLabel(publication)}</span>
               <span className="meo-entry-body">{publication.content.body}</span>
@@ -164,7 +164,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity }: {
     {!demo && <footer className="meo-footer">
       <span><span>{reports.length}</span> rapport{reports.length > 1 ? "s" : ""}</span>
       <span className="meo-footer-label">PUBLICATIONS</span>
-      <span>MEO V0.1</span>
+      <span>MEO V0.2</span>
     </footer>}
   </section>;
 }

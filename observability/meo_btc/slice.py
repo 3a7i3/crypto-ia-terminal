@@ -3,7 +3,7 @@
 Layout under the operator base directory (created by the install script, owned by the collector):
     captures/<YYYYMMDD>/<slice_id>/   sealed pilot evidence (manifest.json, events.jsonl, frames.bin)  0700
     memory/<YYYYMMDD>/                one MEO-04 memory root per UTC day (256-session bound)           0700
-    publications/items/<id>.json      one immutable publication per slice (kept)                      0755/0644
+    publications/items/<id>.json      one immutable publication per observer and slice (kept)         0755/0644
     publications/feed.json            the last FEED_MAX publications, the only file the API reads      0644
     ledger.jsonl                      append-only digests of every slice and every purge (kept)
 Captures and memory days older than ``retention_days`` are deleted; their digests stay in the ledger
@@ -33,7 +33,7 @@ from observability.radar_composite import pilot as l3
 from . import report as rp
 
 FEED_SCHEMA = "cat.meo.publication-feed/0.1"
-FEED_MAX = 96                      # one UTC day of 15-minute slices (the Terminal shows at most 100)
+FEED_MAX = 384                     # one UTC day of 15-minute slices × 4 observers (A01, A02, A04, A06)
 RETENTION_DAYS = 7                 # decision Mathieu 2026-12-06 (D4)
 MEMORY_BUDGET_BYTES = 2048 * 1024 * 1024
 MIN_FREE_BYTES = 2 * 1024 ** 3
@@ -153,7 +153,7 @@ def run_slice(base, *, synthetic: bool = False, code_sha256: str | None = None, 
     cap_day = _private_dir(b / "captures" / day, 0o700)
     out = cap_day / sid
     entry = {"type": "SLICE", "slice_id": sid, "synthetic": synthetic, "capture_dir": str(out)}
-    capture, reading, memory, failure = {}, None, None, None
+    capture, reading, memory, failure, report = {}, None, None, None, None
     try:
         pilot, code = _capture(out, synthetic=synthetic, code_sha256=code_sha256, start_ns=start)
         capture.update(status="COMPLETED" if code == 0 else "STOPPED", exit_code=code,
@@ -170,6 +170,7 @@ def run_slice(base, *, synthetic: bool = False, code_sha256: str | None = None, 
                            events_sha256=_sha(members["events.jsonl"]), frames_sha256=_sha(members["frames.bin"]))
             verified = me.verify_capture(members, None)
             reading = verified["reading"]
+            report = json.loads(verified["report_bytes"])
             root = b / "memory" / day
             if not root.exists():
                 init_root(str(root), verified["identity"]["partition"], MEMORY_BUDGET_BYTES)
@@ -177,21 +178,24 @@ def run_slice(base, *, synthetic: bool = False, code_sha256: str | None = None, 
             if memory.get("reading_sha256") != mc.sha256(verified["reading_bytes"]):
                 raise mc.MemoryRefusal(mc.PROOF_CORRUPT, "READING_SHA_DIFFERS_FROM_MEMORY")
         except mc.MemoryRefusal as exc:
-            failure, reading = f"MEMORY_{exc.category}:{exc.detail}", None
+            failure, reading, report = f"MEMORY_{exc.category}:{exc.detail}", None, None
         except OSError as exc:
-            failure, reading = f"EVIDENCE_UNREADABLE:{errno.errorcode.get(exc.errno, exc.errno)}", None
+            failure, reading, report = f"EVIDENCE_UNREADABLE:{errno.errorcode.get(exc.errno, exc.errno)}", None, None
     published = now_ns()
-    pub = rp.build(slice_id=sid, published_ns=published, synthetic=synthetic, capture=capture,
-                   reading=reading, memory=memory, failure=failure)
-    data = rp.canonical(pub)
-    item = b / "publications" / "items" / f"{pub['report_id']}.json"
-    fd = os.open(item, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
+    pubs = rp.build(slice_id=sid, published_ns=published, synthetic=synthetic, capture=capture,
+                    reading=reading, memory=memory, failure=failure, report=report)
+    digests = {}
+    for pub in pubs:
+        data = rp.canonical(pub)
+        item = b / "publications" / "items" / f"{pub['report_id']}.json"
+        fd = os.open(item, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        digests[pub["report_id"]] = _sha(data)
     write_feed(b, synthetic=synthetic, now_ns=published)
-    entry.update(capture=capture, failure=failure, publication_sha256=_sha(data), report_id=pub["report_id"],
+    entry.update(capture=capture, failure=failure, publications=digests,
                  reading_sha256=(memory or {}).get("reading_sha256"),
                  memory={k: (memory or {}).get(k) for k in ("result", "knowledge_seq", "import_sha256")},
                  at=rp.iso(published - published % 1_000_000_000))
@@ -300,7 +304,7 @@ def loop(base, *, code_sha256: str | None, synthetic: bool = False, max_slices: 
                 entry = {"failure": str(exc)}
             done += 1
             failures = 0 if entry.get("failure") is None else failures + 1
-            print(json.dumps({k: entry.get(k) for k in ("slice_id", "report_id", "failure")}), flush=True)
+            print(json.dumps({k: entry.get(k) for k in ("slice_id", "publications", "failure")}), flush=True)
             _sleep(backoff_s(entry, failures))
     finally:
         os.close(fd)

@@ -12,10 +12,11 @@ from pathlib import Path
 import stat
 
 FEED_SCHEMA = "cat.meo.publication-feed/0.1"
-PUBLICATION_SCHEMA = "cat.meo.expert-publication/0.1"
+# 0.1 = first real slice (2026-12-06 13:02Z), kept as published; 0.2 = one publication per observer.
+PUBLICATION_SCHEMAS = ("cat.meo.expert-publication/0.1", "cat.meo.expert-publication/0.2")
 FEED_KEYS = {"schema", "generated_at", "evidence_kind", "retention_days", "originals"}
 MAX_BYTES = 4_000_000
-MAX_ORIGINALS = 100
+MAX_ORIGINALS = 400
 MAX_ORIGINAL_BYTES = 256 * 1024
 
 
@@ -55,7 +56,7 @@ def check_feed(doc):
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_ORIGINAL_BYTES:
             raise ValueError("FEED_ORIGINAL_SIZE")
         pub = _strict(raw)
-        if not isinstance(pub, dict) or pub.get("schema_version") != PUBLICATION_SCHEMA:
+        if not isinstance(pub, dict) or pub.get("schema_version") not in PUBLICATION_SCHEMAS:
             raise ValueError("FEED_PUBLICATION_SCHEMA")
         if pub.get("nature") != ("FICTIVE" if doc["evidence_kind"] == "SYNTHETIC" else "REAL"):
             raise ValueError("FEED_NATURE_MISMATCH")

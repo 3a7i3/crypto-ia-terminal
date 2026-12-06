@@ -24,7 +24,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Terminal MEO", () => {
   it("displays a disconnected and empty terminal by default", () => {
     render(<MeoTerminalView />);
-    expect(screen.getByText("EXPERT AGENT")).toBeInTheDocument();
+    expect(screen.getByText("OBSERVATEURS MEO · A01 A02 A04 A06")).toBeInTheDocument();
+    expect(screen.queryByText("EXPERT AGENT")).toBeNull();
     expect(screen.getByText("NOT_CONNECTED")).toBeInTheDocument();
     expect(screen.getByText("PUBLICATIONS")).toBeInTheDocument();
     expect(screen.getByText("0")).toBeInTheDocument();
@@ -111,6 +112,24 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
     expect(readMeoCollection(connected(real, original)).errors).toBe(1);
     expect(readMeoCollection({ ...connected(real, original), evidenceKind: "SYNTHETIC" }).reports
       .map(r => r.publication.report_id)).toEqual(["DEMO-002"]);
+  });
+
+  it("names each MEO observer as producer and never calls the real 0.1 report an Expert Agent", () => {
+    const observer = JSON.stringify({
+      ...publication, schema_version: "cat.meo.expert-publication/0.2", report_id: "MEO-BTC-20261206T124741Z-A01",
+      slice_id: "20261206T124741Z", nature: "REAL", extension: undefined,
+      producer: { kind: "OBSERVER", id: "A01 Prix et structure", method: "STRUCT-OHLC-1 v1", family: "STRUCTURE",
+        reporter: "meo-btc-rapporteur-deterministe/2" },
+      content: { media_type: "text/plain", body: "Prix et structure · tranche 20261206T124741Z." },
+    });
+    render(<MeoTerminalView collection={connected(real, observer)} />);
+    expect(screen.getByText("Observateur A01 Prix et structure · STRUCT-OHLC-1 v1")).toBeInTheDocument();
+    expect(screen.getByText(/ancienne étiquette « Expert Agent » \(rapporteur, pas un agent\)/)).toBeInTheDocument();
+    expect(screen.queryByText("EXPERT AGENT")).toBeNull();
+    // A 0.2 publication cannot claim the Expert Agent, and a 0.1 one cannot claim an observer.
+    expect(readMeoCollection(connected(
+      JSON.stringify({ ...JSON.parse(observer), producer: { kind: "EXPERT_AGENT", id: "x" } }),
+      JSON.stringify({ ...JSON.parse(real), producer: JSON.parse(observer).producer }))).errors).toBe(2);
   });
 
   it("keeps a feed failure visible instead of an empty journal", () => {
