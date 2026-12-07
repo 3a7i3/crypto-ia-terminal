@@ -42,7 +42,7 @@ def test_synthetic_slice_end_to_end(base):
     check_feed(feed)
     assert feed["evidence_kind"] == "SYNTHETIC" and feed["retention_days"] == 7
     pubs = {json.loads(o)["report_id"]: json.loads(o) for o in feed["originals"]}
-    assert sorted(pubs) == ["MEO-BTC-" + entry["slice_id"] + "-" + a for a in ("A01", "A02", "A04", "A06")]
+    assert sorted(pubs) == ["MEO-BTC-" + entry["slice_id"] + "-" + a for a in ("A01", "A02", "A04", "A05", "A06")]
     for raw in feed["originals"]:
         pub = json.loads(raw)
         assert pub["schema_version"] == "cat.meo.expert-publication/0.2" and pub["slice_id"] == entry["slice_id"]
@@ -50,7 +50,7 @@ def test_synthetic_slice_end_to_end(base):
         assert pub["nature"] == "FICTIVE" and pub["content"]["body"].startswith("Rapport fictif.")
         assert any("HISTORICAL, jamais LIVE" in x for x in pub["limitations"])
         assert rp.canonical(pub).decode() == raw
-    assert ledger(base)[-1]["publications"] == entry["publications"] and len(entry["publications"]) == 4
+    assert ledger(base)[-1]["publications"] == entry["publications"] and len(entry["publications"]) == 5
 
 
 def test_report_leaves_out_snapshot_windows_and_keeps_exact_values():
@@ -114,7 +114,7 @@ def test_two_slices_same_day_and_retention(base):
     assert sl.purge(base, now_ns=T0) == ["captures/20200101", "memory/20200101"]
     assert not old.exists() and (base / "captures" / second["slice_id"][:8]).exists()
     assert ledger(base)[-1]["type"] == "PURGE" and ledger(base)[-1]["reason"] == "RETENTION_7_DAYS"
-    assert len(list((base / "publications" / "items").iterdir())) == 8  # report texts are kept
+    assert len(list((base / "publications" / "items").iterdir())) == 10  # report texts are kept
 
 
 def test_backoff_and_lock(base):
@@ -156,7 +156,7 @@ def test_get_route_serves_the_feed_read_only(base):
 
 def test_no_engine_import_outside_the_memory_bridge():
     import ast
-    allowed = {"__future__", "decimal", "errno", "fcntl", "hashlib", "json", "os", "shutil", "signal", "stat", "time",
+    allowed = {"__future__", "decimal", "errno", "fractions", "fcntl", "hashlib", "json", "os", "shutil", "signal", "stat", "time",
                "datetime", "pathlib", "argparse", "sys", "observability.meo_memory", "observability.meo_memory.store",
                "observability.radar_composite"}
     for p in Path("observability/meo_btc").glob("*.py"):
@@ -167,3 +167,86 @@ def test_no_engine_import_outside_the_memory_bridge():
                 assert {a.name for a in n.names} <= allowed, p
             elif isinstance(n, ast.ImportFrom) and n.level == 0:
                 assert n.module in allowed, (p, n.module)
+
+
+# --- É5 V1: A05 VOL-RV-1M-1 and the machine-readable facts -------------------------------------------
+
+def _bar(i, close, status="OBSERVED", base=1_000_000_000_000):
+    start = base + i * 60_000_000_000
+    return {"start_ns": str(start), "end_ns": str(start + 60_000_000_000), "status": status,
+            "close": close if status == "OBSERVED" else None}
+
+
+def _window(k, closes, status="COVERED", base=1_000_000_000_000):
+    start = base + k * 300_000_000_000
+    bars = [_bar(5 * k + i, c, "OBSERVED" if c else "OBSERVED_ZERO", base) for i, c in enumerate(closes)]
+    return ({"start_ns": str(start), "end_ns": str(start + 300_000_000_000), "status": status, "bars": bars},
+            {"start_ns": str(start), "exclusion_reason": None})
+
+
+def _vol(*windows):
+    from observability.meo_btc import observers as ob
+    report = {"windows": [w for w, _r in windows]}
+    reading = {"windows": [r for _w, r in windows]}
+    return ob.volatility(report, reading)
+
+
+def test_a05_simple_returns_are_exact_and_rounded_once():
+    # 100 -> 101 -> 100 -> 100 -> 102 : r = 1/100, -1/101, 0, 2/100
+    out = _vol(_window(0, ["100", "101", "100", "100", "102"]))
+    row = out["windows"][0]
+    assert out["method"] == {"id": "VOL-RV-1M-1", "version": "1", "family": "VOLATILITY", "name": "Volatilité"}
+    assert row["returns"] == ["0.01", "-0.009900990099", "0", "0.02"] and row["return_count"] == 4
+    # Σ r² = 1/10^4 + 1/101² + 0 + 4/10^4 = 0.0005 + 0.0000980296049407... -> one rounding at 12 decimals
+    assert row["realized_variance"] == "0.000598029605" and row["max_abs_return"] == "0.02"
+    assert row["broken_pairs"] == 0 and row["reason"] is None
+
+
+def test_a05_never_fills_an_empty_minute_nor_chains_across_a_hole():
+    out = _vol(_window(0, ["100", None, "101", "102", "102"]),      # empty minute breaks two pairs
+               _window(1, ["102", "103", "103", "103", "103"], status="PARTIALLY_COVERED"),
+               _window(2, ["103", "103", "103", "103", "104"]))
+    w0, w1, w2 = out["windows"]
+    assert w0["return_count"] == 2 and w0["broken_pairs"] == 2
+    assert w1["realized_variance"] is None and w1["reason"] == "WINDOW_NOT_COVERED" and w1["returns"] == []
+    assert w2["return_count"] == 4
+    # Two separate runs: the partial window is a hole, no return is formed across it.
+    assert [r["windows"] for r in out["runs"]] == [1, 1]
+
+
+def test_a05_contiguous_windows_form_one_run_including_the_boundary_minute():
+    out = _vol(_window(0, ["100"] * 5), _window(1, ["100", "100", "100", "100", "110"]))
+    (run,) = out["runs"]
+    assert run["windows"] == 2 and run["return_count"] == 9 and run["realized_variance"] == "0.01"
+
+
+def test_a05_without_any_adjacent_observed_minutes_stays_unknown_not_zero():
+    out = _vol(_window(0, ["100", None, "101", None, "102"]))
+    row = out["windows"][0]
+    assert row["realized_variance"] is None and row["reason"] == "NO_ADJACENT_OBSERVED_MINUTES"
+    assert row["return_count"] == 0
+
+
+def test_publications_carry_facts_without_market_values(base):
+    entry = sl.run_slice(base, synthetic=True, now_ns=clock(T0, T0 + 2_000_000_000))
+    feed = json.loads((base / "publications" / "feed.json").read_text())
+    pubs = {json.loads(o)["producer"]["id"][:3]: json.loads(o) for o in feed["originals"]}
+    assert set(pubs) == {"A01", "A02", "A04", "A05", "A06"}
+    for code, pub in pubs.items():
+        facts = pub["facts"]
+        assert facts["observer"] == code and facts["method"] == pub["producer"]["method"]
+        if code != "A06":
+            assert set(facts) == {"observer", "method", "windows", "windows_with_values", "unknown_reasons"}
+            assert 0 <= facts["windows_with_values"] <= facts["windows"]
+    a06 = pubs["A06"]["facts"]
+    assert a06["capture_status"] == "COMPLETED" and a06["quality_state"] == "DEGRADED"
+    assert "PROBATION" in a06["quality_reason_codes"] and a06["failure"] is None
+    assert "Volatilité · tranche " + entry["slice_id"] in pubs["A05"]["content"]["body"]
+    assert any("rendements log reste UNKNOWN" in x for x in pubs["A05"]["limitations"])
+
+
+def test_failure_publication_has_quality_facts(base, monkeypatch):
+    pubs = rp.build(slice_id="S", published_ns=T0, synthetic=False, capture={"status": "STOPPED", "stop_code": "X"},
+                    reading=None, memory=None, failure="CAPTURE_STOPPED")
+    (pub,) = pubs
+    assert pub["facts"]["failure"] == "CAPTURE_STOPPED" and pub["facts"]["quality_state"] == "NOT_AVAILABLE"

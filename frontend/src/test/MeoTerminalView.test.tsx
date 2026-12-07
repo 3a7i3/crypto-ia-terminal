@@ -24,7 +24,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Terminal MEO", () => {
   it("displays a disconnected and empty terminal by default", () => {
     render(<MeoTerminalView />);
-    expect(screen.getByText("OBSERVATEURS MEO · A01 A02 A04 A06")).toBeInTheDocument();
+    expect(screen.getByText("OBSERVATEURS MEO · A01 A02 A04 A05 A06")).toBeInTheDocument();
     expect(screen.queryByText("EXPERT AGENT")).toBeNull();
     expect(screen.getByText("NOT_CONNECTED")).toBeInTheDocument();
     expect(screen.getByText("PUBLICATIONS")).toBeInTheDocument();
@@ -145,6 +145,7 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
       pub("20261206T130000Z", "A06", "Qualité", "2026-12-06T13:16:00Z"),
       pub("20261206T124741Z", "A01", "Prix et structure", "2026-12-06T13:02:00Z"),
       pub("20261206T124741Z", "A04", "Activité", "2026-12-06T13:02:00Z"),
+      pub("20261206T130000Z", "A05", "Volatilité", "2026-12-06T13:16:00Z"),
       JSON.stringify({ ...JSON.parse(real), report_id: "MEO-BTC-20261206T121500Z" }),
     )} />);
     const board = screen.getByRole("region", { name: "Observateurs" });
@@ -152,7 +153,8 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
     expect(row(/A01 Structure/)).toHaveTextContent("13:00 UTC");
     expect(row(/A04 Activité/)).toHaveTextContent("12:47 UTC");
     expect(row(/A03 Liquidité/)).toHaveTextContent("Non raccordé · carnet d’ordres pas encore capturé");
-    expect(row(/A05 Volatilité/)).toHaveTextContent("Non raccordé · méthode à décider");
+    expect(row(/A05 Volatilité/)).toHaveTextContent("13:00 UTC");
+    expect(row(/A05 Volatilité/)).toHaveAttribute("data-state", "PUBLISHED");
     expect(row(/A02 Flux/)).toHaveTextContent("Aucun rapport publié");
     expect(row(/A02 Flux/)).toHaveAttribute("data-state", "NONE");
     // The synthetic activity histogram is gone outside the demo.
@@ -171,6 +173,31 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
     const buttons = [...container.querySelectorAll(".meo-terminal button")];
     expect(buttons.length).toBeGreaterThan(2);
     expect(buttons.filter(b => !b.hasAttribute("class"))).toEqual([]);
+  });
+
+  it("shows the expert review of the MEO slices with its own rules, never a market opinion", () => {
+    const expert = {
+      status: "OK" as const, total: 3, pending: 0,
+      items: [{ verdict: "VALID", reason: null, summary: {
+        published_utc: "2026-12-06T22:20:50Z", verdict: "A_SURVEILLER" as const,
+        lecture: ["MEO BTC/USDT · tranche 20261206T220000Z · avis À surveiller.", "60 min sans tranche avant celle-ci : collecte interrompue ou relancée."],
+        rules: [{ rule: "M3", outcome: "WARN", text: "Écart de 3600 s avec la tranche précédente (attendu ≤ 1200 s)." }],
+        reviewed: { file: "20261206T220000Z", started_utc: "2026-12-06T22:00:00Z", result_status: "READ" },
+        findings: { new: 0, known: 0, resolved: 0 }, unknowns: { new: 0, known: 0, resolved: 0 }, metrics_changed: [],
+      } }],
+    };
+    render(<MeoTerminalView collection={connected(real)} expert={expert} />);
+    const block = screen.getByRole("region", { name: "Avis de l’expert sur les tranches MEO" });
+    expect(block).toHaveTextContent("À surveiller");
+    expect(block).toHaveTextContent("Règles appliquées (M1–M5)");
+    expect(block).toHaveTextContent("Tranche revue");
+    expect(block).toHaveTextContent("Il ne dit rien du prix");
+    expect(block.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("shows no expert block outside a connected feed", () => {
+    render(<MeoTerminalView expert={{ status: "LOADING" }} />);
+    expect(screen.queryByRole("region", { name: "Avis de l’expert sur les tranches MEO" })).toBeNull();
   });
 
   it("keeps a feed failure visible instead of an empty journal", () => {

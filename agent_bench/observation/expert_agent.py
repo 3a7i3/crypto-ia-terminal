@@ -15,16 +15,26 @@ Sortie : une enveloppe `cat.observation.runtime-invocation.v1` par cycle revu, d
 
 Idempotence : un cycle n'est revu que s'il est postérieur au dernier cycle revu pour cette cible.
 Premier passage pour une cible : seul son dernier cycle est revu (pas de rattrapage).
+
+Périmètre 2 (É5 V4, GO Mathieu 2026-12-06 22:01Z) : mission de domaine `MEO_PUBLICATION_REVIEW`.
+L'unité revue est une tranche MEO scellée (toutes ses publications A01–A06), lue dans une copie du
+flux `cat.meo.publication-feed/0.1` rapatriée en GET sur la VM agents (`meo_feed_pull`). Règles
+M1–M5 : intégrité, complétude, régularité, qualité déclarée par A06, inconnues. L'expert lit les
+`facts` des publications, jamais leur texte, et ne dit rien du prix, de la direction ni d'un niveau
+de marché ; il ne compare aucune valeur de marché entre tranches.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import secrets
 import signal
+import stat
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_bench.observation import contract as c
@@ -36,6 +46,13 @@ from agent_bench.observation import runtime_observer as ro
 EXPERT_MISSION_CONTRACT = "cat.observation.expert-mission.v1"
 AGENT_ID = "expert-agent"
 DOMAIN = "AGENT_CYCLE_REVIEW"
+MEO_DOMAIN = "MEO_PUBLICATION_REVIEW"
+MEO_TARGET_KEYS = {"agent_id", "feed", "rhythm_s", "expected_observers"}
+MEO_FEED_SCHEMA = "cat.meo.publication-feed/0.1"
+MEO_PUBLICATION_SCHEMA = "cat.meo.expert-publication/0.2"
+MEO_MARKET = {"venue": "Kraken", "market_type": "Spot", "instrument_id": "BTC/USDT"}
+MEO_FEED_MAX_BYTES = 8 * 1024 * 1024
+MEO_OBSERVERS = ("A01", "A02", "A03", "A04", "A05", "A06")
 MISSION_KEYS = {"contract", "agent_id", "mission_id", "domain", "profile", "targets", "budget"}
 TARGET_KEYS = {"agent_id", "runner_id", "profile_blob_sha1", "reports", "rhythm_s"}
 MAX_TARGETS = 8
@@ -72,7 +89,7 @@ def _safe_rel(p) -> bool:
 def validate_mission(m) -> None:
     if not isinstance(m, dict) or set(m) != MISSION_KEYS:
         raise ex.Refused("MISSION_REJECTED", "schéma")
-    if m["contract"] != EXPERT_MISSION_CONTRACT or m["agent_id"] != AGENT_ID or m["domain"] != DOMAIN:
+    if m["contract"] != EXPERT_MISSION_CONTRACT or m["agent_id"] != AGENT_ID or m["domain"] not in (DOMAIN, MEO_DOMAIN):
         raise ex.Refused("MISSION_REJECTED", "contrat ou agent")
     if m["mission_id"] != mission_id_of(m):
         raise ex.Refused("MISSION_REJECTED", "mission_id")
@@ -85,6 +102,18 @@ def validate_mission(m) -> None:
         raise ex.Refused("MISSION_REJECTED", "cibles")
     seen = set()
     for t in ts:
+        if m["domain"] == MEO_DOMAIN:
+            exp = t.get("expected_observers") if isinstance(t, dict) else None
+            if not (isinstance(t, dict) and set(t) == MEO_TARGET_KEYS and inv.ID_RE.match(str(t["agent_id"]))
+                    and t["agent_id"] != AGENT_ID and _safe_rel(t["feed"])
+                    and isinstance(t["rhythm_s"], int) and not isinstance(t["rhythm_s"], bool)
+                    and 60 <= t["rhythm_s"] <= 86400 and isinstance(exp, list) and exp
+                    and exp == sorted(set(exp)) and all(o in MEO_OBSERVERS for o in exp) and "A06" in exp):
+                raise ex.Refused("MISSION_REJECTED", "cible MEO")
+            if t["agent_id"] in seen:
+                raise ex.Refused("MISSION_REJECTED", "cible en double")
+            seen.add(t["agent_id"])
+            continue
         if not (isinstance(t, dict) and set(t) == TARGET_KEYS and inv.ID_RE.match(str(t["agent_id"]))
                 and t["agent_id"] != AGENT_ID and inv.ID_RE.match(str(t["runner_id"]))
                 and inv.HEX40.match(str(t["profile_blob_sha1"])) and _safe_rel(t["reports"])
@@ -391,11 +420,258 @@ def review_cycle(cyc: dict, previous: dict | None, history: list, target: dict) 
 def review_content(review: dict, mission: dict, rmid: str) -> dict:
     status = "COMPLETE" if review["verdict"] != "INDETERMINE" and review["reviewed"]["validation"] == "VALID" \
         else "PARTIAL"
-    return {"contract": inv.RUNTIME_REPORT_CONTRACT, "agent_id": AGENT_ID, "mission_id": rmid, "domain": DOMAIN,
+    return {"contract": inv.RUNTIME_REPORT_CONTRACT, "agent_id": AGENT_ID, "mission_id": rmid, "domain": mission["domain"],
             "expert_mission_id": mission["mission_id"],
             "profile": {"path": "profile:" + mission["profile"]["source_path"],
                         "blob_sha1": mission["profile"]["blob_sha1"]},
             "status": status, "review": review, "limits": LIMITS}
+
+
+# --- Périmètre 2 : tranches MEO publiées (É5 V4) ------------------------------------------------
+
+SLICE_RE = re.compile(r"^\d{8}T\d{6}Z$")
+
+
+def _strict_json(raw: str):
+    def pairs(items):
+        out = {}
+        for k, v in items:
+            if k in out:
+                raise ValueError("DUPLICATE_KEY")
+            out[k] = v
+        return out
+
+    def constant(_):
+        raise ValueError("NONFINITE")
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
+
+
+def read_meo_feed(root: Path, rel: str) -> dict:
+    """Copie locale du flux MEO, lue sans suivre de lien. Lève OSError / ValueError (flux illisible)."""
+    parts = rel.split("/")
+    dfd = rd._open_dir(root, *parts[:-1])
+    try:
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dfd)
+    finally:
+        os.close(dfd)
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MEO_FEED_MAX_BYTES:
+            raise ValueError("FEED_NOT_REGULAR_OR_TOO_LARGE")
+        raw = fh.read(MEO_FEED_MAX_BYTES + 1)
+    if len(raw) > MEO_FEED_MAX_BYTES:
+        raise ValueError("FEED_TOO_LARGE")
+    doc = _strict_json(raw.decode("utf-8"))
+    if not (isinstance(doc, dict) and doc.get("schema") == MEO_FEED_SCHEMA and isinstance(doc.get("originals"), list)):
+        raise ValueError("FEED_SCHEMA")
+    if doc.get("evidence_kind") != "HISTORICAL":
+        raise ValueError("FEED_NOT_HISTORICAL")
+    return doc
+
+
+def _observer_of(pub) -> str | None:
+    prod = pub.get("producer") if isinstance(pub, dict) else None
+    pid = prod.get("id") if isinstance(prod, dict) else None
+    code = pid[:3] if isinstance(pid, str) else None
+    return code if code in MEO_OBSERVERS else None
+
+
+def meo_slices(doc: dict) -> tuple[dict, set]:
+    """{slice_id: {"pubs": {code: pub}, "sha": {code: sha256}, "problems": [...]}} et observateurs vus.
+
+    Seules les publications 0.2 portent un slice_id : les 0.1 (avant le 6 déc. 13:30Z) sont ignorées."""
+    slices, seen = {}, set()
+    for raw in doc["originals"]:
+        if not isinstance(raw, str):
+            continue
+        sha = inv.hashlib_sha256(raw.encode("utf-8"))
+        try:
+            pub = _strict_json(raw)
+        except ValueError:
+            continue  # sans slice_id lisible, la publication ne peut être rattachée à aucune tranche
+        if not isinstance(pub, dict) or pub.get("schema_version") != MEO_PUBLICATION_SCHEMA:
+            continue
+        sid = pub.get("slice_id")
+        if not (isinstance(sid, str) and SLICE_RE.match(sid)):
+            continue
+        sl = slices.setdefault(sid, {"pubs": {}, "sha": {}, "problems": []})
+        code = _observer_of(pub)
+        if code is None:
+            sl["problems"].append(f"producteur inconnu dans {str(pub.get('report_id'))[:80]}")
+            continue
+        seen.add(code)
+        if code in sl["pubs"] and sl["sha"][code] != sha:
+            sl["problems"].append(f"{code} publié deux fois avec des contenus différents")
+            continue
+        sl["pubs"][code], sl["sha"][code] = pub, sha
+    return slices, seen
+
+
+def _slice_ts(sid: str) -> float:
+    return datetime.strptime(sid, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+def _a06(sl):
+    pub = (sl or {}).get("pubs", {}).get("A06")
+    f = pub.get("facts") if isinstance(pub, dict) else None
+    return f if isinstance(f, dict) else None
+
+
+def _slice_unknowns(sl) -> dict | None:
+    """{"A0x:REASON": nombre de fenêtres} ; None si aucune publication de la tranche n'a de facts."""
+    out, any_facts = {}, False
+    for code, pub in sorted((sl or {}).get("pubs", {}).items()):
+        f = pub.get("facts")
+        if not isinstance(f, dict) or code == "A06":
+            continue
+        any_facts = True
+        for why, n in sorted((f.get("unknown_reasons") or {}).items()):
+            if isinstance(why, str) and isinstance(n, int):
+                out[f"{code}:{why}"] = n
+    return out if any_facts else None
+
+
+def review_meo_slice(sid: str, sl: dict, prev_sid: str | None, prev: dict | None, seen: set, target: dict) -> dict:
+    """Avis déterministe sur une tranche MEO. Jamais de valeur de marché, jamais de comparaison de prix."""
+    rules, lecture = [], []
+    expected = set(target["expected_observers"])
+    present = set(sl["pubs"])
+
+    # M1 — intégrité des publications
+    bad = list(sl["problems"])
+    for code, pub in sorted(sl["pubs"].items()):
+        prod = pub.get("producer") or {}
+        if pub.get("report_id") != f"MEO-BTC-{sid}-{code}" or prod.get("kind") != "OBSERVER" \
+                or pub.get("nature") != "REAL" or pub.get("market") != MEO_MARKET:
+            bad.append(f"{code} : identité, nature ou marché non conformes")
+        f = pub.get("facts")
+        if isinstance(f, dict) and (f.get("observer") != code or f.get("method") != prod.get("method")):
+            bad.append(f"{code} : facts d'un autre observateur ou d'une autre méthode")
+    if bad:
+        rules.append({"rule": "M1", "outcome": "ALERT", "text": f"{len(bad)} défaut(s) : {bad[0]}."})
+        lecture.append(f"Publication non conforme ({bad[0]}) : la tranche n'est pas une preuve propre.")
+    else:
+        rules.append({"rule": "M1", "outcome": "OK",
+                      "text": f"{len(present)} publication(s) conformes (identité, nature REAL, marché)."})
+
+    # M2 — complétude
+    failure_only = present == {"A06"}
+    missing = sorted(expected - present)
+    never = [c for c in missing if c not in seen]
+    lost = [c for c in missing if c in seen]
+    extra = sorted(present - expected)
+    if failure_only:
+        rules.append({"rule": "M2", "outcome": "WARN", "text": "Seul A06 a publié : la tranche n'a pas pu être lue."})
+        lecture.append("La tranche n'a pas été lue : seul le rapport qualité est publié (voir A06).")
+    elif lost or extra:
+        rules.append({"rule": "M2", "outcome": "ALERT",
+                      "text": f"Observateurs manquants {lost or '—'}, inattendus {extra or '—'}."})
+        lecture.append(f"Rapport(s) attendu(s) absent(s) : {', '.join(lost) or '—'}.")
+    elif never:
+        rules.append({"rule": "M2", "outcome": "INFO",
+                      "text": f"{', '.join(never)} jamais publié(s) dans le flux : observateur pas encore installé."})
+    else:
+        rules.append({"rule": "M2", "outcome": "OK", "text": f"Les {len(expected)} observateurs attendus ont publié."})
+
+    # M3 — régularité (début de tranche à début de tranche)
+    late_s = _late_after(target["rhythm_s"])
+    gap = None if prev_sid is None else int(_slice_ts(sid) - _slice_ts(prev_sid))
+    if gap is None:
+        rules.append({"rule": "M3", "outcome": "INFO", "text": "Première tranche revue : pas d'écart mesurable."})
+    elif gap > late_s:
+        rules.append({"rule": "M3", "outcome": "WARN",
+                      "text": f"Écart de {gap} s avec la tranche précédente (attendu ≤ {late_s} s)."})
+        lecture.append(f"{gap // 60} min sans tranche avant celle-ci : collecte interrompue ou relancée.")
+    else:
+        rules.append({"rule": "M3", "outcome": "OK", "text": f"Tranche à l'heure : {gap} s après la précédente."})
+
+    # M4 — qualité déclarée par A06
+    q, pq = _a06(sl), _a06(prev)
+    shape_ok = True
+    if q is None:
+        shape_ok = False
+        rules.append({"rule": "M4", "outcome": "UNKNOWN", "text": "A06 sans facts lisibles : qualité non relue."})
+    else:
+        codes, pcodes = sorted(q.get("quality_reason_codes") or []), sorted((pq or {}).get("quality_reason_codes") or [])
+        state = q.get("quality_state")
+        if q.get("failure") or q.get("capture_status") != "COMPLETED":
+            rules.append({"rule": "M4", "outcome": "WARN",
+                          "text": f"Capture {q.get('capture_status')} (arrêt {q.get('stop_code') or 'aucun'}), "
+                                  f"échec {q.get('failure') or 'aucun'}."})
+            lecture.append(f"Capture {q.get('capture_status')} : {q.get('failure') or q.get('stop_code') or 'motif absent'}.")
+        elif pq is not None and (state != pq.get("quality_state") or codes != pcodes):
+            new = [c for c in codes if c not in pcodes]
+            rules.append({"rule": "M4", "outcome": "WARN" if new or state != pq.get("quality_state") else "INFO",
+                          "text": f"Qualité {state} ({', '.join(codes)}), précédente {pq.get('quality_state')}."})
+            if new:
+                lecture.append(f"Nouveau motif de qualité : {new[0]}.")
+        else:
+            rules.append({"rule": "M4", "outcome": "INFO",
+                          "text": f"Qualité {state} ({', '.join(codes) or 'aucun motif'}), état connu, PROBATION."})
+
+    # M5 — inconnues (fenêtres sans valeur, par observateur et motif)
+    cur_u, prev_u = _slice_unknowns(sl), _slice_unknowns(prev)
+    unknowns = {"new": [], "known": [], "resolved": []}
+    if cur_u is None:
+        if not failure_only:
+            shape_ok = False
+            rules.append({"rule": "M5", "outcome": "UNKNOWN", "text": "Publications sans facts : inconnues non relues."})
+    else:
+        unknowns["new"] = sorted(k for k in cur_u if prev_u is None or k not in prev_u)
+        unknowns["known"] = sorted(k for k in cur_u if prev_u is not None and k in prev_u)
+        unknowns["resolved"] = sorted(k for k in (prev_u or {}) if k not in cur_u)
+        if not cur_u:
+            rules.append({"rule": "M5", "outcome": "OK", "text": "Aucune fenêtre sans valeur."})
+        else:
+            n = sum(cur_u.values())
+            rules.append({"rule": "M5", "outcome": "INFO",
+                          "text": f"{n} fenêtre(s) sans valeur, motifs : {', '.join(sorted(cur_u))} (UNKNOWN, pas 0)."})
+
+    if any(r["outcome"] == "ALERT" for r in rules):
+        verdict = "ANOMALIE"
+    elif not shape_ok:
+        verdict = "INDETERMINE"
+    elif any(r["outcome"] == "WARN" for r in rules):
+        verdict = "A_SURVEILLER"
+    else:
+        verdict = "RAS"
+    if not lecture:
+        lecture.append("Tranche complète et conforme, rien de nouveau dans la chaîne MEO." if prev_sid
+                       else "Première tranche revue : conforme.")
+    lecture.insert(0, f"MEO BTC/USDT · tranche {sid} · avis {VERDICT_LABEL[verdict]}.")
+    started = inv.utc_iso(_slice_ts(sid))
+    ref = {"file": sid, "slice_id": sid, "started_utc": started, "observers": sorted(present),
+           "publications_sha256": dict(sorted(sl["sha"].items())), "validation": "VALID" if not bad else "INVALID",
+           "result_status": "READ" if not failure_only else "NOT_READ"}
+    pref = None if prev_sid is None else {"file": prev_sid, "slice_id": prev_sid,
+                                          "started_utc": inv.utc_iso(_slice_ts(prev_sid))}
+    return {"target_agent_id": target["agent_id"], "target_runner_id": None, "reviewed": ref, "previous": pref,
+            "mission_changed": False, "verdict": verdict, "rules": rules, "lecture": lecture[:6],
+            "findings": {"new": [], "resolved": [], "known": []}, "unknowns": unknowns, "metrics_changed": [],
+            "gap_s": gap, "late_after_s": late_s}
+
+
+def last_reviewed_slice(reports: Path, rmid: str):
+    """Tranche la plus récente déjà revue pour cette mission d'avis, ou None."""
+    try:
+        dfd = rd._open_dir(reports, "runs", rmid)
+    except FileNotFoundError:
+        return None
+    best = None
+    try:
+        for n in rd._list_bounded(dfd):
+            if not inv.NAME_RE.match(n):
+                continue
+            try:
+                raw, _ = rd._read_at(dfd, n)
+                f = json.loads(raw.decode("utf-8"))["report"]["content"]["review"]["reviewed"]["file"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if isinstance(f, str) and SLICE_RE.match(f) and (best is None or f > best):
+                best = f
+        return best
+    finally:
+        os.close(dfd)
 
 
 # --- Dernier cycle revu -------------------------------------------------------------------------
@@ -439,6 +715,50 @@ def plan_reviews(cycles: list, last: str | None, limit: int):
     return idx[:limit]
 
 
+def _publish_review(review, mission, rmid, reports, runner_id, code_sha, clock, max_run_s, limit, verification):
+    content = review_content(review, mission, rmid)
+    started = clock()
+    report = c.seal_report(content, {"observed_at_utc": inv.utc_iso(started), "code_sha": code_sha})
+    env = {
+        "contract": inv.RUNTIME_INVOCATION_CONTRACT, "contract_version": inv.CONTRACT_VERSION,
+        "invocation_id": secrets.token_hex(16), "agent_id": AGENT_ID, "runner_id": runner_id,
+        "mission_id": rmid, "profile_blob_sha1": mission["profile"]["blob_sha1"],
+        "code_sha": code_sha, "started_utc": inv.utc_iso(started),
+        "ended_utc": inv.utc_iso(max(clock(), started)), "state": "COMPLETED", "exit_code": 0,
+        "interruption_reason": None, "result_status": content["status"],
+        "report_sha256": report["report_sha256"], "content_sha256": report["content_sha256"],
+        "limits": {"max_run_s": max_run_s, "max_reviews_per_run": limit, "targets": len(mission["targets"])},
+        "verification": verification, "report": report,
+    }
+    try:
+        return ex.publish(reports, env)
+    except OSError as exc:
+        raise ex.Refused("PUBLICATION_FAILED", type(exc).__name__) from exc
+
+
+def _review_meo_target(target, mission, rmid, sources_root, reports, runner_id, code_sha, clock,
+                       max_run_s, limit, verification, published, skipped):
+    try:
+        ex._cleanup_partials(reports, rmid)
+        doc = read_meo_feed(sources_root, target["feed"])
+        last = last_reviewed_slice(reports, rmid)
+    except FileNotFoundError:
+        skipped.append({"agent_id": target["agent_id"], "reason": "ABSENT"})
+        return
+    except (OSError, ValueError, UnicodeError, RecursionError) as exc:
+        skipped.append({"agent_id": target["agent_id"], "reason": str(exc)[:60] or type(exc).__name__})
+        return
+    slices, seen = meo_slices(doc)
+    order = sorted(slices)
+    for i in plan_reviews([(s, None) for s in order], last, limit):
+        sid = order[i]
+        prev_sid = order[i - 1] if i > 0 else None
+        review = review_meo_slice(sid, slices[sid], prev_sid, slices.get(prev_sid), seen, target)
+        name = _publish_review(review, mission, rmid, reports, runner_id, code_sha, clock, max_run_s, limit,
+                               verification)
+        published.append({"agent_id": target["agent_id"], "file": name, "reviewed": sid, "verdict": review["verdict"]})
+
+
 def run_once(*, mission, checkout: Path, sources_root: Path, reports: Path, runner_id, code_sha,
              clock=time.time, verify=True):
     if not (isinstance(code_sha, str) and inv.HEX40.match(code_sha)):
@@ -463,6 +783,10 @@ def run_once(*, mission, checkout: Path, sources_root: Path, reports: Path, runn
         signal.setitimer(signal.ITIMER_REAL, max_run_s)
         for target in mission["targets"]:
             rmid = review_mission_id(mission["mission_id"], target["agent_id"])
+            if mission["domain"] == MEO_DOMAIN:
+                _review_meo_target(target, mission, rmid, sources_root, reports, runner_id, code_sha, clock,
+                                   max_run_s, limit, verification, published, skipped)
+                continue
             troot = sources_root / target["reports"]
             try:
                 ex._cleanup_partials(reports, rmid)
@@ -480,24 +804,8 @@ def run_once(*, mission, checkout: Path, sources_root: Path, reports: Path, runn
                 hist = [read_cycle(troot, *cycles[j], target, now) for j in range(i - 1, max(-1, i - 1 - HISTORY_DEPTH), -1)]
                 previous = hist[0] if hist else None
                 review = review_cycle(cyc, previous, hist[1:], target)
-                content = review_content(review, mission, rmid)
-                started = clock()
-                report = c.seal_report(content, {"observed_at_utc": inv.utc_iso(started), "code_sha": code_sha})
-                env = {
-                    "contract": inv.RUNTIME_INVOCATION_CONTRACT, "contract_version": inv.CONTRACT_VERSION,
-                    "invocation_id": secrets.token_hex(16), "agent_id": AGENT_ID, "runner_id": runner_id,
-                    "mission_id": rmid, "profile_blob_sha1": mission["profile"]["blob_sha1"],
-                    "code_sha": code_sha, "started_utc": inv.utc_iso(started),
-                    "ended_utc": inv.utc_iso(max(clock(), started)), "state": "COMPLETED", "exit_code": 0,
-                    "interruption_reason": None, "result_status": content["status"],
-                    "report_sha256": report["report_sha256"], "content_sha256": report["content_sha256"],
-                    "limits": {"max_run_s": max_run_s, "max_reviews_per_run": limit, "targets": len(mission["targets"])},
-                    "verification": verification, "report": report,
-                }
-                try:
-                    name = ex.publish(reports, env)
-                except OSError as exc:
-                    raise ex.Refused("PUBLICATION_FAILED", type(exc).__name__) from exc
+                name = _publish_review(review, mission, rmid, reports, runner_id, code_sha, clock,
+                                       max_run_s, limit, verification)
                 published.append({"agent_id": target["agent_id"], "file": name, "reviewed": cyc["file"],
                                   "verdict": review["verdict"]})
     except ex._Timeout:

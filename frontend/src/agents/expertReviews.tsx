@@ -100,6 +100,9 @@ export function parseExpertReviews(body: unknown): ExpertState {
   return { status: "OK", total: typeof b.total === "number" ? b.total : items.length, pending, items };
 }
 
+/** Périmètre 2 de l'expert (É5 V4) : un avis par tranche MEO publiée. */
+export const MEO_EXPERT_TARGET = "meo-btc";
+
 export const expertReviewsUrl = (agentId: string) => `${invocationUrl(agentId)}/expert-reviews`;
 
 export function useExpertReviews(enabled: boolean, agentId: string, pollMs = EXPERT_POLL_MS): ExpertState {
@@ -147,21 +150,28 @@ const fmt = (utc?: string | null) => {
     : d.toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
 
-/** Bloc « Avis de l'expert » sous la carte d'un agent. */
-export const ExpertReviewBlock: React.FC<{ state: ExpertState }> = ({ state }) => {
+/** Bloc « Avis de l'expert » sous la carte d'un agent (ou, périmètre 2, sous le Terminal MEO). */
+export const ExpertReviewBlock: React.FC<{
+  state: ExpertState;
+  title?: string;
+  rulesLabel?: string;
+  unit?: "cycle" | "tranche";
+}> = ({ state, title = "Avis de l’expert", rulesLabel = "E1–E6", unit = "cycle" }) => {
+  const reviewedLabel = unit === "tranche" ? "Tranche revue" : "Cycle revu";
+  const pendingLabel = unit === "tranche" ? "tranche(s)" : "cycle(s)";
   if (state.status === "LOADING") {
     return (
       <div className="expert-review" data-testid="expert-review" data-verdict="LOADING">
-        <h4>Avis de l’expert</h4>
+        <h4>{title}</h4>
         <p className="expert-review-muted">Lecture en cours…</p>
       </div>
     );
   }
   if (state.status !== "OK") {
-    const pending = state.status === "NONE" && state.pending ? ` · ${state.pending} cycle(s) en attente d’avis` : "";
+    const pending = state.status === "NONE" && state.pending ? ` · ${state.pending} ${pendingLabel} en attente d’avis` : "";
     return (
       <div className="expert-review" data-testid="expert-review" data-verdict={state.status === "NONE" ? "NONE" : "UNATTESTED"}>
-        <h4>Avis de l’expert</h4>
+        <h4>{title}</h4>
         <p className="expert-review-muted">
           {state.status === "NONE" ? "Aucun avis publié" : "Non attesté"} · {state.reason}
           {pending}
@@ -174,7 +184,7 @@ export const ExpertReviewBlock: React.FC<{ state: ExpertState }> = ({ state }) =
   return (
     <div className="expert-review" data-testid="expert-review" data-verdict={latest?.verdict ?? "UNATTESTED"}>
       <h4>
-        Avis de l’expert
+        {title}
         {latest ? (
           <span className={`expert-pill expert-pill-${latest.verdict}`} data-testid="expert-verdict">
             {EXPERT_VERDICT_LABEL[latest.verdict]}
@@ -198,7 +208,7 @@ export const ExpertReviewBlock: React.FC<{ state: ExpertState }> = ({ state }) =
             ))}
           </ul>
           <details className="expert-rules">
-            <summary>Règles appliquées (E1–E6)</summary>
+            <summary>Règles appliquées ({rulesLabel})</summary>
             <ul>
               {latest.rules.map((r) => (
                 <li key={r.rule} data-outcome={r.outcome}>
@@ -208,8 +218,8 @@ export const ExpertReviewBlock: React.FC<{ state: ExpertState }> = ({ state }) =
             </ul>
           </details>
           <p className="expert-review-muted">
-            Cycle revu {fmt(latest.reviewed?.started_utc)} · avis publié {fmt(latest.published_utc)} · {state.total} avis
-            {state.pending !== null ? ` · ${state.pending} cycle(s) en attente` : ""}
+            {reviewedLabel} {fmt(latest.reviewed?.started_utc)} · avis publié {fmt(latest.published_utc)} · {state.total} avis
+            {state.pending !== null ? ` · ${state.pending} ${pendingLabel} en attente` : ""}
           </p>
         </>
       ) : null}

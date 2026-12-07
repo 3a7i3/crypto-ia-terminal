@@ -17,7 +17,14 @@ import {
 } from "../agents/liveAgents";
 import { INVOCATION_FLAG_ON } from "../agents/invocationEvidence";
 import { MiniTermConsole } from "../agents/invocationHistory";
-import { EXPERT_VERDICT_LABEL, ExpertReviewBlock, latestReview } from "../agents/expertReviews";
+import {
+  EXPERT_VERDICT_LABEL,
+  ExpertReviewBlock,
+  MEO_EXPERT_TARGET,
+  latestReview,
+  useExpertReviews,
+  type ExpertState,
+} from "../agents/expertReviews";
 import "../agents/agentRegistry.css";
 
 const STATE_COLOR: Record<AgentDisplayState, string> = {
@@ -132,11 +139,11 @@ const AgentRow: React.FC<{ row: ProductionAgentState }> = ({ row }) => (
 );
 
 /** Carte de l'Expert Agent : sa propre activité, lue à travers les avis publiés. */
-export const ExpertAgentCard: React.FC<{ rows: ProductionAgentState[] }> = ({ rows }) => {
+export const ExpertAgentCard: React.FC<{ rows: ProductionAgentState[]; meo?: ExpertState }> = ({ rows, meo }) => {
   const withExpert = rows.filter((r) => r.expert);
-  if (withExpert.length === 0) return null;
-  const latest = withExpert
-    .map((r) => latestReview(r.expert))
+  if (withExpert.length === 0 && !meo) return null;
+  const latest = [...withExpert.map((r) => r.expert), meo]
+    .map((e) => latestReview(e))
     .filter((x): x is NonNullable<typeof x> => x !== null)
     .map((x) => x.published_utc)
     .sort()
@@ -154,8 +161,8 @@ export const ExpertAgentCard: React.FC<{ rows: ProductionAgentState[] }> = ({ ro
         <span className="general-agent-state">{latest ? "Avis publiés" : "Non attesté"}</span>
       </header>
       <p>
-        Donne un avis déterministe sur chaque cycle des agents ci-dessus, à partir de leurs rapports scellés. Il ne lance,
-        n’arrête ni ne règle rien.
+        Donne un avis déterministe sur chaque cycle des agents ci-dessus et sur chaque tranche MEO publiée, à partir de
+        leurs rapports scellés. Il ne lance, n’arrête ni ne règle rien, et ne dit rien du prix.
       </p>
       <dl>
         <div>
@@ -179,14 +186,24 @@ export const ExpertAgentCard: React.FC<{ rows: ProductionAgentState[] }> = ({ ro
         </div>
         <div>
           <dt>Où et quand</dt>
-          <dd>VM agents · toutes les 2 min · sans réseau{unreachable ? ` · ${unreachable} lecture(s) en échec` : ""}</dd>
+          <dd>
+            VM agents · toutes les 2 min (tranches MEO : 5 min) · sans réseau
+            {unreachable ? ` · ${unreachable} lecture(s) en échec` : ""}
+          </dd>
         </div>
       </dl>
+      {meo ? (
+        <ExpertReviewBlock state={meo} title="Avis sur les tranches MEO" rulesLabel="M1–M5" unit="tranche" />
+      ) : null}
     </article>
   );
 };
 
-export const GeneralAgentsPanel: React.FC<{ rows: ProductionAgentState[]; connected: boolean }> = ({ rows, connected }) => {
+export const GeneralAgentsPanel: React.FC<{ rows: ProductionAgentState[]; connected: boolean; meo?: ExpertState }> = ({
+  rows,
+  connected,
+  meo,
+}) => {
   const counts = countDisplayStates(rows);
   return (
     <section className="general-agents" data-testid="general-agents" aria-labelledby="general-agents-title">
@@ -209,7 +226,7 @@ export const GeneralAgentsPanel: React.FC<{ rows: ProductionAgentState[]; connec
         {rows.map((row) => (
           <AgentRow key={row.agent.identity.id} row={row} />
         ))}
-        <ExpertAgentCard rows={rows} />
+        <ExpertAgentCard rows={rows} meo={meo} />
       </div>
       <p className="general-agents-foot">
         Le graphique compte les agents par état publié par le serveur. Il ne résume pas la santé de la machine.
@@ -221,5 +238,6 @@ export const GeneralAgentsPanel: React.FC<{ rows: ProductionAgentState[]; connec
 
 export const GeneralAgentsView: React.FC = () => {
   const rows = useProductionAgents();
-  return <GeneralAgentsPanel rows={rows} connected={INVOCATION_FLAG_ON} />;
+  const meo = useExpertReviews(INVOCATION_FLAG_ON, MEO_EXPERT_TARGET);
+  return <GeneralAgentsPanel rows={rows} connected={INVOCATION_FLAG_ON} meo={INVOCATION_FLAG_ON ? meo : undefined} />;
 };

@@ -33,7 +33,7 @@ from observability.radar_composite import pilot as l3
 from . import report as rp
 
 FEED_SCHEMA = "cat.meo.publication-feed/0.1"
-FEED_MAX = 384                     # one UTC day of 15-minute slices × 4 observers (A01, A02, A04, A06)
+FEED_MAX = 384                     # ≈ 19 h of 15-minute slices × 5 observers (A01, A02, A04, A05, A06); reader cap 400
 RETENTION_DAYS = 7                 # decision Mathieu 2026-12-06 (D4)
 MEMORY_BUDGET_BYTES = 2048 * 1024 * 1024
 MIN_FREE_BYTES = 2 * 1024 ** 3

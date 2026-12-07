@@ -6,6 +6,11 @@ no Expert Agent: format 0.1 wrongly labelled the A02 report EXPERT_AGENT (operat
 Every number is copied from the MEO-03 reading or from ``observers`` (exact decimal texts). Windows
 before or overlapping the subscription (the 50-trade snapshot, already seen by the previous slice)
 are left out so that two slices never count the same trades.
+
+Each publication also carries ``facts`` (É5 V4): a small machine-readable copy of what its text says
+about coverage and unknowns (and, for A06, the capture and quality states), so that a reader such as
+the Expert Agent never parses French text. ``facts`` holds no market value. Optional in 0.2: the
+publications made before it simply have none.
 """
 
 from __future__ import annotations
@@ -39,6 +44,13 @@ A01_LIMITS = (
 )
 A04_LIMITS = (
     "Activité : comptes sur la grille fixe d'une minute du moteur source, sans seuil ni accélération.",
+    "Aucune comparaison avec d'autres tranches ou d'autres jours.",
+)
+A05_LIMITS = (
+    "Volatilité : variance réalisée de rendements simples entre deux minutes observées adjacentes, sans "
+    "remplissage ; ni logarithme, ni racine carrée, ni annualisation, ni seuil (B02 §4.4 : la volatilité en "
+    "rendements log reste UNKNOWN tant que la série n'est pas qualifiée).",
+    "Rendements exacts, arrondis une seule fois à 12 décimales à la publication (ROUND_HALF_EVEN).",
     "Aucune comparaison avec d'autres tranches ou d'autres jours.",
 )
 ALIGNMENT = {"ALIGNED": "prix et flux dans le même sens", "DIVERGENT": "prix et flux en sens opposés"}
@@ -103,6 +115,46 @@ def _activity_line(row) -> str:
             f"minutes sans trade {row['minutes_without_trade']}).")
 
 
+def _volatility_line(row) -> str:
+    if row["realized_variance"] is None:
+        return f"{_span(row)} : aucune valeur ({row['reason']})."
+    broken = f", {row['broken_pairs']} paire(s) de minutes sans rendement" if row["broken_pairs"] else ""
+    return (f"{_span(row)} : {row['return_count']} rendement(s) d'une minute "
+            f"({' / '.join(signed(r) for r in row['returns'])}), variance réalisée {row['realized_variance']}, "
+            f"plus grand rendement absolu {row['max_abs_return']}{broken}.")
+
+
+def _volatility_run_line(run) -> str:
+    span = f"{hhmm(run['start_ns'])}–{hhmm(run['end_ns'])}"
+    if run["realized_variance"] is None:
+        return f"Sur {span} ({run['windows']} fenêtre(s) contiguës) : aucune valeur ({run['reason']})."
+    return (f"Sur {span} ({run['windows']} fenêtre(s) contiguës) : {run['return_count']} rendement(s), "
+            f"variance réalisée {run['realized_variance']}, plus grand rendement absolu {run['max_abs_return']}.")
+
+
+def _facts(observer: str, rows: list, value_key: str | None) -> dict:
+    """Coverage and unknowns of one observer, as its text says them. No market value."""
+    reasons: dict = {}
+    with_values = 0
+    for row in rows:
+        if value_key is not None and row.get(value_key) is not None:
+            with_values += 1
+        else:
+            why = row.get("reason") or "WINDOW_NOT_COVERED"
+            reasons[why] = reasons.get(why, 0) + 1
+    m = ob.METHODS[observer]
+    return {"observer": observer, "method": f"{m['id']} v{m['version']}", "windows": len(rows),
+            "windows_with_values": with_values, "unknown_reasons": dict(sorted(reasons.items()))}
+
+
+def _quality_facts(q) -> dict:
+    cap = q["capture"]
+    m = ob.METHODS["A06"]
+    return {"observer": "A06", "method": f"{m['id']} v{m['version']}", "capture_status": cap.get("status"),
+            "stop_code": cap.get("stop_code"), "frames": cap.get("frames"), "failure": q.get("failure"),
+            "quality_state": q.get("state"), "quality_reason_codes": list(q.get("reason_codes") or [])}
+
+
 def _quality_body(q, slice_id, head) -> str:
     cap = q["capture"]
     lines = [(f"{head}Qualité de la tranche BTC/USDT Kraken Spot {slice_id}. Capture {cap.get('status')}, "
@@ -130,11 +182,13 @@ def _quality_body(q, slice_id, head) -> str:
     return "\n".join(lines)
 
 
-def _pub(observer, slice_id, published_ns, nature, refs, limits, body, period=None) -> dict:
+def _pub(observer, slice_id, published_ns, nature, refs, limits, body, period=None, facts=None) -> dict:
     pub = {"schema_version": SCHEMA, "report_id": f"MEO-BTC-{slice_id}-{observer}", "producer": producer(observer),
            "market": dict(MARKET), "published_at": iso(published_ns - published_ns % 1_000_000_000), "nature": nature,
            "slice_id": slice_id, "content": {"media_type": "text/plain", "body": body},
            "references": list(refs), "limitations": list(limits)}
+    if facts is not None:
+        pub["facts"] = facts
     if period:
         pub["analysis_period"] = period
     return pub
@@ -142,7 +196,7 @@ def _pub(observer, slice_id, published_ns, nature, refs, limits, body, period=No
 
 def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, reading: dict | None,
           memory: dict | None, failure: str | None, report: dict | None = None) -> list[dict]:
-    """Publications of one slice: A06 always; A02, A01 and A04 when the slice was read.
+    """Publications of one slice: A06 always; A02, A01, A04 and A05 when the slice was read.
 
     ``capture`` = sealed manifest facts; ``report`` = verified replay report; ``failure`` = reason when
     nothing was read."""
@@ -155,7 +209,8 @@ def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, r
             refs.append(f"{key} {capture[key]}")
     if failure is not None or reading is None or report is None:
         q = ob.quality(None, None, capture, failure or "LECTURE_ABSENTE")
-        return [_pub("A06", slice_id, published_ns, nature, refs, OWN_LIMITS, _quality_body(q, slice_id, head))]
+        return [_pub("A06", slice_id, published_ns, nature, refs, OWN_LIMITS, _quality_body(q, slice_id, head),
+                     facts=_quality_facts(q))]
     refs.append(f"lecture {reading.get('schema')} sha256 {memory.get('reading_sha256') if memory else '?'}")
     if memory:
         refs.append(f"mémoire MEO-04 {memory.get('result')} · import {memory.get('import_sha256')}"
@@ -177,18 +232,32 @@ def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, r
     lines.append(f"Qualité : {q.get('state')} ({', '.join(q.get('reason_codes') or [])}). "
                  f"Admission : {(reading.get('admission') or {}).get('instrument_admission')}. "
                  f"Règle {reading['rule']['id']} v{reading['rule']['version']}, base de temps {reading.get('time_basis')}.")
-    pubs = [_pub("A02", slice_id, published_ns, nature, refs, limits, "\n".join(lines), period)]
+    a02_rows = [{"value": True if w["status"] == "COVERED" else None,
+                 "reason": None if w["status"] == "COVERED" else "WINDOW_NOT_COVERED"} for w in live]
+    pubs = [_pub("A02", slice_id, published_ns, nature, refs, limits, "\n".join(lines), period,
+                 facts=_facts("A02", a02_rows, "value"))]
 
     st = ob.structure(report, reading)
     pubs.append(_pub("A01", slice_id, published_ns, nature, refs, limits + list(A01_LIMITS),
                      f"{head}Prix et structure · tranche {slice_id} (méthode STRUCT-OHLC-1 v1, PROBATION).\n"
                      + "\n".join(_structure_line(r) for r in st["windows"]) if st["windows"] else
-                     f"{head}Prix et structure · tranche {slice_id} : aucune fenêtre après abonnement.", period))
+                     f"{head}Prix et structure · tranche {slice_id} : aucune fenêtre après abonnement.", period,
+                     facts=_facts("A01", st["windows"], "close")))
     act = ob.activity(report, reading)
     pubs.append(_pub("A04", slice_id, published_ns, nature, refs, limits + list(A04_LIMITS),
                      f"{head}Activité · tranche {slice_id} (méthode ACT-GRID-1M-1 v1, PROBATION).\n"
                      + "\n".join(_activity_line(r) for r in act["windows"]) if act["windows"] else
-                     f"{head}Activité · tranche {slice_id} : aucune fenêtre après abonnement.", period))
+                     f"{head}Activité · tranche {slice_id} : aucune fenêtre après abonnement.", period,
+                     facts=_facts("A04", act["windows"], "trades_per_minute")))
+    vol = ob.volatility(report, reading)
+    pubs.append(_pub("A05", slice_id, published_ns, nature, refs, limits + list(A05_LIMITS),
+                     f"{head}Volatilité · tranche {slice_id} (méthode VOL-RV-1M-1 v1, PROBATION).\n"
+                     + "\n".join([_volatility_line(r) for r in vol["windows"]]
+                                 + [_volatility_run_line(r) for r in vol["runs"] if r["windows"] > 1])
+                     if vol["windows"] else
+                     f"{head}Volatilité · tranche {slice_id} : aucune fenêtre après abonnement.", period,
+                     facts=_facts("A05", vol["windows"], "realized_variance")))
     qual = ob.quality(report, reading, capture, None)
-    pubs.append(_pub("A06", slice_id, published_ns, nature, refs, limits, _quality_body(qual, slice_id, head), period))
+    pubs.append(_pub("A06", slice_id, published_ns, nature, refs, limits, _quality_body(qual, slice_id, head), period,
+                     facts=_quality_facts(qual)))
     return pubs

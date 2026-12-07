@@ -7,6 +7,8 @@ import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
 import { MeoObserverBoard, sliceLabel, sliceOf } from "./MeoObserverBoard";
 import type { SyntheticActivity } from "../lib/meoActivity";
+import { ExpertReviewBlock, MEO_EXPERT_TARGET, useExpertReviews, type ExpertState } from "../agents/expertReviews";
+import { INVOCATION_FLAG_ON } from "../agents/invocationEvidence";
 
 const clock = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", timeStyle: "medium" });
 const date = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", dateStyle: "medium", timeStyle: "medium" });
@@ -95,8 +97,8 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
   </article>;
 }
 
-export function MeoTerminalView({ collection = DISCONNECTED, activity, live }: {
-  collection?: MeoCollection; activity?: SyntheticActivity; live?: MeoLive;
+export function MeoTerminalView({ collection = DISCONNECTED, activity, live, expert }: {
+  collection?: MeoCollection; activity?: SyntheticActivity; live?: MeoLive; expert?: ExpertState;
 }) {
   const { reports, errors } = useMemo(() => readMeoCollection(collection), [collection]);
   const [query, setQuery] = useState("");
@@ -123,7 +125,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live }: {
     </header>
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
     <dl className="meo-status">
-      <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A04 A06"}</dd></div>
+      <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A04 A05 A06"}</dd></div>
       {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
       {collection.kind === "connected" && <>
         <div><dt>COLLECTE</dt><dd>Kraken · trades · tranches scellées de 15 min</dd></div>
@@ -133,6 +135,10 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live }: {
     </dl>
     {!demo && live && <MeoLiveTape live={live} />}
     {connected && <MeoObserverBoard reports={reports} onOpen={id => { setQuery(""); setSelectedId(id); }} />}
+    {connected && expert && <section className="meo-expert" aria-label="Avis de l’expert sur les tranches MEO">
+      <ExpertReviewBlock state={expert} title="Avis de l’expert · tranches MEO" rulesLabel="M1–M5" unit="tranche" />
+      <p className="meo-expert-note">L’expert relit la chaîne (complétude, régularité, qualité, inconnues). Il ne dit rien du prix et ne décide rien.</p>
+    </section>}
     {collection.kind === "unavailable" && <p role="alert">Flux MEO indisponible ({collection.code}). Ce n’est pas une absence de publication.</p>}
     {errors > 0 && <p role="alert">{errors} publication(s) refusée(s) ou indisponible(s).</p>}
     {!reports.length && !errors ? <div className="meo-empty-screen">
@@ -220,5 +226,6 @@ export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REF
     void tick();
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [loadLive, liveRefreshMs]);
-  return <MeoTerminalView collection={collection} live={live} />;
+  const expert = useExpertReviews(INVOCATION_FLAG_ON, MEO_EXPERT_TARGET);
+  return <MeoTerminalView collection={collection} live={live} expert={INVOCATION_FLAG_ON ? expert : undefined} />;
 }
