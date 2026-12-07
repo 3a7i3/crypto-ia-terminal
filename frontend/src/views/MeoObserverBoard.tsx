@@ -1,14 +1,14 @@
 import { useId } from "react";
 import type { MeoReport } from "../lib/meoPublication";
 
-/** The six MEO observers (B02 §4.4 families). A03 and A05 have no producer yet: they stay visible as
+/** The six MEO observers (B02 §4.4 families). A03 has no producer yet: it stays visible as
  * "non raccordé" with the reason, never as an empty value. */
 export const MEO_OBSERVERS = [
   ["A01", "Structure", undefined],
   ["A02", "Flux", undefined],
   ["A03", "Liquidité", "carnet d’ordres pas encore capturé"],
   ["A04", "Activité", undefined],
-  ["A05", "Volatilité", "méthode à décider"],
+  ["A05", "Volatilité", undefined],
   ["A06", "Qualité", undefined],
 ] as const;
 

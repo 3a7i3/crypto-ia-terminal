@@ -112,3 +112,24 @@ describe("Avis de l'Expert Agent — Système", () => {
     expect(screen.getByText(/démonstration SYNTHETIC/)).toBeInTheDocument();
   });
 });
+
+
+describe("Expert Agent · périmètre MEO dans Agents généraux", () => {
+  it("shows the MEO slice review inside the expert card with M1–M5 rules", () => {
+    const meo: ExpertState = { status: "OK", total: 1, pending: 2, items: [{ verdict: "VALID", reason: null, summary: {
+      ...summary("RAS"),
+      lecture: ["MEO BTC/USDT · tranche 20261206T221500Z · avis RAS.", "Tranche complète et conforme, rien de nouveau dans la chaîne MEO."],
+      rules: [{ rule: "M1", outcome: "OK", text: "5 publication(s) conformes (identité, nature REAL, marché)." }],
+      reviewed: { file: "20261206T221500Z", started_utc: "2026-12-06T22:15:00Z", result_status: "READ" },
+    } as never }] };
+    const none: ExpertState = { status: "NONE", reason: "aucun avis publié pour l’instant", pending: 0 };
+    const rows = withExpert([none, none, none]);
+    render(<GeneralAgentsPanel rows={rows} connected meo={meo} />);
+    const card = screen.getByTestId("expert-agent-card");
+    expect(card).toHaveTextContent("Avis sur les tranches MEO");
+    expect(card).toHaveTextContent("Règles appliquées (M1–M5)");
+    expect(card).toHaveTextContent("2 tranche(s) en attente");
+    expect(card).toHaveTextContent("tranches MEO : 5 min");
+    expect(card).toHaveTextContent("Avis publiés");
+  });
+});

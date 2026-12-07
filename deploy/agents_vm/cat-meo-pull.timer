@@ -1,0 +1,8 @@
+[Unit]
+Description=Copie du flux MEO pour l'Expert Agent, toutes les 2 minutes
+[Timer]
+OnCalendar=*:0/2:10
+Persistent=false
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

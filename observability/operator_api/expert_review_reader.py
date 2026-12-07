@@ -29,12 +29,23 @@ EXPERT = {
     "mission_id": "ca0097e5cb3697945f280ded4c980d32165827f689634dfb0d38ff0c4d4d945d",
     "profile_blob_sha1": "57edb1dacdab3d9760f6feaeede40444980cad1c",
 }
-REVIEWED_AGENTS = ("market-observer", "data-provenance-auditor", "repository-cartographer")
+# É5 V4 : périmètre 2, une mission d'avis séparée sur les tranches MEO publiées (même agent expert,
+# runner distinct pour ne jamais partager le verrou du périmètre 1).
+EXPERT_MEO = {
+    "runner_id": "obs-expert-meo-ro-01",
+    "mission_id": "ce535c5347502985ebabd914e32a451e2e39e90bfea650fcb2219bd3f39a7363",
+}
+MEO_TARGET = "meo-btc"
+REVIEWED_AGENTS = ("market-observer", "data-provenance-auditor", "repository-cartographer", MEO_TARGET)
 MAX_ITEMS = 20
 
 
+def _mission_of(target: str) -> str:
+    return EXPERT_MEO["mission_id"] if target == MEO_TARGET else EXPERT["mission_id"]
+
+
 def review_mission_id(target: str) -> str:
-    return c.sha256_json({"expert_mission_id": EXPERT["mission_id"], "target": target})
+    return c.sha256_json({"expert_mission_id": _mission_of(target), "target": target})
 
 
 def _summary(env: dict) -> dict:
@@ -53,8 +64,27 @@ def _summary(env: dict) -> dict:
     }
 
 
+def _pending_meo(last_slice: str | None):
+    """Tranches 0.2 du flux MEO servi par l'opérateur, postérieures à la dernière revue. None si illisible."""
+    from observability.operator_api.meo_publications_reader import MeoPublicationsReader
+    res = MeoPublicationsReader().read()
+    if not res.ok:
+        return None
+    sids = set()
+    for raw in res.snapshot["originals"]:
+        try:
+            sid = json.loads(raw).get("slice_id")
+        except ValueError:
+            continue
+        if isinstance(sid, str):
+            sids.add(sid)
+    return sum(1 for s in sids if last_slice is None or s > last_slice)
+
+
 def _pending(target: str, last_file: str | None):
     """Cycles de la mission courante de l'agent, postérieurs au dernier cycle revu. None si illisible."""
+    if target == MEO_TARGET:
+        return _pending_meo(last_file)
     try:
         spec = air._current(air.TARGETS[target])
         dfd = rd._open_dir(air._paths(target)[0], "runs", spec["mission_id"])
@@ -107,13 +137,14 @@ def read_reviews(target: str, *, reports: Path | None = None, now_ts: float | No
                 item.update(verdict="UNREADABLE", reason="fichier illisible")
                 out["items"].append(item)
                 continue
-            v, why = inv.validate_envelope(env, agent_id=EXPERT["agent_id"], runner_id=EXPERT["runner_id"],
+            runner = EXPERT_MEO["runner_id"] if target == MEO_TARGET else EXPERT["runner_id"]
+            v, why = inv.validate_envelope(env, agent_id=EXPERT["agent_id"], runner_id=runner,
                                            mission_id=rmid, now_ts=now,
                                            expected_profile_blob=EXPERT["profile_blob_sha1"])
             item.update(verdict=v, reason=why)
             if v == "VALID" and env.get("state") == "COMPLETED":
                 ct = env["report"]["content"]
-                if ct.get("expert_mission_id") != EXPERT["mission_id"] or \
+                if ct.get("expert_mission_id") != _mission_of(target) or \
                         (ct.get("review") or {}).get("target_agent_id") != target:
                     item.update(verdict="INVALID", reason="avis d'une autre mission ou d'un autre agent")
                 else:

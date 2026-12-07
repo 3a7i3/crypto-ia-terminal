@@ -50,7 +50,7 @@ def test_api_reader_identity_matches_mission_and_agent_targets():
     from observability.operator_api import expert_review_reader as er
     assert er.EXPERT["mission_id"] == MISSION["mission_id"]
     assert er.EXPERT["profile_blob_sha1"] == MISSION["profile"]["blob_sha1"]
-    assert set(er.REVIEWED_AGENTS) == {t["agent_id"] for t in MISSION["targets"]}
+    assert set(er.REVIEWED_AGENTS) - {er.MEO_TARGET} == {t["agent_id"] for t in MISSION["targets"]}
     for t in MISSION["targets"]:
         a = air.TARGETS[t["agent_id"]]
         assert (a["runner_id"], a["profile_blob_sha1"]) == (t["runner_id"], t["profile_blob_sha1"])

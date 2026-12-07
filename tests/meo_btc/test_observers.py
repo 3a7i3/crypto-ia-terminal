@@ -88,8 +88,8 @@ def test_reporter_publishes_one_report_per_observer_with_its_own_producer():
     pubs = rp.build(slice_id="S", published_ns=W0, synthetic=False, capture={"status": "COMPLETED", "frames": 9},
                     reading=reading, memory={"reading_sha256": "r"}, failure=None, report=report)
     by = {p["report_id"][-3:]: p for p in pubs}
-    assert sorted(by) == ["A01", "A02", "A04", "A06"]
-    assert {p["producer"]["family"] for p in pubs} == {"STRUCTURE", "FLOW", "ACTIVITY", "QUALITY"}
+    assert sorted(by) == ["A01", "A02", "A04", "A05", "A06"]
+    assert {p["producer"]["family"] for p in pubs} == {"STRUCTURE", "FLOW", "ACTIVITY", "VOLATILITY", "QUALITY"}
     assert all(p["producer"]["kind"] == "OBSERVER" for p in pubs)
     assert "plus haut 102.25" in by["A01"]["content"]["body"] and "aucune valeur (WINDOW_NOT_COVERED)" in \
         by["A01"]["content"]["body"]

@@ -1,4 +1,4 @@
-"""MEO observers A01, A04, A06 (B02 §4.4 families Structure, Activité, Qualité) — MEO-OBS-01 O2.
+"""MEO observers A01, A04, A05, A06 (B02 §4.4 Structure, Activité, Volatilité, Qualité) — MEO-OBS-01 O2, É5 V1.
 
 Pure, deterministic readings of one verified slice. Inputs are the canonical replay report rebuilt by
 the MEO-04 memory bridge (``verify_capture`` → ``report_bytes``) and the MEO-03 reading stored with it.
@@ -12,12 +12,19 @@ Methods (PROBATION, operator GO 2026-12-06 13:30Z on plan MEO-OBS-01 v0.1):
   window of the same slice. No break, trend or pattern detector (B02 §4.4: they await calibration).
 - A04 ACT-GRID-1M-1: per covered window, trades and volume, trades per 1-minute bar on the fixed
   grid of the source engine, minutes without trade, busiest minute, mean trades per minute (exact /5).
+- A05 VOL-RV-1M-1 (operator GO 2026-12-06 22:01Z, plan É5 v0.1 D1): close of each OBSERVED 1-minute bar
+  of the covered windows; simple return r = (p1 − p0) / p0 only between two adjacent OBSERVED minutes
+  (no fill, an empty or missing minute breaks the series); realized variance = Σ r² per window and over
+  the contiguous covered windows of the slice. Returns are exact fractions; every published quotient is
+  rounded once to 12 decimals, ROUND_HALF_EVEN (B02 §4.4 publication rounding). No log, no square root,
+  no annualisation, no threshold: B02 keeps log-return volatility UNKNOWN until its series is qualified.
 - A06 QUAL-SLICE-1: capture status, transport and trade-id coverage, window statuses and exclusions,
   side coverage, time basis and admission, as recorded by the capture and the replay.
 """
 
 from __future__ import annotations
 
+from fractions import Fraction
 from decimal import (
     Clamped,
     Context,
@@ -39,6 +46,7 @@ METHODS = {
     "A01": {"id": "STRUCT-OHLC-1", "version": "1", "family": "STRUCTURE", "name": "Prix et structure"},
     "A02": {"id": "DESALIGN-1", "version": "1", "family": "FLOW", "name": "Flux transactionnel"},
     "A04": {"id": "ACT-GRID-1M-1", "version": "1", "family": "ACTIVITY", "name": "Activité"},
+    "A05": {"id": "VOL-RV-1M-1", "version": "1", "family": "VOLATILITY", "name": "Volatilité"},
     "A06": {"id": "QUAL-SLICE-1", "version": "1", "family": "QUALITY", "name": "Qualité des données"},
 }
 WINDOW_MINUTES = 5
@@ -120,6 +128,76 @@ def activity(report: dict, reading: dict) -> dict:
                        mean_trades_per_minute=_text(Decimal(total) / Decimal(WINDOW_MINUTES)), reason=None)
             rows.append(row)
     return {"method": METHODS["A04"], "windows": rows}
+
+
+PUBLICATION_DECIMALS = 12
+
+
+def _rounded(q: Fraction) -> str:
+    """One publication rounding of an exact quotient: 12 decimals, ties to even (Python ``round``)."""
+    n = round(q * 10 ** PUBLICATION_DECIMALS)
+    with localcontext(_EXACT):
+        return _text(Decimal(n).scaleb(-PUBLICATION_DECIMALS).normalize())
+
+
+def _returns(bars: list) -> tuple[list[Fraction], int]:
+    """Simple returns between adjacent OBSERVED minutes of ``bars`` (in order), and the count of
+    adjacent minute pairs where a return could not be formed (one side empty, missing or not adjacent)."""
+    out, broken = [], 0
+    for prev, cur in zip(bars, bars[1:]):
+        adjacent = str(prev.get("end_ns")) == str(cur.get("start_ns"))
+        ok = adjacent and prev.get("status") == "OBSERVED" and cur.get("status") == "OBSERVED" \
+            and isinstance(prev.get("close"), str) and isinstance(cur.get("close"), str)
+        if not ok:
+            broken += 1
+            continue
+        p0, p1 = Fraction(_dec(prev["close"])), Fraction(_dec(cur["close"]))
+        if p0 <= 0:
+            broken += 1
+            continue
+        out.append((p1 - p0) / p0)
+    return out, broken
+
+
+def _variance_row(rets: list[Fraction], broken: int) -> dict:
+    if not rets:
+        return {"returns": [], "return_count": 0, "broken_pairs": broken, "realized_variance": None,
+                "max_abs_return": None, "reason": "NO_ADJACENT_OBSERVED_MINUTES"}
+    return {"returns": [_rounded(r) for r in rets], "return_count": len(rets), "broken_pairs": broken,
+            "realized_variance": _rounded(sum((r * r for r in rets), Fraction(0))),
+            "max_abs_return": _rounded(max(abs(r) for r in rets)), "reason": None}
+
+
+def volatility(report: dict, reading: dict) -> dict:
+    """A05 VOL-RV-1M-1: per covered window, then over each run of contiguous covered windows."""
+    rows, runs, run_bars, run_windows = [], [], [], []
+
+    def close_run():
+        if run_bars:
+            rets, broken = _returns(run_bars)
+            runs.append({"start_ns": run_windows[0]["start_ns"], "end_ns": run_windows[-1]["end_ns"],
+                         "windows": len(run_windows)} | _variance_row(rets, broken))
+        run_bars.clear()
+        run_windows.clear()
+
+    for src, _r in live_windows(report, reading):
+        row = {"start_ns": src["start_ns"], "end_ns": src["end_ns"], "status": src["status"]}
+        bars = list(src.get("bars") or [])
+        if src["status"] != "COVERED" or len(bars) != WINDOW_MINUTES:
+            row.update(returns=[], return_count=None, broken_pairs=None, realized_variance=None, max_abs_return=None,
+                       reason="WINDOW_NOT_COVERED" if src["status"] != "COVERED" else "MINUTE_GRID_INCOMPLETE")
+            rows.append(row)
+            close_run()  # never chain returns across a hole
+            continue
+        rets, broken = _returns(bars)
+        row.update(_variance_row(rets, broken))
+        rows.append(row)
+        if run_windows and str(run_windows[-1]["end_ns"]) != str(src["start_ns"]):
+            close_run()
+        run_windows.append(src)
+        run_bars.extend(bars)
+    close_run()
+    return {"method": METHODS["A05"], "windows": rows, "runs": runs}
 
 
 def quality(report: dict | None, reading: dict | None, capture: dict, failure: str | None) -> dict:

@@ -1,0 +1,28 @@
+{
+  "agent_id": "expert-agent",
+  "budget": {
+    "max_reviews_per_run": 20,
+    "max_wall_ms": 60000
+  },
+  "contract": "cat.observation.expert-mission.v1",
+  "domain": "MEO_PUBLICATION_REVIEW",
+  "mission_id": "ce535c5347502985ebabd914e32a451e2e39e90bfea650fcb2219bd3f39a7363",
+  "profile": {
+    "blob_sha1": "57edb1dacdab3d9760f6feaeede40444980cad1c",
+    "source_path": ".github/agents/expert-agent.agent.md"
+  },
+  "targets": [
+    {
+      "agent_id": "meo-btc",
+      "expected_observers": [
+        "A01",
+        "A02",
+        "A04",
+        "A05",
+        "A06"
+      ],
+      "feed": "meo-feed/feed.json",
+      "rhythm_s": 900
+    }
+  ]
+}
