@@ -41,14 +41,17 @@ fi
 digest=$(cd "$rel" && runuser -u cat-meo -- /usr/bin/python3 -B -s -E -m observability.radar_composite.kraken_trade_pilot code-sha256)
 [[ $digest == "$EXPECTED_CAPTURE_DIGEST" ]] || fail "Code de capture différent du code qualifié MEO-01 ($digest)."
 ln -sfn "$rel" "$OPT/current.tmp" && mv -Tf "$OPT/current.tmp" "$OPT/current"
-install -d -m 0755 /etc/cat-meo; printf 'CODE_SHA256=%s\n' "$digest" > "$ENVF"; chmod 0644 "$ENVF"
+book_digest=$(cd "$rel" && runuser -u cat-meo -- /usr/bin/python3 -B -s -E -m observability.radar_composite.kraken_book_pilot code-sha256 2>/dev/null || echo absent)
+# MEO_BOOK=1 : capture du carnet (É4 V2) à côté des trades, dans chaque tranche. Mettre 0 puis redémarrer
+# cat-meo-btc pour l'arrêter sans toucher aux trades (A03 dit alors BOOK_NOT_CAPTURED).
+install -d -m 0755 /etc/cat-meo; printf 'CODE_SHA256=%s\nMEO_BOOK=1\n' "$digest" > "$ENVF"; chmod 0644 "$ENVF"
 install -d -m 0755 -o cat-meo -g cat-meo "$BASE"
 install -d -m 0755 -o cat-meo -g cat-meo "$BASE/live"
 install -m 0644 "$rel/deploy/operator_meo/cat-meo-btc.service" "/etc/systemd/system/$UNIT"
 if [[ -f $rel/deploy/operator_meo/$LIVE ]]; then install -m 0644 "$rel/deploy/operator_meo/$LIVE" "/etc/systemd/system/$LIVE"; fi
 printf '# CAT MEO-BTC-01 + MEO-LIVE-01 : flux des rapports et ruban live (lecture seule)\n[Service]\nEnvironment=OPERATOR_MEO_PUBLICATIONS_PATH=%s/publications/feed.json\nEnvironment=OPERATOR_MEO_LIVE_PATH=%s/live/trades.json\n' "$BASE" "$BASE" > "$API_DROP"
 chmod 0644 "$API_DROP"; systemctl daemon-reload
-echo "Installé : code ${sha:0:12} (capture $digest), unités $UNIT et $LIVE (non démarrées), câblage API posé (actif au prochain redémarrage de l'API)."
+echo "Installé : code ${sha:0:12} (capture $digest, carnet $book_digest), unités $UNIT et $LIVE (non démarrées), câblage API posé (actif au prochain redémarrage de l'API)."
 
 case $mode in
   --one-slice)

@@ -64,7 +64,7 @@ def test_meo_mission_is_sealed_shares_the_expert_profile_and_matches_the_api_rea
     from observability.operator_api import expert_review_reader as er
     ea.validate_mission(MEO)
     assert MEO["domain"] == "MEO_PUBLICATION_REVIEW" and MEO["profile"] == BASE["profile"]
-    assert TARGET == {"agent_id": "meo-btc", "expected_observers": ["A01", "A02", "A04", "A05", "A06"],
+    assert TARGET == {"agent_id": "meo-btc", "expected_observers": ["A01", "A02", "A03", "A04", "A05", "A06"],
                       "feed": "meo-feed/feed.json", "rhythm_s": 900}
     assert er.EXPERT_MEO["mission_id"] == MEO["mission_id"] and er.MEO_TARGET == "meo-btc"
     assert er.review_mission_id("meo-btc") == ea.review_mission_id(MEO["mission_id"], "meo-btc")
@@ -84,8 +84,8 @@ def test_complete_slice_on_time_is_ras_and_says_nothing_about_the_market():
     rv = review(doc, S2, S1)
     assert rv["verdict"] == "RAS", rv["rules"]
     assert [r["rule"] for r in rv["rules"]] == ["M1", "M2", "M3", "M4", "M5"]
-    assert rv["gap_s"] == 900 and rv["reviewed"]["observers"] == ["A01", "A02", "A04", "A05", "A06"]
-    assert len(rv["reviewed"]["publications_sha256"]) == 5
+    assert rv["gap_s"] == 900 and rv["reviewed"]["observers"] == ["A01", "A02", "A03", "A04", "A05", "A06"]
+    assert len(rv["reviewed"]["publications_sha256"]) == 6
     text = json.dumps(rv, ensure_ascii=False)
     for word in ("100.75", "102.25", "prix", "hausse", "baisse", "achat", "vente"):
         assert word not in text
@@ -125,6 +125,11 @@ def test_tampered_or_conflicting_publications_are_anomaly():
 def test_publications_without_facts_are_indeterminate_and_unknowns_stay_unknown():
     rv = review(feed(slice_pubs(S1, without_facts=True)), S1)
     assert rv["verdict"] == "INDETERMINE"
+    # É4: an undeterminable slice is never read as "conforme" (nit seen on the first review, 2026-12-07).
+    assert not any("conforme" in line for line in rv["lecture"])
+    assert rv["lecture"][1].startswith("Tranche non qualifiable : A06 sans facts lisibles")
+    rv = review(feed(slice_pubs(S1, without_facts=True), slice_pubs(S2, without_facts=True)), S2, S1)
+    assert rv["verdict"] == "INDETERMINE" and not any("conforme" in line for line in rv["lecture"])
     rv = review(feed(slice_pubs(S1)), S1)
     assert "A01:WINDOW_NOT_COVERED" in rv["unknowns"]["new"]
     m5 = next(r for r in rv["rules"] if r["rule"] == "M5")

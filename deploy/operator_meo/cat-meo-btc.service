@@ -1,4 +1,4 @@
-# CAT MEO-BTC-01 — collecte publique Kraken Spot BTC/USDT (trades) en tranches scellées de 15 min.
+# CAT MEO-BTC-01 — collecte publique Kraken Spot BTC/USDT (trades + carnet top 10, É4 V2) en tranches scellées de 15 min.
 # Données publiques seulement : aucune clé, aucun compte, aucun ordre, aucune écriture exchange.
 # Installé par deploy/operator_meo/install.sh ; démarré seulement sur GO opérateur (étape 4).
 [Unit]
