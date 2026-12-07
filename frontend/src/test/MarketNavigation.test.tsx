@@ -80,17 +80,32 @@ describe("M1-C1 deep Market routes", () => {
       expect(urls().some((u) => u.includes("/burn-in"))).toBe(false);
     });
 
-  it("keeps /direction/travaux and the other modules on their own routes", async () => {
+  it("keeps the modules on their own routes and sends the retired /direction/travaux to Système", async () => {
     at("/paper-live/decisions");
     render(<App />);
     await screen.findByTestId("paper-live-shell");
     expect(window.location.pathname).toBe("/paper-live/decisions");
     expect(screen.queryByTestId("market-workspace")).toBeNull();
     cleanup();
+    // R-NEXT: "Travaux et roadmap" is retired; an old bookmark lands on Système
+    // with replace, and nothing in the sidebar points to it any more.
     at("/direction/travaux");
+    const before = window.history.length;
     render(<App />);
-    await waitFor(() => expect(window.location.pathname).toBe("/direction/travaux"));
-    expect(screen.queryByTestId("market-workspace")).toBeNull();
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/system"));
+    expect(window.history.length).toBe(before);
+    expect(screen.queryByTestId("machine-workboard")).toBeNull();
+    expect(screen.queryByText("Travaux et roadmap")).toBeNull();
+    expect(screen.queryByText("PROJET")).toBeNull();
+  });
+
+  it("opens the MEO deep link and reads only the MEO feed and live tape (MEO-BTC-01, MEO-LIVE-01)", async () => {
+    at("/paper-live/market/meo");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
+    expect(tab("Terminal MEO")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("INDISPONIBLE")).toBeInTheDocument();
+    expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/publications"]);
   });
 
   it("shows an explicit unknown Market view that loads nothing", async () => {
@@ -220,8 +235,8 @@ describe("M1-C1 keyboard and links", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Moniteur de marché" });
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Scanner", "Microstructure"]);
-    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Scanner", "Microstructure", "Terminal MEO"]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
     expect(screen.getByRole("tablist", { name: "Vues du marché" })).toBeInTheDocument();
     tab("Scanner").focus();
     fireEvent.keyDown(tab("Scanner"), { key: "ArrowRight" });
@@ -229,14 +244,14 @@ describe("M1-C1 keyboard and links", () => {
     await waitFor(() => expect(tab("Microstructure")).toHaveFocus());
     expect(tab("Microstructure")).toHaveAttribute("tabindex", "0");
     fireEvent.keyDown(tab("Microstructure"), { key: "End" });
-    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/market/lmi"));
-    await waitFor(() => expect(tab("Microstructure")).toHaveFocus());
-    fireEvent.keyDown(tab("Microstructure"), { key: "ArrowRight" });
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/market/meo"));
+    await waitFor(() => expect(tab("Terminal MEO")).toHaveFocus());
+    fireEvent.keyDown(tab("Terminal MEO"), { key: "ArrowRight" });
     await waitFor(() => expect(window.location.pathname).toBe(RADAR));
     await waitFor(() => expect(tab("Scanner")).toHaveFocus());
     fireEvent.keyDown(tab("Scanner"), { key: "ArrowLeft" });
-    await waitFor(() => expect(tab("Microstructure")).toHaveFocus());
-    fireEvent.keyDown(tab("Microstructure"), { key: "Home" });
+    await waitFor(() => expect(tab("Terminal MEO")).toHaveFocus());
+    fireEvent.keyDown(tab("Terminal MEO"), { key: "Home" });
     await waitFor(() => expect(window.location.pathname).toBe(RADAR));
     await waitFor(() => expect(tab("Scanner")).toHaveFocus());
     const before = window.history.length;

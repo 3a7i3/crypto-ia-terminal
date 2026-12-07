@@ -369,10 +369,18 @@ def test_t12_memory_imports_only_stdlib_its_bridge_and_inventoried_helpers():
             assert needle not in text, (p.name, needle)
 
 
+# MEO-BTC-01 (plan GO Mathieu 2026-12-06 10:24Z): the operator collector observability/meo_btc stores
+# each sealed slice through the memory's public Store/engine API. One-way: the memory never imports it,
+# and no scientific module (market_flow, readers, API) reads the memory.
+MEMORY_CONSUMERS = {ROOT / "observability" / "meo_btc"}
+
+
 def test_t12_dependency_is_one_way_and_scientific_modules_ignore_the_memory():
     for p in (ROOT / "observability").rglob("*.py"):
         if "meo_memory" in p.read_text(errors="ignore"):
-            assert p.parent == PKG, str(p)
+            assert p.parent == PKG or p.parent in MEMORY_CONSUMERS, str(p)
+    for p in PKG.glob("*.py"):
+        assert "meo_btc" not in p.read_text(), p.name
 
 
 def test_t12_importing_the_package_writes_nothing(tmp_path):

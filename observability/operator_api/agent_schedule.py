@@ -24,7 +24,6 @@ from pathlib import Path
 SCHEDULE_ROOT = Path(os.getenv("AGENT_SCHEDULE_ROOT", "/srv/cat-obs/schedule"))
 RHYTHMS = ("10min", "1h", "off")
 TEST_RHYTHMS = ("1min",)
-WRITABLE = ("repository-cartographer",)
 SCHEDULABLE = ("repository-cartographer", "data-provenance-auditor", "market-observer")
 MAX_STATUS_BYTES = 4096
 MAX_BODY_BYTES = 256
@@ -82,8 +81,9 @@ def _read_state_bytes(path: Path) -> bytes:
 
 def read_schedule(agent: str, *, root: Path | None = None, now_ts: float | None = None) -> dict:
     now = time.time() if now_ts is None else now_ts
-    out = {"agent_id": agent, "allowed": list(allowed_rhythms()) if agent in WRITABLE else [],
-           "writable": agent in WRITABLE, "requested": None, "requested_utc": None,
+    # Lecture seule pour tous les agents : la demande de rythme est retirée (décision 2026-12-04).
+    out = {"agent_id": agent, "allowed": [],
+           "writable": False, "requested": None, "requested_utc": None,
            "applied": None, "applied_utc": None, "next_utc": None,
            "connection": "AVAILABLE", "reason": None}
     with _lock:
@@ -106,56 +106,8 @@ def read_schedule(agent: str, *, root: Path | None = None, now_ts: float | None 
     return out
 
 
-def throttle(agent: str, rhythm: str, applied: str | None, now: float | None = None) -> tuple[str, int]:
-    """("ACCEPT"|"UNCHANGED"|"THROTTLED", retry_after_s). N'enregistre rien.
-
-    UNCHANGED : le rythme demandé est déjà le rythme appliqué publié par l'applicateur."""
-    now = time.time() if now is None else now
-    if applied == rhythm:
-        return "UNCHANGED", 0
-    with _lock:
-        _accepted[:] = [t for t in _accepted if now - t < 3600]
-        if _accepted and now - _accepted[-1] < MIN_INTERVAL_S:
-            return "THROTTLED", int(MIN_INTERVAL_S - (now - _accepted[-1])) + 1
-        if len(_accepted) >= MAX_PER_HOUR:
-            return "THROTTLED", int(3600 - (now - _accepted[0])) + 1
-    return "ACCEPT", 0
-
-
 def reset_memory() -> None:
     """Tests uniquement."""
     with _lock:
         _accepted.clear()
         _requested.clear()
-
-
-def request_rhythm(agent: str, rhythm: str, *, root: Path | None = None, now: float | None = None) -> dict:
-    """Dépose la demande ``<agent>.request`` ; aucune autre écriture, aucune lecture du dossier."""
-    if agent not in WRITABLE:
-        raise KeyError(agent)
-    if rhythm not in allowed_rhythms():
-        raise ValueError(rhythm)
-    now = time.time() if now is None else now
-    d = requests_dir(root)
-    tmp = f".{agent}.{os.getpid()}.{time.monotonic_ns()}.tmp"
-    # O_PATH : le dossier est en 2730 (écriture + traversée, sans lecture) ; O_DIRECTORY|O_NOFOLLOW
-    # refuse un lien posé à sa place.
-    dfd = os.open(d, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o640, dir_fd=dfd)
-        try:
-            os.write(fd, (rhythm + "\n").encode("ascii"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        try:
-            os.replace(tmp, f"{agent}.request", src_dir_fd=dfd, dst_dir_fd=dfd)
-        except OSError:
-            os.unlink(tmp, dir_fd=dfd)
-            raise
-    finally:
-        os.close(dfd)
-    with _lock:
-        _accepted.append(now)
-        _requested[agent] = (rhythm, now)
-    return read_schedule(agent, root=root)

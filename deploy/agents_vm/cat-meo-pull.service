@@ -1,0 +1,34 @@
+[Unit]
+Description=Copie locale du flux MEO pour l'Expert Agent (VM agents) - GET seulement via le relais de l'opérateur
+Wants=cat-agents-proxy-8090.socket
+After=cat-agents-proxy-8090.socket
+[Service]
+Type=oneshot
+User=cat-obs-ro
+Group=cat-obs-ro
+WorkingDirectory=/srv/cat-agents/checkout/@CODE_SHA@
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/nonexistent LC_ALL=C
+UMask=0027
+# Un seul pair : le proxy local 127.0.0.1:8090 (-> relais GET-only de l'opérateur). Rien n'est écrit sur l'opérateur.
+IPAddressAllow=localhost
+IPAddressDeny=any
+RestrictAddressFamilies=AF_INET AF_INET6
+ProtectSystem=strict
+ReadWritePaths=/srv/cat-agents/meo-feed
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=128M
+TasksMax=4
+CPUQuota=10%
+TimeoutStartSec=60
+SuccessExitStatus=2
+ExecStart=/usr/bin/python3 -B -m agent_bench.observation.meo_feed_pull --dest /srv/cat-agents/meo-feed

@@ -36,7 +36,8 @@ try {
       await page.waitForURL(`${origin}/paper-live/market/radar`);
       assert(await page.getByRole("tab", { name: "Scanner" }).count() === 1, "Scanner missing");
       assert(await page.getByRole("tab", { name: "Microstructure" }).count() === 1, "Microstructure missing");
-      assert(await page.getByRole("tab").count() === 2, "retired Market tab still visible");
+      assert(await page.getByRole("tab", { name: "Terminal MEO" }).count() === 1, "Terminal MEO missing");
+      assert(await page.getByRole("tab").count() === 3, "retired Market tab still visible");
       assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning/.test(u)), "retired source requested");
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
     }

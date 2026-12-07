@@ -1,0 +1,8 @@
+[Unit]
+Description=Market Observer (VM agents), toutes les 10 minutes (:03, :13, ...)
+[Timer]
+OnCalendar=*:3/10
+Persistent=false
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

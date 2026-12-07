@@ -1,0 +1,20 @@
+# Opérateur — relais GET-only vers la VM agents (G3). Instance = port d'écoute (18090 ou 28906).
+[Unit]
+Description=Relais GET-only pour les agents de la VM agents (port %i)
+After=network-online.target
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -I -B /usr/local/sbin/cat-market-relay 10.128.0.2 %i
+IPAddressDeny=any
+IPAddressAllow=10.128.0.3 127.0.0.1
+RestrictAddressFamilies=AF_INET
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryMax=128M
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

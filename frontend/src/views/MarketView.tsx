@@ -11,16 +11,17 @@ import { normalizeQuery, parseCoverage, withAssetSearch } from "../lib/scannerAs
 import React, { useEffect, useRef, useState } from "react";
 import { Link, MemoryRouter, Navigate, Route, Routes, useInRouterContext, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { MarketMicrostructureView } from "./MarketMicrostructureView";
+import { MeoTerminalRoute } from "./MeoTerminalView";
 import { MARKET_BASE, MARKET_RADAR_PATH } from "../lib/moduleNavigation";
 import "../market-catalogue.css";
 import "../market-venues.css";
 import "../market-navigation.css";
 
-// Only the scanner and microstructure are mounted. Retired view bookmarks
-// redirect to the scanner; their source modules and contracts remain in Git.
+// Retired view bookmarks redirect to the scanner.
 export const MARKET_VIEWS = [
   { slug: "radar", label: "Scanner" },
   { slug: "lmi", label: "Microstructure" },
+  { slug: "meo", label: "Terminal MEO" },
 ] as const;
 
 export type MarketProduct = "spot" | "spot-radar" | "signals-demo";
@@ -150,6 +151,7 @@ const MarketWorkspace: React.FC = () => {
         <Route path="venues" element={<Navigate to={MARKET_RADAR_PATH} replace />} />
         <Route path="flow" element={<Navigate to={MARKET_RADAR_PATH} replace />} />
         <Route path="lmi" element={<MarketMicrostructureView />} />
+        <Route path="meo" element={<MeoTerminalRoute />} />
         <Route path="*" element={<UnknownMarketView />} />
       </Routes>
     </div>

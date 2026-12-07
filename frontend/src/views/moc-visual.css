@@ -1,0 +1,82 @@
+/* MOC Visual Lab + Agents généraux (Système). Couleurs = jetons du thème
+   courant (clair ou sombre) ; seule la mise en forme vient de la page MOC. */
+.moc-lab, .general-agents { display: grid; gap: 14px; min-width: 0; }
+.moc-lab h2, .general-agents h2 { margin: 0 0 6px; font-size: 22px; color: var(--heading); letter-spacing: -0.02em; }
+.moc-lab h3 { margin: 0 0 8px; font-size: 16px; color: var(--heading); }
+.moc-lab p, .general-agents p { margin: 0 0 10px; line-height: 1.55; color: var(--text-sec); }
+.moc-lab-head h2 { font-size: clamp(24px, 4vw, 34px); }
+.moc-tag { font: 12px ui-monospace, monospace; color: var(--accent); letter-spacing: 0.04em; }
+.moc-warning { color: var(--warn); }
+.moc-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.moc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin-bottom: 12px; }
+.moc-card { padding: 16px; border-radius: 12px; border: 1px solid var(--bg-border); background: var(--bg-card); min-width: 0; }
+.moc-space > .moc-card { margin-bottom: 12px; }
+.moc-subtitle { margin-top: 8px; }
+.moc-metric { display: block; font-size: 26px; color: var(--accent); }
+.moc-dl dt { color: var(--accent); margin-top: 8px; font-weight: 600; }
+.moc-dl dd { margin: 2px 0; color: var(--text-sec); }
+.moc-bar { height: 12px; border-radius: 5px; margin-bottom: 10px;
+  background: linear-gradient(90deg, var(--accent) var(--width), var(--bg-border) var(--width)); }
+.moc-steps { padding-left: 22px; }
+.moc-steps li { padding: 6px; color: var(--text-sec); }
+.moc-steps li.current { color: var(--accent); font-weight: 700; }
+.moc-test-name, .moc-proof pre { font: 12px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); margin: 0; }
+.moc-proof { margin-top: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--bg-border); background: var(--bg-card-soft); }
+.moc-proof summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.moc-foot { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.moc-live { border-color: var(--accent); }
+.moc-live-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.moc-live-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--bg-border); background: var(--bg-card-soft); }
+.moc-live-list li span { font-weight: 650; }
+.moc-live-list li small { grid-column: 1 / -1; color: var(--text-muted); overflow-wrap: anywhere; }
+.moc-live-list li[data-state="ACTIVE"] span { color: var(--ok); }
+.moc-live-list li[data-state="DONE"] span { color: var(--cyan); }
+.moc-live-list li[data-state="FAILED"] span { color: var(--danger); }
+.moc-live-list li[data-state="UNATTESTED"] span { color: var(--text-muted); }
+
+.general-agents-head { display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  padding: 18px; border-radius: 12px; border: 1px solid var(--bg-border); background: var(--bg-card); }
+.general-agents-head > div { flex: 1 1 280px; min-width: 0; }
+.general-agents-note { color: var(--warn) !important; }
+.agent-donut { display: flex; align-items: center; gap: 16px; margin: 0; flex-wrap: wrap; }
+.agent-donut circle { transition: stroke-dasharray .3s; }
+.agent-donut-total { font: 700 9px system-ui, sans-serif; fill: var(--heading); }
+.agent-donut-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; color: var(--text-sec); }
+.agent-donut-legend li { display: flex; align-items: center; gap: 8px; }
+.agent-donut-legend strong { margin-left: auto; padding-left: 12px; color: var(--heading); }
+.agent-donut-swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.general-agent-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.general-agent { padding: 16px; border-radius: 12px; border: 1px solid var(--bg-border); background: var(--bg-card); min-width: 0; }
+.general-agent header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.general-agent h3 { margin: 0; font-size: 15px; color: var(--heading); }
+.general-agent-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.general-agent-state { margin-left: auto; font-size: 12px; font-weight: 650; color: var(--text-sec); }
+.general-agent dl { margin: 0; display: grid; gap: 6px; }
+.general-agent dt { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.general-agent dd { margin: 0; font-size: 13px; color: var(--text-pri); overflow-wrap: anywhere; }
+.general-agents-foot { font-size: 12px; color: var(--text-muted) !important; }
+.general-agent-console { margin-top: 12px; }
+.general-agent-console h4 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.general-agent-console .miniterm-win { margin: 6px 0 0; }
+.general-agent-console .miniterm-term { max-height: 18rem; overflow: auto; }
+
+/* ── Avis de l'Expert Agent (MOC-EXPERT-01) ── */
+.expert-review { margin-top: 10px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--bg-border); background: var(--bg-card-soft); }
+.expert-review h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 0.95rem; }
+.expert-pill { display: inline-block; padding: 2px 9px; border-radius: 9px; font-size: 0.8rem; font-weight: 650; border: 1px solid currentColor; }
+.expert-pill-RAS { color: var(--ok); background: var(--ok-dim); }
+.expert-pill-A_SURVEILLER { color: var(--warn); background: var(--warn-dim); }
+.expert-pill-ANOMALIE { color: var(--danger); background: var(--danger-dim); }
+.expert-pill-INDETERMINE { color: var(--neutral); background: var(--neutral-dim); }
+.expert-lecture { margin: 0 0 6px; padding-left: 18px; display: grid; gap: 3px; overflow-wrap: anywhere; }
+.expert-rules summary { cursor: pointer; color: var(--text-muted); min-height: 44px; display: flex; align-items: center; }
+.expert-rules ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 0.85rem; overflow-wrap: anywhere; }
+.expert-rules li[data-outcome="ALERT"] strong { color: var(--danger); }
+.expert-rules li[data-outcome="WARN"] strong { color: var(--warn); }
+.expert-review-muted { margin: 4px 0 0; color: var(--text-muted); font-size: 0.85rem; }
+.expert-review-bad { margin: 0 0 6px; color: var(--danger-text); }
+.moc-live-list li[data-verdict="RAS"] span { color: var(--ok); }
+.moc-live-list li[data-verdict="A_SURVEILLER"] span { color: var(--warn); }
+.moc-live-list li[data-verdict="ANOMALIE"] span { color: var(--danger); }
+.moc-live-list li[data-verdict="UNATTESTED"] span, .moc-live-list li[data-verdict="INDETERMINE"] span { color: var(--text-muted); }
+.system-section-title { margin: 28px 0 12px; font-size: 18px; color: var(--heading); }

@@ -1,0 +1,33 @@
+[Unit]
+Description=Expert Agent (VM agents) - un avis déterministe par nouveau cycle d'agent, lecture seule des enveloppes scellées
+[Service]
+Type=oneshot
+User=cat-obs-ro
+Group=cat-obs-ro
+WorkingDirectory=/srv/cat-agents/checkout/@CODE_SHA@
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/nonexistent LC_ALL=C
+UMask=0027
+# Aucun réseau : l'expert ne lit que des fichiers déjà scellés (B02 §6 : jamais d'entrée LIVE).
+IPAddressDeny=any
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ReadOnlyPaths=/srv/cat-agents/reports /srv/cat-agents/agent-reports/observation/market-observer /srv/cat-agents/agent-reports/observation/data-provenance-auditor
+ReadWritePaths=/srv/cat-agents/agent-reports/observation/expert-agent
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=256M
+TasksMax=8
+CPUQuota=25%
+TimeoutStartSec=120
+ExecStart=/usr/bin/python3 -B -m agent_bench.observation.expert_agent --mission docs/agents/observation/examples/expert_agent_mission.json --checkout /srv/cat-agents/checkout/@CODE_SHA@ --sources-root /srv/cat-agents --reports /srv/cat-agents/agent-reports/observation/expert-agent --runner-id obs-expert-ro-01 --code-sha @CODE_SHA@
+ExecStopPost=/bin/sh -c 'for d in /srv/cat-agents/agent-reports/observation/expert-agent/runs/*/; do [ -d "$$d" ] && /usr/local/sbin/cat-obs-prune "$$d"; done; exit 0'

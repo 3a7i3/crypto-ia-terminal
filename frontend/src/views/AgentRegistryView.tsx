@@ -4,7 +4,6 @@
 // aucun bouton de lancement, d'arrêt, de trading ou de délégation. Le voyant
 // d'activité vient de `classifyActivity` et reste gris sans preuve serveur.
 
-import { ScheduleControl, useAgentSchedule } from "../agents/agentSchedule";
 import { CartographerMiniTerminal, useInvocationHistory } from "../agents/invocationHistory";
 import React from "react";
 import "../agents/agentRegistry.css";
@@ -15,7 +14,6 @@ import {
   INVOCATION_FLAG_ON,
   invocationUrl,
   localExpiryMs,
-  parseUtc,
   useInvocationEvidence,
   type ExpectedIdentity,
   type PollState,
@@ -328,43 +326,23 @@ interface LiveAgentData {
 }
 
 /**
- * Preuve, historique et rythme publié sont consultables pour chaque agent branché.
- * La demande de rythme est réservée au cartographe, comme dans l’API Operator.
+ * Preuve et historique sont consultables pour chaque agent branché.
+ * Aucun rythme n'est affiché : les agents tournent sur la VM agents (à chaque commit de main et
+ * une fois par jour, ou toutes les 10 min pour le Market Observer) et l'ancien état de rythme
+ * publié sur l'opérateur n'est plus tenu à jour (décision opérateur 2026-12-04).
  */
 function useLiveAgent(agent: LiveAgent, pollMs?: number): LiveAgentData {
   const base = invocationUrl(agent.identity.id);
-  const sched = useAgentSchedule(true, undefined, `${base}/schedule`);
-  const canRequestSchedule = agent.identity.id === EXPECTED_IDENTITY.id;
-  // Le passage dure moins d'une seconde : lecture rapprochée autour de l'heure prévue pour
-  // que le vert (exécution attestée par le verrou noyau) soit visible.
-  const [burst, setBurst] = React.useState(false);
-  const next = sched.schedule?.applied && sched.schedule.applied !== "off" ? parseUtc(sched.schedule.next_utc) : null;
-  React.useEffect(() => {
-    if (next === null) return undefined;
-    const startIn = Math.max(0, next - Date.now() - 2_000);
-    const a = setTimeout(() => setBurst(true), startIn);
-    const b = setTimeout(() => setBurst(false), startIn + 12_000);
-    return () => { clearTimeout(a); clearTimeout(b); setBurst(false); };
-  }, [next]);
-  const { evidence, nowMs, state, verdict } = useInvocationEvidence(true, { pollMs: burst ? 100 : pollMs, agent: agent.identity });
-  const history = useInvocationHistory(true, burst ? 3_000 : pollMs, `${base}/history`);
-  const off = sched.schedule?.applied === "off";
+  const { evidence, nowMs, state, verdict } = useInvocationEvidence(true, { pollMs, agent: agent.identity });
+  const history = useInvocationHistory(true, pollMs, `${base}/history`);
   const slot: AgentSlot = (facts) => (
     <div data-testid={`live-agent-${agent.identity.id}`}>
       <CartographerMiniTerminal
         title={agent.title}
         info={facts}
-        light={off && verdict.light !== "GREEN" ? "GRAY" : verdict.light}
-        lightReason={off ? "Agent arrêté (Off)" : `${verdict.label} · ${verdict.reason}`}
+        light={verdict.light}
+        lightReason={`${verdict.label} · ${verdict.reason}`}
         history={history}
-        controls={
-          <ScheduleControl
-            schedule={sched.schedule}
-            error={sched.error}
-            sending={sched.sending}
-            onPick={canRequestSchedule ? sched.request : undefined}
-          />
-        }
         footer={
           <details className="invocation-details">
             <summary>Détail de la preuve</summary>

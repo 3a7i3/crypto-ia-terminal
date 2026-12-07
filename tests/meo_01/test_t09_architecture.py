@@ -70,4 +70,6 @@ def test_t09_the_capture_module_is_not_imported_by_any_runtime_service():
             if p.suffix in (".py", ".ts", ".tsx") and p.is_file() and p.name != "kraken_trade_pilot.py":
                 if "kraken_trade_pilot" in p.read_text(errors="ignore"):
                     hits.append(str(p.relative_to(ROOT)))
-    assert hits == []
+    # MEO-BTC-01 (plan GO Mathieu 2026-12-06 10:24Z): the dedicated collector cat-meo-btc runs this
+    # capture in sealed 15-minute slices. It is the only caller; the API, the web and PAPER never import it.
+    assert hits and all(h.startswith("observability/meo_btc/") for h in hits), hits

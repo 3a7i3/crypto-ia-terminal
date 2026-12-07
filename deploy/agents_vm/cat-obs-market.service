@@ -1,0 +1,34 @@
+[Unit]
+Description=Market Observer (VM agents) - observation lecture seule des données de marché de l'opérateur
+Wants=cat-agents-proxy-8090.socket cat-agents-proxy-18906.socket
+After=cat-agents-proxy-8090.socket cat-agents-proxy-18906.socket
+[Service]
+Type=oneshot
+User=cat-obs-ro
+Group=cat-obs-ro
+WorkingDirectory=/srv/cat-agents/checkout/@CODE_SHA@
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/nonexistent LC_ALL=C
+UMask=0027
+IPAddressAllow=localhost
+IPAddressDeny=any
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=/srv/cat-agents/agent-reports/observation/market-observer
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=512M
+TasksMax=16
+CPUQuota=50%
+TimeoutStartSec=120
+ExecStart=/usr/bin/python3 -B -m agent_bench.observation.runtime_observer --mission docs/agents/observation/examples/market_observer_mission.json --checkout /srv/cat-agents/checkout/@CODE_SHA@ --reports /srv/cat-agents/agent-reports/observation/market-observer --runner-id obs-market-ro-01 --code-sha @CODE_SHA@
+ExecStopPost=/bin/sh -c 'for d in /srv/cat-agents/agent-reports/observation/market-observer/runs/*/; do [ -d "$$d" ] && /usr/local/sbin/cat-obs-prune "$$d"; done; exit 0'
+ExecStopPost=/usr/bin/python3 -B -m agent_bench.observation.agents summary --agent market-observer --root /srv/cat-agents/agent-reports/observation/market-observer --write
