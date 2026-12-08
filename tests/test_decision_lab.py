@@ -230,11 +230,13 @@ def test_registry_and_isolation():
         "ccxt",
         "urllib",
         "socket",
-        "paper_trading",
         "create_order",
         "exchange_client",
     ):
         assert not re.search(rf"\b{forbidden}\b", src), forbidden
+    # seule la comptabilité PAPER pure (sans fichier ni réseau) est réutilisée, jamais le runtime PAPER
+    used = set(re.findall(r"paper_trading\.(\w+)", src))
+    assert used <= {"ledger_events", "paper_portfolio_ledger"}, used
     # la collecte (lancée par l'opérateur) ne lit que l'API publique Kraken, jamais d'ordre ni de clé
     collect = Path("research/decision_lab/collect/mdl_collect.py").read_text()
     assert re.findall(r"https://[^\"/]+", collect) == ["https://api.kraken.com"]
@@ -427,3 +429,105 @@ def test_meo_gated_baseline(tmp_path):
         "VERIFIED",
     )
     assert g.decide(err).reasons == ("MEO_SOURCE_ERRORS",)
+
+
+def test_capital_simulation_uses_ppl_authority_and_limits(tmp_path):
+    from research.decision_lab import capital
+
+    c = inputs.load_candles(_candles(tmp_path, 400))
+    lines = bench.run(
+        c, [], [REGISTRY[s]() for s in ("S-ADV-1", "S-CTRL-0", "S-MOM-1", "S-VOL-1")]
+    )
+    res = capital.simulate(lines, c, capital.CapitalConfig())
+    rep = res["report"]
+    assert rep["schema"] == "capital-report/1" and rep["execution_authority"] is False
+    assert rep["portfolios"]["S-CTRL-0"]["closed_trades"] == 0
+    assert rep["portfolios"]["S-CTRL-0"]["roi_pct"] == 0.0
+    assert (
+        capital.simulate(lines, c, capital.CapitalConfig())["report"] == rep
+    )  # déterministe
+    # chaque trade remonte à une ligne signée du journal de décisions
+    shas = {line["entry_sha256"] for line in lines[1:]}
+    assert res["trades"] and all(
+        t["decision_entry_sha256"] in shas for t in res["trades"]
+    )
+    tight = capital.simulate(lines, c, capital.CapitalConfig(max_open=1))["report"][
+        "portfolios"
+    ]["ALL"]
+    assert tight["still_open"] <= 1
+
+
+def test_capital_stop_wins_when_both_touched_and_daily_limit():
+    from research.decision_lab import capital
+
+    cfg = capital.CapitalConfig(daily_loss_limit_pct=0.0001)
+    pf = capital.Portfolio("T", cfg, "x")
+    rows = [
+        {
+            "ts_ms": T0 + i * H,
+            "open": 100,
+            "high": 101,
+            "low": 99,
+            "close": 100,
+            "volume": 1,
+        }
+        for i in range(30)
+    ]
+    line = {
+        "decision": {"action": "ENTER_LONG"},
+        "strategy": {"id": "S"},
+        "entry_sha256": "a" * 64,
+        "case": {"case_id": "c1", "symbol": "BTC/USDT"},
+    }
+    as_of = T0 + 30 * H
+    pf.try_open(line, rows, as_of)
+    assert len(pf.open) == 1
+    p = next(iter(pf.open.values()))
+    both = {
+        "ts_ms": as_of,
+        "open": 100,
+        "high": p["tp"] + 1,
+        "low": p["sl"] - 1,
+        "close": 100,
+        "volume": 1,
+    }
+    pf.manage(both, as_of + H)
+    assert pf.trades[-1]["exit_reason"] == "STOP" and pf.trades[-1]["pnl"] < 0
+    pf.try_open(dict(line, entry_sha256="b" * 64), rows, as_of + H)
+    assert pf.refused == {"DAILY_LOSS_LIMIT": 1}
+    assert pf.summary(100.0)["realized_pnl_ppl"] == round(pf.realized, 2)
+
+
+def test_adaptive_risk_stays_inside_human_bounds_and_shrinks_after_losses(tmp_path):
+    from research.decision_lab import capital
+
+    c = inputs.load_candles(_candles(tmp_path, 400))
+    lines = bench.run(c, [], [REGISTRY[s]() for s in ("S-ADV-1", "S-MOM-1", "S-VOL-1")])
+    cfg = capital.CapitalConfig(risk_mode="ADAPTIVE")
+    res = capital.simulate(lines, c, cfg)
+    risks = [t["risk_pct"] for t in res["trades"]]
+    assert risks and all(cfg.risk_floor_pct <= r <= cfg.risk_ceiling_pct for r in risks)
+    assert all(t["risk_factors"] for t in res["trades"])
+    fixed = capital.simulate(lines, c, capital.CapitalConfig())
+    assert all(
+        t["risk_pct"] == 0.005 and t["risk_factors"] == {} for t in fixed["trades"]
+    )
+    pf = capital.Portfolio("T", cfg, "x")
+    rows = [
+        {
+            "ts_ms": T0 + i * H,
+            "open": 100,
+            "high": 101,
+            "low": 99,
+            "close": 100,
+            "volume": 1,
+        }
+        for i in range(60)
+    ]
+    base, _ = pf.risk_for("S", rows, 10_000.0)
+    pf.trades = [{"strategy": "S", "pnl": -1.0, "r_multiple": -1.0}] * 5
+    after, f = pf.risk_for("S", rows, 10_000.0)
+    assert after < base and f["f_streak"] == 0.5 and f["f_edge"] == 0.5
+    assert (
+        pf.risk_for("S", rows, 1_000.0)[0] == cfg.risk_floor_pct
+    )  # gros drawdown : plancher, jamais 0
