@@ -1,0 +1,359 @@
+"""MDL-02 C1/C2 — gestionnaire de capital simulé et mesure ROI / risque (capital-journal/1, capital-report/1).
+
+Entrées : un journal decision-journal/1 vérifié + ses bougies figées. Pour chaque stratégie (et pour toutes
+ensemble), un portefeuille PAPER fictif rejoue les intentions d'entrée heure par heure :
+  - taille = risque fixe en % du capital courant / distance du stop (stop = k × ATR 1h), plafonnée par le cash ;
+  - objectif = R × distance du stop ; sortie à durée max ; si stop et objectif sont touchés dans la même bougie,
+    le STOP est retenu (hypothèse pessimiste) ;
+  - frais taker + glissement fixe à l'entrée et à la sortie ;
+  - au plus N positions ouvertes ; plus d'ouverture le jour UTC où la perte réalisée dépasse la limite.
+La comptabilité est celle de l'autorité PAPER existante : chaque ouverture/fermeture est un LedgerEvent
+(paper_trading.ledger_events) et l'état final est recalculé par paper_trading.paper_portfolio_ledger.project().
+Le rapport vérifie que le PnL réalisé suivi ici == celui de project(). Hors ligne, aucun ordre.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from paper_trading.ledger_events import LedgerEvent, LedgerEventType
+from paper_trading.paper_portfolio_ledger import project
+from research.decision_lab import inputs, journal
+from research.decision_lab.canonical import encode, sha256
+
+CAPITAL_JOURNAL_SCHEMA = "capital-journal/1"
+CAPITAL_REPORT_SCHEMA = "capital-report/1"
+H = inputs.TF_MS["1h"]
+
+
+@dataclass(frozen=True)
+class CapitalConfig:
+    initial_capital: float = 10_000.0  # USDT fictifs (D1)
+    risk_pct: float = 0.005  # 0,5 % du capital courant par trade (D2)
+    stop_atr_mult: float = 2.0  # stop = 2 × ATR(14) 1h (D2)
+    reward_r: float = 2.0  # objectif = 2 × distance du stop
+    max_open: int = 5  # positions ouvertes max (D2)
+    max_hold_h: int = 48  # sortie forcée
+    fee_rate: float = 0.004  # Kraken spot taker 0,40 % (palier de base)
+    slippage_bp: float = 2.0
+    daily_loss_limit_pct: float = (
+        0.02  # plus d'ouverture ce jour UTC au-delà de -2 % réalisés
+    )
+    one_per_strategy_side: bool = (
+        True  # pas de pyramide : une position par (stratégie, sens)
+    )
+    max_position_pct: float = (
+        0.20  # notionnel max d'une position = 20 % du capital courant
+    )
+
+
+def _atr(rows, period=14):
+    if len(rows) <= period:
+        return None
+    trs = []
+    for prev, cur in zip(rows[-period - 1 : -1], rows[-period:], strict=True):
+        h, low, pc = float(cur["high"]), float(cur["low"]), float(prev["close"])
+        trs.append(max(h - low, abs(h - pc), abs(low - pc)))
+    return sum(trs) / period
+
+
+class Portfolio:
+    def __init__(self, name, cfg: CapitalConfig, code_sha: str):
+        self.name, self.cfg = name, cfg
+        self.epoch = f"MDL-SIM-{name}"
+        self.cash, self.realized, self.fees = cfg.initial_capital, 0.0, 0.0
+        self.open: dict = {}
+        self.events: list = []
+        self.trades: list = []
+        self.day_realized: dict = {}
+        self.equity_curve: list = []
+        self.refused: dict = {}
+        self._ev(
+            LedgerEventType.EPOCH_CREATED,
+            0.0,
+            None,
+            None,
+            {
+                "initial_virtual_capital": cfg.initial_capital,
+                "code_sha": code_sha,
+                "config_snapshot_hash": sha256(encode(asdict(cfg))),
+            },
+        )
+
+    def _ev(self, etype, ts, trade_id, decision_id, payload):
+        seq = len(self.events) + 1
+        self.events.append(
+            LedgerEvent(
+                event_id=f"{self.epoch}#{seq}",
+                paper_epoch_id=self.epoch,
+                sequence=seq,
+                event_type=etype,
+                timestamp=ts,
+                trade_id=trade_id,
+                decision_id=decision_id,
+                payload=payload,
+            )
+        )
+
+    def _refuse(self, reason):
+        self.refused[reason] = self.refused.get(reason, 0) + 1
+
+    def equity(self, mark):
+        unreal = sum(
+            p["principal"] * p["dir"] * (mark / p["entry"] - 1)
+            for p in self.open.values()
+        )
+        return self.cash + sum(p["principal"] for p in self.open.values()) + unreal
+
+    def manage(self, candle, close_ts_ms):
+        hi, lo, close = (
+            float(candle["high"]),
+            float(candle["low"]),
+            float(candle["close"]),
+        )
+        for tid, p in list(self.open.items()):
+            reason, px = None, None
+            if p["dir"] > 0:
+                if lo <= p["sl"]:
+                    reason, px = "STOP", p["sl"]
+                elif hi >= p["tp"]:
+                    reason, px = "TARGET", p["tp"]
+            else:
+                if hi >= p["sl"]:
+                    reason, px = "STOP", p["sl"]
+                elif lo <= p["tp"]:
+                    reason, px = "TARGET", p["tp"]
+            if (
+                reason is None
+                and close_ts_ms - p["opened_ms"] >= self.cfg.max_hold_h * H
+            ):
+                reason, px = "TIMEOUT", close
+            if reason:
+                self._close(tid, px, reason, close_ts_ms)
+
+    def _close(self, tid, px, reason, ts_ms):
+        p = self.open.pop(tid)
+        slip = px * self.cfg.slippage_bp / 10_000
+        exit_px = px - slip if p["dir"] > 0 else px + slip
+        exit_fee = p["principal"] * (exit_px / p["entry"]) * self.cfg.fee_rate
+        gross = p["principal"] * p["dir"] * (exit_px / p["entry"] - 1)
+        pnl = gross - p["entry_fee"] - exit_fee
+        self.cash += p["principal"] + gross - exit_fee
+        self.realized += pnl
+        self.fees += exit_fee
+        day = ts_ms // 86_400_000
+        self.day_realized[day] = self.day_realized.get(day, 0.0) + pnl
+        self._ev(
+            LedgerEventType.POSITION_CLOSED,
+            ts_ms / 1000,
+            tid,
+            p["decision_id"],
+            {"exit_price": exit_px, "exit_fee": exit_fee, "reason": reason},
+        )
+        self.trades.append(
+            {
+                "trade_id": tid,
+                "strategy": p["strategy"],
+                "side": "LONG" if p["dir"] > 0 else "SHORT",
+                "opened_ms": p["opened_ms"],
+                "closed_ms": ts_ms,
+                "entry": p["entry"],
+                "exit": exit_px,
+                "principal": round(p["principal"], 6),
+                "pnl": round(pnl, 6),
+                "exit_reason": reason,
+                "decision_entry_sha256": p["decision_id"],
+                "case_id": p["case_id"],
+            }
+        )
+
+    def try_open(self, line, case_rows_1h, as_of_ms):
+        cfg, action = self.cfg, line["decision"]["action"]
+        direction = 1 if action == "ENTER_LONG" else -1
+        strat = line["strategy"]["id"]
+        if cfg.one_per_strategy_side and any(
+            p["strategy"] == strat and p["dir"] == direction for p in self.open.values()
+        ):
+            return self._refuse("ALREADY_OPEN_SAME_STRATEGY_SIDE")
+        if len(self.open) >= cfg.max_open:
+            return self._refuse("MAX_OPEN_REACHED")
+        day = as_of_ms // 86_400_000
+        if (
+            self.day_realized.get(day, 0.0)
+            <= -cfg.daily_loss_limit_pct * cfg.initial_capital
+        ):
+            return self._refuse("DAILY_LOSS_LIMIT")
+        atr = _atr(case_rows_1h)
+        if not atr:
+            return self._refuse("ATR_UNKNOWN")
+        ref = float(case_rows_1h[-1]["close"])
+        slip = ref * cfg.slippage_bp / 10_000
+        entry = ref + slip if direction > 0 else ref - slip
+        stop_dist = cfg.stop_atr_mult * atr
+        equity_now = self.equity(ref)
+        principal = min(
+            equity_now * cfg.risk_pct * entry / stop_dist,
+            equity_now * cfg.max_position_pct,
+            self.cash / (1 + cfg.fee_rate) * (1 - 1e-9),
+        )
+        if principal <= 1.0:
+            return self._refuse("NO_CASH")
+        entry_fee = principal * cfg.fee_rate
+        tid = f"{self.name}-{len(self.trades) + len(self.open) + 1}"
+        self.cash -= principal + entry_fee
+        self.fees += entry_fee
+        self.open[tid] = {
+            "dir": direction,
+            "entry": entry,
+            "principal": principal,
+            "entry_fee": entry_fee,
+            "sl": entry - direction * stop_dist,
+            "tp": entry + direction * cfg.reward_r * stop_dist,
+            "opened_ms": as_of_ms,
+            "strategy": strat,
+            "decision_id": line["entry_sha256"],
+            "case_id": line["case"]["case_id"],
+        }
+        self._ev(
+            LedgerEventType.POSITION_OPENED,
+            as_of_ms / 1000,
+            tid,
+            line["entry_sha256"],
+            {
+                "symbol": line["case"]["symbol"],
+                "side": "LONG" if direction > 0 else "SHORT",
+                "principal": principal,
+                "entry_price": entry,
+                "entry_fee": entry_fee,
+                "strategy": strat,
+            },
+        )
+
+    def summary(self, last_mark):
+        state = project(self.events)
+        if abs(state.realized_pnl - self.realized) > 1e-6:
+            raise AssertionError(
+                f"{self.name}: PnL réalisé ≠ autorité PPL ({self.realized} vs {state.realized_pnl})"
+            )
+        eq = [e for _, e in self.equity_curve]
+        peak, mdd = float("-inf"), 0.0
+        for e in eq:
+            peak = max(peak, e)
+            mdd = max(mdd, (peak - e) / peak if peak > 0 else 0.0)
+        wins = [t["pnl"] for t in self.trades if t["pnl"] > 0]
+        losses = [t["pnl"] for t in self.trades if t["pnl"] <= 0]
+        reasons = {}
+        for t in self.trades:
+            reasons[t["exit_reason"]] = reasons.get(t["exit_reason"], 0) + 1
+        final_eq = self.equity(last_mark)
+        return {
+            "initial_capital": self.cfg.initial_capital,
+            "final_equity_marked": round(final_eq, 2),
+            "roi_pct": round((final_eq / self.cfg.initial_capital - 1) * 100, 3),
+            "realized_pnl_ppl": round(state.realized_pnl, 2),
+            "fees_paid_ppl": round(state.fees_paid, 2),
+            "max_drawdown_pct": round(mdd * 100, 3),
+            "closed_trades": len(self.trades),
+            "still_open": len(self.open),
+            "win_rate": round(len(wins) / len(self.trades), 4) if self.trades else None,
+            "avg_win": round(sum(wins) / len(wins), 2) if wins else None,
+            "avg_loss": round(sum(losses) / len(losses), 2) if losses else None,
+            "exit_reasons": dict(sorted(reasons.items())),
+            "refused_entries": dict(sorted(self.refused.items())),
+        }
+
+
+def simulate(lines, candles, cfg: CapitalConfig, code_sha="UNKNOWN") -> dict:
+    head, rows = lines[0], lines[1:]
+    if head.get("candles", {}).get("sha256") != candles.sha256:
+        raise ValueError("les bougies ne sont pas celles du journal")
+    one_h = candles.timeframes["1h"]
+    by_close = {r["ts_ms"] + H: i for i, r in enumerate(one_h)}
+    by_time: dict = {}
+    for line in rows:
+        by_time.setdefault(line["case"]["as_of_ms"], []).append(line)
+    sids = sorted({line["strategy"]["id"] for line in rows})
+    books = {sid: Portfolio(sid, cfg, code_sha) for sid in sids}
+    books["ALL"] = Portfolio("ALL", cfg, code_sha)
+    times = sorted(by_time)
+    last_mark = None
+    for t in times:
+        idx = by_close.get(t)
+        if idx is None:
+            continue
+        candle = one_h[idx]
+        last_mark = float(candle["close"])
+        window = one_h[max(0, idx - 95) : idx + 1]
+        for b in books.values():
+            b.manage(candle, t)
+        for line in sorted(by_time[t], key=lambda x: x["strategy"]["id"]):
+            if line["decision"]["action"] in ("ENTER_LONG", "ENTER_SHORT"):
+                books[line["strategy"]["id"]].try_open(line, window, t)
+                books["ALL"].try_open(line, window, t)
+        for b in books.values():
+            b.equity_curve.append((t, b.equity(last_mark)))
+    body = {
+        "schema": CAPITAL_REPORT_SCHEMA,
+        "nature": "RESEARCH_SIMULATION",
+        "execution_authority": False,
+        "run_id": head["run_id"],
+        "journal_tail_sha256": lines[-1]["entry_sha256"],
+        "candles": head["candles"],
+        "config": asdict(cfg),
+        "accounting_authority": "paper_trading.paper_portfolio_ledger.project",
+        "assumptions": [
+            "stop before target when both inside one candle",
+            "fills at hourly close ± slippage",
+            "no funding/borrow cost for shorts",
+            "single venue fees, no partial fills",
+        ],
+        "first_as_of_ms": times[0] if times else None,
+        "last_as_of_ms": times[-1] if times else None,
+        "portfolios": {k: b.summary(last_mark) for k, b in books.items()},
+    }
+    body["report_sha256"] = sha256(encode(body))
+    trades = [
+        {"schema": CAPITAL_JOURNAL_SCHEMA, "portfolio": k, **t}
+        for k, b in books.items()
+        for t in b.trades
+    ]
+    return {"report": body, "trades": trades}
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="research.decision_lab.capital")
+    p.add_argument("--journal", required=True)
+    p.add_argument("--candles", required=True)
+    p.add_argument("--out")
+    p.add_argument("--code-sha", default="UNKNOWN")
+    args = p.parse_args(argv)
+    lines = journal.read(args.journal)
+    problems = journal.verify_chain(lines)
+    if problems:
+        print("JOURNAL-INVALIDE\n" + "\n".join(problems))
+        return 1
+    res = simulate(
+        lines, inputs.load_candles(args.candles), CapitalConfig(), args.code_sha
+    )
+    out = Path(args.out) if args.out else Path(args.journal).parent
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "capital-report.json").write_bytes(encode(res["report"]) + b"\n")
+    (out / "capital-journal.jsonl").write_bytes(
+        b"".join(encode(t) + b"\n" for t in res["trades"])
+    )
+    print(
+        f"capital-report {out / 'capital-report.json'} sha256={res['report']['report_sha256']}"
+    )
+    for k, v in res["report"]["portfolios"].items():
+        print(
+            f"{k:9s} ROI {v['roi_pct']:>8}%  DD {v['max_drawdown_pct']:>7}%  trades {v['closed_trades']:>4}  "
+            f"win {v['win_rate']}  frais {v['fees_paid_ppl']}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
