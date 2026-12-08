@@ -3,9 +3,9 @@
 // and the replayed spotRadar-scanner.json. Nothing here is runtime evidence.
 // A1–A14 refer to the S3 acceptance criteria approved by the operator on 2026-11-25.
 // A10 (360/384/412 px, light/dark) needs a real browser: scripts/capture_scanner_assets_s3.mjs.
+import { ArchivedScanner } from "./archivedScanner";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "../App";
 import scanner from "./fixtures/spotRadar-scanner.json";
 import { assetUniverseFixture, inverseAssetFixture, manyAssetsFixture, universeFixture, withSourceAge } from "./scannerUniverseFixtures";
 import { ScannerUniverse } from "../views/ScannerUniverse";
@@ -220,7 +220,7 @@ describe("S3 · accessibilité, réseau, URL et limites", () => {
   it("A8 · aucune requête réseau en cherchant, filtrant, paginant ou ouvrant un détail", async () => {
     universe = () => json(manyAssetsFixture(60));
     window.history.replaceState({}, "", RADAR);
-    render(<App />);
+    render(<ArchivedScanner />);
     await waitFor(() => expect(rows()).toHaveLength(50));
     const before = fetchMock.mock.calls.map(([u]) => String(u));
     expect(before.filter(u => u === UNIVERSE_ENDPOINT)).toHaveLength(1);
@@ -242,7 +242,7 @@ describe("S3 · accessibilité, réseau, URL et limites", () => {
 
     window.history.replaceState({}, "", `${RADAR}?product=spot-radar&q=${encodeURIComponent("xbt usd<>")}&cov=9`);
     const length = window.history.length;
-    render(<App />);
+    render(<ArchivedScanner />);
     await waitFor(() => expect(rows()).toHaveLength(1));
     await waitFor(() => expect(window.location.search).toBe("?product=spot-radar&q=XBTUSD"));
     expect(search()).toHaveValue("XBTUSD");
@@ -259,7 +259,7 @@ describe("S3 · accessibilité, réseau, URL et limites", () => {
 
     cleanup();
     window.history.replaceState({}, "", `${RADAR}?q=${"B".repeat(80)}&cov=2`);
-    render(<App />);
+    render(<ArchivedScanner />);
     await waitFor(() => expect(window.location.search).toBe(`?q=${"B".repeat(32)}&cov=2`));
   });
 

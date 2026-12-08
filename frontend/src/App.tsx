@@ -27,7 +27,7 @@ import { NotFoundView } from "./views/NotFoundView";
 import { ResearchStrategyBoardView } from "./views/ResearchStrategyBoardView";
 import { ResearchLabView } from "./views/ResearchLabView";
 import { LabExperimentRegistry } from "./views/LabExperimentRegistry";
-import { MARKET_RADAR_PATH } from "./lib/moduleNavigation";
+import { MARKET_HOME_PATH } from "./lib/moduleNavigation";
 
 // M1-C1 (EO-022, D-C5): Market stays the home during M1. Former entry points land
 // on the canonical Radar route with replace, keeping their query so historical
@@ -35,7 +35,7 @@ import { MARKET_RADAR_PATH } from "./lib/moduleNavigation";
 // ?radar=0 is dropped by the Radar view itself and opens Radar Spot.
 const HomeRedirect: React.FC = () => {
   const { search } = useLocation();
-  return <Navigate to={{ pathname: MARKET_RADAR_PATH, search }} replace />;
+  return <Navigate to={{ pathname: MARKET_HOME_PATH, search }} replace />;
 };
 
 const App: React.FC = () => (

@@ -4,11 +4,13 @@ Layout under the operator base directory (created by the install script, owned b
     captures/<YYYYMMDD>/<slice_id>/   sealed pilot evidence (manifest.json, events.jsonl, frames.bin)  0700
     captures/<YYYYMMDD>/<slice_id>-book/  sealed book evidence of the same slice (É4 V2), same three files
     memory/<YYYYMMDD>/                one MEO-04 memory root per UTC day (256-session bound)           0700
-    publications/items/<id>.json      one immutable publication per observer and slice (kept)         0755/0644
+    publications/items/<id>.json      one immutable publication per observer and slice (7 days)       0755/0644
     publications/feed.json            the last FEED_MAX publications, the only file the API reads      0644
     ledger.jsonl                      append-only digests of every slice and every purge (kept)
-Captures and memory days older than ``retention_days`` are deleted; their digests stay in the ledger
-(B02 §5.2: a hash check does not replace expired bytes, so a purged slice can no longer be replayed).
+Captures, memory days and published reports older than ``retention_days`` are deleted; their digests stay
+in the ledger (B02 §5.2: a hash check does not replace expired bytes, so a purged slice can no longer be
+replayed, and a purged report can no longer be reread). Reports: decision Mathieu 2026-12-08 (auto-delete
+after a set time; 7 days, the same as the captures). The feed only ever holds the last FEED_MAX (≈ 20 h).
 
 The book (É4 V2, operator GO 2026-12-07 23:42Z) is captured by ``kraken_book_pilot`` in a child process
 started at the same instant as the trades capture: its watchdog needs its own main thread, and a book
@@ -59,6 +61,7 @@ BOOK_GRACE_S = 90                  # the book child may finish this long after t
 BOOK_TERM_S = 15                   # then SIGTERM (it seals), then SIGKILL after this
 ROOT = Path(__file__).resolve().parents[2]
 _BOOK_DIR = re.compile(r"[0-9]{8}T[0-9]{6}Z-book", re.ASCII)
+_REPORT_FILE = re.compile(r"MEO-BTC-([0-9]{8})T[0-9]{6}Z-[A-Z0-9_]+\.json", re.ASCII)
 
 
 class SliceRefused(Exception):
@@ -357,7 +360,20 @@ def purge(base: Path, *, now_ns: int, retention_days: int = RETENTION_DAYS,
     if books:
         _append_ledger(base, {"type": "PURGE", "removed": books, "reason": f"BOOK_RETENTION_{book_retention_days}_DAYS",
                               "at": rp.iso(now_ns - now_ns % 1_000_000_000)})
-    return done + books
+    # Published reports (decision Mathieu 2026-12-08): the day comes from the slice id in the file name,
+    # never from the file's content or mtime; their sha256 stays in the ledger entry of their slice.
+    reports = []
+    items_dir = base / "publications" / "items"
+    if items_dir.is_dir():
+        for p in sorted(items_dir.iterdir()):
+            m = _REPORT_FILE.fullmatch(p.name)
+            if m and m.group(1) < cutoff and not p.is_symlink() and p.is_file():
+                p.unlink()
+                reports.append(f"publications/items/{p.name}")
+    if reports:
+        _append_ledger(base, {"type": "PURGE", "removed": reports, "reason": f"REPORT_RETENTION_{retention_days}_DAYS",
+                              "at": rp.iso(now_ns - now_ns % 1_000_000_000)})
+    return done + books + reports
 
 
 # ---------------------------------------------------------------- loop

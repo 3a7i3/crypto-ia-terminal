@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
-import { MARKET_RADAR_PATH, MODULES } from "../lib/moduleNavigation";
+import { MARKET_HOME_PATH, MODULES } from "../lib/moduleNavigation";
 
 export const AppFrame: React.FC = () => {
   useDisplayLayout();
@@ -47,7 +47,7 @@ export const AppFrame: React.FC = () => {
         >
           <AppIcon name={menuOpen ? "close" : "menu"} />
         </button>
-        <Link className="app-brand" to={MARKET_RADAR_PATH}>
+        <Link className="app-brand" to={MARKET_HOME_PATH}>
           <span className="app-brand-symbol" aria-hidden="true">
             <img src="/icons/operator-agents-5f8e38bca670-192.png" width={38} height={38} alt="" />
           </span>
