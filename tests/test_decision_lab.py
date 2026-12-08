@@ -211,7 +211,14 @@ def test_cli_run_then_verify(tmp_path, capsys):
 
 
 def test_registry_and_isolation():
-    assert set(REGISTRY) == {"S-ADV-1", "S-CTRL-0"}
+    assert set(REGISTRY) == {
+        "S-ADV-1",
+        "S-CTRL-0",
+        "S-MOM-1",
+        "S-MR-1",
+        "S-VOL-1",
+        "S-ADV-1M",
+    }
     bench_files = [
         p
         for p in Path("research/decision_lab").rglob("*.py")
@@ -327,3 +334,96 @@ def test_report_describes_without_ranking(tmp_path):
     other = inputs.load_candles(_candles(tmp_path / "other", 150))
     with pytest.raises(ValueError, match="bougies"):
         report.build(lines, other)
+
+
+def _trend_case(step, n1=96, n4=60, shock=0.0):
+    """Série régulière (+step par bougie) ; shock = variation de la dernière bougie 1h."""
+
+    def rows(n, tf_ms):
+        out, p = [], 100.0
+        for i in range(n):
+            o, p = p, p * (1 + step)
+            if tf_ms == H and i == n - 1:
+                p = o * (1 + shock)
+            out.append(
+                {
+                    "ts_ms": T0 + i * tf_ms,
+                    "open": o,
+                    "high": max(o, p) * 1.001,
+                    "low": min(o, p) * 0.999,
+                    "close": p,
+                    "volume": 1.0,
+                }
+            )
+        return out
+
+    as_of = T0 + n1 * H
+    return inputs.Case(
+        "X@1",
+        "BTC/USDT",
+        as_of,
+        {"1h": rows(n1, H), "4h": rows(n4, 4 * H)},
+        {},
+        "0" * 64,
+        None,
+        "UNKNOWN",
+    )
+
+
+def test_families_behave_as_named():
+    from research.decision_lab.strategies import families as fam
+
+    up, down = _trend_case(0.002), _trend_case(-0.002)
+    assert fam.TrendFollowing().decide(up).action == "ENTER_LONG"
+    assert fam.TrendFollowing().decide(down).action == "ENTER_SHORT"
+    # retour à la moyenne : jamais contre la tendance 4h
+    assert fam.MeanReversion().decide(down).action in ("NO_ENTRY",)
+    crash_in_uptrend = _trend_case(0.002, shock=-0.08)
+    assert fam.VolatilityBreakout().decide(crash_in_uptrend).action == "ENTER_SHORT"
+    assert fam.VolatilityBreakout().decide(_trend_case(0.0)).reasons == (
+        "INSIDE_24H_CHANNEL",
+    )
+    short = inputs.Case(
+        "X@0", "X", 0, {"1h": up.mtf_candles["1h"][:10]}, {}, "0" * 64, None, "UNKNOWN"
+    )
+    for cls in (fam.TrendFollowing, fam.MeanReversion, fam.VolatilityBreakout):
+        assert cls().decide(short).action == "ABSTAIN"
+
+
+def test_meo_gated_baseline(tmp_path):
+    from research.decision_lab.strategies import families as fam
+
+    case = _trend_case(0.002)
+    g = fam.AdvisorBaselineMeoGated()
+    assert g.decide(case).reasons == ("MEO_CONTEXT_UNKNOWN",)
+    st = inputs.SealedState(0, "f", "0" * 64, {"aligned": True, "source_errors": []})
+    ok = inputs.Case(
+        case.case_id,
+        case.symbol,
+        case.as_of_ms,
+        case.mtf_candles,
+        {},
+        "0" * 64,
+        st,
+        "VERIFIED",
+    )
+    d, base = g.decide(ok), AdvisorBaseline().decide(ok)
+    assert (
+        d.action == base.action
+        and d.reasons[0] == "MEO_CONTEXT_OK"
+        and d.score == base.score
+    )
+    bad = inputs.SealedState(
+        0, "f", "0" * 64, {"aligned": True, "source_errors": ["mexc"]}
+    )
+    err = inputs.Case(
+        case.case_id,
+        case.symbol,
+        case.as_of_ms,
+        case.mtf_candles,
+        {},
+        "0" * 64,
+        bad,
+        "VERIFIED",
+    )
+    assert g.decide(err).reasons == ("MEO_SOURCE_ERRORS",)
