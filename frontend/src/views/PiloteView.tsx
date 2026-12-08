@@ -1,6 +1,7 @@
 // PILOTE-01 — domaine « Pilote · capital et stratégies » (remplace Décisions + Wallet, décision 2026-12-08).
 // Un seul écran, sans flux de rapports : A bandeau, B courbe du capital (modèle : ruban MEO),
-// C bougies 1h + ordres PAPER, D positions, E répartition (anneau), F stratégies, G 10 derniers trades, H MEO.
+// C bougies 1h + ordres PAPER, D positions, E répartition (anneau), F stratégies, H MEO.
+// Les ordres (en cours / passés) vivent dans le domaine Positions (décision Mathieu 2026-12-08 12:34Z).
 // Présentation seule : aucune valeur recalculée (equity/PnL/frais viennent du ledger PAPER via project()).
 import React from "react";
 import "./pilote.css";
@@ -29,7 +30,6 @@ const STRATEGY_LABELS: Record<string, string> = {
 const ACTION_LABELS: Record<string, string> = {
   ENTER_LONG: "Achat", ENTER_SHORT: "Vente", NO_ENTRY: "Pas d'entrée", ABSTAIN: "S'abstient",
 };
-const REASON_LABELS: Record<string, string> = { STOP: "Stop", TARGET: "Objectif", TIMEOUT: "48 h" };
 
 function Tile({ label, value, sub, t }: { label: string; value: string; sub?: string; t?: string }) {
   return <div className="pilote-tile" data-tone={t}><dt>{label}</dt><dd>{value}{sub && <small>{sub}</small>}</dd></div>;
@@ -195,18 +195,6 @@ function Body({ s }: { s: PiloteState }) {
       })}</div>
     </section>
 
-    <section className="pilote-card" aria-label="Derniers trades" data-testid="pilote-trades">
-      <h3>10 derniers trades</h3>
-      {s.last_trades.length === 0 ? <p className="pilote-muted">Aucun trade clôturé pour l'instant.</p> :
-        <ol className="pilote-trades">{s.last_trades.map(t => <li key={t.trade_id} data-side={t.side}>
-          <time>{dayHour(t.closed_ms)}</time>
-          <span className="pilote-side">{t.side === "LONG" ? "ACHAT" : "VENTE"}</span>
-          <span>{STRATEGY_LABELS[t.strategy] ?? t.strategy}</span>
-          <span>{usd(t.entry)} → {usd(t.exit)}</span>
-          <span>{REASON_LABELS[t.exit_reason] ?? t.exit_reason}</span>
-          <strong data-tone={tone(t.pnl)}>{signed(t.pnl)}</strong>
-        </li>)}</ol>}
-    </section>
   </>;
 }
 

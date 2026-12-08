@@ -42,7 +42,7 @@ describe("PiloteView", () => {
     expect(screen.getByTestId("pilote-candles").querySelector('.pilote-order[data-side="SELL"]')).not.toBeNull();
     expect(within(screen.getByTestId("pilote-positions")).getByText("VENTE")).toBeInTheDocument();
     expect(within(screen.getByTestId("pilote-strategies")).getByText("Tendance (momentum)")).toBeInTheDocument();
-    expect(within(screen.getByTestId("pilote-trades")).getByText("Objectif")).toBeInTheDocument();
+    expect(screen.queryByTestId("pilote-trades")).toBeNull();
     expect(screen.getByText(/MEO · vérifié/)).toBeInTheDocument();
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
     expect(fetchMock.mock.calls.every(c => c[0] === PILOTE_ENDPOINT && (c[1] as RequestInit).method === "GET")).toBe(true);
