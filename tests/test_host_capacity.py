@@ -145,3 +145,17 @@ def test_publisher_runs_on_this_machine(tmp_path):
     assert hc.main(["--host", "ci-runner", "--role", "laboratory", "--out", str(tmp_path)]) == 0
     assert hc.valid(json.loads((tmp_path / "ci-runner.json").read_text()))
     assert not os.path.islink(tmp_path / "ci-runner.json")
+
+
+def test_service_command_runs_in_isolated_mode(tmp_path):
+    """The unit runs the file with -I (no PYTHONPATH, no cwd on sys.path): it must stay stdlib-only."""
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    unit = (root / "deploy/host_capacity/cat-host-capacity.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -I observability/host_capacity.py " in unit
+    assert "-m observability" not in unit and "PYTHONPATH" not in unit
+    out = subprocess.run([sys.executable, "-I", "observability/host_capacity.py", "--host", "ci-runner",
+                          "--role", "laboratory", "--out", str(tmp_path)], cwd=root, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert hc.valid(json.loads((tmp_path / "ci-runner.json").read_text()))
