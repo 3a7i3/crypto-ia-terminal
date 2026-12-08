@@ -1,0 +1,195 @@
+"""Entrées figées du banc : bougies gelées (decision-lab-candles/1) et états MEO scellés (meo-market-state/1).
+
+Aucune lecture réseau. Chaque cas ne voit que les bougies closes à son instant (pas de regard vers le futur)
+et le dernier état MEO scellé avant cet instant ; sans état vérifié et frais, le contexte MEO est UNKNOWN.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from decision_lab import CANDLES_SCHEMA
+from decision_lab.canonical import sha256
+
+TF_MS = {
+    "1m": 60_000,
+    "5m": 300_000,
+    "15m": 900_000,
+    "1h": 3_600_000,
+    "4h": 14_400_000,
+    "1d": 86_400_000,
+}
+# Fenêtres de l'ancien Advisor : ADVISOR_1H_LIMIT=96, MultiTimeframeScanner _TF_LIMIT 4h=60 et 1d=50.
+ADVISOR_WINDOWS = {"1h": 96, "4h": 60, "1d": 50}
+MEO_STATE_SCHEMA = "meo-market-state/1"
+MEO_BUCKET_MS = 300_000
+MEO_MAX_AGE_MS = (
+    600_000  # un état plus vieux que 2 tranches ne décrit plus l'instant : UNKNOWN
+)
+PRICE_FIELDS = ("open", "high", "low", "close", "volume")
+
+
+class InputError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class FrozenCandles:
+    symbol: str
+    source: str
+    provenance: str
+    sha256: str
+    timeframes: (
+        dict  # {tf: [candle dict with ts_ms (open time) + OHLCV], chronological}
+    )
+
+
+@dataclass(frozen=True)
+class SealedState:
+    bucket_start_ms: int
+    file: str
+    sha256: str
+    doc: dict
+
+
+@dataclass
+class StateLoad:
+    states: list = field(default_factory=list)
+    rejected: dict = field(
+        default_factory=dict
+    )  # file -> reason (UNKNOWN ≠ absent : on compte et on garde la raison)
+
+
+@dataclass(frozen=True)
+class Case:
+    case_id: str
+    symbol: str
+    as_of_ms: int
+    mtf_candles: dict
+    windows: dict
+    candles_sha256: str
+    meo: SealedState | None
+    meo_status: str  # VERIFIED | UNKNOWN
+
+
+def load_candles(path) -> FrozenCandles:
+    data = Path(path).read_bytes()
+    doc = json.loads(data)
+    if doc.get("schema") != CANDLES_SCHEMA:
+        raise InputError(f"schéma inattendu : {doc.get('schema')!r}")
+    tfs = {}
+    for tf, rows in (doc.get("timeframes") or {}).items():
+        if tf not in TF_MS:
+            raise InputError(f"unité de temps inconnue : {tf}")
+        last = None
+        for row in rows:
+            if not isinstance(row.get("ts_ms"), int) or any(
+                k not in row for k in PRICE_FIELDS
+            ):
+                raise InputError(f"bougie incomplète en {tf}")
+            if last is not None and row["ts_ms"] <= last:
+                raise InputError(f"bougies non chronologiques en {tf}")
+            last = row["ts_ms"]
+        tfs[tf] = rows
+    if "1h" not in tfs:
+        raise InputError("la série 1h est requise (pas du banc)")
+    return FrozenCandles(
+        doc["symbol"],
+        doc.get("source", "UNKNOWN"),
+        doc.get("provenance", "UNKNOWN"),
+        sha256(data),
+        tfs,
+    )
+
+
+def load_meo_states(root) -> StateLoad:
+    """Lit ledger.jsonl (ou index.json) et ne garde que les états dont l'empreinte correspond au fichier."""
+    root = Path(root)
+    out = StateLoad()
+    ledger, index = root / "ledger.jsonl", root / "index.json"
+    if ledger.exists():
+        entries = [
+            json.loads(line) for line in ledger.read_text().splitlines() if line.strip()
+        ]
+    elif index.exists():
+        entries = json.loads(index.read_text()).get("entries", [])
+    else:
+        return out
+    for e in entries:
+        path = root / e["file"]
+        if not path.exists():
+            out.rejected[e["file"]] = "MISSING"
+            continue
+        data = path.read_bytes()
+        if sha256(data) != e["sha256"]:
+            out.rejected[e["file"]] = "SHA_MISMATCH"
+            continue
+        doc = json.loads(data)
+        if (
+            doc.get("schema") != MEO_STATE_SCHEMA
+            or doc.get("bucket_start_ms") != e["bucket_start_ms"]
+        ):
+            out.rejected[e["file"]] = "SCHEMA_OR_BUCKET_MISMATCH"
+            continue
+        out.states.append(
+            SealedState(e["bucket_start_ms"], e["file"], e["sha256"], doc)
+        )
+    out.states.sort(key=lambda s: s.bucket_start_ms)
+    return out
+
+
+def _meo_at(states, as_of_ms):
+    best = None
+    for s in states:
+        if s.bucket_start_ms + MEO_BUCKET_MS <= as_of_ms:
+            best = s
+        else:
+            break
+    if (
+        best is None
+        or as_of_ms - (best.bucket_start_ms + MEO_BUCKET_MS) > MEO_MAX_AGE_MS
+    ):
+        return None
+    return best
+
+
+def build_cases(candles: FrozenCandles, states=(), windows=None, step_tf="1h"):
+    """Un cas par bougie step_tf close, dès que la fenêtre step_tf est pleine.
+
+    À l'instant as_of (clôture de la bougie), chaque unité de temps ne contient que des bougies
+    dont la clôture est ≤ as_of, limitées à la fenêtre de l'Advisor."""
+    windows = dict(windows or ADVISOR_WINDOWS)
+    step = candles.timeframes[step_tf]
+    need = windows.get(step_tf, 1)
+    cases = []
+    for i in range(need - 1, len(step)):
+        as_of = step[i]["ts_ms"] + TF_MS[step_tf]
+        mtf, used = {}, {}
+        for tf, rows in candles.timeframes.items():
+            if tf not in windows:
+                continue
+            closed = [r for r in rows if r["ts_ms"] + TF_MS[tf] <= as_of][
+                -windows[tf] :
+            ]
+            mtf[tf] = closed
+            used[tf] = {
+                "n": len(closed),
+                "first_ts_ms": closed[0]["ts_ms"] if closed else None,
+                "last_ts_ms": closed[-1]["ts_ms"] if closed else None,
+            }
+        meo = _meo_at(states, as_of)
+        cases.append(
+            Case(
+                f"{candles.symbol}@{as_of}",
+                candles.symbol,
+                as_of,
+                mtf,
+                used,
+                candles.sha256,
+                meo,
+                "VERIFIED" if meo else "UNKNOWN",
+            )
+        )
+    return cases
