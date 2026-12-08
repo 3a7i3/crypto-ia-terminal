@@ -34,7 +34,9 @@ from research.decision_lab.capital import CapitalConfig, H, Portfolio
 
 EPOCH_ID = "MDL-PAPER-02"  # 02 : ajout sur élan (MDL-PAPER-01 = sans ajout, 11:44–… 2026-12-08)
 # 03 : multi-actif, univers comparable MEO (décision Mathieu 2026-12-08 13:51Z), capital commun
-EPOCH_MULTI = "MDL-PAPER-03"
+EPOCH_MULTI = (
+    "MDL-PAPER-04"  # 04 : + exécution réaliste (chantier 3) ; 03 = 2026-12-08 21:44Z–…
+)
 ORDER_SCHEMA = "paper-order/1"
 # Garde-fous ajoutables à une epoch en cours : ils ne font que refuser des entrées, jamais en créer.
 GUARD_FIELDS = ("daily_equity_guard", "max_data_age_h")
@@ -59,7 +61,7 @@ _BOOK_FIELDS = (
 
 
 def multi_config() -> CapitalConfig:
-    """MDL-PAPER-03 : 10k communs, 8 ordres+positions au total, 2 par actif, risque ouvert ≤ 4 %."""
+    """MDL-PAPER-04 : 10k communs, 8 ordres+positions au total, 2 par actif, risque ouvert ≤ 4 %."""
     return CapitalConfig(
         risk_mode="ADAPTIVE",
         pyramiding=True,
@@ -69,6 +71,9 @@ def multi_config() -> CapitalConfig:
         max_total_risk_pct=0.04,
         daily_equity_guard=True,
         max_data_age_h=2.0,
+        fill_through_bp=1.0,
+        gap_fills=True,
+        max_volume_share=0.05,
     )
 
 

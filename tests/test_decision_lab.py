@@ -770,7 +770,7 @@ def test_paper_multi_asset_shares_capital_and_caps_per_asset(tmp_path, monkeypat
     root = tmp_path / "p3"
     r = paper.PaperEngine(root, multi=True).tick(upto(120))
     st = r["state"]
-    assert st["paper_epoch_id"] == "MDL-PAPER-03" and r["cases"] == 5
+    assert st["paper_epoch_id"] == "MDL-PAPER-04" and r["cases"] == 5
     assert st["universe"] == sorted(syms)
     per = {}
     for o in st["pending_orders"]:
@@ -907,3 +907,60 @@ def test_guard_fields_can_be_added_to_a_running_epoch(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError):
         paper.PaperEngine(root, multi=True).tick([c])
+
+
+def test_realistic_execution_trade_through_gap_and_volume_cap():
+    """Chantier 3 : limite traversée, gap à l'ouverture, remplissage partiel selon le volume."""
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    cfg = CapitalConfig(
+        entry_mode="LIMIT", fill_through_bp=1.0, gap_fills=True, max_volume_share=0.05
+    )
+
+    def order(pf, limit, principal=1000.0):
+        o = {
+            "order_id": "O1",
+            "dir": 1,
+            "limit": limit,
+            "principal": principal,
+            "fee_rate": 0.0025,
+            "sl": limit * 0.98,
+            "tp": limit * 1.04,
+            "placed_ms": 0,
+            "reprices": 0,
+            "strategy": "S",
+            "symbol": "X/USDT",
+            "decision_id": "d",
+            "case_id": "c",
+            "risk_pct": 0.005,
+            "risk_factors": {},
+            "risk_usd": 50.0,
+            "stop_dist": limit * 0.02,
+            "group": None,
+            "add_no": 0,
+        }
+        pf.pending["O1"] = o
+
+    c = {"open": 100.5, "high": 101, "low": 100.0, "close": 100.6, "volume": 1e6}
+    pf = Portfolio("A", cfg, "t")
+    order(pf, 100.0)
+    pf.fill_pending(c, H, "X/USDT")  # touché sans traverser : pas de remplissage
+    assert pf.pending and not pf.open
+    pf.fill_pending(
+        dict(c, open=99.0, low=98.9), 2 * H, "X/USDT"
+    )  # gap : ouverture meilleure
+    assert not pf.pending and next(iter(pf.open.values()))["entry"] == 99.0
+    pf2 = Portfolio("B", cfg, "t")
+    order(pf2, 100.0)
+    pf2.fill_pending(
+        dict(c, low=99.0, volume=100), H, "X/USDT"
+    )  # 5 % de 100×100,6 ≈ 503
+    p = next(iter(pf2.open.values()))
+    assert (
+        abs(p["principal"] - 0.05 * 100 * 100.6) < 1
+        and pf2.refused["PARTIAL_FILL"] == 1
+    )
+    # stop sauté par un gap : sortie à l'ouverture, pas au stop
+    tid = next(iter(pf2.open))
+    pf2.manage(dict(c, open=90.0, high=91, low=89, close=90), 3 * H, "X/USDT")
+    assert pf2.trades[-1]["exit"] < 90.0 and tid not in pf2.open

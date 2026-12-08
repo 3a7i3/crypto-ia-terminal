@@ -78,6 +78,14 @@ class CapitalConfig:
     # Données périmées : plus d'entrée sur un actif dont la dernière bougie 1h close a plus de N heures
     # au moment du tick (0 = pas de contrôle ; vérifié seulement en exécution vivante).
     max_data_age_h: float = 0.0
+    # Chantier 3 : exécution PAPER réaliste (0 / False = modèle historique optimiste).
+    fill_through_bp: float = (
+        0.0  # une limite n'est remplie que si le prix la traverse d'au moins N pb
+    )
+    gap_fills: bool = (
+        False  # stop sauté par un gap à l'ouverture → rempli à l'ouverture, pas au stop
+    )
+    max_volume_share: float = 0.0  # part max du volume (en quote) de la bougie de remplissage ; au-delà, partiel
     risk_floor_pct: float = 0.001  # borne humaine : jamais moins de 0,1 % par trade
     risk_ceiling_pct: float = 0.01  # borne humaine : jamais plus de 1 % par trade
 
@@ -212,6 +220,8 @@ class Portfolio:
             float(candle["low"]),
             float(candle["close"]),
         )
+        op = float(candle.get("open", close))
+        gap = self.cfg.gap_fills
         if symbol is not None:
             self.marks[symbol] = close
         for tid, p in list(self.open.items()):
@@ -220,13 +230,17 @@ class Portfolio:
             reason, px = None, None
             if p["dir"] > 0:
                 if lo <= p["sl"]:
-                    reason, px = "STOP", p["sl"]
-                elif hi >= p["tp"]:
+                    reason, px = "STOP", min(p["sl"], op) if gap else p["sl"]
+                elif hi > p["tp"] * (1 + self.cfg.fill_through_bp / 10_000) or (
+                    not self.cfg.fill_through_bp and hi >= p["tp"]
+                ):
                     reason, px = "TARGET", p["tp"]
             else:
                 if hi >= p["sl"]:
-                    reason, px = "STOP", p["sl"]
-                elif lo <= p["tp"]:
+                    reason, px = "STOP", max(p["sl"], op) if gap else p["sl"]
+                elif lo < p["tp"] * (1 - self.cfg.fill_through_bp / 10_000) or (
+                    not self.cfg.fill_through_bp and lo <= p["tp"]
+                ):
                     reason, px = "TARGET", p["tp"]
             if (
                 reason is None
@@ -442,22 +456,49 @@ class Portfolio:
         )
 
     def fill_pending(self, candle, close_ts_ms, symbol=None):
-        """Un ordre placé au tick précédent est rempli si la bougie suivante touche sa limite."""
+        """Un ordre placé au tick précédent est rempli si la bougie suivante atteint sa limite.
+
+        Exécution réaliste (si configurée) : il faut traverser la limite de fill_through_bp ;
+        une ouverture déjà au-delà remplit au prix d'ouverture (meilleur) ; la taille est plafonnée
+        à max_volume_share du volume de la bougie, le reste est retiré (PARTIAL)."""
+        cfg = self.cfg
         hi, lo = float(candle["high"]), float(candle["low"])
+        op = float(candle.get("open", candle["close"]))
+        vol_quote = float(candle.get("volume", 0.0)) * float(candle["close"])
         for oid, o in list(self.pending.items()):
             if symbol is not None and o.get("symbol", symbol) != symbol:
                 continue
             if o["placed_ms"] >= close_ts_ms:
                 continue
-            if (o["dir"] > 0 and lo <= o["limit"]) or (
-                o["dir"] < 0 and hi >= o["limit"]
-            ):
-                del self.pending[oid]
-                self._log("FILL", o, close_ts_ms, o["limit"])
-                self._fill(o, o["limit"], close_ts_ms)
+            thr = o["limit"] * cfg.fill_through_bp / 10_000
+            if o["dir"] > 0:
+                touched = lo < o["limit"] - thr if thr else lo <= o["limit"]
+                price = min(o["limit"], op) if cfg.gap_fills else o["limit"]
+            else:
+                touched = hi > o["limit"] + thr if thr else hi >= o["limit"]
+                price = max(o["limit"], op) if cfg.gap_fills else o["limit"]
+            if not touched:
+                continue
+            del self.pending[oid]
+            partial = None
+            if cfg.max_volume_share:
+                cap = cfg.max_volume_share * vol_quote
+                if cap < o["principal"]:
+                    partial = round(o["principal"] - cap, 2)
+                    o = dict(o, principal=cap)
+            if o["principal"] <= 1.0:
+                self._cancel_popped(o, close_ts_ms, "NO_LIQUIDITY", price)
+                continue
+            self._log("FILL", o, close_ts_ms, price, "PARTIAL" if partial else None)
+            self._fill(o, price, close_ts_ms)
+            if partial:
+                self._refuse("PARTIAL_FILL")
 
     def _cancel(self, oid, ts_ms, reason, mark):
-        o = self.pending.pop(oid)
+        self._cancel_popped(self.pending.pop(oid), ts_ms, reason, mark)
+
+    def _cancel_popped(self, o, ts_ms, reason, mark):
+        oid = o["order_id"]
         self._log("CANCEL", o, ts_ms, o["limit"], reason)
         self.cancelled.append(
             {

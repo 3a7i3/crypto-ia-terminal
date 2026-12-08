@@ -20,7 +20,7 @@ const sideFr = (s: string) => (s === "LONG" ? "Achat" : "Vente");
 const REASONS: Record<string, string> = {
   STOP: "Stop", TARGET: "Objectif", TIMEOUT: "48 h",
   SIGNAL_INVALID: "Retiré · signal invalide", LOW_EDGE: "Retiré · rentabilité trop faible",
-  MEO_ANOMALY: "Retiré · anomalie marché", EXPIRED: "Retiré · expiré (3 h)",
+  MEO_ANOMALY: "Retiré · anomalie marché", NO_LIQUIDITY: "Retiré · volume insuffisant", EXPIRED: "Retiré · expiré (3 h)",
 };
 const left = (ms: number) => {
   const h = Math.max(0, Math.round((ms - Date.now()) / 3_600_000));
