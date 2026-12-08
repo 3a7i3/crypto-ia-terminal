@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from decision_lab import bench, inputs, journal
-from decision_lab.canonical import encode
-from decision_lab.strategies import REGISTRY, AdvisorBaseline, NeverEnter
+from research.decision_lab import bench, inputs, journal
+from research.decision_lab.canonical import encode
+from research.decision_lab.strategies import REGISTRY, AdvisorBaseline, NeverEnter
 
 H = 3_600_000
 T0 = 1_764_547_200_000  # 2025-12-01T00:00Z
@@ -212,7 +212,7 @@ def test_cli_run_then_verify(tmp_path, capsys):
 
 def test_registry_and_isolation():
     assert set(REGISTRY) == {"S-ADV-1", "S-CTRL-0"}
-    src = "\n".join(p.read_text() for p in Path("decision_lab").rglob("*.py"))
+    src = "\n".join(p.read_text() for p in Path("research/decision_lab").rglob("*.py"))
     for forbidden in (
         "requests",
         "ccxt",
