@@ -66,9 +66,9 @@ def _atr(rows, period=14):
 
 
 class Portfolio:
-    def __init__(self, name, cfg: CapitalConfig, code_sha: str):
+    def __init__(self, name, cfg: CapitalConfig, code_sha: str, epoch=None):
         self.name, self.cfg = name, cfg
-        self.epoch = f"MDL-SIM-{name}"
+        self.epoch = epoch or f"MDL-SIM-{name}"
         self.cash, self.realized, self.fees = cfg.initial_capital, 0.0, 0.0
         self.open: dict = {}
         self.events: list = []

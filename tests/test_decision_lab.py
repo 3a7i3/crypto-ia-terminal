@@ -531,3 +531,60 @@ def test_adaptive_risk_stays_inside_human_bounds_and_shrinks_after_losses(tmp_pa
     assert (
         pf.risk_for("S", rows, 1_000.0)[0] == cfg.risk_floor_pct
     )  # gros drawdown : plancher, jamais 0
+
+
+# --- PILOTE-01 P1 : décision → ordre PAPER -------------------------------------------------------
+
+
+class _Always:
+    def __init__(self, sid, action):
+        self.id, self.version, self.action = sid, "1", action
+
+    def manifest(self):
+        return {"id": self.id, "version": self.version}
+
+    def decide(self, case):
+        from research.decision_lab.strategies.base import Decision
+
+        return Decision(action=self.action, score=None, reasons=("test",))
+
+
+def test_paper_tick_turns_decisions_into_buy_and_sell_orders(tmp_path, monkeypatch):
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod,
+        "_strategies",
+        lambda ids: [_Always("T-LONG", "ENTER_LONG"), _Always("T-SHORT", "ENTER_SHORT")],
+    )
+    full = inputs.load_candles(_candles(tmp_path, n_1h=200))
+    root = tmp_path / "paper"
+    eng = paper.PaperEngine(root)
+
+    def upto(n):
+        tfs = {tf: [r for r in rows if r["ts_ms"] < T0 + n * H] for tf, rows in full.timeframes.items()}
+        import dataclasses
+
+        return dataclasses.replace(full, timeframes=tfs)
+
+    r1 = eng.tick(upto(120))
+    assert r1["cases"] == 1
+    sides = sorted((o["side"], o["intent"], o["position_side"]) for o in r1["orders"])
+    assert sides == [("BUY", "OPEN", "LONG"), ("SELL", "OPEN", "SHORT")]
+    assert r1["state"]["capital"]["engaged"] > 0
+    assert len(r1["state"]["positions"]) == 2
+    # tick sans nouvelle bougie : rien
+    assert eng.tick(upto(120))["cases"] == 0
+    # 60 h plus tard : les positions se ferment (stop / objectif / 48 h) avec l'ordre opposé
+    r3 = paper.PaperEngine(root).tick(upto(190))
+    closes = [o for o in r3["orders"] if o["intent"] == "CLOSE"]
+    assert {(o["position_side"], o["side"]) for o in closes} <= {("LONG", "SELL"), ("SHORT", "BUY")}
+    assert len(closes) >= 2
+    assert r3["state"]["last_trades"]
+    assert paper.verify(root) == []
+    # falsification du ledger détectée
+    lines = (root / "decisions.jsonl").read_text().splitlines()
+    lines[3] = lines[3].replace("ENTER_LONG", "NO_ENTRY")
+    (root / "decisions.jsonl").write_text("\n".join(lines) + "\n")
+    assert paper.verify(root)
