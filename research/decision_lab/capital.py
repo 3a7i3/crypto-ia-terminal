@@ -48,6 +48,11 @@ class CapitalConfig:
     max_position_pct: float = (
         0.20  # notionnel max d'une position = 20 % du capital courant
     )
+    risk_mode: str = (
+        "FIXED"  # FIXED | ADAPTIVE (C3 : la machine ajuste son risque elle-même)
+    )
+    risk_floor_pct: float = 0.001  # borne humaine : jamais moins de 0,1 % par trade
+    risk_ceiling_pct: float = 0.01  # borne humaine : jamais plus de 1 % par trade
 
 
 def _atr(rows, period=14):
@@ -71,6 +76,7 @@ class Portfolio:
         self.day_realized: dict = {}
         self.equity_curve: list = []
         self.refused: dict = {}
+        self.peak = cfg.initial_capital
         self._ev(
             LedgerEventType.EPOCH_CREATED,
             0.0,
@@ -107,6 +113,47 @@ class Portfolio:
             for p in self.open.values()
         )
         return self.cash + sum(p["principal"] for p in self.open.values()) + unreal
+
+    def risk_for(self, strat, rows, equity_now):
+        """Risque par trade. FIXED : risk_pct. ADAPTIVE : règle déclarée (pas d'ajustement sur les données),
+        bornée par [risk_floor_pct, risk_ceiling_pct]. Retourne (risque, facteurs)."""
+        cfg = self.cfg
+        if cfg.risk_mode == "FIXED":
+            return cfg.risk_pct, {}
+        self.peak = max(self.peak, equity_now)
+        dd = (self.peak - equity_now) / self.peak if self.peak > 0 else 0.0
+        f_dd = 1.0 if dd <= 0.02 else max(0.25, 1.0 - (dd - 0.02) / 0.08 * 0.75)
+        atr_now = _atr(rows)
+        atrs = [
+            a
+            for a in (_atr(rows[: i + 1]) for i in range(len(rows) - 48, len(rows)))
+            if a
+        ]
+        f_vol = 1.0
+        if atr_now and atrs:
+            med = sorted(atrs)[len(atrs) // 2]
+            f_vol = min(1.5, max(0.5, med / atr_now))
+        mine = [t for t in self.trades if t["strategy"] == strat][-10:]
+        f_edge = 1.0
+        if len(mine) >= 5:
+            avg_r = sum(t["r_multiple"] for t in mine) / len(mine)
+            f_edge = min(1.5, max(0.5, 1.0 + 0.5 * avg_r))
+        streak = 0
+        for t in reversed(mine):
+            if t["pnl"] > 0:
+                break
+            streak += 1
+        f_streak = 0.5 if streak >= 3 else 1.0
+        raw = cfg.risk_pct * f_dd * f_vol * f_edge * f_streak
+        risk = min(cfg.risk_ceiling_pct, max(cfg.risk_floor_pct, raw))
+        return risk, {
+            "drawdown": round(dd, 4),
+            "f_dd": round(f_dd, 3),
+            "f_vol": round(f_vol, 3),
+            "f_edge": round(f_edge, 3),
+            "f_streak": f_streak,
+            "raw": round(raw, 5),
+        }
 
     def manage(self, candle, close_ts_ms):
         hi, lo, close = (
@@ -167,6 +214,11 @@ class Portfolio:
                 "exit_reason": reason,
                 "decision_entry_sha256": p["decision_id"],
                 "case_id": p["case_id"],
+                "risk_pct": round(p["risk_pct"], 5),
+                "risk_factors": p["risk_factors"],
+                "r_multiple": round(pnl / p["risk_usd"], 4)
+                if p["risk_usd"] > 0
+                else 0.0,
             }
         )
 
@@ -194,8 +246,9 @@ class Portfolio:
         entry = ref + slip if direction > 0 else ref - slip
         stop_dist = cfg.stop_atr_mult * atr
         equity_now = self.equity(ref)
+        risk, factors = self.risk_for(strat, case_rows_1h, equity_now)
         principal = min(
-            equity_now * cfg.risk_pct * entry / stop_dist,
+            equity_now * risk * entry / stop_dist,
             equity_now * cfg.max_position_pct,
             self.cash / (1 + cfg.fee_rate) * (1 - 1e-9),
         )
@@ -216,6 +269,9 @@ class Portfolio:
             "strategy": strat,
             "decision_id": line["entry_sha256"],
             "case_id": line["case"]["case_id"],
+            "risk_pct": risk,
+            "risk_factors": factors,
+            "risk_usd": equity_now * risk,
         }
         self._ev(
             LedgerEventType.POSITION_OPENED,
@@ -335,23 +391,24 @@ def main(argv=None) -> int:
     if problems:
         print("JOURNAL-INVALIDE\n" + "\n".join(problems))
         return 1
-    res = simulate(
-        lines, inputs.load_candles(args.candles), CapitalConfig(), args.code_sha
-    )
+    candles = inputs.load_candles(args.candles)
     out = Path(args.out) if args.out else Path(args.journal).parent
     out.mkdir(parents=True, exist_ok=True)
-    (out / "capital-report.json").write_bytes(encode(res["report"]) + b"\n")
-    (out / "capital-journal.jsonl").write_bytes(
-        b"".join(encode(t) + b"\n" for t in res["trades"])
-    )
-    print(
-        f"capital-report {out / 'capital-report.json'} sha256={res['report']['report_sha256']}"
-    )
-    for k, v in res["report"]["portfolios"].items():
-        print(
-            f"{k:9s} ROI {v['roi_pct']:>8}%  DD {v['max_drawdown_pct']:>7}%  trades {v['closed_trades']:>4}  "
-            f"win {v['win_rate']}  frais {v['fees_paid_ppl']}"
+    for mode in ("FIXED", "ADAPTIVE"):
+        res = simulate(lines, candles, CapitalConfig(risk_mode=mode), args.code_sha)
+        tag = mode.lower()
+        (out / f"capital-report-{tag}.json").write_bytes(encode(res["report"]) + b"\n")
+        (out / f"capital-journal-{tag}.jsonl").write_bytes(
+            b"".join(encode(t) + b"\n" for t in res["trades"])
         )
+        print(
+            f"== {mode} capital-report-{tag}.json sha256={res['report']['report_sha256']}"
+        )
+        for k, v in res["report"]["portfolios"].items():
+            print(
+                f"{k:9s} ROI {v['roi_pct']:>8}%  DD {v['max_drawdown_pct']:>7}%  trades {v['closed_trades']:>4}  "
+                f"win {v['win_rate']}  frais {v['fees_paid_ppl']}"
+            )
     return 0
 
 

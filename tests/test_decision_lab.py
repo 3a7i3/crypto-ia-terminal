@@ -496,3 +496,38 @@ def test_capital_stop_wins_when_both_touched_and_daily_limit():
     pf.try_open(dict(line, entry_sha256="b" * 64), rows, as_of + H)
     assert pf.refused == {"DAILY_LOSS_LIMIT": 1}
     assert pf.summary(100.0)["realized_pnl_ppl"] == round(pf.realized, 2)
+
+
+def test_adaptive_risk_stays_inside_human_bounds_and_shrinks_after_losses(tmp_path):
+    from research.decision_lab import capital
+
+    c = inputs.load_candles(_candles(tmp_path, 400))
+    lines = bench.run(c, [], [REGISTRY[s]() for s in ("S-ADV-1", "S-MOM-1", "S-VOL-1")])
+    cfg = capital.CapitalConfig(risk_mode="ADAPTIVE")
+    res = capital.simulate(lines, c, cfg)
+    risks = [t["risk_pct"] for t in res["trades"]]
+    assert risks and all(cfg.risk_floor_pct <= r <= cfg.risk_ceiling_pct for r in risks)
+    assert all(t["risk_factors"] for t in res["trades"])
+    fixed = capital.simulate(lines, c, capital.CapitalConfig())
+    assert all(
+        t["risk_pct"] == 0.005 and t["risk_factors"] == {} for t in fixed["trades"]
+    )
+    pf = capital.Portfolio("T", cfg, "x")
+    rows = [
+        {
+            "ts_ms": T0 + i * H,
+            "open": 100,
+            "high": 101,
+            "low": 99,
+            "close": 100,
+            "volume": 1,
+        }
+        for i in range(60)
+    ]
+    base, _ = pf.risk_for("S", rows, 10_000.0)
+    pf.trades = [{"strategy": "S", "pnl": -1.0, "r_multiple": -1.0}] * 5
+    after, f = pf.risk_for("S", rows, 10_000.0)
+    assert after < base and f["f_streak"] == 0.5 and f["f_edge"] == 0.5
+    assert (
+        pf.risk_for("S", rows, 1_000.0)[0] == cfg.risk_floor_pct
+    )  # gros drawdown : plancher, jamais 0
