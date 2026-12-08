@@ -29,8 +29,8 @@ describe("Module workspace routing", () => {
     expect(screen.queryByTestId("module-home")).toBeNull();
     const primary = screen.getAllByRole("navigation", { name: "Modules de la machine" });
     expect(primary).toHaveLength(1);
-    // Six modules plus the Accueil shortcut, which opens the Market home itself.
-    expect(within(primary[0]).getAllByRole("link")).toHaveLength(7);
+    // 2026-12-08 (PILOTE-01 D4) : Pilote remplace Décisions et Wallet → cinq modules + Accueil.
+    expect(within(primary[0]).getAllByRole("link")).toHaveLength(6);
     expect(screen.queryByText("Ordres & Burn-in")).toBeNull();
     expect(screen.queryByTestId("tab-scores")).toBeNull();
   });
@@ -85,10 +85,10 @@ describe("Module workspace routing", () => {
     fireEvent.click(
       within(
         screen.getByRole("navigation", { name: "Modules de la machine" }),
-      ).getByRole("link", { name: "Décisions" }),
+      ).getByRole("link", { name: /Pilote/ }),
     );
-    await screen.findByTestId("decisions-view");
-    expect(window.location.pathname).toBe("/paper-live/decisions");
+    await screen.findByTestId("pilote-view");
+    expect(window.location.pathname).toBe("/paper-live/pilote");
   });
   // M1-C1 reconciliation (EO-022). Was: obsolete /paper-live and /paper-live/overview
   // -> /direction. Decisions D-C1/D-C5: they land on the canonical Market Radar route.

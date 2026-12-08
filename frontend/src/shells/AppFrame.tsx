@@ -21,7 +21,8 @@ export const AppFrame: React.FC = () => {
       (m.testId === "tab-market" && pathname.startsWith("/paper-live/market/")) ||
       (m.to === "/research" && pathname.startsWith("/research/")) ||
       (m.testId === "tab-system" && pathname.startsWith("/paper-live/system/")) ||
-      (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history"))),
+      (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
+        pathname.endsWith("/decisions") || pathname.endsWith("/finance"))),
   );
   return (
     <div
@@ -76,7 +77,8 @@ export const AppFrame: React.FC = () => {
               data-testid={m.testId}
               aria-current={m.testId === "tab-overview" ? false : "page"}
               className={({ isActive }) =>
-                `module-link ${(isActive && m.testId !== "tab-overview") || (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history"))) ? "is-active" : ""}`
+                `module-link ${(isActive && m.testId !== "tab-overview") || (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
+        pathname.endsWith("/decisions") || pathname.endsWith("/finance"))) ? "is-active" : ""}`
               }
             >
               <AppIcon name={m.icon} />

@@ -4,6 +4,7 @@ export type IconName =
   | "home"
   | "market"
   | "decisions"
+  | "pilot"
   | "positions"
   | "finance"
   | "research"
@@ -29,6 +30,12 @@ const paths: Record<IconName, React.ReactNode> = {
   decisions: (
     <>
       <path d="M5 4h14v17H5zM8 9h8M8 13h5M8 17h8" />
+    </>
+  ),
+  pilot: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m12 7 3 7-3-1.5L9 14Z" />
     </>
   ),
   positions: (

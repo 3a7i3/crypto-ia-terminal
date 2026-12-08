@@ -7,6 +7,7 @@ import { MarketView } from "../views/MarketView";
 import { PaperPositionArchive } from "../views/PaperPositionArchive";
 import { PaperOrderRegisterView } from "../views/PaperOrderRegisterView";
 import { PortfolioView } from "../views/PortfolioView";
+import { PiloteView } from "../views/PiloteView";
 import { PendingPaperOrders } from "../views/PendingPaperOrders";
 import { PplComparisonView } from "../views/PplComparisonView";
 import { SystemView } from "../views/SystemView";
@@ -82,6 +83,8 @@ export const PortfolioRoute: React.FC = () => (
     <PaperPositionArchive />
   </>
 );
+/** PILOTE-01 : domaine Pilote (capital + stratégies), source indépendante de la projection Advisor. */
+export const PiloteRoute: React.FC = () => <PiloteView />;
 export const DecisionsRoute: React.FC = () => (
   <CanonicalView fallback={<DecisionsView />}>
     {(snapshot) => <DecisionsView snapshot={snapshot} />}

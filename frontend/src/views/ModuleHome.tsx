@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { ModuleHeading } from "../components/ModuleHeading";
 import { PublicationStamp } from "../components/PublicationStamp";
-import { MODULES } from "../lib/moduleNavigation";
+import { LEGACY_MODULE_OWNERS as MODULES } from "../lib/moduleNavigation";
 import { useOperatorSnapshot } from "../lib/snapshotClient";
 import { useMarketSnapshot } from "../lib/marketClient";
 import { useFinancialReconciliation } from "../lib/financialReconciliationClient";

@@ -556,19 +556,27 @@ def test_paper_tick_turns_decisions_into_buy_and_sell_orders(tmp_path, monkeypat
     monkeypatch.setattr(
         bench_mod,
         "_strategies",
-        lambda ids: [_Always("T-LONG", "ENTER_LONG"), _Always("T-SHORT", "ENTER_SHORT")],
+        lambda ids: [
+            _Always("T-LONG", "ENTER_LONG"),
+            _Always("T-SHORT", "ENTER_SHORT"),
+        ],
     )
     full = inputs.load_candles(_candles(tmp_path, n_1h=200))
     root = tmp_path / "paper"
     eng = paper.PaperEngine(root)
 
     def upto(n):
-        tfs = {tf: [r for r in rows if r["ts_ms"] < T0 + n * H] for tf, rows in full.timeframes.items()}
+        tfs = {
+            tf: [r for r in rows if r["ts_ms"] < T0 + n * H]
+            for tf, rows in full.timeframes.items()
+        }
         import dataclasses
 
         return dataclasses.replace(full, timeframes=tfs)
 
     r1 = eng.tick(upto(120))
+    assert len(r1["state"]["candles_1h"]) == 48
+    assert {o["side"] for o in r1["state"]["recent_orders"]} == {"BUY", "SELL"}
     assert r1["cases"] == 1
     sides = sorted((o["side"], o["intent"], o["position_side"]) for o in r1["orders"])
     assert sides == [("BUY", "OPEN", "LONG"), ("SELL", "OPEN", "SHORT")]
@@ -579,7 +587,10 @@ def test_paper_tick_turns_decisions_into_buy_and_sell_orders(tmp_path, monkeypat
     # 60 h plus tard : les positions se ferment (stop / objectif / 48 h) avec l'ordre opposé
     r3 = paper.PaperEngine(root).tick(upto(190))
     closes = [o for o in r3["orders"] if o["intent"] == "CLOSE"]
-    assert {(o["position_side"], o["side"]) for o in closes} <= {("LONG", "SELL"), ("SHORT", "BUY")}
+    assert {(o["position_side"], o["side"]) for o in closes} <= {
+        ("LONG", "SELL"),
+        ("SHORT", "BUY"),
+    }
     assert len(closes) >= 2
     assert r3["state"]["last_trades"]
     assert paper.verify(root) == []
@@ -588,3 +599,27 @@ def test_paper_tick_turns_decisions_into_buy_and_sell_orders(tmp_path, monkeypat
     lines[3] = lines[3].replace("ENTER_LONG", "NO_ENTRY")
     (root / "decisions.jsonl").write_text("\n".join(lines) + "\n")
     assert paper.verify(root)
+
+
+def test_pilote_state_route_serves_published_paper_state(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from observability.operator_api import app as api_app
+
+    client = TestClient(api_app.app)
+    monkeypatch.setattr(api_app, "PILOTE_STATE_PATH", tmp_path / "pilote-state.json")
+    assert client.get("/api/operator/v1/pilote/state").status_code == 503
+    doc = {
+        "schema": "pilote-state/1",
+        "nature": "PAPER",
+        "execution_authority": False,
+        "capital": {},
+    }
+    (tmp_path / "pilote-state.json").write_text(json.dumps(doc))
+    r = client.get("/api/operator/v1/pilote/state")
+    assert r.status_code == 200 and r.json() == doc
+    (tmp_path / "pilote-state.json").write_text(
+        json.dumps(dict(doc, execution_authority=True))
+    )
+    assert client.get("/api/operator/v1/pilote/state").status_code == 503
+    assert client.post("/api/operator/v1/pilote/state").status_code == 405
