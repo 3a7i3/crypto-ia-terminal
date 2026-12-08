@@ -128,19 +128,31 @@ const AdvisorDiagnostics: React.FC = () => {
 /** Système = une seule page « État de la machine » (décision opérateur 2026-12-08 14:43Z) :
  *  capacités des VM, agents qui surveillent la machine, services et stockage.
  *  L'ancien onglet MOC Visual (démonstration synthétique) est archivé ; son lien revient ici. */
+/** Sections pliables de Système : l'état ouvert/fermé est mémorisé sur cet appareil seulement. */
+function foldProps(key: string, defaultOpen: boolean) {
+  const storageKey = `cat.system.fold.${key}`;
+  let open = defaultOpen;
+  try { const saved = window.localStorage.getItem(storageKey); if (saved !== null) open = saved === "1"; } catch { /* stockage indisponible */ }
+  return {
+    open,
+    onToggle: (e: React.SyntheticEvent<HTMLDetailsElement>) => {
+      try { window.localStorage.setItem(storageKey, e.currentTarget.open ? "1" : "0"); } catch { /* stockage indisponible */ }
+    },
+  };
+}
 export const SystemRoute: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState(false);
   return (
     <>
-      <details className="system-fold" data-testid="fold-capacity">
+      <details className="system-fold" data-testid="fold-capacity" {...foldProps("capacity", false)}>
         <summary><h2 className="system-section-title">Capacités des VM</h2><span>Processeurs, mémoire, disques</span></summary>
         <HostCapacityView />
       </details>
-      <details className="system-fold" data-testid="fold-agents">
+      <details className="system-fold" data-testid="fold-agents" {...foldProps("agents", false)}>
         <summary><h2 className="system-section-title">Agents</h2><span>Surveillance de la machine et avis de l’expert</span></summary>
         <GeneralAgentsView />
       </details>
-      <details className="system-fold" data-testid="fold-services">
+      <details className="system-fold" data-testid="fold-services" {...foldProps("services", true)}>
         <summary><h2 className="system-section-title">Services et stockage</h2><span>Service Advisor, volumes, catalogue des données</span></summary>
         <div className="system-source-grid">
           <RuntimeServiceView />
