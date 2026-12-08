@@ -46,6 +46,9 @@ _BOOK_FIELDS = (
     "equity_curve",
     "refused",
     "peak",
+    "pending",
+    "cancelled",
+    "n_orders",
 )
 
 
@@ -90,7 +93,9 @@ class PaperEngine:
     def __init__(self, root, cfg: CapitalConfig | None = None, code_sha="UNKNOWN"):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        self.cfg = cfg or CapitalConfig(risk_mode="ADAPTIVE", pyramiding=True)
+        self.cfg = cfg or CapitalConfig(
+            risk_mode="ADAPTIVE", pyramiding=True, entry_mode="LIMIT"
+        )
         self.code_sha = code_sha
         self.ledger_path = self.root / "ledger.jsonl"
         self.decisions_path = self.root / "decisions.jsonl"
@@ -109,7 +114,8 @@ class PaperEngine:
                 "configuration différente de celle de l'epoch : nouvelle epoch requise"
             )
         for k in _BOOK_FIELDS:
-            setattr(book, k, saved["book"][k])
+            if k in saved["book"]:
+                setattr(book, k, saved["book"][k])
         book.day_realized = {int(k): v for k, v in book.day_realized.items()}
         book.equity_curve = [tuple(x) for x in book.equity_curve]
         book.events = [_event_from_dict(d) for d in _read_jsonl(self.ledger_path)]
@@ -181,7 +187,10 @@ class PaperEngine:
         for case in cases:
             idx = by_close[case.as_of_ms]
             candle, window = one_h[idx], one_h[max(0, idx - 95) : idx + 1]
+            close = float(candle["close"])
+            book.fill_pending(candle, case.as_of_ms)
             book.manage(candle, case.as_of_ms)
+            lines_now = []
             for strat in strats:
                 seq += 1
                 line = journal.seal(
@@ -189,24 +198,39 @@ class PaperEngine:
                 )
                 prev = line["entry_sha256"]
                 new_lines.append(line)
-                decided.append(line)
+                lines_now.append(line)
+            book.review_pending(
+                {x["strategy"]["id"]: x["decision"]["action"] for x in lines_now},
+                close,
+                case.as_of_ms,
+                case.meo_status,
+            )
+            for line in lines_now:
                 action = line["decision"]["action"]
                 if action in ("ENTER_LONG", "ENTER_SHORT"):
                     before = dict(book.refused)
                     book.try_open(line, window, case.as_of_ms)
                     refused = [k for k, v in book.refused.items() if v != before.get(k)]
-                    line_res = refused[0] if refused else "ORDER"
+                    decided.append(dict(line, _refused=refused[0]) if refused else line)
                 else:
-                    line_res = None
-                if line_res and line_res != "ORDER":
-                    decided[-1] = dict(line, _refused=line_res)
+                    decided.append(line)
             book.equity_curve.append(
                 (case.as_of_ms, book.equity(float(candle["close"])))
             )
             last = case.as_of_ms
         new_events = book.events[n_events:]
         self._events = book.events
-        orders = [self._order(ev) for ev in new_events if ev.trade_id]
+        orders = [
+            {
+                "schema": ORDER_SCHEMA,
+                "paper_epoch_id": EPOCH_ID,
+                "fill": "SIMULATED_LIMIT",
+                "execution_authority": False,
+                **o,
+            }
+            for o in book.order_log
+        ] + [self._order(ev) for ev in new_events if ev.trade_id]
+        book.order_log = []
         _append(self.decisions_path, new_lines)
         _append(self.ledger_path, [_event_to_dict(e) for e in new_events])
         _append(self.orders_path, orders)
@@ -357,6 +381,7 @@ class PaperEngine:
                 "equity": round(equity, 2) if equity is not None else None,
                 "cash": round(st.available_cash, 2),
                 "engaged": round(st.reserved_principal, 2),
+                "reserved_orders": round(book.reserved(), 2),
                 "realized_pnl": round(st.realized_pnl, 2),
                 "fees_paid": round(st.fees_paid, 2),
                 "roi_pct": round((equity / cfg.initial_capital - 1) * 100, 3)
@@ -397,6 +422,25 @@ class PaperEngine:
                 for t in book.trades[-500:]
             ][::-1],
             "refused_entries": dict(sorted(book.refused.items())),
+            "entry_mode": cfg.entry_mode,
+            "pending_orders": [
+                {
+                    "order_id": oid,
+                    "strategy": o["strategy"],
+                    "side": "LONG" if o["dir"] > 0 else "SHORT",
+                    "limit": round(o["limit"], 2),
+                    "stop": round(o["sl"], 2),
+                    "target": round(o["tp"], 2),
+                    "principal": round(o["principal"], 2),
+                    "placed_ms": o["placed_ms"],
+                    "expires_ms": o["placed_ms"] + cfg.limit_ttl_h * H,
+                    "reprices": o["reprices"],
+                    "max_reprices": cfg.max_reprices,
+                    "add_no": o["add_no"],
+                }
+                for oid, o in sorted(book.pending.items())
+            ],
+            "cancelled_orders": book.cancelled[-200:][::-1],
             "meo_status": mexo,
             "ledger_last_sequence": st.last_sequence,
         }
@@ -419,7 +463,9 @@ def verify(root) -> list:
         if e.decision_id and e.decision_id not in decisions:
             problems.append(f"{e.event_id}: décision introuvable")
     orders = _read_jsonl(root / "orders.jsonl")
-    if len(orders) != sum(1 for e in events if e.trade_id):
+    if sum(1 for o in orders if o["intent"] in ("OPEN", "CLOSE")) != sum(
+        1 for e in events if e.trade_id
+    ):
         problems.append("ordres ≠ événements de position")
     return problems
 

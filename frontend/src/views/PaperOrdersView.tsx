@@ -4,7 +4,7 @@
 // sauf les totaux d'affichage d'un groupe (somme des tailles et du PnL latent publiés).
 import React, { useMemo, useState } from "react";
 import "./pilote.css";
-import { usePilote, type PilotePosition, type PiloteState, type PiloteTrade } from "../lib/piloteClient";
+import { usePilote, type PiloteCancelled, type PilotePosition, type PiloteState, type PiloteTrade } from "../lib/piloteClient";
 
 const PAGE = 20;
 const num = (v: number | null | undefined, d = 2) =>
@@ -13,7 +13,11 @@ const signed = (v: number | null | undefined) => (v === null || v === undefined 
 const when = (ms: number) => new Date(ms).toISOString().slice(5, 16).replace("T", " ");
 const tone = (v: number | null | undefined) => (!v ? "flat" : v > 0 ? "up" : "down");
 const sideFr = (s: string) => (s === "LONG" ? "Achat" : "Vente");
-const REASONS: Record<string, string> = { STOP: "Stop", TARGET: "Objectif", TIMEOUT: "48 h" };
+const REASONS: Record<string, string> = {
+  STOP: "Stop", TARGET: "Objectif", TIMEOUT: "48 h",
+  SIGNAL_INVALID: "Retiré · signal invalide", LOW_EDGE: "Retiré · rentabilité trop faible",
+  MEO_ANOMALY: "Retiré · anomalie marché", EXPIRED: "Retiré · expiré (3 h)",
+};
 const left = (ms: number) => {
   const h = Math.max(0, Math.round((ms - Date.now()) / 3_600_000));
   return `${h} h`;
@@ -28,11 +32,19 @@ function OpenOrders({ s }: { s: PiloteState }) {
     }
     return [...m.entries()];
   }, [s.positions]);
-  if (!groups.length) return <p className="pilote-muted">Aucun ordre en cours.</p>;
+  const pending = s.pending_orders ?? [];
+  if (!groups.length && !pending.length) return <p className="pilote-muted">Aucun ordre en cours.</p>;
   return <div className="technical-table" role="region" aria-label="Ordres en cours" tabIndex={0}>
     <table className="orders-table" data-testid="orders-open">
       <thead><tr>{["Ouvert", "Sens", "Stratégie", "Ordre", "Entrée", "Stop", "Objectif", "Taille", "PnL latent", "Reste"].map(h =>
         <th key={h} scope="col">{h}</th>)}</tr></thead>
+      {pending.length > 0 && <tbody className="orders-pending">{pending.map(o => <tr key={o.order_id} data-side={o.side}>
+        <td>{when(o.placed_ms)}</td><td className="pilote-side">{sideFr(o.side).toUpperCase()}</td><td>{o.strategy}</td>
+        <td><span className="orders-state">{o.reprices ? `Déplacé ${o.reprices}/${o.max_reprices}` : "En attente"}</span>
+          {o.add_no ? ` · ajout #${o.add_no}` : ""}</td>
+        <td>limite {num(o.limit)}</td><td>{num(o.stop)}</td><td>{num(o.target)}</td><td>{num(o.principal, 0)}</td>
+        <td>—</td><td>{left(o.expires_ms)}</td>
+      </tr>)}</tbody>}
       {groups.map(([g, rows]) => {
         const size = rows.reduce((a, r) => a + r.principal, 0);
         const avg = rows.reduce((a, r) => a + r.entry * r.principal, 0) / (size || 1);
@@ -56,7 +68,21 @@ function OpenOrders({ s }: { s: PiloteState }) {
   </div>;
 }
 
-function PastOrders({ trades }: { trades: PiloteTrade[] }) {
+type Past = { id: string; ms: number; side: "LONG" | "SHORT"; strategy: string; order: string; prices: string;
+  reason: string; size: number | undefined; pnl: number | null; sha?: string; cancelled: boolean };
+function toPast(trades: PiloteTrade[], cancelled: PiloteCancelled[]): Past[] {
+  return [
+    ...trades.map(t => ({ id: t.trade_id, ms: t.closed_ms, side: t.side, strategy: t.strategy,
+      order: t.add_no ? `Ajout #${t.add_no}` : "Initial", prices: `${num(t.entry)} → ${num(t.exit)}`,
+      reason: t.exit_reason, size: t.principal, pnl: t.pnl, sha: t.decision_entry_sha256, cancelled: false })),
+    ...cancelled.map(c => ({ id: c.order_id, ms: c.cancelled_ms, side: c.side, strategy: c.strategy,
+      order: `Limite${c.reprices ? ` · déplacé ${c.reprices}×` : ""}`, prices: `limite ${num(c.limit)} · prix ${num(c.mark)}`,
+      reason: c.reason, size: undefined, pnl: null, sha: c.decision_entry_sha256, cancelled: true })),
+  ].sort((a, b) => b.ms - a.ms);
+}
+
+function PastOrders({ trades: raw }: { trades: Past[] }) {
+  const trades = raw;
   const [strategy, setStrategy] = useState("");
   const [side, setSide] = useState("");
   const [page, setPage] = useState(0);
@@ -77,12 +103,12 @@ function PastOrders({ trades }: { trades: PiloteTrade[] }) {
       <table className="orders-table" data-testid="orders-closed">
         <thead><tr>{["Clôturé", "Sens", "Stratégie", "Ordre", "Entrée → sortie", "Motif", "Taille", "PnL net", "Décision"].map(h =>
           <th key={h} scope="col">{h}</th>)}</tr></thead>
-        <tbody>{shown.map(t => <tr key={t.trade_id} data-side={t.side}>
-          <td>{when(t.closed_ms)}</td><td className="pilote-side">{sideFr(t.side).toUpperCase()}</td><td>{t.strategy}</td>
-          <td>{t.add_no ? `Ajout #${t.add_no}` : "Initial"}</td><td>{num(t.entry)} → {num(t.exit)}</td>
-          <td>{REASONS[t.exit_reason] ?? t.exit_reason}</td><td>{t.principal === undefined ? "—" : num(t.principal, 0)}</td>
-          <td data-tone={tone(t.pnl)}>{signed(t.pnl)}</td>
-          <td>{t.decision_entry_sha256 ? <code title={t.decision_entry_sha256}>{t.decision_entry_sha256.slice(0, 10)}</code> : "—"}</td>
+        <tbody>{shown.map(t => <tr key={t.id} data-side={t.side} data-cancelled={t.cancelled || undefined}>
+          <td>{when(t.ms)}</td><td className="pilote-side">{sideFr(t.side).toUpperCase()}</td><td>{t.strategy}</td>
+          <td>{t.order}</td><td>{t.prices}</td>
+          <td>{REASONS[t.reason] ?? t.reason}</td><td>{t.size === undefined ? "—" : num(t.size, 0)}</td>
+          <td data-tone={tone(t.pnl)}>{t.cancelled ? "—" : signed(t.pnl)}</td>
+          <td>{t.sha ? <code title={t.sha}>{t.sha.slice(0, 10)}</code> : "—"}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -102,12 +128,12 @@ export const PaperOrdersView: React.FC = () => {
       Ordres du Pilote indisponibles ({read.code}) : la source n'a pas répondu, ce n'est pas une absence d'ordres.</p>}
     {read.kind === "connected" && <>
       <div className="pilote-card">
-        <h3>Ordres en cours <small>{read.state.positions.length} / {read.state.risk.max_open} · {read.state.paper_epoch_id} · PAPER</small></h3>
+        <h3>Ordres en cours <small>{read.state.positions.length + (read.state.pending_orders?.length ?? 0)} / {read.state.risk.max_open} · {read.state.entry_mode === "LIMIT" ? "limite par défaut" : "marché"} · {read.state.paper_epoch_id} · PAPER</small></h3>
         <OpenOrders s={read.state} />
       </div>
       <div className="pilote-card">
         <h3>Ordres passés</h3>
-        <PastOrders trades={read.state.closed_trades} />
+        <PastOrders trades={toPast(read.state.closed_trades, read.state.cancelled_orders ?? [])} />
       </div>
     </>}
   </section>;

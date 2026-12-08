@@ -92,3 +92,6 @@
 .orders-filters select { margin-inline-start: .3rem; }
 .orders-pager { display: flex; gap: .7rem; align-items: center; justify-content: flex-end; margin-block-start: .5rem; font-size: .82rem; }
 .orders-archive-title { margin-block-start: 1.6rem; color: var(--text-muted); }
+.orders-pending td { background: var(--warn-dim); }
+.orders-state { font-weight: 600; color: var(--warn); }
+.orders-table tr[data-cancelled] td { color: var(--text-muted); }

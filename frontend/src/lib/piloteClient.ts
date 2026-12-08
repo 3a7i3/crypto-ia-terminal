@@ -26,12 +26,20 @@ export type PiloteTrade = {
   entry: number; exit: number; principal?: number; pnl: number; exit_reason: string;
   group?: string; add_no?: number; decision_entry_sha256?: string;
 };
+export type PilotePending = {
+  order_id: string; strategy: string; side: "LONG" | "SHORT"; limit: number; stop: number; target: number;
+  principal: number; placed_ms: number; expires_ms: number; reprices: number; max_reprices: number; add_no: number;
+};
+export type PiloteCancelled = {
+  order_id: string; strategy: string; side: "LONG" | "SHORT"; placed_ms: number; cancelled_ms: number;
+  limit: number; mark: number; reprices: number; reason: string; add_no: number; decision_entry_sha256?: string;
+};
 export type PiloteState = {
   schema: "pilote-state/1"; paper_epoch_id: string; nature: "PAPER"; execution_authority: false;
   symbol: string; as_of_ms: number | null; written_ms?: number; mark_price: number | null;
   capital: {
     initial: number; equity: number | null; cash: number; engaged: number; realized_pnl: number; fees_paid: number;
-    roi_pct: number | null; drawdown_pct: number | null; max_drawdown_pct: number;
+    roi_pct: number | null; drawdown_pct: number | null; max_drawdown_pct: number; reserved_orders?: number;
   };
   risk: { mode: string; floor_pct: number; ceiling_pct: number; last_used_pct: number | null; max_open: number };
   equity_curve: [number, number][];
@@ -40,6 +48,9 @@ export type PiloteState = {
   closed_trades: PiloteTrade[];
   refused_entries: Record<string, number>;
   meo_status: string;
+  entry_mode?: string;
+  pending_orders?: PilotePending[];
+  cancelled_orders?: PiloteCancelled[];
   candles_1h?: PiloteCandle[];
   recent_orders?: PiloteOrder[];
 };

@@ -15,7 +15,11 @@ const state = { schema: "pilote-state/1", paper_epoch_id: "MDL-PAPER-02", nature
   capital: { initial: 10_000, equity: 10_000, cash: 7_000, engaged: 3_000, realized_pnl: 0, fees_paid: 0, roi_pct: 0, drawdown_pct: 0, max_drawdown_pct: 0 },
   risk: { mode: "ADAPTIVE", floor_pct: 0.001, ceiling_pct: 0.01, last_used_pct: 0.004, max_open: 5 },
   equity_curve: [], positions: [pos("PILOTE-1", 0, 90_500), pos("PILOTE-2", 1, 91_500), pos("PILOTE-3", 2, 92_500)],
-  strategies: {}, closed_trades: trades, refused_entries: {}, meo_status: "UNKNOWN" };
+  strategies: {}, closed_trades: trades, entry_mode: "LIMIT",
+  pending_orders: [{ order_id: "P-O9", strategy: "S-VOL-1", side: "SHORT", limit: 92_000, stop: 93_000, target: 90_000,
+    principal: 700, placed_ms: T0, expires_ms: T0 + 3 * H, reprices: 1, max_reprices: 2, add_no: 0 }],
+  cancelled_orders: [{ order_id: "P-O8", strategy: "S-MR-1", side: "LONG", placed_ms: T0, cancelled_ms: T0 + 30 * H,
+    limit: 89_000, mark: 91_000, reprices: 2, reason: "SIGNAL_INVALID", add_no: 0 }], refused_entries: {}, meo_status: "UNKNOWN" };
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("PaperOrdersView", () => {
@@ -25,10 +29,12 @@ describe("PaperOrdersView", () => {
     const open = await screen.findByTestId("orders-open");
     expect(within(open).getByText("Position · 3 ordres")).toBeInTheDocument();
     expect(within(open).getByText("Ajout #2")).toBeInTheDocument();
+    expect(within(open).getByText("Déplacé 1/2")).toBeInTheDocument();
+    expect(within(screen.getByTestId("orders-closed")).getByText("Retiré · signal invalide")).toBeInTheDocument();
     const closed = screen.getByTestId("orders-closed");
     expect(within(closed).getAllByRole("row")).toHaveLength(21);
     fireEvent.click(screen.getByRole("button", { name: "Suivant" }));
-    expect(within(screen.getByTestId("orders-closed")).getAllByRole("row")).toHaveLength(6);
+    expect(within(screen.getByTestId("orders-closed")).getAllByRole("row")).toHaveLength(7);
     fireEvent.change(screen.getByLabelText("Sens"), { target: { value: "SHORT" } });
     expect(within(screen.getByTestId("orders-closed")).getAllByRole("row")).toHaveLength(10);
   });

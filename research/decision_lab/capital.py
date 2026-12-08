@@ -55,6 +55,16 @@ class CapitalConfig:
     # même signal alors que sa position gagne déjà ≥ add_min_r, un ajout à add_risk_mult × le risque ;
     # au plus max_adds ajouts ; le stop de tout le groupe remonte au prix d'entrée initial.
     pyramiding: bool = False
+    # Ordres limite (décision Mathieu 2026-12-08 13:09Z, « règles proposées ») : entrée en LIMIT par défaut
+    # dans le moteur PAPER ; limite à limit_offset_atr × ATR meilleure que le prix ; validité limit_ttl_h ;
+    # revue horaire : retrait SIGNAL_INVALID / LOW_EDGE (rentabilité nette érodée) / MEO_ANOMALY,
+    # déplacement de moitié vers le prix (max_reprices), expiration EXPIRED. Frais maker si rempli en limite.
+    entry_mode: str = "MARKET"  # MARKET | LIMIT
+    limit_offset_atr: float = 0.25
+    limit_ttl_h: int = 3
+    max_reprices: int = 2
+    maker_fee_rate: float = 0.0025
+    min_edge_keep: float = 0.75  # retrait si gain net/risque net < 75 % de sa valeur à la pose, ou gain net ≤ 0
     add_min_r: float = 1.0
     max_adds: int = 2
     add_risk_mult: float = 0.5
@@ -78,6 +88,10 @@ class Portfolio:
         self.epoch = epoch or f"MDL-SIM-{name}"
         self.cash, self.realized, self.fees = cfg.initial_capital, 0.0, 0.0
         self.open: dict = {}
+        self.pending: dict = {}
+        self.order_log: list = []
+        self.cancelled: list = []
+        self.n_orders = 0
         self.events: list = []
         self.trades: list = []
         self.day_realized: dict = {}
@@ -192,7 +206,14 @@ class Portfolio:
         p = self.open.pop(tid)
         slip = px * self.cfg.slippage_bp / 10_000
         exit_px = px - slip if p["dir"] > 0 else px + slip
-        exit_fee = p["principal"] * (exit_px / p["entry"]) * self.cfg.fee_rate
+        rate = (
+            self.cfg.maker_fee_rate
+            if reason == "TARGET" and self.cfg.entry_mode == "LIMIT"
+            else self.cfg.fee_rate
+        )
+        if rate != self.cfg.fee_rate:
+            exit_px = px  # sortie à l'objectif = ordre limite, sans glissement
+        exit_fee = p["principal"] * (exit_px / p["entry"]) * rate
         gross = p["principal"] * p["dir"] * (exit_px / p["entry"] - 1)
         pnl = gross - p["entry_fee"] - exit_fee
         self.cash += p["principal"] + gross - exit_fee
@@ -235,6 +256,11 @@ class Portfolio:
         cfg, action = self.cfg, line["decision"]["action"]
         direction = 1 if action == "ENTER_LONG" else -1
         strat = line["strategy"]["id"]
+        if any(
+            o["strategy"] == strat and o["dir"] == direction
+            for o in self.pending.values()
+        ):
+            return self._refuse("ORDER_PENDING_SAME_STRATEGY_SIDE")
         same = [
             (tid, p)
             for tid, p in self.open.items()
@@ -255,7 +281,7 @@ class Portfolio:
             r_now = (ref_now - base["entry"]) * direction / base["stop_dist"]
             if r_now < cfg.add_min_r:
                 return self._refuse("ADD_NOT_IN_PROFIT")
-        if len(self.open) >= cfg.max_open:
+        if len(self.open) + len(self.pending) >= cfg.max_open:
             return self._refuse("MAX_OPEN_REACHED")
         day = as_of_ms // 86_400_000
         if (
@@ -267,22 +293,155 @@ class Portfolio:
         if not atr:
             return self._refuse("ATR_UNKNOWN")
         ref = float(case_rows_1h[-1]["close"])
-        slip = ref * cfg.slippage_bp / 10_000
-        entry = ref + slip if direction > 0 else ref - slip
+        limit = cfg.entry_mode == "LIMIT"
+        if limit:
+            entry = ref - direction * cfg.limit_offset_atr * atr
+            fee_rate = cfg.maker_fee_rate
+        else:
+            slip = ref * cfg.slippage_bp / 10_000
+            entry = ref + slip if direction > 0 else ref - slip
+            fee_rate = cfg.fee_rate
         stop_dist = cfg.stop_atr_mult * atr
         equity_now = self.equity(ref)
         risk, factors = self.risk_for(strat, case_rows_1h, equity_now)
         if add_no:
             risk *= cfg.add_risk_mult
+        free = self.cash - self.reserved()
         principal = min(
             equity_now * risk * entry / stop_dist,
             equity_now * cfg.max_position_pct,
-            self.cash / (1 + cfg.fee_rate) * (1 - 1e-9),
+            free / (1 + fee_rate) * (1 - 1e-9),
         )
         if principal <= 1.0:
             return self._refuse("NO_CASH")
-        entry_fee = principal * cfg.fee_rate
+        self.n_orders += 1
+        order = {
+            "order_id": f"{self.name}-O{self.n_orders}",
+            "dir": direction,
+            "limit": entry,
+            "principal": principal,
+            "fee_rate": fee_rate,
+            "sl": entry - direction * stop_dist,
+            "tp": entry + direction * cfg.reward_r * stop_dist,
+            "placed_ms": as_of_ms,
+            "reprices": 0,
+            "strategy": strat,
+            "symbol": line["case"]["symbol"],
+            "decision_id": line["entry_sha256"],
+            "case_id": line["case"]["case_id"],
+            "risk_pct": risk,
+            "risk_factors": factors,
+            "risk_usd": equity_now * risk,
+            "stop_dist": stop_dist,
+            "group": group,
+            "add_no": add_no,
+        }
+        if limit:
+            order["edge0"] = self._edge(order)
+            self.pending[order["order_id"]] = order
+            self._log("PLACE", order, as_of_ms, entry)
+            return None
+        return self._fill(order, entry, as_of_ms)
+
+    # --- ordres limite -----------------------------------------------------------------------
+    def _edge(self, o):
+        """(gain net jusqu'à l'objectif, risque net jusqu'au stop), frais d'entrée maker et de sortie inclus."""
+        fee = o["fee_rate"] * o["limit"]
+        reward = (
+            (o["tp"] - o["limit"]) * o["dir"] - fee - self.cfg.maker_fee_rate * o["tp"]
+        )
+        risk = (o["limit"] - o["sl"]) * o["dir"] + fee + self.cfg.fee_rate * o["sl"]
+        return reward / risk if risk > 0 and reward > 0 else 0.0
+
+    def _low_edge(self, o):
+        e = self._edge(o)
+        return e <= 0 or e < self.cfg.min_edge_keep * o.get("edge0", e)
+
+    def reserved(self) -> float:
+        return sum(o["principal"] * (1 + o["fee_rate"]) for o in self.pending.values())
+
+    def _log(self, intent, o, ts_ms, price, reason=None):
+        self.order_log.append(
+            {
+                "order_id": o["order_id"],
+                "intent": intent,
+                "ts_ms": ts_ms,
+                "side": "BUY" if o["dir"] > 0 else "SELL",
+                "position_side": "LONG" if o["dir"] > 0 else "SHORT",
+                "price": price,
+                "principal": o["principal"],
+                "strategy": o["strategy"],
+                "decision_id": o["decision_id"],
+                "reprices": o["reprices"],
+                "add_no": o["add_no"],
+                "reason": reason,
+            }
+        )
+
+    def fill_pending(self, candle, close_ts_ms):
+        """Un ordre placé au tick précédent est rempli si la bougie suivante touche sa limite."""
+        hi, lo = float(candle["high"]), float(candle["low"])
+        for oid, o in list(self.pending.items()):
+            if o["placed_ms"] >= close_ts_ms:
+                continue
+            if (o["dir"] > 0 and lo <= o["limit"]) or (
+                o["dir"] < 0 and hi >= o["limit"]
+            ):
+                del self.pending[oid]
+                self._log("FILL", o, close_ts_ms, o["limit"])
+                self._fill(o, o["limit"], close_ts_ms)
+
+    def _cancel(self, oid, ts_ms, reason, mark):
+        o = self.pending.pop(oid)
+        self._log("CANCEL", o, ts_ms, o["limit"], reason)
+        self.cancelled.append(
+            {
+                "order_id": oid,
+                "strategy": o["strategy"],
+                "side": "LONG" if o["dir"] > 0 else "SHORT",
+                "placed_ms": o["placed_ms"],
+                "cancelled_ms": ts_ms,
+                "limit": o["limit"],
+                "mark": mark,
+                "reprices": o["reprices"],
+                "reason": reason,
+                "add_no": o["add_no"],
+                "decision_entry_sha256": o["decision_id"],
+            }
+        )
+
+    def review_pending(
+        self, decisions: dict, mark: float, as_of_ms: int, meo_status=None
+    ):
+        """Revue horaire de chaque ordre en attente : tient, se déplace ou se retire (motif journalisé)."""
+        cfg = self.cfg
+        for oid, o in list(self.pending.items()):
+            if o["placed_ms"] >= as_of_ms:
+                continue
+            want = "ENTER_LONG" if o["dir"] > 0 else "ENTER_SHORT"
+            if decisions.get(o["strategy"]) != want:
+                self._cancel(oid, as_of_ms, "SIGNAL_INVALID", mark)
+            elif meo_status is not None and meo_status != "VERIFIED":
+                self._cancel(oid, as_of_ms, "MEO_ANOMALY", mark)
+            elif as_of_ms - o["placed_ms"] >= cfg.limit_ttl_h * H:
+                self._cancel(oid, as_of_ms, "EXPIRED", mark)
+            elif o["reprices"] < cfg.max_reprices:
+                o["limit"] = o["limit"] + (mark - o["limit"]) / 2
+                o["reprices"] += 1
+                self._log("MOVE", o, as_of_ms, o["limit"], "LIQUIDITY")
+                if self._low_edge(o):
+                    self._cancel(oid, as_of_ms, "LOW_EDGE", mark)
+
+    def _fill(self, o, entry, ts_ms):
+        cfg, direction = self.cfg, o["dir"]
+        principal = min(o["principal"], self.cash / (1 + o["fee_rate"]) * (1 - 1e-9))
+        if principal <= 1.0:
+            return self._refuse("NO_CASH")
+        entry_fee = principal * o["fee_rate"]
         tid = f"{self.name}-{len(self.trades) + len(self.open) + 1}"
+        while tid in self.open:
+            tid += "b"
+        group = o["group"] or tid
         self.cash -= principal + entry_fee
         self.fees += entry_fee
         self.open[tid] = {
@@ -290,40 +449,46 @@ class Portfolio:
             "entry": entry,
             "principal": principal,
             "entry_fee": entry_fee,
-            "sl": entry - direction * stop_dist,
-            "tp": entry + direction * cfg.reward_r * stop_dist,
-            "opened_ms": as_of_ms,
-            "strategy": strat,
-            "decision_id": line["entry_sha256"],
-            "case_id": line["case"]["case_id"],
-            "risk_pct": risk,
-            "risk_factors": factors,
-            "risk_usd": equity_now * risk,
-            "stop_dist": stop_dist,
-            "group": group or tid,
-            "add_no": add_no,
+            "sl": o["sl"]
+            if cfg.entry_mode == "LIMIT"
+            else entry - direction * o["stop_dist"],
+            "tp": o["tp"]
+            if cfg.entry_mode == "LIMIT"
+            else entry + direction * cfg.reward_r * o["stop_dist"],
+            "opened_ms": ts_ms,
+            "strategy": o["strategy"],
+            "decision_id": o["decision_id"],
+            "case_id": o["case_id"],
+            "risk_pct": o["risk_pct"],
+            "risk_factors": o["risk_factors"],
+            "risk_usd": o["risk_usd"],
+            "stop_dist": o["stop_dist"],
+            "group": group,
+            "add_no": o["add_no"],
+            "order_id": o["order_id"],
         }
-        if add_no:  # stop du groupe au prix d'entrée initial (jamais reculé)
+        if o["add_no"]:  # stop du groupe au prix d'entrée initial (jamais reculé)
             be = self.open[group]["entry"] if group in self.open else entry
             for p in self.open.values():
-                if p.get("group") == group or p is self.open[tid]:
+                if p.get("group") == group:
                     p["sl"] = max(p["sl"], be) if direction > 0 else min(p["sl"], be)
         self._ev(
             LedgerEventType.POSITION_OPENED,
-            as_of_ms / 1000,
+            ts_ms / 1000,
             tid,
-            line["entry_sha256"],
+            o["decision_id"],
             {
-                "symbol": line["case"]["symbol"],
+                "symbol": o["symbol"],
                 "side": "LONG" if direction > 0 else "SHORT",
                 "principal": principal,
                 "entry_price": entry,
                 "entry_fee": entry_fee,
-                "strategy": strat,
-                "group": group or tid,
-                "add_no": add_no,
+                "strategy": o["strategy"],
+                "group": group,
+                "add_no": o["add_no"],
             },
         )
+        return None
 
     def summary(self, last_mark):
         state = project(self.events)
