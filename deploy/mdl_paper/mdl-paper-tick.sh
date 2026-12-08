@@ -53,7 +53,7 @@ STEP=COLLECT
 "$PY" -m research.decision_lab.collect.mdl_collect universe --out "$UNI" >>"$ROOT/collect.log" 2>&1
 RUN=$(ls -1dt "$UNI"/*/ | head -1)
 ls -1dt "$UNI"/*/ | tail -n +4 | xargs -r rm -rf
-LINE=$(grep -F "MDL-UNIVERSE-OK $RUN" "$ROOT/collect.log" | tail -1 || true)
+LINE=$(grep -F "MDL-UNIVERSE-OK ${RUN%/} " "$ROOT/collect.log" | tail -1 || true)
 [[ $LINE =~ ok=([0-9]+)\ failed=([0-9]+) ]] && { PAIRS_OK=${BASH_REMATCH[1]}; PAIRS_FAILED=${BASH_REMATCH[2]}; }
 mapfile -t FILES < <(ls -1 "$RUN"candles-kraken-*.json)
 (( ${#FILES[@]} > 0 )) || { echo "ARRÊT : aucune bougie collectée ($RUN)"; exit 1; }
