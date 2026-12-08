@@ -14,7 +14,8 @@ The book (É4 V2, operator GO 2026-12-07 23:42Z) is captured by ``kraken_book_pi
 started at the same instant as the trades capture: its watchdog needs its own main thread, and a book
 failure can never touch the qualified trades capture. ``MEO_BOOK=0`` in the environment turns it off
 (A03 then says BOOK_NOT_CAPTURED). The book never enters the MEO-04 memory (its 2 GiB day budget is
-kept for trades); its digests go to the ledger and its bytes follow the same 7-day purge.
+kept for trades); its digests go to the ledger and its raw bytes are purged after 2 days
+(BOOK_RETENTION_DAYS, measured ≈ 41 MB per slice), the trades capture after 7.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -48,6 +50,7 @@ from . import report as rp
 FEED_SCHEMA = "cat.meo.publication-feed/0.1"
 FEED_MAX = 480                     # 80 slices ≈ 20 h × 6 observers (A01–A06); reader caps 500 (API, web, agents pull)
 RETENTION_DAYS = 7                 # decision Mathieu 2026-12-06 (D4)
+BOOK_RETENTION_DAYS = 2            # raw book only (≈ 41 MB per slice measured 2026-12-08); trades keep 7 days
 MEMORY_BUDGET_BYTES = 2048 * 1024 * 1024
 MIN_FREE_BYTES = 2 * 1024 ** 3
 ITEM_MAX_BYTES = 256 * 1024
@@ -55,6 +58,7 @@ EVIDENCE = ("manifest.json", "events.jsonl", "frames.bin")
 BOOK_GRACE_S = 90                  # the book child may finish this long after the trades capture
 BOOK_TERM_S = 15                   # then SIGTERM (it seals), then SIGKILL after this
 ROOT = Path(__file__).resolve().parents[2]
+_BOOK_DIR = re.compile(r"[0-9]{8}T[0-9]{6}Z-book", re.ASCII)
 
 
 class SliceRefused(Exception):
@@ -326,8 +330,10 @@ def _rmtree(path: Path) -> None:
     shutil.rmtree(path, onerror=onerror)
 
 
-def purge(base: Path, *, now_ns: int, retention_days: int = RETENTION_DAYS) -> list:
-    """Delete capture and memory days older than the retention; record each purge in the ledger."""
+def purge(base: Path, *, now_ns: int, retention_days: int = RETENTION_DAYS,
+          book_retention_days: int = BOOK_RETENTION_DAYS) -> list:
+    """Delete capture and memory days older than the retention, and the raw book of days older than the
+    book retention (the trades capture of those days stays); record each purge in the ledger."""
     cutoff = (datetime.fromtimestamp(now_ns // 1_000_000_000, timezone.utc).date()
               - timedelta(days=retention_days)).strftime("%Y%m%d")
     done = []
@@ -339,7 +345,19 @@ def purge(base: Path, *, now_ns: int, retention_days: int = RETENTION_DAYS) -> l
     if done:
         _append_ledger(base, {"type": "PURGE", "removed": done, "reason": f"RETENTION_{retention_days}_DAYS",
                               "at": rp.iso(now_ns - now_ns % 1_000_000_000)})
-    return done
+    book_cutoff = (datetime.fromtimestamp(now_ns // 1_000_000_000, timezone.utc).date()
+                   - timedelta(days=min(book_retention_days, retention_days))).strftime("%Y%m%d")
+    books = []
+    for d in sorted((base / "captures").iterdir()):
+        if len(d.name) == 8 and d.name.isdigit() and d.name < book_cutoff and not d.is_symlink() and d.is_dir():
+            for b in sorted(d.iterdir()):
+                if _BOOK_DIR.fullmatch(b.name) and not b.is_symlink() and b.is_dir():
+                    _rmtree(b)
+                    books.append(f"captures/{d.name}/{b.name}")
+    if books:
+        _append_ledger(base, {"type": "PURGE", "removed": books, "reason": f"BOOK_RETENTION_{book_retention_days}_DAYS",
+                              "at": rp.iso(now_ns - now_ns % 1_000_000_000)})
+    return done + books
 
 
 # ---------------------------------------------------------------- loop

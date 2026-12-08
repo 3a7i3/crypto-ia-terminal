@@ -157,7 +157,7 @@ def test_get_route_serves_the_feed_read_only(base):
 
 def test_no_engine_import_outside_the_memory_bridge():
     import ast
-    allowed = {"__future__", "decimal", "errno", "fractions", "fcntl", "hashlib", "json", "os", "shutil", "signal", "stat", "subprocess", "time",
+    allowed = {"__future__", "decimal", "errno", "fractions", "fcntl", "hashlib", "json", "os", "re", "shutil", "signal", "stat", "subprocess", "time",
                "datetime", "pathlib", "argparse", "sys", "observability.meo_memory", "observability.meo_memory.store",
                "observability.radar_composite"}
     for p in Path("observability/meo_btc").glob("*.py"):
