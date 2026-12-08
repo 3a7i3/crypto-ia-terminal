@@ -11,7 +11,7 @@ export default defineConfig((env) => mergeConfig(
     build: {
       outDir: "dist-legacy-proof",
       emptyOutDir: true,
-      rollupOptions: { input: { "market-scanner": "legacy-proof/market-scanner.html" } },
+      rollupOptions: { input: { "market-scanner": "legacy-proof/market-scanner.html", "market-microstructure": "legacy-proof/market-microstructure.html" } },
     },
   },
 ));

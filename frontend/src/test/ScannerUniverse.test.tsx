@@ -1,9 +1,9 @@
 // Scanner V1 — common MEXC × Kraken universe in Marché → Scanner.
 // LOCAL TEST FIXTURES ONLY: spotRadar-scanner.json replayed unchanged plus the
 // synthetic universe of scannerUniverseFixtures.ts. Nothing here is runtime evidence.
+import { ArchivedScanner } from "./archivedScanner";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "../App";
 import scanner from "./fixtures/spotRadar-scanner.json";
 import bbo from "./fixtures/bboCompositeHistory-synthetic.json";
 import { assetUniverseFixture, universeFixture } from "./scannerUniverseFixtures";
@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const openHistory = (summary: HTMLElement) => { const d = summary.closest("details")!; act(() => { d.open = true; d.dispatchEvent(new Event("toggle")); }); };
-const open = (search = "") => { window.history.replaceState({}, "", RADAR + search); render(<App />); };
+const open = (search = "") => { window.history.replaceState({}, "", RADAR + search); render(<ArchivedScanner />); };
 
 describe("client contract", () => {
   it("accepts a verified, an empty and an unverifiable publication", () => {

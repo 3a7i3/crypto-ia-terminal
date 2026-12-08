@@ -39,10 +39,11 @@ try {
         if (scenario === "invalid") body.rows[0].entry_price = 100;
         return route.fulfill({ status: scenario === "missing" ? 503 : 200, contentType: "application/json", body: JSON.stringify(scenario === "missing" ? { error_code: "MICROSTRUCTURE_MISSING" } : body) });
       });
-      // M1-C5 (F4): Microstructure (LMI) is the addressable Market view
-      // /paper-live/market/lmi (M1-C1, D-C4), no longer a <details> under the Scanner.
-      assert((await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "networkidle" }))?.ok(), "Navigation failed");
-      assert(await page.getByRole("tab", { name: "Microstructure", exact: true }).getAttribute("aria-selected") === "true", "LMI tab not selected");
+      // 2026-12-08 (décision Mathieu): Marché = le Terminal MEO seul ; Microstructure (LMI)
+      // n'est plus routée dans l'application. Sa preuve tourne sur la page CI-only
+      // legacy-proof/market-microstructure.html, comme le scanner historique (M1-C5 D3).
+      assert((await page.goto(`${base}/legacy-proof/market-microstructure.html`, { waitUntil: "networkidle" }))?.ok(), "Navigation failed");
+      assert(await page.getByTestId("legacy-proof-banner").isVisible(), "Legacy proof banner missing");
       const view = page.getByTestId("microstructure-view");
       await view.waitFor();
       if (["missing", "invalid", "network"].includes(scenario)) {
@@ -55,13 +56,16 @@ try {
         await view.getByText(expectedError, { exact: true }).waitFor();
         assert((await view.innerText()).includes("INCONNU"), "Failure not explicit");
         assert(await page.getByTestId("microstructure-coverage").count() === 0, "Error fabricated coverage");
-        // Independence: an LMI failure must not leak into the other Market views.
-        await page.getByRole("tab", { name: "Scanner", exact: true }).click();
-        await page.waitForURL(/\/paper-live\/market\/radar$/);
-        await page.getByTestId("market-source-not-configured").waitFor();
-        assert((await page.getByTestId("market-panel").innerText()).includes("SOURCE_NOT_DEPLOYED"), "Scanner state not its own");
-        assert(!(await page.getByTestId("market-panel").innerText()).includes("MICROSTRUCTURE_MISSING") && await page.getByTestId("microstructure-view").count() === 0, "LMI failure leaked into Scanner");
-        await page.getByRole("tab", { name: "Microstructure", exact: true }).click();
+        // Retirement: the old application address leads to the Terminal MEO and never
+        // reads the LMI source (an LMI failure cannot reach the Market domain).
+        const before = pageRequests.length;
+        await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "networkidle" });
+        await page.waitForURL(/\/paper-live\/market$/);
+        assert(await page.getByTestId("market-panel").getAttribute("data-market-view") === "meo", "Retired LMI address not on the Terminal MEO");
+        assert(await page.getByRole("tab").count() === 0 && await page.getByTestId("microstructure-view").count() === 0, "Microstructure still in the application");
+        assert(!pageRequests.slice(before).includes("GET /api/operator/v1/market-microstructure"), "Market read the retired LMI source");
+        assert(!(await page.getByTestId("market-panel").innerText()).includes("MICROSTRUCTURE_MISSING"), "LMI failure leaked into Market");
+        await page.goto(`${base}/legacy-proof/market-microstructure.html`, { waitUntil: "networkidle" });
         await view.getByText(expectedError, { exact: true }).waitFor();
       } else {
         await view.getByTestId("microstructure-coverage").waitFor();

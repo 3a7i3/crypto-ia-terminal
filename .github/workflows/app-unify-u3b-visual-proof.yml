@@ -67,10 +67,21 @@ jobs:
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:4173/paper-live/market >/dev/null
+          # 2026-12-08: Microstructure left the application (Marché = Terminal MEO); the
+          # Footprint panel is proven on the CI-only legacy proof build, never in dist/.
+          node scripts/assert_no_legacy_proof_in_dist.mjs
+          npm run build:legacy-proof
+          nohup npx vite preview --config vite.legacy-proof.config.ts --host 127.0.0.1 --port 4174 --strictPort >/tmp/app-unify-u3b-legacy-preview.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4174/legacy-proof/market-microstructure.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4174/legacy-proof/market-microstructure.html >/dev/null
       - name: Assert Footprint panel mobile layout without page horizontal scroll (synthetic replay)
         working-directory: frontend
         env:
           FOOTPRINT_VISUAL_BASE_URL: http://127.0.0.1:4173
+          FOOTPRINT_LEGACY_BASE_URL: http://127.0.0.1:4174
           FOOTPRINT_VISUAL_OUT_DIR: artifacts/footprint-mobile
         run: node scripts/capture_footprint_mobile_visual.mjs
       - name: Upload Footprint mobile visual proof

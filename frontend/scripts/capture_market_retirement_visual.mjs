@@ -1,4 +1,6 @@
-// Production-build proof: retired Market routes are silent and lead to Scanner.
+// Production-build proof: retired Market routes are silent and lead to the Terminal MEO.
+// 2026-12-08 (décision Mathieu): Marché = un seul bloc, le Terminal MEO ; Scanner et
+// Microstructure sont retirés de l'écran à leur tour (code gardé, ARCHIVE).
 import { chromium } from "playwright";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -30,15 +32,15 @@ try {
     });
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(String(e)));
-    for (const old of ["flow", "venues"]) {
+    for (const old of ["flow", "venues", "radar", "lmi", "meo"]) {
       requests.length = 0;
       await page.goto(`${origin}/paper-live/market/${old}`);
-      await page.waitForURL(`${origin}/paper-live/market/radar`);
-      assert(await page.getByRole("tab", { name: "Scanner" }).count() === 1, "Scanner missing");
-      assert(await page.getByRole("tab", { name: "Microstructure" }).count() === 1, "Microstructure missing");
-      assert(await page.getByRole("tab", { name: "Terminal MEO" }).count() === 1, "Terminal MEO missing");
-      assert(await page.getByRole("tab").count() === 3, "retired Market tab still visible");
-      assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning/.test(u)), "retired source requested");
+      await page.waitForURL(`${origin}/paper-live/market`);
+      await page.getByRole("heading", { name: "MEO" }).waitFor();
+      assert(await page.getByTestId("market-panel").getAttribute("data-market-view") === "meo", "Market is not the Terminal MEO");
+      assert(await page.getByRole("tab").count() === 0, "retired Market tab still visible");
+      assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning|spot-radar|scanner-universe|market-microstructure/.test(u)), "retired source requested");
+      assert(requests.every(u => u.startsWith("/api/operator/v1/meo/")), "Market read a non-MEO source");
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
     }
     await page.goto(`${origin}/paper-live/finance`);

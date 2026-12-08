@@ -334,3 +334,25 @@ def test_raw_book_is_purged_after_two_days_and_trades_after_seven(base):
     assert (base / "captures" / "20261207" / "20261207T000000Z-book").is_dir()     # book kept 2 days
     reasons = [e["reason"] for e in (json.loads(line) for line in (base / "ledger.jsonl").read_text().splitlines())]
     assert reasons == ["RETENTION_7_DAYS", "BOOK_RETENTION_2_DAYS"]
+
+
+def test_published_reports_are_deleted_after_seven_days(base):
+    # Decision Mathieu 2026-12-08: reports auto-delete after a set time (7 days, like the captures).
+    items = base / "publications" / "items"
+    items.mkdir(parents=True, exist_ok=True)
+    (base / "memory").mkdir(exist_ok=True)
+    (base / "captures").mkdir(exist_ok=True)
+    for name in ("MEO-BTC-20261130T235959Z-A01.json", "MEO-BTC-20261201T000000Z-A05.json",
+                 "MEO-BTC-20261207T102448Z-A03.json", "notes.json", ".tmp-MEO-BTC-20261101T000000Z-A01.json"):
+        (items / name).write_text("{}")
+    (items / "MEO-BTC-20261129T000000Z-A02.json").symlink_to(items / "notes.json")
+    now = 1_796_688_000 * S  # 2026-12-08T00:00:00Z → cutoff day 20261201
+    removed = sl.purge(base, now_ns=now)
+    assert removed == ["publications/items/MEO-BTC-20261130T235959Z-A01.json"]
+    left = sorted(p.name for p in items.iterdir())
+    assert left == [".tmp-MEO-BTC-20261101T000000Z-A01.json", "MEO-BTC-20261129T000000Z-A02.json",
+                    "MEO-BTC-20261201T000000Z-A05.json", "MEO-BTC-20261207T102448Z-A03.json", "notes.json"]
+    last = json.loads((base / "ledger.jsonl").read_text().splitlines()[-1])
+    assert last["type"] == "PURGE" and last["reason"] == "REPORT_RETENTION_7_DAYS"
+    assert last["removed"] == removed
+    assert sl.purge(base, now_ns=now) == []  # idempotent, no empty ledger line

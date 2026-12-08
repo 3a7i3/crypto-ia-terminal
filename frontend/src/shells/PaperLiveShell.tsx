@@ -49,7 +49,7 @@ export const PaperLiveShell: React.FC = () => {
         ? "system"
         : (pathname.split("/").at(-1) ?? "");
   const headings: Record<string, [string, string]> = {
-    market: ["Marché", "Scanner et microstructure"],
+    market: ["Marché", "Terminal MEO · BTC/USDT Kraken Spot"],
     decisions: [
       "Décisions",
       "Signaux observés, motifs de refus et traces de décision.",

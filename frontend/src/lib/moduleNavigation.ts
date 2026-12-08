@@ -3,7 +3,9 @@ import type { IconName } from "../components/AppIcon";
 // M1-C1 (EO-022): Market deep routes. Kept in this style-free module so that the
 // shell can link to them without changing the stylesheet order of the bundle.
 export const MARKET_BASE = "/paper-live/market";
-export const MARKET_RADAR_PATH = MARKET_BASE + "/radar";
+export const MARKET_RADAR_PATH = MARKET_BASE + "/radar"; // retiré : redirige vers MARKET_BASE
+// 2026-12-08 : le domaine Marché est un seul bloc (Terminal MEO) ; c'est l'accueil de l'app.
+export const MARKET_HOME_PATH = MARKET_BASE;
 
 export const MODULES: {
   to: string;
@@ -15,7 +17,7 @@ export const MODULES: {
   {
     // M1-C1 (EO-022, D-C5): Market is the home during M1; the Accueil shortcut opens
     // the canonical Radar route directly. Market keeps the active state.
-    to: "/paper-live/market/radar",
+    to: MARKET_HOME_PATH,
     label: "Accueil",
     description: "Les sources de ton infrastructure",
     icon: "home",
@@ -24,7 +26,7 @@ export const MODULES: {
   {
     to: "/paper-live/market",
     label: "Marché",
-    description: "Scanner et lecture microstructurelle",
+    description: "Terminal MEO · BTC/USDT Kraken",
     icon: "market",
     testId: "tab-market",
   },

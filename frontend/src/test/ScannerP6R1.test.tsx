@@ -4,11 +4,11 @@
 // jsdom has no layout engine: widths, page scroll and dialog sizes are measured
 // under Chromium by scripts/capture_scanner_p6r1.mjs; here we pin the behaviour
 // (fold state, unknown counts) and the stylesheet contract.
+import { ArchivedScanner } from "./archivedScanner";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "../App";
 import scanner from "./fixtures/spotRadar-scanner.json";
 import { assetUniverseFixture } from "./scannerUniverseFixtures";
 import { ScannerUniverse } from "../views/ScannerUniverse";
@@ -33,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
 
-const openApp = (search = "") => { window.history.pushState(null, "", RADAR + search); return render(<App />); };
+const openApp = (search = "") => { window.history.pushState(null, "", RADAR + search); return render(<ArchivedScanner />); };
 const fold = () => screen.getByTestId("asset-list-fold") as HTMLDetailsElement;
 const summary = () => fold().querySelector("summary")!;
 

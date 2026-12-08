@@ -24,7 +24,8 @@ describe("Module workspace routing", () => {
   it("opens one home with six modules and one primary navigation", async () => {
     render(<App />);
     await screen.findByTestId("market-workspace");
-    expect(window.location.pathname).toBe("/paper-live/market/radar");
+    // 2026-12-08 (décision Mathieu) : le domaine Marché est un seul bloc, le Terminal MEO.
+    expect(window.location.pathname).toBe("/paper-live/market");
     expect(screen.queryByTestId("module-home")).toBeNull();
     const primary = screen.getAllByRole("navigation", { name: "Modules de la machine" });
     expect(primary).toHaveLength(1);
@@ -53,7 +54,8 @@ describe("Module workspace routing", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
-    expect(urls.every((url) => url.startsWith("/api/operator/v1/spot-radar/") || url === "/api/operator/v1/scanner-universe")).toBe(true);
+    // 2026-12-08: the home is the Terminal MEO, which owns the MEO feed and the live tape only.
+    expect(urls.every((url) => url === "/api/operator/v1/meo/publications" || url === "/api/operator/v1/meo/live")).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
@@ -70,7 +72,7 @@ describe("Module workspace routing", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/spot-radar/scanner", "/api/operator/v1/scanner-universe"]));
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/meo/publications", "/api/operator/v1/meo/live"]));
     expect(urls.length).toBeLessThanOrEqual(4);
   });
 
@@ -92,8 +94,8 @@ describe("Module workspace routing", () => {
   // -> /direction. Decisions D-C1/D-C5: they land on the canonical Market Radar route.
   // Preserved: obsolete routes redirect and never request burn-in.
   it.each([
-    ["/paper-live", "/paper-live/market/radar"],
-    ["/paper-live/overview", "/paper-live/market/radar"],
+    ["/paper-live", "/paper-live/market"],
+    ["/paper-live/overview", "/paper-live/market"],
     ["/paper-live/burn-in", "/paper-live/portfolio"],
     ["/paper-live/scores", "/paper-live/system"],
   ])("redirects obsolete %s to %s", async (from, to) => {

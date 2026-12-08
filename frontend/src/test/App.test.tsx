@@ -3,8 +3,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import App from "../App";
 import { baseSnapshot } from "./fixtures";
-import spotRadarScanner from "./fixtures/spotRadar-scanner.json";
-import { universeFixture } from "./scannerUniverseFixtures";
 
 function jsonResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
@@ -140,41 +138,31 @@ describe("App", () => {
   // snapshot, no /burn-in), Microstructure is read only when requested, and Market stays
   // usable while the Advisor snapshot is missing. Radar answers are real Response objects
   // because its client reads headers and a byte stream.
-  const radarResponse = () => new Response(JSON.stringify(spotRadarScanner), { status: 200, headers: { "content-type": "application/json" } });
   const urls = () => fetchMock.mock.calls.map((call) => new URL(String(call[0]), "http://127.0.0.1").pathname);
-  // Scanner V1: the Scanner also reads the common universe; this fixture admits every row.
-  const universeResponse = () => new Response(JSON.stringify(universeFixture(spotRadarScanner.rows.map(r => [r.base_asset, r.quote_asset] as [string, string]))), { status: 200, headers: { "content-type": "application/json" } });
 
-  it("loads MARKET alone and exposes microstructure only when requested", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(Number(spotRadarScanner.server_time_ms));
-    const base = fetchMock.getMockImplementation() as (input: RequestInfo | URL) => Promise<Response>;
-    fetchMock.mockImplementation((input: RequestInfo | URL) => String(input).startsWith("/api/operator/v1/spot-radar/scanner") ? Promise.resolve(radarResponse()) : String(input) === "/api/operator/v1/scanner-universe" ? Promise.resolve(universeResponse()) : base(input));
+  // 2026-12-08 (décision Mathieu) : Marché = le Terminal MEO seul. Préservé : Marché ne lit
+  // que ses propres sources (familles /meo/*), jamais le snapshot Advisor ni /burn-in, et
+  // ne lit plus Scanner ni Microstructure (retirés de l'écran, code gardé en ARCHIVE).
+  it("loads MARKET alone as the Terminal MEO, without Scanner or Microstructure", async () => {
     window.history.replaceState({}, "", "/paper-live/market");
     render(<App />);
-    await screen.findByText(/^Instruments : 30 observés sur 30 sélectionnés · 30 retournés/);
-    expect(window.location.pathname).toBe("/paper-live/market/radar");
-    expect(screen.getByRole("heading", { name: "Moniteur de marché" })).toBeInTheDocument();
-    expect([...urls()].sort()).toEqual(["/api/operator/v1/scanner-universe", "/api/operator/v1/spot-radar/scanner"]);
-    expect(screen.queryByTestId("tab-scores")).toBeNull();
-    expect(screen.queryByTestId("tab-burn-in")).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "Microstructure" }));
-    await waitFor(() => expect(urls()).toContain("/api/operator/v1/market-microstructure"));
-    expect(urls().filter((u) => u === "/api/operator/v1/market-microstructure")).toHaveLength(1);
-    expect(urls().some((u) => u.includes("burn-in") || u === "/api/operator/v1/snapshot" || u === "/api/operator/v1/market")).toBe(false);
+    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/paper-live/market");
+    expect(screen.queryByRole("tab", { name: "Microstructure" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Scanner" })).toBeNull();
+    await waitFor(() => expect(urls().length).toBeGreaterThan(0));
+    expect(urls().every((u) => u.startsWith("/api/operator/v1/meo/"))).toBe(true);
   });
 
   it("keeps MARKET independent of missing Advisor and reports that absence on Positions", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(Number(spotRadarScanner.server_time_ms));
-    fetchMock.mockImplementation((input: RequestInfo | URL) => Promise.resolve(String(input).startsWith("/api/operator/v1/spot-radar/scanner") ? radarResponse() : String(input) === "/api/operator/v1/scanner-universe" ? universeResponse() : jsonResponse({error_code:"SNAPSHOT_MISSING",error_message:"canonical artifact absent"},503)));
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({error_code:"SNAPSHOT_MISSING",error_message:"canonical artifact absent"},503)));
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("snapshot-status-api-error")).toHaveTextContent("SNAPSHOT_MISSING"));
     fireEvent.click(screen.getByTestId("tab-market"));
-    await screen.findByText(/^Instruments : 30 observés sur 30 sélectionnés · 30 retournés/);
-    expect(screen.getByRole("heading", { name: "Moniteur de marché" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
     expect(screen.queryByTestId("snapshot-status-api-error")).toBeNull();
     expect(screen.queryByTestId("market-canonical-context")).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(urls().some((u) => u.includes("burn-in"))).toBe(false);
+    expect(urls().some((u) => u.includes("burn-in") || u.includes("spot-radar") || u.includes("market-microstructure"))).toBe(false);
     fireEvent.click(screen.getByTestId("tab-paper"));
     await waitFor(() => expect(screen.getByTestId("no-snapshot")).toHaveTextContent("non résolu"));
 

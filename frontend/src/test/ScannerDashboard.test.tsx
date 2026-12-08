@@ -3,9 +3,9 @@
 // and the replayed spotRadar-scanner.json. Nothing here is runtime evidence.
 // The page layout checks at 360/384/412 px (no horizontal scroll, touch targets)
 // need a real browser: scripts/capture_scanner_dashboard_s2.mjs.
+import { ArchivedScanner } from "./archivedScanner";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "../App";
 import scanner from "./fixtures/spotRadar-scanner.json";
 import bbo from "./fixtures/bboCompositeHistory-synthetic.json";
 import { assetUniverseFixture, universeFixture, withSourceAge } from "./scannerUniverseFixtures";
@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-const open = (search = "") => { window.history.replaceState({}, "", RADAR + search); render(<App />); };
+const open = (search = "") => { window.history.replaceState({}, "", RADAR + search); render(<ArchivedScanner />); };
 const dashboard = () => screen.getByRole("region", { name: "Scanner scientifique" });
 const settled = async () => waitFor(() => expect(dashboard()).not.toHaveAttribute("data-state", "LOADING"));
 const card = (market: keyof typeof MARKET_LABEL) => within(screen.getByRole("list", { name: "État des quatre sources" })).getByRole("listitem", { name: new RegExp(`^${MARKET_LABEL[market]} :`) });

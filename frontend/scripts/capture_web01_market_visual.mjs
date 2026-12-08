@@ -136,7 +136,7 @@ try {
   const app = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const appResponse = await app.goto(`${baseUrl}/paper-live/market`, { waitUntil: "networkidle" });
   assert(appResponse?.ok(), "application Market navigation failed");
-  await app.waitForURL(/\/paper-live\/market\/radar$/);
+  await app.waitForURL(/\/paper-live\/market$/);
   await app.getByTestId("market-workspace").waitFor();
   assert(await app.getByTestId("market-view").count() === 0, "CryptoRadar historique mounted in the application");
   const activeMarketTab = await app.getByTestId("tab-market").boundingBox();

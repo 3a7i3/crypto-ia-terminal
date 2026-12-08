@@ -62,21 +62,18 @@ describe("U3b LMI presentation", () => {
     expect(screen.getAllByTestId("microstructure-row")[0]).toHaveTextContent("état actuel INCONNU");
   });
 
-  // M1-C4 (EO-024): the former <details> "Microstructure · flux et liquidité" became the
-  // Microstructure tab in M1-C1 (D-C4) and the Scanner tab opens Radar Spot. Was: open
-  // the details beside an unavailable CryptoRadar scanner (market-error). Preserved:
-  // LMI stays usable while the Scanner source and the Advisor snapshot are unavailable,
-  // and each view reads only its own source.
-  it("keeps LMI available when Scanner and Advisor are unavailable", async () => {
-    window.history.replaceState({}, "", "/paper-live/market");
-    const fetchMock = vi.fn((url) => Promise.resolve(String(url).endsWith("/market-microstructure") ? jsonResponse(microstructureFixture()) : new Response(JSON.stringify({ error_code: "SOURCE_NOT_DEPLOYED" }), { status: 503, headers: { "content-type": "application/json" } })));
-    vi.stubGlobal("fetch", lmiOnly(fetchMock));
+  // 2026-12-08 (décision Mathieu) : Marché = le Terminal MEO seul ; l'onglet Microstructure
+  // est retiré de l'écran (vue gardée en ARCHIVE, testée ci-dessus en isolation). Préservé :
+  // l'ancienne adresse ne casse pas et ne lit jamais la source Microstructure.
+  it("sends the retired /paper-live/market/lmi to the Terminal MEO without reading LMI", async () => {
+    window.history.replaceState({}, "", "/paper-live/market/lmi");
+    const fetchMock = vi.fn((_url: RequestInfo | URL) => Promise.resolve(new Response(JSON.stringify({ error_code: "SOURCE_NOT_DEPLOYED" }), { status: 503, headers: { "content-type": "application/json" } })));
+    vi.stubGlobal("fetch", fetchMock);
     render(<App />);
-    expect(await screen.findByTestId("market-source-not-configured")).toHaveTextContent("Source Radar Spot non déployée");
-    fireEvent.click(screen.getByRole("tab", { name: "Microstructure" }));
-    await waitFor(() => expect(screen.getAllByTestId("microstructure-row")).toHaveLength(3));
-    expect(screen.queryByTestId("market-canonical-context")).toBeNull();
-    expect(fetchMock.mock.calls.map(([u]) => String(u).replace(/\?.*$/, "")).sort()).toEqual(["/api/operator/v1/market-microstructure", "/api/operator/v1/scanner-universe", "/api/operator/v1/spot-radar/scanner"]);
+    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/market"));
+    expect(screen.queryByRole("tab", { name: "Microstructure" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("market-microstructure"))).toBe(false);
   });
 
   it.each(["api", "invalid", "network"])("keeps %s failures explicit without zero coverage", async (kind) => {
