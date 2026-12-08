@@ -43,8 +43,8 @@ try {
       assert(requests.every(u => u.startsWith("/api/operator/v1/meo/")), "Market read a non-MEO source");
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
     }
-    await page.goto(`${origin}/paper-live/finance`);
-    assert(await page.getByTestId("tab-finance").innerText() === "Wallet", "Wallet navigation missing");
+    await page.goto(`${origin}/paper-live/wallet`);
+    assert(await page.getByRole("navigation", { name: "Vues Positions" }).getByRole("link", { name: "Wallet", exact: true }).getAttribute("href") === "/paper-live/wallet", "Wallet navigation missing");
     assert(await page.getByRole("heading", { name: "Wallet" }).count() === 1, "Wallet heading missing");
     assert(errors.length === 0, `page errors: ${errors.join(" | ")}`);
     await page.screenshot({ path: path.join(out, `${theme}-${width}-wallet.png`), fullPage: true });
