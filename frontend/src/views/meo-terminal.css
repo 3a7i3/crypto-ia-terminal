@@ -288,3 +288,28 @@
   .meo-mx-venue dl { grid-template-columns: 1fr; }
   .meo-mx-venue dd { text-align: left; margin-bottom: .25rem; }
 }
+
+/* MEO-MX-02 M1 · synthèse en grands chiffres, détail en second plan */
+.meo-mx-state { margin: .9rem 0 .4rem; }
+.meo-mx-state h3 { margin: 0 0 .35rem; font-size: .78rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--meo-muted); }
+.meo-mx-sentence { margin: 0 0 .9rem; font-size: clamp(1rem, 2.4cqw, 1.2rem); line-height: 1.5; color: var(--text-pri); max-inline-size: 62rem; }
+.meo-mx-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: .6rem; margin: 0; }
+.meo-mx-kpis > div { border: 1px solid var(--meo-line); border-radius: .55rem; padding: .7rem .85rem; background: var(--meo-panel); }
+.meo-mx-kpis > div[data-warn] { border-color: color-mix(in srgb, var(--meo-warn) 55%, var(--meo-line)); }
+.meo-mx-kpis dt { font-size: .76rem; color: var(--meo-muted); }
+.meo-mx-kpis dd { margin: .3rem 0 0; font: 700 clamp(1.5rem, 4cqw, 2.1rem)/1.1 ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--text-pri); }
+.meo-mx-kpis dd small { display: block; margin-top: .25rem; font: 400 .72rem system-ui, sans-serif; color: var(--meo-muted); }
+.meo-mx-quotes { inline-size: 100%; margin-top: .8rem; border-collapse: collapse; font-size: .86rem; }
+.meo-mx-quotes caption { text-align: left; font-size: .76rem; color: var(--meo-muted); padding-bottom: .3rem; }
+.meo-mx-quotes th, .meo-mx-quotes td { padding: .35rem .5rem; border-bottom: 1px solid var(--meo-line); text-align: right; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.meo-mx-quotes :is(th, td):first-child { text-align: left; }
+.meo-mx-quotes thead th { font-size: .68rem; letter-spacing: .05em; text-transform: uppercase; color: var(--meo-muted); font-weight: 600; }
+.meo-mx-sealed { margin: .6rem 0 0; font: .74rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meo-muted); }
+.meo-mx-qty { grid-column: 1 / -1; font-size: .78rem; color: var(--text-pri); }
+.meo-mx-state + .meo-mx-band { margin-top: 1rem; }
+.meo-mx-band dd b { font-size: .95rem; }
+@container (width < 860px) {
+  .meo-mx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .meo-mx-quotes { font-size: .78rem; }
+  .meo-mx-quotes :is(th, td):nth-child(5) { display: none; }
+}
