@@ -135,7 +135,9 @@ class Portfolio:
 
     def _mark(self, p, mark):
         if isinstance(mark, dict):
-            return mark.get(p.get("symbol"), self.marks.get(p.get("symbol"), p["entry"]))
+            return mark.get(
+                p.get("symbol"), self.marks.get(p.get("symbol"), p["entry"])
+            )
         return mark
 
     def equity(self, mark):
@@ -303,11 +305,15 @@ class Portfolio:
                 return self._refuse("ADD_NOT_IN_PROFIT")
         if len(self.open) + len(self.pending) >= cfg.max_open:
             return self._refuse("MAX_OPEN_REACHED")
-        if cfg.max_per_asset and sum(
-            1
-            for x in (*self.open.values(), *self.pending.values())
-            if x.get("symbol", sym) == sym
-        ) >= cfg.max_per_asset:
+        if (
+            cfg.max_per_asset
+            and sum(
+                1
+                for x in (*self.open.values(), *self.pending.values())
+                if x.get("symbol", sym) == sym
+            )
+            >= cfg.max_per_asset
+        ):
             return self._refuse("MAX_PER_ASSET_REACHED")
         day = as_of_ms // 86_400_000
         if (

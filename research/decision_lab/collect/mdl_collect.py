@@ -151,7 +151,9 @@ def cmd_universe(
         "failed": failed,
     }
     (run / "universe.json").write_text(json.dumps(manifest, sort_keys=True, indent=1))
-    print(f"MDL-UNIVERSE-OK {run} pairs={len(pairs)} ok={len(files)} failed={len(failed)}")
+    print(
+        f"MDL-UNIVERSE-OK {run} pairs={len(pairs)} ok={len(files)} failed={len(failed)}"
+    )
     return manifest
 
 

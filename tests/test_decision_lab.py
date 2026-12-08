@@ -816,10 +816,34 @@ def test_universe_pairs_from_meo_overview(tmp_path):
         return {
             "error": [],
             "result": {
-                "X": [[T0 // 1000 + i * m * 60, "1", "2", "0.5", "1.5", "1.2", "3", 4] for i in range(3)],
+                "X": [
+                    [T0 // 1000 + i * m * 60, "1", "2", "0.5", "1.5", "1.2", "3", 4]
+                    for i in range(3)
+                ],
                 "last": 0,
             },
         }
 
     man = mc.cmd_universe(p, tmp_path / "u", fetch=fetch, now_s=now, pause_s=0)
     assert list(man["files"]) == ["BTC/USDT"] and "DOGE/USDT" in man["failed"]
+
+
+def test_paper_cli_prints_limit_orders_without_trade_id(tmp_path, monkeypatch, capsys):
+    """Régression 2026-12-08 : un ordre PLACE (limite) n'a pas de trade_id ; la CLI plantait à l'affichage."""
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod,
+        "_strategies",
+        lambda ids: [
+            _Always("T-LONG", "ENTER_LONG"),
+            _Always("T-SHORT", "ENTER_SHORT"),
+        ],
+    )
+    path = _candles(tmp_path, n_1h=150)
+    rc = paper.main(
+        ["tick", "--multi", "--root", str(tmp_path / "p"), "--candles", str(path)]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0 and "TICK-OK" in out and "PAPER-ORDER BTC/USDT BUY PLACE" in out
