@@ -1,0 +1,16 @@
+[Unit]
+Description=MEO public spot quote comparison
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=cat-scanner-universe
+Group=cat-scanner-universe
+StateDirectory=cat-meo-overview
+WorkingDirectory=/opt/cat-meo-overview/current
+ExecStart=/usr/bin/python3 -B -m observability.meo_spot_overview
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+TimeoutStartSec=45

@@ -830,3 +830,23 @@ def get_radar_projection():
             content["refusal_code"] = result.refusal_code
         return JSONResponse(status_code=503, content=content, headers={"Cache-Control": "no-store"})
     return Response(content=result.body, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/operator/v1/meo/spot-overview")
+def get_meo_spot_overview():
+    import json
+    import time
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        with Path("/var/lib/cat-meo-overview/overview.json").open("rb") as stream:
+            body = stream.read(4_000_001)
+        if len(body) > 4_000_000:
+            raise ValueError("size")
+        doc = json.loads(body)
+        age = time.time_ns() // 1_000_000 - doc["received_ms"]
+        if doc["schema"] != "meo-spot-overview/1" or not 0 <= age <= 90_000:
+            raise ValueError("unavailable")
+    except (OSError, ValueError, KeyError, TypeError):
+        return JSONResponse(status_code=503, content={"error_code": "SPOT_OVERVIEW_UNAVAILABLE"}, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)

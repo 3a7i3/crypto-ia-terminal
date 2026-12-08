@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DISCONNECTED, producerLabel, readMeoCollection, reportFilename, type MeoCollection, type MeoPublication, type MeoReport } from "../lib/meoPublication";
 import { fetchMeoFeed } from "../lib/meoFeedClient";
 import { fetchMeoLive, MEO_LIVE_REFRESH_MS, type MeoLive } from "../lib/meoLive";
+import { MeoSpotOverview } from "./MeoSpotOverview";
 import { MeoLiveTape } from "./MeoLiveTape";
 import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
@@ -97,8 +98,8 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
   </article>;
 }
 
-export function MeoTerminalView({ collection = DISCONNECTED, activity, live, expert }: {
-  collection?: MeoCollection; activity?: SyntheticActivity; live?: MeoLive; expert?: ExpertState;
+export function MeoTerminalView({ collection = DISCONNECTED, activity, live, expert, spotOverview }: {
+  collection?: MeoCollection; activity?: SyntheticActivity; live?: MeoLive; expert?: ExpertState; spotOverview?: boolean;
 }) {
   const { reports, errors } = useMemo(() => readMeoCollection(collection), [collection]);
   const [query, setQuery] = useState("");
@@ -124,6 +125,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
         publication={selected?.publication.published_at} reportId={selectedId} />
     </header>
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
+    {spotOverview && <MeoSpotOverview />}
     <dl className="meo-status">
       <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A03 A04 A05 A06"}</dd></div>
       {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
@@ -227,5 +229,5 @@ export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REF
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [loadLive, liveRefreshMs]);
   const expert = useExpertReviews(INVOCATION_FLAG_ON, MEO_EXPERT_TARGET);
-  return <MeoTerminalView collection={collection} live={live} expert={INVOCATION_FLAG_ON ? expert : undefined} />;
+  return <MeoTerminalView spotOverview collection={collection} live={live} expert={INVOCATION_FLAG_ON ? expert : undefined} />;
 }

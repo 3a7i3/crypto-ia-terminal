@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the MEO spot overview every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:10
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
