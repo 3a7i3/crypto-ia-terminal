@@ -197,6 +197,12 @@ function Body({ s }: { s: PiloteState }) {
             {d ? ACTION_LABELS[d.action] ?? d.action : "Pas encore décidé"}
             {d?.refused && <small> · refusé : {d.refused}</small>}
           </p>
+          {s.roster && (() => {
+            const off = s.roster.benched.filter(([, sid]) => sid === id).map(([sym]) => sym.replace("/USDT", ""));
+            return <p className="pilote-muted" data-testid="pilote-roster">
+              {off.length ? `Écartée par la fabrique sur ${off.length} actif(s) : ${off.slice(0, 6).join(", ")}${off.length > 6 ? "…" : ""}` : "Autorisée sur tous les actifs"}
+            </p>;
+          })()}
           <dl>
             <div><dt>Trades</dt><dd>{v.closed_trades}</dd></div>
             <div><dt>Réussite</dt><dd>{v.win_rate === null ? "—" : pct(v.win_rate * 100, 0)}</dd></div>

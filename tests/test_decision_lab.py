@@ -1051,3 +1051,64 @@ def test_walkforward_windows_are_independent_and_report_stability(
     assert st["n_windows"] == len(ws) and 0 <= st["positive_share"] <= 1
     assert str(tmp_path / "absent.json") in body["rejected_inputs"]
     assert body["execution_authority"] is False and body["report_sha256"]
+
+
+def test_factory_roster_benches_only_on_evidence_and_pilote_obeys(
+    tmp_path, monkeypatch
+):
+    """Chantier 6 : BENCHED seulement avec assez de preuves ; UNKNOWN reste autorisé ; le Pilote applique."""
+    import json as _json
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import factory, paper
+
+    good = {
+        "n_windows": 5,
+        "trades": 12,
+        "positive_share": 0.8,
+        "median_roi_pct": 0.4,
+        "worst_drawdown_pct": 1.0,
+    }
+    bad = dict(good, positive_share=0.2, median_roi_pct=-0.5)
+    thin = {"n_windows": 1, "trades": 1}
+    wf = {
+        "schema": "walkforward-report/1",
+        "report_sha256": "x",
+        "pairs": [
+            {
+                "symbol": "BTC/USDT",
+                "strategies": {
+                    "T-LONG": {"stability": bad},
+                    "T-SHORT": {"stability": good},
+                    "T-X": {"stability": thin},
+                    "ALL": {"stability": good},
+                },
+            }
+        ],
+    }
+    roster = factory.build_roster(wf)
+    st = {k: v["status"] for k, v in roster["pairs"]["BTC/USDT"].items()}
+    assert st == {"T-LONG": "BENCHED", "T-SHORT": "ACTIVE", "T-X": "UNKNOWN"}
+    path = tmp_path / "roster.json"
+    path.write_text(_json.dumps(roster))
+    assert factory.load_roster(path)["roster_sha256"] == roster["roster_sha256"]
+    roster_bad = dict(roster, rules={"min_windows": 0})
+    (tmp_path / "bad.json").write_text(_json.dumps(roster_bad))
+    import pytest
+
+    with pytest.raises(ValueError):
+        factory.load_roster(tmp_path / "bad.json")
+    monkeypatch.setattr(
+        bench_mod,
+        "_strategies",
+        lambda ids: [
+            _Always("T-LONG", "ENTER_LONG"),
+            _Always("T-SHORT", "ENTER_SHORT"),
+        ],
+    )
+    c = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    r = paper.PaperEngine(tmp_path / "p", multi=True).tick([c], roster=roster)
+    s = r["state"]
+    assert {o["strategy"] for o in s["pending_orders"]} == {"T-SHORT"}
+    assert s["refused_entries"]["STRATEGY_BENCHED"] == 1
+    assert s["roster"]["benched"] == [["BTC/USDT", "T-LONG"]]

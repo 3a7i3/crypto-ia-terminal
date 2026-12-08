@@ -219,7 +219,13 @@ class PaperEngine:
 
     # --- tick ----------------------------------------------------------------------------------
     def tick(
-        self, candles, states=(), strategies=None, rejected_states=None, now_ms=None
+        self,
+        candles,
+        states=(),
+        strategies=None,
+        rejected_states=None,
+        now_ms=None,
+        roster=None,
     ) -> dict:
         """candles : un FrozenCandles (mono-actif) ou une liste (multi-actif, capital commun)."""
         from research.decision_lab.bench import _strategies
@@ -271,6 +277,9 @@ class PaperEngine:
             sym: {r["ts_ms"] + H: i for i, r in enumerate(c.timeframes["1h"])}
             for sym, c in series.items()
         }
+        from research.decision_lab.factory import benched
+
+        book.benched = benched(roster)
         book.stale = {}
         if now_ms is not None and self.cfg.max_data_age_h:
             for sym, c in series.items():
@@ -373,6 +382,18 @@ class PaperEngine:
         state["candles_symbol"] = main_sym
         if self.multi:
             state["universe"] = sorted(series)
+        state["roster"] = (
+            {
+                "roster_sha256": roster["roster_sha256"],
+                "benched": sorted([list(x) for x in book.benched]),
+                "pairs": {
+                    sym: {sid: v["status"] for sid, v in strats.items()}
+                    for sym, strats in roster["pairs"].items()
+                },
+            }
+            if roster
+            else None
+        )
         state["recent_orders"] = (_read_jsonl(self.orders_path))[-50:][::-1]
         state["written_ms"] = now_ms if now_ms is not None else _now_ms()
         self.state_path.write_bytes(encode(state) + b"\n")
@@ -665,6 +686,10 @@ def main(argv=None) -> int:
         help="epoch MDL-PAPER-03 : plusieurs actifs, capital commun",
     )
     t.add_argument("--meo-states")
+    t.add_argument(
+        "--roster",
+        help="tableau de stratégies par actif (strategy-roster/1, fabrique) ; absent = toutes autorisées",
+    )
     t.add_argument("--code-sha", default="UNKNOWN")
     t.add_argument(
         "--publish",
@@ -696,13 +721,23 @@ def main(argv=None) -> int:
         print("TICK-FAIL aucune série de bougies valide")
         return 1
     candles = loaded if args.multi else loaded[0]
+    roster = None
+    if args.roster and Path(args.roster).exists():
+        from research.decision_lab.factory import load_roster
+
+        try:
+            roster = load_roster(args.roster)
+        except (
+            ValueError
+        ) as exc:  # tableau invalide : on l'ignore et on le dit, jamais d'arrêt du tick
+            print(f"ROSTER-REJECTED {exc}")
     load = (
         inputs.load_meo_states(args.meo_states)
         if args.meo_states
         else inputs.StateLoad()
     )
     res = PaperEngine(args.root, code_sha=args.code_sha, multi=args.multi).tick(
-        candles, load.states, None, load.rejected, now_ms=_now_ms()
+        candles, load.states, None, load.rejected, now_ms=_now_ms(), roster=roster
     )
     if args.publish:
         pub = Path(args.publish)

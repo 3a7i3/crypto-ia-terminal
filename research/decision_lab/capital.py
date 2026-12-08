@@ -126,6 +126,9 @@ class Portfolio:
         self.marks: dict = {}
         self.day_start: dict = {}  # jour UTC -> equity marquée au premier tick du jour
         self.stale: dict = {}
+        self.benched: set = (
+            set()
+        )  # {(symbole, stratégie)} mis de côté par la fabrique (chantier 6)
         self.liquidity: dict = {}  # symbole -> volume quote 24 h (rempli par le moteur)
         self.corr: dict = {}  # (a, b) trié -> corrélation des rendements 1h (rempli par le moteur)  # symbole -> âge (h) de sa dernière bougie quand il est périmé
         self._ev(
@@ -356,6 +359,8 @@ class Portfolio:
             >= cfg.max_per_asset
         ):
             return self._refuse("MAX_PER_ASSET_REACHED")
+        if (sym, strat) in self.benched:
+            return self._refuse("STRATEGY_BENCHED")
         if sym in self.stale:
             return self._refuse("STALE_DATA")
         if (

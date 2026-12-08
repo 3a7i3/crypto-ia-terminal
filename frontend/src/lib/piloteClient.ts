@@ -37,6 +37,7 @@ export type PiloteCancelled = {
 export type PiloteState = {
   schema: "pilote-state/1"; paper_epoch_id: string; nature: "PAPER"; execution_authority: false;
   symbol: string; universe?: string[];
+  roster?: { roster_sha256: string; benched: [string, string][]; pairs: Record<string, Record<string, string>> } | null;
   guards?: {
     stale_data: { max_age_h: number | null; stale_symbols: Record<string, number | null>; refused: number };
     daily_loss: { limit_pct: number; equity_guard: boolean; day_start_equity: number | null; loss_pct: number | null; blocked: boolean; refused: number };
