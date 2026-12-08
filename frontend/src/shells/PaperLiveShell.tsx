@@ -103,7 +103,7 @@ export const PaperLiveShell: React.FC = () => {
             Décisions Advisor
           </NavLink>
           <NavLink to="/paper-live/finance" data-testid="tab-finance">
-            Wallet FIN
+            Wallet
           </NavLink>
         </nav>
       )}

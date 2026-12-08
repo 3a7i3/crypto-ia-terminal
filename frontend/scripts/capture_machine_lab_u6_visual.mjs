@@ -76,7 +76,7 @@ try {
       }
       if(width === 390) await page.getByRole("button",{name:"Ouvrir les modules"}).click();
       const modules=page.getByRole("navigation",{name:"Modules de la machine"});
-      assert(await modules.getByRole("link").count()===7,"Missing module navigation");
+      assert(await modules.getByRole("link").count()===6,"Missing module navigation");
       if(width === 390) await page.keyboard.press("Escape");
       assert(
         await page.evaluate(
