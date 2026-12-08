@@ -38,3 +38,13 @@ manually on an available snapshot:
 
 The VM agents' existing BTC publication-review mission remains scoped to
 certified envelope identities for BTC, distinct from the broad coverage review.
+
+## 24 h gap history (MEO-MX-01 L2)
+
+Each collection also rewrites /var/lib/cat-meo-overview/history.json
+(schema meo-spot-history/1): for every comparable pair, the points
+[received_ms, gap_bp, "K>M"|"M>K"] of the last 24 h. Points older than 24 h are
+dropped at each write; a missing minute stays missing. The API serves one pair at a
+time, GET only: /api/operator/v1/meo/spot-history?pair=BTC/USDT (503 when the file
+is older than 90 s). The history describes gross gaps; it does not qualify one as
+unusual (thresholds belong to L3 and need an operator decision).
