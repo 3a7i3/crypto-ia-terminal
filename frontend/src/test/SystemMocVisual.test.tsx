@@ -124,7 +124,7 @@ describe("MOC Visual Lab", () => {
   });
 });
 
-describe("Domaine Système — trois vues", () => {
+describe("Domaine Système — État de la machine", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     fetchMock = vi.fn().mockResolvedValue(response(baseSnapshot()));
@@ -132,22 +132,19 @@ describe("Domaine Système — trois vues", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("Système = Agents généraux (avec services et stockage) + MOC Visual, en GET seulement", async () => {
-    window.history.replaceState({}, "", "/paper-live/system/agents");
+  it("Système = une seule page État de la machine (capacités, agents, services et stockage), en GET seulement", async () => {
+    window.history.replaceState({}, "", "/paper-live/system/moc");
     render(<App />);
     await screen.findByTestId("general-agents");
-    // L'ancien lien /system/agents revient sur Système, onglet Agents généraux.
+    // Les anciens liens /system/agents et /system/moc reviennent sur la page unique.
     await waitFor(() => expect(window.location.pathname).toBe("/paper-live/system"));
-    expect(screen.getByTestId("tab-system-agents")).toHaveClass("active");
+    expect(screen.queryByTestId("system-subnav")).toBeNull();
+    expect(screen.queryByTestId("moc-visual-lab")).toBeNull();
     expect(screen.queryByText("Vue machine")).toBeNull();
-    expect(screen.queryByTestId("agent-registry")).toBeNull();
+    expect(screen.getByTestId("host-capacity")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Capacités des VM" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Services et stockage" })).toBeInTheDocument();
     expect(screen.getByTestId("tab-system")).toHaveClass("is-active");
-    fireEvent.click(screen.getByTestId("tab-system-moc"));
-    await screen.findByTestId("moc-visual-lab");
-    expect(window.location.pathname).toBe("/paper-live/system/moc");
-    fireEvent.click(screen.getByTestId("tab-system-agents"));
-    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/system"));
     for (const call of fetchMock.mock.calls) {
       const init = call[1] as RequestInit | undefined;
       expect((init?.method ?? "GET").toUpperCase()).toBe("GET");
