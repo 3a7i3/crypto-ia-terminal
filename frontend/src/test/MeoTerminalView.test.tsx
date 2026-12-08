@@ -24,7 +24,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Terminal MEO", () => {
   it("displays a disconnected and empty terminal by default", () => {
     render(<MeoTerminalView />);
-    expect(screen.getByText("OBSERVATEURS MEO · A01 A02 A04 A05 A06")).toBeInTheDocument();
+    expect(screen.getByText("OBSERVATEURS MEO · A01 A02 A03 A04 A05 A06")).toBeInTheDocument();
     expect(screen.queryByText("EXPERT AGENT")).toBeNull();
     expect(screen.getByText("NOT_CONNECTED")).toBeInTheDocument();
     expect(screen.getByText("PUBLICATIONS")).toBeInTheDocument();
@@ -152,7 +152,8 @@ describe("Terminal MEO connected to the MEO-BTC-01 feed", () => {
     const row = (label: RegExp) => within(board).getByRole("row", { name: label });
     expect(row(/A01 Structure/)).toHaveTextContent("13:00 UTC");
     expect(row(/A04 Activité/)).toHaveTextContent("12:47 UTC");
-    expect(row(/A03 Liquidité/)).toHaveTextContent("Non raccordé · carnet d’ordres pas encore capturé");
+    expect(row(/A03 Liquidité/)).toHaveTextContent("Aucun rapport publié");
+    expect(row(/A03 Liquidité/)).toHaveAttribute("data-state", "NONE");
     expect(row(/A05 Volatilité/)).toHaveTextContent("13:00 UTC");
     expect(row(/A05 Volatilité/)).toHaveAttribute("data-state", "PUBLISHED");
     expect(row(/A02 Flux/)).toHaveTextContent("Aucun rapport publié");

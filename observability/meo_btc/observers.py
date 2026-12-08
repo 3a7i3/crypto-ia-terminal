@@ -18,6 +18,14 @@ Methods (PROBATION, operator GO 2026-12-06 13:30Z on plan MEO-OBS-01 v0.1):
   the contiguous covered windows of the slice. Returns are exact fractions; every published quotient is
   rounded once to 12 decimals, ROUND_HALF_EVEN (B02 §4.4 publication rounding). No log, no square root,
   no annualisation, no threshold: B02 keeps log-return volatility UNKNOWN until its series is qualified.
+- A03 LIQ-BBO-10S-1 (operator GO 2026-12-07 23:42Z, plan É4 V2/V3): state of the Kraken top-10 book,
+  rebuilt offline with the native CRC32 checked on every message (``kraken_book_replay``), read every
+  10 s (k = 1..30 after each window start) on the host receipt axis. B02 §4.4 formulas: mid = (ask+bid)/2,
+  spread = 10000×(ask−bid)/mid bps, size per side over the 10 declared levels, depth imbalance
+  (qbid−qask)/(qbid+qask) on those sums, weighted mid (ask×qbid+bid×qask)/(qbid+qask) on the best sizes
+  (level 1). Exact fractions, one rounding at 12 decimals. A sample that is not proven stays UNKNOWN with
+  its reason (no fill, no zero). Per window: valid samples / 30, spread min / median / max over the valid
+  samples, and the values of the closing sample (k = 30, the window end). No threshold, no score.
 - A06 QUAL-SLICE-1: capture status, transport and trade-id coverage, window statuses and exclusions,
   side coverage, time basis and admission, as recorded by the capture and the replay.
 """
@@ -45,6 +53,7 @@ _EXACT = Context(prec=1000, Emax=999999, Emin=-999999, rounding="ROUND_HALF_EVEN
 METHODS = {
     "A01": {"id": "STRUCT-OHLC-1", "version": "1", "family": "STRUCTURE", "name": "Prix et structure"},
     "A02": {"id": "DESALIGN-1", "version": "1", "family": "FLOW", "name": "Flux transactionnel"},
+    "A03": {"id": "LIQ-BBO-10S-1", "version": "1", "family": "LIQUIDITY", "name": "Liquidité"},
     "A04": {"id": "ACT-GRID-1M-1", "version": "1", "family": "ACTIVITY", "name": "Activité"},
     "A05": {"id": "VOL-RV-1M-1", "version": "1", "family": "VOLATILITY", "name": "Volatilité"},
     "A06": {"id": "QUAL-SLICE-1", "version": "1", "family": "QUALITY", "name": "Qualité des données"},
@@ -198,6 +207,87 @@ def volatility(report: dict, reading: dict) -> dict:
         run_bars.extend(bars)
     close_run()
     return {"method": METHODS["A05"], "windows": rows, "runs": runs}
+
+
+LIQ_STEP_NS = 10_000_000_000
+LIQ_SAMPLES = 30
+LIQ_VALUE_KEYS = ("close_mid", "close_spread_bps", "close_bid_depth", "close_ask_depth", "close_depth_imbalance",
+                  "close_weighted_mid")
+
+
+def liquidity_instants(report: dict, reading: dict) -> list[int]:
+    """Sampling instants of A03 (receipt axis, ns): k × 10 s after each kept window start, k = 1..30."""
+    out = set()
+    for src, _r in live_windows(report, reading):
+        start = int(src["start_ns"])
+        out.update(start + k * LIQ_STEP_NS for k in range(1, LIQ_SAMPLES + 1))
+    return sorted(out)
+
+
+def book_values(bids: list, asks: list) -> dict:
+    """B02 §4.4 values of one verified top-10 book (native texts, best first). Exact, rounded once."""
+    with localcontext(_EXACT):
+        bid, ask = _dec(bids[0][0]), _dec(asks[0][0])
+        qb1, qa1 = _dec(bids[0][1]), _dec(asks[0][1])
+        qb, qa = sum((_dec(q) for _p, q in bids), Decimal(0)), sum((_dec(q) for _p, q in asks), Decimal(0))
+    mid = (Fraction(ask) + Fraction(bid)) / 2
+    return {"bid": bids[0][0], "ask": asks[0][0], "levels_bid": len(bids), "levels_ask": len(asks),
+            "mid": _rounded(mid), "spread_bps_exact": 10_000 * (Fraction(ask) - Fraction(bid)) / mid,
+            "bid_depth": _text(qb), "ask_depth": _text(qa),
+            "depth_imbalance": _rounded((Fraction(qb) - Fraction(qa)) / (Fraction(qb) + Fraction(qa))),
+            "weighted_mid": _rounded((Fraction(ask) * Fraction(qb1) + Fraction(bid) * Fraction(qa1))
+                                     / (Fraction(qb1) + Fraction(qa1)))}
+
+
+def _median(values: list[Fraction]) -> Fraction:
+    v = sorted(values)
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
+def liquidity(report: dict, reading: dict, samples: dict | None, book_reason: str | None) -> dict:
+    """A03 LIQ-BBO-10S-1. ``samples`` = {t_ns: replay sample}; ``book_reason`` when no book could be read."""
+    rows = []
+    for src, _r in live_windows(report, reading):
+        start = int(src["start_ns"])
+        row = {"start_ns": src["start_ns"], "end_ns": src["end_ns"], "status": src["status"],
+               "samples_expected": LIQ_SAMPLES, "samples_valid": 0, "unknown_samples": {},
+               "spread_bps_min": None, "spread_bps_median": None, "spread_bps_max": None,
+               "close_reason": None, **{k: None for k in LIQ_VALUE_KEYS}}
+        if samples is None:
+            row.update(samples_valid=None, unknown_samples={book_reason or "BOOK_NOT_CAPTURED": LIQ_SAMPLES},
+                       close_reason=book_reason or "BOOK_NOT_CAPTURED", reason=book_reason or "BOOK_NOT_CAPTURED")
+            rows.append(row)
+            continue
+        spreads, unknown, close = [], {}, None
+        for k in range(1, LIQ_SAMPLES + 1):
+            s = samples.get(start + k * LIQ_STEP_NS)
+            if s is None or s["state"] != "VALID":
+                why = "SAMPLE_ABSENT" if s is None else s["reason"]
+                unknown[why] = unknown.get(why, 0) + 1
+                if k == LIQ_SAMPLES:
+                    row["close_reason"] = why
+                continue
+            v = book_values(s["bids"], s["asks"])
+            spreads.append(v["spread_bps_exact"])
+            if k == LIQ_SAMPLES:
+                close = v
+        row.update(samples_valid=len(spreads), unknown_samples=dict(sorted(unknown.items())))
+        if spreads:
+            row.update(spread_bps_min=_rounded(min(spreads)), spread_bps_median=_rounded(_median(spreads)),
+                       spread_bps_max=_rounded(max(spreads)))
+        if close is not None:
+            row.update(close_mid=close["mid"], close_spread_bps=_rounded(close["spread_bps_exact"]),
+                       close_bid_depth=close["bid_depth"], close_ask_depth=close["ask_depth"],
+                       close_depth_imbalance=close["depth_imbalance"], close_weighted_mid=close["weighted_mid"])
+        if not spreads:
+            row["reason"] = "NO_VALID_SAMPLE:" + max(sorted(unknown), key=lambda r: unknown[r])
+        elif close is None:
+            row["reason"] = "CLOSE_SAMPLE_UNKNOWN:" + row["close_reason"]
+        else:
+            row["reason"] = None
+        rows.append(row)
+    return {"method": METHODS["A03"], "windows": rows}
 
 
 def quality(report: dict | None, reading: dict | None, capture: dict, failure: str | None) -> dict:

@@ -1,7 +1,7 @@
 const VERSION_01 = "cat.meo.expert-publication/0.1";
 const VERSION_02 = "cat.meo.expert-publication/0.2";
 const MAX_BYTES = 256 * 1024;
-const MAX_REPORTS = 400;
+const MAX_REPORTS = 500;
 
 /** 0.1: one report per slice, producer labelled EXPERT_AGENT (the label was wrong for real slices:
  * no Expert Agent exists). 0.2: one report per MEO observer (A01 Structure, A02 Flux, A04 Activité,

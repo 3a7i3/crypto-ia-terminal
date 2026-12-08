@@ -636,8 +636,12 @@ def review_meo_slice(sid: str, sl: dict, prev_sid: str | None, prev: dict | None
     else:
         verdict = "RAS"
     if not lecture:
-        lecture.append("Tranche complète et conforme, rien de nouveau dans la chaîne MEO." if prev_sid
-                       else "Première tranche revue : conforme.")
+        if verdict == "INDETERMINE":
+            why = [r["text"] for r in rules if r["outcome"] == "UNKNOWN"]
+            lecture.append("Tranche non qualifiable : " + (why[0] if why else "règle sans conclusion.").rstrip(".") + ".")
+        else:
+            lecture.append("Tranche complète et conforme, rien de nouveau dans la chaîne MEO." if prev_sid
+                           else "Première tranche revue : conforme.")
     lecture.insert(0, f"MEO BTC/USDT · tranche {sid} · avis {VERDICT_LABEL[verdict]}.")
     started = inv.utc_iso(_slice_ts(sid))
     ref = {"file": sid, "slice_id": sid, "started_utc": started, "observers": sorted(present),

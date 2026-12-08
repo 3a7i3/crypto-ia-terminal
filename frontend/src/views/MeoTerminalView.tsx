@@ -125,7 +125,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
     </header>
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
     <dl className="meo-status">
-      <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A04 A05 A06"}</dd></div>
+      <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A03 A04 A05 A06"}</dd></div>
       {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
       {collection.kind === "connected" && <>
         <div><dt>COLLECTE</dt><dd>Kraken · trades · tranches scellées de 15 min</dd></div>

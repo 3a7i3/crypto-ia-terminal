@@ -33,7 +33,7 @@ EXPERT = {
 # runner distinct pour ne jamais partager le verrou du périmètre 1).
 EXPERT_MEO = {
     "runner_id": "obs-expert-meo-ro-01",
-    "mission_id": "ce535c5347502985ebabd914e32a451e2e39e90bfea650fcb2219bd3f39a7363",
+    "mission_id": "f2a107f188a9ee58bb96f5168006b565bf4415f70a7b0a2cb081b6bd5b9f0f65",
 }
 MEO_TARGET = "meo-btc"
 REVIEWED_AGENTS = ("market-observer", "data-provenance-auditor", "repository-cartographer", MEO_TARGET)

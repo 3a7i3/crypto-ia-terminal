@@ -1,16 +1,17 @@
 import { useId } from "react";
 import type { MeoReport } from "../lib/meoPublication";
 
-/** The six MEO observers (B02 §4.4 families). A03 has no producer yet: it stays visible as
- * "non raccordé" with the reason, never as an empty value. */
-export const MEO_OBSERVERS = [
+/** The six MEO observers (B02 §4.4 families). All have a producer since É4 V3 (A03 reads the order
+ * book); an observer without a report says so ("Aucun rapport publié"), never an empty value. The third
+ * field stays for an observer that would have no producer ("non raccordé" with its reason). */
+export const MEO_OBSERVERS: ReadonlyArray<readonly [string, string, string | undefined]> = [
   ["A01", "Structure", undefined],
   ["A02", "Flux", undefined],
-  ["A03", "Liquidité", "carnet d’ordres pas encore capturé"],
+  ["A03", "Liquidité", undefined],
   ["A04", "Activité", undefined],
   ["A05", "Volatilité", undefined],
   ["A06", "Qualité", undefined],
-] as const;
+];
 
 const hhmm = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
 

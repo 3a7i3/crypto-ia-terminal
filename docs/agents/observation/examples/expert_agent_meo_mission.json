@@ -6,7 +6,7 @@
   },
   "contract": "cat.observation.expert-mission.v1",
   "domain": "MEO_PUBLICATION_REVIEW",
-  "mission_id": "ce535c5347502985ebabd914e32a451e2e39e90bfea650fcb2219bd3f39a7363",
+  "mission_id": "f2a107f188a9ee58bb96f5168006b565bf4415f70a7b0a2cb081b6bd5b9f0f65",
   "profile": {
     "blob_sha1": "57edb1dacdab3d9760f6feaeede40444980cad1c",
     "source_path": ".github/agents/expert-agent.agent.md"
@@ -17,6 +17,7 @@
       "expected_observers": [
         "A01",
         "A02",
+        "A03",
         "A04",
         "A05",
         "A06"

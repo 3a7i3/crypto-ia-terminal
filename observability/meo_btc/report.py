@@ -31,7 +31,8 @@ def producer(observer: str) -> dict:
 MARKET = {"venue": "Kraken", "market_type": "Spot", "instrument_id": "BTC/USDT"}
 OWN_LIMITS = (
     "Tranche scellée de 15 minutes lue après sa fermeture : donnée HISTORICAL, jamais LIVE.",
-    "Trades seulement : le carnet d'ordres n'est pas capturé par cette chaîne.",
+    "A01, A02, A04, A05 et A06 ne lisent que les trades ; le carnet d'ordres n'est lu que par A03, depuis sa "
+    "propre capture.",
     "Les fenêtres d'avant l'abonnement (snapshot de 50 trades) sont exclues pour ne pas compter "
     "deux fois les mêmes trades entre deux tranches.",
     "Les trous entre deux tranches (reconnexion) ne sont pas comblés.",
@@ -52,6 +53,16 @@ A05_LIMITS = (
     "rendements log reste UNKNOWN tant que la série n'est pas qualifiée).",
     "Rendements exacts, arrondis une seule fois à 12 décimales à la publication (ROUND_HALF_EVEN).",
     "Aucune comparaison avec d'autres tranches ou d'autres jours.",
+)
+A03_LIMITS = (
+    "Liquidité : carnet Kraken top 10 relu toutes les 10 s sur l'axe de réception de l'hôte (UTC), CRC32 vérifié "
+    "à chaque message. Un échantillon sans carnet synchronisé, sans signe de vie depuis plus de 2 s (politique de "
+    "silence héritée de CH1, non normative), à un seul côté ou croisé reste inconnu, jamais rempli.",
+    "Le CRC prouve l'égalité du top 10 après un message, pas l'absence d'un message perdu ni ce qui est sous le top 10.",
+    "Bornes de fenêtre sur l'axe natif des trades, échantillons sur l'axe de réception : l'écart est borné par le "
+    "contrôle d'horloge de la capture (2 s).",
+    "Déséquilibre sur la somme des 10 niveaux ; mid pondéré sur les meilleures tailles. Valeurs exactes arrondies "
+    "une seule fois à 12 décimales. Aucun seuil, aucun signal, aucune comparaison avec d'autres tranches.",
 )
 ALIGNMENT = {"ALIGNED": "prix et flux dans le même sens", "DIVERGENT": "prix et flux en sens opposés"}
 
@@ -132,6 +143,24 @@ def _volatility_run_line(run) -> str:
             f"variance réalisée {run['realized_variance']}, plus grand rendement absolu {run['max_abs_return']}.")
 
 
+def _liquidity_line(row) -> str:
+    unknown = ", ".join(f"{k} {v}" for k, v in row["unknown_samples"].items())
+    if row["samples_valid"] is None:
+        return f"{_span(row)} : aucun carnet ({row['reason']}), aucune valeur."
+    head = f"{_span(row)} : {row['samples_valid']}/{row['samples_expected']} échantillons valides"
+    if row["spread_bps_median"] is None:
+        return f"{head} ({unknown}), aucune valeur."
+    line = (f"{head}, spread min {row['spread_bps_min']} / médian {row['spread_bps_median']} / "
+            f"max {row['spread_bps_max']} pb")
+    if row["close_mid"] is not None:
+        line += (f" ; à la clôture : mid {row['close_mid']}, spread {row['close_spread_bps']} pb, profondeur top 10 "
+                 f"achat {row['close_bid_depth']} BTC / vente {row['close_ask_depth']} BTC, déséquilibre "
+                 f"{signed(row['close_depth_imbalance'])}, mid pondéré {row['close_weighted_mid']}")
+    else:
+        line += f" ; clôture inconnue ({row['close_reason']})"
+    return line + (f" (inconnus : {unknown})." if unknown else ".")
+
+
 def _facts(observer: str, rows: list, value_key: str | None) -> dict:
     """Coverage and unknowns of one observer, as its text says them. No market value."""
     reasons: dict = {}
@@ -195,11 +224,13 @@ def _pub(observer, slice_id, published_ns, nature, refs, limits, body, period=No
 
 
 def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, reading: dict | None,
-          memory: dict | None, failure: str | None, report: dict | None = None) -> list[dict]:
-    """Publications of one slice: A06 always; A02, A01, A04 and A05 when the slice was read.
+          memory: dict | None, failure: str | None, report: dict | None = None,
+          book: dict | None = None) -> list[dict]:
+    """Publications of one slice: A06 always; A02, A01, A03, A04 and A05 when the slice was read.
 
     ``capture`` = sealed manifest facts; ``report`` = verified replay report; ``failure`` = reason when
-    nothing was read."""
+    nothing was read; ``book`` = {"capture": ledger facts, "samples": {t_ns: sample} | None,
+    "reason": why no sample} (None: no book capture for this slice)."""
     nature = "FICTIVE" if synthetic else "REAL"
     head = "Rapport fictif. " if synthetic else ""
     refs = [(f"Tranche {slice_id} · capture {capture.get('status')} · arrêt {capture.get('stop_code') or 'aucun'}"
@@ -243,6 +274,21 @@ def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, r
                      + "\n".join(_structure_line(r) for r in st["windows"]) if st["windows"] else
                      f"{head}Prix et structure · tranche {slice_id} : aucune fenêtre après abonnement.", period,
                      facts=_facts("A01", st["windows"], "close")))
+    bk = book or {}
+    liq = ob.liquidity(report, reading, bk.get("samples"), bk.get("reason") or ("BOOK_NOT_CAPTURED" if book is None
+                                                                                else None))
+    bcap = bk.get("capture") or {}
+    book_refs = list(refs) + ([f"Carnet · capture {bcap.get('status')} · arrêt {bcap.get('stop_code') or 'aucun'}"
+                               f" · {bcap.get('frames')} trames · resynchronisations {bcap.get('resyncs')}"]
+                              if bcap else ["Carnet non capturé pour cette tranche"])
+    for key in ("manifest_sha256", "events_sha256", "frames_sha256", "code_digest"):
+        if bcap.get(key):
+            book_refs.append(f"carnet {key} {bcap[key]}")
+    pubs.append(_pub("A03", slice_id, published_ns, nature, book_refs, limits + list(A03_LIMITS),
+                     f"{head}Liquidité · tranche {slice_id} (méthode LIQ-BBO-10S-1 v1, PROBATION).\n"
+                     + "\n".join(_liquidity_line(r) for r in liq["windows"]) if liq["windows"] else
+                     f"{head}Liquidité · tranche {slice_id} : aucune fenêtre après abonnement.", period,
+                     facts=_facts("A03", liq["windows"], "spread_bps_median")))
     act = ob.activity(report, reading)
     pubs.append(_pub("A04", slice_id, published_ns, nature, refs, limits + list(A04_LIMITS),
                      f"{head}Activité · tranche {slice_id} (méthode ACT-GRID-1M-1 v1, PROBATION).\n"

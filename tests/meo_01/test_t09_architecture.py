@@ -72,4 +72,7 @@ def test_t09_the_capture_module_is_not_imported_by_any_runtime_service():
                     hits.append(str(p.relative_to(ROOT)))
     # MEO-BTC-01 (plan GO Mathieu 2026-12-06 10:24Z): the dedicated collector cat-meo-btc runs this
     # capture in sealed 15-minute slices. It is the only caller; the API, the web and PAPER never import it.
-    assert hits and all(h.startswith("observability/meo_btc/") for h in hits), hits
+    # É4 V2 (plan GO Mathieu 2026-12-07 23:42Z): the book capture reuses its WebSocket loop by import,
+    # without modifying it (the qualified digest stays); it runs only as a child of the MEO-BTC slice.
+    assert hits and all(h.startswith("observability/meo_btc/")
+                        or h == "observability/radar_composite/kraken_book_pilot.py" for h in hits), hits

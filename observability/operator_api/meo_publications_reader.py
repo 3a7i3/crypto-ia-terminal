@@ -16,7 +16,7 @@ FEED_SCHEMA = "cat.meo.publication-feed/0.1"
 PUBLICATION_SCHEMAS = ("cat.meo.expert-publication/0.1", "cat.meo.expert-publication/0.2")
 FEED_KEYS = {"schema", "generated_at", "evidence_kind", "retention_days", "originals"}
 MAX_BYTES = 4_000_000
-MAX_ORIGINALS = 400
+MAX_ORIGINALS = 500
 MAX_ORIGINAL_BYTES = 256 * 1024
 
 
