@@ -1,0 +1,19 @@
+[Unit]
+Description=CAT DATA-04 · capacités de cette VM (lecture /proc et /sys, @CODE_SHA@)
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+WorkingDirectory=/opt/cat-host-capacity/@CODE_SHA@
+ExecStart=/usr/bin/python3 -I -m observability.host_capacity --host @HOST@ --role @ROLE@ --out @OUT@
+Environment=PYTHONPATH=/opt/cat-host-capacity/@CODE_SHA@
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=@OUT@
+CPUQuota=5%
+MemoryMax=64M
+TimeoutStartSec=30

@@ -175,6 +175,17 @@ def get_data_catalogue() -> Any:
 
 
 
+@app.get("/api/operator/v1/hosts")
+def get_host_capacities() -> Any:
+    """DATA-04: capacity of each VM (CPU, memory, disks); every expected host is listed."""
+    from observability.operator_api.host_capacity_reader import read_hosts
+
+    doc, error = read_hosts()
+    if doc is None:
+        return JSONResponse(status_code=503, content={"error_code": error}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/operator/v1/lab-experiments")
 def get_lab_experiments() -> Any:
     """Serve the bounded presentation registry, not raw experiment results."""

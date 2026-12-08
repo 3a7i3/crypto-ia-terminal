@@ -1283,3 +1283,14 @@
 .microstructure-metrics dd { margin:5px 0 0; }
 .market-scanner-controls .microstructure-toggle { flex-direction:row; align-items:center; min-height:44px; }
 .microstructure-toggle input { flex:none; width:20px; }
+
+/* DATA-04 · capacités par VM */
+.host-capacity { border-top: 1px solid var(--line, rgba(127,127,127,.3)); padding-top: 10px; margin-top: 10px; }
+.host-capacity h4 { margin: 0 0 4px; }
+.host-capacity h4 small { font-weight: 400; opacity: .75; }
+.host-fs { display: grid; gap: 2px; margin: 8px 0; }
+.host-fs > span:first-child { font-weight: 600; }
+.host-fs-bar { height: 8px; border-radius: 4px; background: rgba(127,127,127,.25); overflow: hidden; }
+.host-fs-bar > span { display: block; height: 100%; background: var(--accent, #1a7f5a); }
+.host-fs-bar > span[data-alert="true"] { background: #c0392b; }
+.host-disks { margin: 6px 0 0; padding-left: 18px; font-size: .92em; }

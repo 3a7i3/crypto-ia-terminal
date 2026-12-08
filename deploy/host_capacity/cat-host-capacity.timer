@@ -1,0 +1,10 @@
+[Unit]
+Description=CAT DATA-04 · capacités de cette VM toutes les 5 min
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
