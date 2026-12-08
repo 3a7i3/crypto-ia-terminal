@@ -64,9 +64,9 @@ def test_cli_writes_atomically(tmp_path):
 # --- script de tick (deploy/mdl_paper/mdl-paper-tick.sh) avec un faux moteur -------------------------------
 
 FAKE_PY = """#!/bin/bash
-# Faux interpréteur : imite mdl_collect universe, paper tick et paper verify.
+# Faux interpréteur : imite mdl_collect universe (ligne MDL-UNIVERSE-OK au format réel, sans « / » final), paper tick et paper verify.
 case "$*" in
-  *mdl_collect\\ universe*) out=${@: -1}; d="$out/20261208T220201Z/"; mkdir -p "$d"
+  *mdl_collect\\ universe*) out=${@: -1}; d="$out/20261208T220201Z"; mkdir -p "$d"
      touch "$d/candles-kraken-xbtusdt-1.json" "$d/candles-kraken-ethusdt-1.json"
      echo "MDL-UNIVERSE-OK $d pairs=3 ok=2 failed=1"; exit ${FAIL_COLLECT:-0} ;;
   *paper\\ tick*) echo "TICK-OK"; [[ -n ${FAIL_TICK:-} ]] && { echo "KeyError: 'trade_id'" >&2; exit 1; }; exit 0 ;;
