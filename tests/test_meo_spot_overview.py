@@ -91,7 +91,7 @@ def test_history_route_is_get_only_and_validates_pair():
 
 
 def _row(pair, k, m, kq=("2", "3"), mq=("5", "7")):
-    from observability.meo_spot_overview import compare, enrich_comparison, market_maps, quote
+    from observability.meo_spot_overview import compare, enrich_comparison, quote
 
     row = compare(({pair: quote(*k)}, {pair: quote(*m)}), True, {})[0]
     row["observations"] = {"Kraken": {"bbo_qty": list(kq)}, "MEXC": {"bbo_qty": list(mq)}}
