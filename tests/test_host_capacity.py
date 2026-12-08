@@ -24,7 +24,7 @@ def fake_machine(tmp_path):
     proc.mkdir()
     (proc / "meminfo").write_text("MemTotal: 8000000 kB\nMemFree: 1 kB\nMemAvailable: 6000000 kB\n")
     (proc / "mounts").write_text(
-        "/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n/dev/sda15 /boot/efi vfat rw 0 0\n"
+        "/dev/sda1 / ext4 rw 0 0\n/dev/sda1 /var/lib/bind ext4 rw 0 0\nproc /proc proc rw 0 0\n/dev/sda15 /boot/efi vfat rw 0 0\n"
         "/dev/loop0 /snap/core22/1 squashfs ro 0 0\ntmpfs /run tmpfs rw 0 0\n")
     for name, sectors, parts in (("sda", 83886080, ("sda1", "sda15")), ("sdb", 20971520, ()), ("loop0", 10, ())):
         d = block / name

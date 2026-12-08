@@ -69,8 +69,12 @@ def collect(host: str, role: str, *, proc=Path("/proc"), sys_block=Path("/sys/bl
             statvfs=os.statvfs, cpu_count=os.cpu_count, now=utc_now) -> dict:
     table = mounts((proc / "mounts").read_text())
     devices = {Path(dev).name for dev, _, _ in table if dev.startswith("/dev/")}
-    filesystems = []
-    for _, mount, fstype in table[:MAX_ITEMS]:
+    filesystems, seen = [], set()
+    for dev, mount, fstype in table:
+        # A bind mount repeats its device: count each device once, at its first mount.
+        if dev in seen or len(filesystems) >= MAX_ITEMS:
+            continue
+        seen.add(dev)
         st = statvfs(mount)
         total = st.f_blocks * st.f_frsize
         filesystems.append({"mount": mount, "fstype": fstype, "total_bytes": total,
