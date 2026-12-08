@@ -64,29 +64,20 @@ un besoin de validation ou une hypothèse ; éviter de créer des variables
 expérimentales inutiles. Les améliorations UI/source autorisées ne sont pas
 une autorisation de refactoriser ou d'enrichir la machine déployée.
 
-## 3. Expérience active : vérifier le garde-fou
+## 3. Garde-fou burn-in retiré (décision opérateur 2026-12-08)
 
-Avant tout travail, consulter [#286](https://github.com/3a7i3/crypto-ia-terminal/issues/286)
-et la mission applicable. Tant que `ACTIVE_BURN_IN_IMMUTABILITY_GUARD` est actif,
-préserver stratégie, signaux, thresholds, calibration, risk, sizing,
-`PB_MAX_POSITIONS`, config, capital initial, manifest, epoch et autorité PPL.
+[#286](https://github.com/3a7i3/crypto-ia-terminal/issues/286) (`GOV-BURNIN-FREEZE-01`)
+est **obsolète** : l'opérateur a retiré le gel de l'epoch burn-in le
+2026-12-08 10:33Z. Stratégie, signaux, seuils, risque, sizing et
+`PB_MAX_POSITIONS` peuvent évoluer en PAPER : la machine a le droit de se
+tromper, à condition que la provenance de chaque décision et de chaque échec
+reste prouvable (journaux, manifestes, empreintes conservés).
 
-Sans mission et gate distinctes explicitement autorisées : aucun restart
-Advisor, changement du checkout/runtime/VPS/systemd, activation Watchdog/FIN,
-TESTNET/LIVE, écriture exchange ou mutation PPL/FIN. Ne pas arrêter CryptoRadar,
-retirer des sorties ou modifier les notifications dans une mission source/UI.
-Les exceptions historiques sont consommées, pas des permissions réutilisables.
-
-Flux admis : `PAPER → dataset immuable → Research → diagnostic/candidat`.
-Flux interdit : `Research → même epoch active`.
-Une future epoch nécessite ses propres preuves et sa propre autorisation ;
-la fin du burn-in n'en crée pas une automatiquement.
-
-Les checkpoints runtime READ-ONLY restent ponctuels dans leur mission autorisée.
-Un agent n'accède pas aux secrets par défaut et ne se donne aucune autorité
-pour déployer, promouvoir, écrire sur exchange ou merger automatiquement.
-Une action source explicitement autorisée par l'opérateur doit rester dans
-sa portée ; elle ne vaut jamais autorisation runtime.
+Restent en vigueur tant que la machine n'opère pas en réel : pas de
+TESTNET/LIVE ni d'écriture exchange, pas d'exposition de secrets. Toute mise
+en production (installation, redémarrage, changement systemd/VPS) est lancée
+par l'opérateur avec son GO, après une revue de sécurité. Une fusion source
+ne vaut jamais déploiement.
 
 ## 4. Méthode de modification
 
