@@ -1304,3 +1304,12 @@
 .system-fold > summary .system-section-title { margin: 0; }
 .system-fold > summary span { opacity: .7; font-size: .92em; }
 .system-fold[open] { padding-bottom: 14px; }
+/* STAB-1 : chaîne MEO → Pilote */
+.chain-links { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 6px; }
+.chain-link { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--line, rgba(127,127,127,.2)); }
+.chain-link > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chain-link small { opacity: .75; overflow-wrap: anywhere; }
+.chain-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: #8a8f98; }
+.chain-link[data-status="OK"] .chain-dot { background: #2fa36b; }
+.chain-link[data-status="LATE"] .chain-dot { background: #d9a21b; }
+.chain-link[data-status="DOWN"] .chain-dot { background: #d64545; }
