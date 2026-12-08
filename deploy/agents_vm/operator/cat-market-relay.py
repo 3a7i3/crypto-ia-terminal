@@ -11,7 +11,8 @@ import sys
 
 ROUTES = {  # port d'écoute -> (port amont, chemins autorisés)
     # É5 V4 : + flux des publications MEO scellées (HISTORICAL), lu par cat-meo-pull pour l'Expert Agent.
-    18090: (8090, {"/api/operator/v1/market", "/api/operator/v1/meo/publications"}),
+    18090: (8090, {"/api/operator/v1/market", "/api/operator/v1/meo/publications",
+                  "/api/operator/v1/chain-health"}),  # STAB-1 : Market Observer sur la chaîne MEO → Pilote
     28906: (18906, {"/api/operator/v1/spot-radar/health", "/api/operator/v1/spot-radar/scanner"}),
 }
 MAX_BODY = 8 * 1024 * 1024

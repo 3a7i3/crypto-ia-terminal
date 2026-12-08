@@ -36,14 +36,19 @@ Réponds en français. Ne renomme jamais les champs techniques.
 |---|---|---|
 | `scanner_health` | `/api/operator/v1/spot-radar/health` | collecteur, états des instruments, historiques, horloge |
 | `scanner_rows` | `/api/operator/v1/spot-radar/scanner` | fraîcheur et anomalies ligne par ligne |
-| `operator_market` | `/api/operator/v1/market` | âge et classification publiés de l'instantané CryptoRadar |
+| `chain_health` | `/api/operator/v1/chain-health` | état publié de chaque maillon de la chaîne MEO → Pilote et régularité du tick |
+
+Depuis STAB-1 (2026-12-08), `operator_market` (`/api/operator/v1/market`, catalogue figé) n'est plus
+lu : l'agent surveille la chaîne qui produit réellement les décisions PAPER.
 
 ## Contrôles
 
 `COLLECTOR_FRESHNESS`, `COLLECTOR_STATE`, `COLLECTOR_FAILURES`, `FAULT_INJECTION_OFF`,
 `EVIDENCE_PUBLIC_OBSERVED`, `INSTRUMENTS_LIVE`, `HISTORY_COVERAGE`, `UNAVAILABLE_INSTRUMENTS`,
 `EXCHANGE_RTT`, `ROWS_FRESHNESS`, `ROWS_NOT_LIVE`, `ROWS_DATA_ISSUES`, `ROWS_COMPLETE`,
-`MARKET_SNAPSHOT_FRESHNESS`, `SOURCE_READABLE`.
+`CHAIN_<MAILLON>` (OK → OK, LATE → WARN, DOWN → ALERT, UNKNOWN → UNKNOWN),
+`PILOTE_TICK_FAILURES`, `SOURCE_READABLE` ; `MARKET_SNAPSHOT_FRESHNESS` reste lisible dans les
+anciens rapports.
 
 Verdicts : `OK`, `WARN`, `ALERT`, `UNKNOWN`. Les seuils viennent de la mission, jamais d'une
 constante cachée. Un champ absent ou une source illisible donne `UNKNOWN`, jamais 0.

@@ -39,12 +39,26 @@ MARKET = {"generated_at_utc": "2026-10-29T05:32:36Z", "snapshot_age_s": 2146055.
           "freshness_classification": "STALE", "universe_size": 124}
 
 
+def link(key, status):
+    return {"key": key, "label": f"Maillon {key}", "status": status, "detail": "d", "observed_at": None, "age_s": None}
+
+
+def chain(meo_live="OK", tick="OK", failures=0, disks="OK"):
+    return {"schema": "cat.operator.chain-health/1", "observed_at": "2026-12-08T22:00:00Z",
+            "links": [link("meo_btc", "OK"), link("meo_live", meo_live), link("pilote_tick", tick),
+                      link("disks", disks)],
+            "stability": {"drawdown_pct": 0.4, "max_drawdown_pct": 1.2, "ticks_24h": {"ok": 23, "failed": failures},
+                          "ticks_7d": {"ok": 160, "failed": failures}, "consecutive_failures": failures,
+                          "last_failure": None}}
+
+
 def ok(body):
     return {"http_status": 200, "body": body, "bytes": 10, "sha256": "0" * 64, "error": None}
 
 
-def resp(h=None, r=None, m=None):
-    return {"scanner_health": ok(h or health()), "scanner_rows": ok(r or rows()), "operator_market": ok(m or MARKET)}
+def resp(h=None, r=None, m=None, ch=None):
+    return {"scanner_health": ok(h or health()), "scanner_rows": ok(r or rows()), "operator_market": ok(m or MARKET),
+            "chain_health": ok(ch or chain(meo_live="LATE"))}
 
 
 def verdicts(ct):
@@ -68,16 +82,40 @@ def test_mission_is_sealed_and_bounded_to_loopback_routes():
             ro.validate_mission(b)
 
 
-def test_healthy_scanner_and_stale_market_snapshot():
-    ct = mo.analyse(resp(), MISSION, NOW_MS)
+def test_healthy_scanner_and_chain_with_one_late_link():
+    ct = mo.analyse(resp(ch=chain(meo_live="LATE", disks="UNKNOWN")), MISSION, NOW_MS)
     v = verdicts(ct)
-    assert ct["status"] == "COMPLETE"
+    assert {s["id"] for s in MISSION["sources"]} == {"scanner_health", "scanner_rows", "chain_health"}
     assert {v[k] for k in ("COLLECTOR_FRESHNESS", "COLLECTOR_STATE", "INSTRUMENTS_LIVE", "HISTORY_COVERAGE",
                             "ROWS_FRESHNESS", "FAULT_INJECTION_OFF", "EVIDENCE_PUBLIC_OBSERVED")} == {"OK"}
-    # /market figé au 29 octobre : âge publié par l'API repris tel quel, alerte au-delà de 24 h.
-    assert v["MARKET_SNAPSHOT_FRESHNESS"] == "ALERT"
-    assert ct["metrics"]["market_snapshot_age_s"] == 2146055.1
-    assert [f["code"] for f in ct["findings"]] == ["MARKET_SNAPSHOT_FRESHNESS"]
+    # STAB-1 : /market figé n'est plus lu ; chaque maillon publié par l'API devient un contrôle.
+    assert "MARKET_SNAPSHOT_FRESHNESS" not in v
+    assert (v["CHAIN_MEO_BTC"], v["CHAIN_MEO_LIVE"], v["CHAIN_PILOTE_TICK"], v["PILOTE_TICK_FAILURES"]) == \
+        ("OK", "WARN", "OK", "OK")
+    assert v["CHAIN_DISKS"] == "UNKNOWN"
+    assert ct["status"] == "PARTIAL"  # maillon inconnu = inconnue visible, pas un succès
+    assert [f["code"] for f in ct["findings"]] == ["CHAIN_MEO_LIVE"]
+    assert ct["metrics"]["pilote_ticks_24h_ok"] == 23 and ct["metrics"]["chain_meo_live"] == "LATE"
+
+
+def test_chain_down_and_repeated_tick_failures_are_alerts():
+    v = verdicts(mo.analyse(resp(ch=chain(tick="DOWN", failures=1)), MISSION, NOW_MS))
+    assert v["CHAIN_PILOTE_TICK"] == "ALERT" and v["PILOTE_TICK_FAILURES"] == "WARN"
+    v = verdicts(mo.analyse(resp(ch=chain(tick="DOWN", failures=3)), MISSION, NOW_MS))
+    assert v["PILOTE_TICK_FAILURES"] == "ALERT"
+    bad = chain()
+    bad["stability"]["consecutive_failures"] = None
+    assert verdicts(mo.analyse(resp(ch=bad), MISSION, NOW_MS))["PILOTE_TICK_FAILURES"] == "UNKNOWN"
+    ct = mo.analyse(resp(ch={"schema": "autre"}), MISSION, NOW_MS)
+    assert {"code": "SOURCE_SHAPE_UNEXPECTED", "source": "chain_health", "reason": "ValueError"} in ct["unknowns"]
+
+
+def test_old_market_source_still_reads_for_old_missions():
+    old = copy.deepcopy(MISSION)
+    old["sources"] = [s for s in old["sources"] if s["id"] != "chain_health"] + \
+        [{"id": "operator_market", "path": "/api/operator/v1/market", "port": 8090}]
+    old["thresholds"].update(market_warn_s=3600, market_alert_s=86400)
+    assert verdicts(mo.analyse(resp(), old, NOW_MS))["MARKET_SNAPSHOT_FRESHNESS"] == "ALERT"
 
 
 def test_collector_pause_between_campaigns_is_not_an_alert():
@@ -209,9 +247,9 @@ def test_api_reads_the_market_observer_folder(checkout, monkeypatch):
     item = h["items"][0]
     assert item["verdict"] == "VALID" and item["analysed_sha"] is None
     s = item["summary"]
-    assert s["domain"] == "MARKET" and s["found"] == ["MARKET_SNAPSHOT_FRESHNESS"]
-    assert {k["code"]: k["verdict"] for k in s["checks"]}["MARKET_SNAPSHOT_FRESHNESS"] == "ALERT"
-    assert s["verdict_counts"]["ALERT"] == 1
+    assert s["domain"] == "MARKET" and s["found"] == ["CHAIN_MEO_LIVE"]
+    assert {k["code"]: k["verdict"] for k in s["checks"]}["CHAIN_MEO_LIVE"] == "WARN"
+    assert s["verdict_counts"]["ALERT"] == 0
 
 
 def test_registry_api_target_and_mission_agree():

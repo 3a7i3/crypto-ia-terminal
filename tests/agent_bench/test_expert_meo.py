@@ -248,7 +248,7 @@ def test_operator_relay_lets_only_get_on_the_exact_meo_feed_path_through():
     relay = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(relay)
     up_port, paths = relay.ROUTES[18090]
-    assert paths == {"/api/operator/v1/market", "/api/operator/v1/meo/publications"}
+    assert paths == {"/api/operator/v1/market", "/api/operator/v1/meo/publications", "/api/operator/v1/chain-health"}
 
     class Up(http.server.BaseHTTPRequestHandler):
         def do_GET(self):

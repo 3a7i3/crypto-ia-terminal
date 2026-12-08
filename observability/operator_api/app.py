@@ -939,6 +939,17 @@ def get_pilote_state():
     return Response(content=body, media_type="application/json", headers=headers)
 
 
+@app.get("/api/operator/v1/chain-health")
+def get_chain_health():
+    """STAB-1 : chaque maillon de la chaîne MEO → Pilote (OK / LATE / DOWN / UNKNOWN) et la mesure de
+    stabilité (drawdown du ledger PAPER, passages du tick). Lecture seule, aucune santé globale déduite."""
+    from observability.operator_api.chain_health_reader import read_chain
+    from observability.operator_api.host_capacity_reader import read_hosts
+
+    return JSONResponse(content=read_chain(_meo_publications_reader, _meo_live_reader, read_hosts),
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/operator/v1/meo/market-states")
 def get_meo_market_states():
     """Last 12 sealed MEO market states (5-minute buckets), each re-checked against its recorded sha256. GET only."""

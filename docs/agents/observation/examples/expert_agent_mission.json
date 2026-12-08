@@ -6,7 +6,7 @@
   },
   "contract": "cat.observation.expert-mission.v1",
   "domain": "AGENT_CYCLE_REVIEW",
-  "mission_id": "ca0097e5cb3697945f280ded4c980d32165827f689634dfb0d38ff0c4d4d945d",
+  "mission_id": "f9b8978212c4c0a9441c3acfad367631a4b99255850b1a035c7dae409bc9e0ac",
   "profile": {
     "blob_sha1": "57edb1dacdab3d9760f6feaeede40444980cad1c",
     "source_path": ".github/agents/expert-agent.agent.md"
@@ -14,7 +14,7 @@
   "targets": [
     {
       "agent_id": "market-observer",
-      "profile_blob_sha1": "d7a4946e6064d8e50b42b308f465aff3b3c78d5f",
+      "profile_blob_sha1": "31ec48c3f05e18a2ad9f72b3cceccabcc14ed416",
       "reports": "agent-reports/observation/market-observer",
       "rhythm_s": 600,
       "runner_id": "obs-market-ro-01"

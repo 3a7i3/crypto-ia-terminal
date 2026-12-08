@@ -5,7 +5,7 @@ Writes one bounded document (schema cat.host-capacity/1) atomically into a
 directory dedicated to this publisher. The host id and its role are declared
 by the operator (VM names and hostnames differ), never inferred.
 
-Usage: python3 -I -m observability.host_capacity --host agents --role agents --out DIR
+Usage: python3 -I observability/host_capacity.py --host agents --role agents --out DIR
 """
 from __future__ import annotations
 
