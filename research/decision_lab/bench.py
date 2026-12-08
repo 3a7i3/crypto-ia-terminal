@@ -18,7 +18,7 @@ from pathlib import Path
 from research.decision_lab import RUN_SCHEMA
 from research.decision_lab.canonical import encode, sha256
 
-DEFAULT_STRATEGIES = ("S-ADV-1", "S-CTRL-0")
+DEFAULT_STRATEGIES = ("S-ADV-1", "S-CTRL-0", "S-MOM-1", "S-MR-1", "S-VOL-1", "S-ADV-1M")
 
 
 def run(candles, states, strategies, rejected_states=None, label="") -> list:

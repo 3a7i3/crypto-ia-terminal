@@ -211,8 +211,20 @@ def test_cli_run_then_verify(tmp_path, capsys):
 
 
 def test_registry_and_isolation():
-    assert set(REGISTRY) == {"S-ADV-1", "S-CTRL-0"}
-    src = "\n".join(p.read_text() for p in Path("research/decision_lab").rglob("*.py"))
+    assert set(REGISTRY) == {
+        "S-ADV-1",
+        "S-CTRL-0",
+        "S-MOM-1",
+        "S-MR-1",
+        "S-VOL-1",
+        "S-ADV-1M",
+    }
+    bench_files = [
+        p
+        for p in Path("research/decision_lab").rglob("*.py")
+        if "collect" not in p.parts
+    ]
+    src = "\n".join(p.read_text() for p in bench_files)
     for forbidden in (
         "requests",
         "ccxt",
@@ -223,3 +235,195 @@ def test_registry_and_isolation():
         "exchange_client",
     ):
         assert not re.search(rf"\b{forbidden}\b", src), forbidden
+    # la collecte (lancée par l'opérateur) ne lit que l'API publique Kraken, jamais d'ordre ni de clé
+    collect = Path("research/decision_lab/collect/mdl_collect.py").read_text()
+    assert re.findall(r"https://[^\"/]+", collect) == ["https://api.kraken.com"]
+    for forbidden in ("AddOrder", "API-Key", "private", "ccxt", "requests"):
+        assert forbidden not in collect, forbidden
+
+
+def test_collect_candles_keeps_only_closed_and_is_write_once(tmp_path):
+    from research.decision_lab.collect import mdl_collect
+
+    now = 1_765_000_000
+
+    def fetch(url):
+        minutes = int(url.rsplit("=", 1)[1])
+        step = minutes * 60
+        last_open = now - now % step  # bougie en cours : doit être exclue
+        rows = [
+            [last_open - k * step, "1", "1.1", "0.9", "1.05", "1.0", "2.5", 7]
+            for k in range(30, -1, -1)
+        ]
+        return {"error": [], "result": {"XBTUSDT": rows, "last": last_open}}
+
+    path = mdl_collect.cmd_candles(
+        tmp_path, "XBTUSDT", "BTC/USDT", fetch=fetch, now_s=now
+    )
+    c = inputs.load_candles(path)
+    assert c.source == "KRAKEN_PUBLIC_OHLC"
+    for tf, rows in c.timeframes.items():
+        assert (
+            len(rows) == 30
+            and rows[-1]["ts_ms"] // 1000 + inputs.TF_MS[tf] // 1000 <= now
+        )
+    with pytest.raises(RuntimeError, match="existe déjà"):
+        mdl_collect.cmd_candles(tmp_path, "XBTUSDT", "BTC/USDT", fetch=fetch, now_s=now)
+    with pytest.raises(RuntimeError, match="Kraken"):
+        mdl_collect.parse_ohlc({"error": ["EGeneral:Too many requests"]}, 60, now)
+
+
+def test_archive_states_write_once_and_sha_checked(tmp_path):
+    from research.decision_lab.collect import mdl_collect
+
+    root = _states(tmp_path, [T0, T0 + 300_000])
+    dst = tmp_path / "archive"
+    assert mdl_collect.cmd_archive(root, dst)["copied"] == 2
+    assert mdl_collect.cmd_archive(root, dst) == {
+        "copied": 0,
+        "already": 2,
+        "missing": 0,
+        "sha_mismatch": 0,
+    }
+    from observability.meo_spot_overview import seal_state
+
+    seal_state(
+        root,
+        {
+            "received_ms": T0 + 600_000,
+            "catalogue": {},
+            "aligned": True,
+            "source_errors": [],
+            "coverage": {},
+            "receipt_skew_ms": 1,
+            "state": {},
+            "rows": [],
+        },
+    )
+    bad = max(root.glob("*/meo-market-state-*.json"))
+    bad.write_text(bad.read_text() + " ")
+    assert mdl_collect.cmd_archive(root, dst)["sha_mismatch"] == 1
+    load = inputs.load_meo_states(dst)
+    assert len(load.states) == 2 and not load.rejected
+
+
+def test_report_describes_without_ranking(tmp_path):
+    from research.decision_lab import report
+
+    c = inputs.load_candles(_candles(tmp_path))
+    lines = bench.run(c, [], [AdvisorBaseline(), NeverEnter()])
+    rep = report.build(lines, c)
+    assert (
+        rep["schema"] == "decision-report/1"
+        and rep["ranking"] == "NONE"
+        and rep["fees"] == "NOT_INCLUDED"
+    )
+    assert rep["execution_authority"] is False and rep["n_cases"] == lines[0]["n_cases"]
+    ctrl = rep["strategies"]["S-CTRL-0"]
+    assert ctrl["entry_rate"] == 0 and ctrl["what_followed_entries"]["+1h"] == {
+        "n": 0,
+        "unknown": 0,
+    }
+    # au-delà de la fin des données : UNKNOWN, jamais 0
+    assert rep["base_rate_all_cases_long_sign"]["+24h"]["unknown"] == 24
+    adv = rep["strategies"]["S-ADV-1"]
+    assert sum(adv["actions"].values()) == adv["n_cases"]
+    assert rep["agreement"]["S-ADV-1|S-CTRL-0"]["cases"] == rep["n_cases"]
+    assert report.build(lines, c) == rep  # déterministe
+    (tmp_path / "other").mkdir()
+    other = inputs.load_candles(_candles(tmp_path / "other", 150))
+    with pytest.raises(ValueError, match="bougies"):
+        report.build(lines, other)
+
+
+def _trend_case(step, n1=96, n4=60, shock=0.0):
+    """Série régulière (+step par bougie) ; shock = variation de la dernière bougie 1h."""
+
+    def rows(n, tf_ms):
+        out, p = [], 100.0
+        for i in range(n):
+            o, p = p, p * (1 + step)
+            if tf_ms == H and i == n - 1:
+                p = o * (1 + shock)
+            out.append(
+                {
+                    "ts_ms": T0 + i * tf_ms,
+                    "open": o,
+                    "high": max(o, p) * 1.001,
+                    "low": min(o, p) * 0.999,
+                    "close": p,
+                    "volume": 1.0,
+                }
+            )
+        return out
+
+    as_of = T0 + n1 * H
+    return inputs.Case(
+        "X@1",
+        "BTC/USDT",
+        as_of,
+        {"1h": rows(n1, H), "4h": rows(n4, 4 * H)},
+        {},
+        "0" * 64,
+        None,
+        "UNKNOWN",
+    )
+
+
+def test_families_behave_as_named():
+    from research.decision_lab.strategies import families as fam
+
+    up, down = _trend_case(0.002), _trend_case(-0.002)
+    assert fam.TrendFollowing().decide(up).action == "ENTER_LONG"
+    assert fam.TrendFollowing().decide(down).action == "ENTER_SHORT"
+    # retour à la moyenne : jamais contre la tendance 4h
+    assert fam.MeanReversion().decide(down).action in ("NO_ENTRY",)
+    crash_in_uptrend = _trend_case(0.002, shock=-0.08)
+    assert fam.VolatilityBreakout().decide(crash_in_uptrend).action == "ENTER_SHORT"
+    assert fam.VolatilityBreakout().decide(_trend_case(0.0)).reasons == (
+        "INSIDE_24H_CHANNEL",
+    )
+    short = inputs.Case(
+        "X@0", "X", 0, {"1h": up.mtf_candles["1h"][:10]}, {}, "0" * 64, None, "UNKNOWN"
+    )
+    for cls in (fam.TrendFollowing, fam.MeanReversion, fam.VolatilityBreakout):
+        assert cls().decide(short).action == "ABSTAIN"
+
+
+def test_meo_gated_baseline(tmp_path):
+    from research.decision_lab.strategies import families as fam
+
+    case = _trend_case(0.002)
+    g = fam.AdvisorBaselineMeoGated()
+    assert g.decide(case).reasons == ("MEO_CONTEXT_UNKNOWN",)
+    st = inputs.SealedState(0, "f", "0" * 64, {"aligned": True, "source_errors": []})
+    ok = inputs.Case(
+        case.case_id,
+        case.symbol,
+        case.as_of_ms,
+        case.mtf_candles,
+        {},
+        "0" * 64,
+        st,
+        "VERIFIED",
+    )
+    d, base = g.decide(ok), AdvisorBaseline().decide(ok)
+    assert (
+        d.action == base.action
+        and d.reasons[0] == "MEO_CONTEXT_OK"
+        and d.score == base.score
+    )
+    bad = inputs.SealedState(
+        0, "f", "0" * 64, {"aligned": True, "source_errors": ["mexc"]}
+    )
+    err = inputs.Case(
+        case.case_id,
+        case.symbol,
+        case.as_of_ms,
+        case.mtf_candles,
+        {},
+        "0" * 64,
+        bad,
+        "VERIFIED",
+    )
+    assert g.decide(err).reasons == ("MEO_SOURCE_ERRORS",)
