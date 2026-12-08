@@ -81,3 +81,31 @@ describe("MEO multi-exchange · vue", () => {
     await waitFor(() => expect(container.querySelectorAll("button:not([class])")).toHaveLength(0));
   });
 });
+
+describe("MEO multi-exchange · état du marché", () => {
+  const state = { overall: { comparable: 78, mexc_above: 48, mexc_above_pct: 61.5, median_mid_diff_bp: 3.1, p90_abs_mid_diff_bp: 42,
+    positive_gaps: 9, persistent_gaps: 4, identity_checks: 1 }, persistent_streak: 5, identity_check_bp: 100,
+    sentence: "Sur 78 paires comparables, MEXC cote au-dessus de Kraken pour 61,5 % (milieu de fourchette).",
+    by_quote: { USDT: { comparable: 60, mexc_above_pct: 65, median_mid_diff_bp: 4, p90_abs_mid_diff_bp: 40 }, USD: { comparable: 12 } } };
+  it("shows the producer sentence, the large figures and the last sealed state with its fingerprint", async () => {
+    const loadSealed = vi.fn(async () => ({ schema: "meo-market-states/1" as const, states: [
+      { bucket_start_ms: Date.UTC(2026, 11, 8, 7, 15), file: "20261208/x.json", sha256: "abcdef0123456789", verified: true, state: null }] }));
+    render(<MeoSpotOverview load={async () => ({ ...overview, state })} loadSealed={loadSealed} />);
+    expect(await screen.findByText(state.sentence)).toBeInTheDocument();
+    const kpis = screen.getByRole("heading", { name: "État du marché entre plateformes" }).closest("section")!;
+    expect(within(kpis).getByText("61,5 %")).toBeInTheDocument();
+    expect(within(kpis).getByText("+3,1 pb")).toBeInTheDocument();
+    expect(within(kpis).getByRole("table")).toHaveTextContent("USDT");
+    expect(await within(kpis).findByText(/Dernier état scellé 07:15:00 UTC · empreinte vérifiée · sha abcdef012345/)).toBeInTheDocument();
+  });
+  it("an unavailable sealed ledger is not an absence of state", async () => {
+    render(<MeoSpotOverview load={async () => ({ ...overview, state })} loadSealed={async () => { throw new Error("503"); }} />);
+    expect(await screen.findByText(/États scellés indisponibles/)).toBeInTheDocument();
+  });
+  it("shows the quantity shown on both legs of a positive gap", async () => {
+    const rows2 = overview.rows.map(r => r.pair === "BTC/USDT" ? { ...r, top_qty_base: "0.5", top_notional_quote: "50.2" } : r);
+    render(<MeoSpotOverview load={async () => ({ ...overview, rows: rows2 })} loadSealed={async () => { throw new Error("x"); }} />);
+    expect(await screen.findByText(/sur 0,5 BTC affichés ≈ 50,2 USDT/)).toBeInTheDocument();
+    expect(screen.getAllByText("quantité affichée inconnue").length).toBeGreaterThan(0);
+  });
+});

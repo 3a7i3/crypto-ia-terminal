@@ -32,7 +32,8 @@ def test_pair_observers_preserve_market_units_and_unknowns():
     assert len(compare(markets, True, {})) == 2
     btc = observations["BTC/USD"]["Kraken"]
     assert btc == {"last": "100", "volume_base_24h": "5", "range_pct_24h": 20.0,
-                   "spread_bp": 200.0, "missing": []}
+                   "spread_bp": 200.0, "missing": [], "bbo_qty": [None, None], "volume_quote_24h": None,
+                   "volume_quote_method": None, "source_time_ms": None}
     mexc = observations["BTC/USDT"]["MEXC"]
     assert mexc["volume_base_24h"] is None
     assert "BBO_UNAVAILABLE" in mexc["missing"]
@@ -87,3 +88,90 @@ def test_history_route_is_get_only_and_validates_pair():
     missing = client.get("/api/operator/v1/meo/spot-history?pair=BTC/USDT")
     assert missing.status_code in (200, 503)
     assert client.post("/api/operator/v1/meo/spot-history?pair=BTC/USDT").status_code == 405
+
+
+def _row(pair, k, m, kq=("2", "3"), mq=("5", "7")):
+    from observability.meo_spot_overview import compare, enrich_comparison, quote
+
+    row = compare(({pair: quote(*k)}, {pair: quote(*m)}), True, {})[0]
+    row["observations"] = {"Kraken": {"bbo_qty": list(kq)}, "MEXC": {"bbo_qty": list(mq)}}
+    enrich_comparison(row)
+    return row
+
+
+def test_bbo_quantities_and_quote_volume_are_read_as_sent():
+    from observability.meo_spot_overview import market_maps
+
+    docs = [{"result": {"K1": {"status": "online", "wsname": "KAS/USDT"}}},
+            {"symbols": [{"status": "1", "isSpotTradingAllowed": True, "symbol": "KASUSDT",
+                          "baseAsset": "KAS", "quoteAsset": "USDT"}]}]
+    ticks = [{"result": {"K1": {"b": ["1.0", "12", "12.5"], "a": ["1.1", "4", "4.25"], "c": ["1.05"],
+                                "v": ["1", "10"], "p": ["1", "2"], "l": ["1", "1"], "h": ["1", "2"]}}},
+             [{"symbol": "KASUSDT", "bidPrice": "1.2", "askPrice": "1.3", "bidQty": "30", "askQty": "0",
+               "quoteVolume": "123.4", "closeTime": 1796714303000}]]
+    _, obs = market_maps(docs, ticks)
+    assert obs["KAS/USDT"]["Kraken"]["bbo_qty"] == ["12.5", "4.25"]
+    assert obs["KAS/USDT"]["Kraken"]["volume_quote_24h"] == "20"
+    assert obs["KAS/USDT"]["Kraken"]["volume_quote_method"] == "BASE_VOLUME_X_VWAP_24H"
+    assert obs["KAS/USDT"]["MEXC"]["bbo_qty"] == ["30", None]       # 0 shown at the ask = not a usable quantity
+    assert obs["KAS/USDT"]["MEXC"]["source_time_ms"] == 1796714303000
+
+
+def test_direction_quantity_uses_both_legs():
+    row = _row("A/USDT", ("99", "100"), ("101", "102"))      # buy Kraken ask, sell MEXC bid
+    assert row["direction"] == "Kraken → MEXC"
+    assert row["top_qty_base"] == "3" and row["top_notional_quote"] == "300.00000000"
+    assert row["mid_diff_bp"] == round((101.5 / 99.5 - 1) * 10000, 4)
+    assert _row("A/USDT", ("99", "100"), ("101", "102"), kq=(None, None))["top_qty_base"] is None
+
+
+def test_market_state_by_quote_never_merged():
+    from observability.meo_spot_overview import market_state
+
+    rows = [_row("A/USDT", ("99", "100"), ("101", "102")), _row("B/USDT", ("101", "102"), ("99", "100")),
+            _row("C/USD", ("10", "11"), ("10", "11")), {"pair": "D/USDT", "books": {"Kraken": None}}]
+    rows[0]["streak"] = 6
+    state = market_state(rows)
+    assert state["overall"]["comparable"] == 3
+    assert state["overall"]["mexc_above"] == 1
+    assert state["overall"]["persistent_gaps"] == 1
+    assert list(state["by_quote"]) == ["USDT", "USD"]
+    assert state["by_quote"]["USD"]["mexc_above"] == 0
+    assert "Sur 3 paires comparables" in state["sentence"]
+    assert market_state([])["sentence"].startswith("Aucune paire comparable")
+
+
+def test_sealed_state_is_write_once_ledgered_and_purged(tmp_path):
+    import hashlib
+    import json
+
+    from observability.meo_spot_overview import market_state, seal_state
+
+    rows = [_row("A/USDT", ("99", "100"), ("101", "102"))]
+    doc = {"received_ms": 1_796_714_303_922, "catalogue": "20261208T070700Z", "aligned": True, "source_errors": {},
+           "coverage": {}, "receipt_skew_ms": 16, "rows": rows, "state": market_state(rows)}
+    old = tmp_path / "20261130"
+    old.mkdir()
+    (old / "x.json").write_text("{}")
+    entry = seal_state(tmp_path, doc)
+    assert entry["file"] == "20261208/meo-market-state-20261208T0715Z.json"
+    data = (tmp_path / entry["file"]).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == entry["sha256"]
+    body = json.loads(data)
+    assert body["nature"] == "HISTORICAL" and body["execution_authority"] is False
+    assert body["rows"][0]["pair"] == "A/USDT"
+    assert seal_state(tmp_path, {**doc, "received_ms": doc["received_ms"] + 60_000}) is None   # same bucket
+    assert not old.exists()                                                                   # > 7 days
+    assert len((tmp_path / "ledger.jsonl").read_text().splitlines()) == 1
+    index = json.loads((tmp_path / "index.json").read_text())
+    assert index["schema"] == "meo-market-states-index/1" and index["entries"] == [entry]
+
+
+def test_market_states_route_get_only():
+    from fastapi.testclient import TestClient
+
+    from observability.operator_api import app as api_app
+
+    client = TestClient(api_app.app)
+    assert client.get("/api/operator/v1/meo/market-states").status_code in (200, 503)
+    assert client.post("/api/operator/v1/meo/market-states").status_code == 405

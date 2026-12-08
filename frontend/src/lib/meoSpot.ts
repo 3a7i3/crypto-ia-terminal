@@ -8,7 +8,19 @@ export type Venue = typeof VENUES[number];
 export type SpotObservation = {
   last: string | null; spread_bp: number | null; volume_base_24h: string | null;
   range_pct_24h: number | null; missing: string[];
+  bbo_qty?: [string | null, string | null]; volume_quote_24h?: string | null; volume_quote_method?: string | null;
+  source_time_ms?: number | null;
 };
+export type StateSummary = {
+  comparable: number; mexc_above?: number; mexc_above_pct?: number; median_mid_diff_bp?: number;
+  p90_abs_mid_diff_bp?: number; positive_gaps?: number; persistent_gaps?: number; identity_checks?: number;
+};
+export type MarketState = {
+  overall: StateSummary; sentence: string; persistent_streak: number; identity_check_bp: number;
+  by_quote: Record<string, StateSummary>;
+};
+export type SealedState = { bucket_start_ms: number; file: string; sha256: string; verified: boolean; state: MarketState | null; comparable?: number | null };
+export type SealedStates = { schema: "meo-market-states/1"; states: SealedState[] };
 export type SpotRow = {
   pair: string;
   books: Partial<Record<Venue, [string, string] | null>>;
@@ -16,6 +28,9 @@ export type SpotRow = {
   gap_bp?: number;
   direction?: string;
   streak?: number;
+  mid_diff_bp?: number;
+  top_qty_base?: string | null;
+  top_notional_quote?: string | null;
 };
 export type SpotOverview = {
   schema: "meo-spot-overview/1";
@@ -26,6 +41,7 @@ export type SpotOverview = {
   received_ms: number;
   aligned?: boolean;
   catalogue?: string;
+  state?: MarketState;
   rows: SpotRow[];
 };
 export type SpotHistoryPoint = [number, number, "K>M" | "M>K"];
@@ -134,3 +150,12 @@ export const MISSING_LABEL: Record<string, string> = {
 
 /** Single-detailed-observer registry: today only Kraken spot BTC/USDT has the A01–A06 trade chain. */
 export const DETAILED_OBSERVATION: Record<string, Venue> = { "BTC/USDT": "Kraken" };
+
+export async function fetchSealedStates(signal?: AbortSignal): Promise<SealedStates> {
+  const response = await fetch("/api/operator/v1/meo/market-states", { signal, cache: "no-store" });
+  if (!response.ok) throw new Error("unavailable");
+  const next = await response.json();
+  if (next?.schema !== "meo-market-states/1" || !Array.isArray(next.states)) throw new Error("schema");
+  return next as SealedStates;
+}
+export const formatSignedBp = (value: number) => (value > 0 ? "+" : "") + formatBp(value);

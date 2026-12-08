@@ -876,3 +876,33 @@ def get_meo_spot_history(pair: str = ""):
         return JSONResponse(status_code=503, content={"error_code": "SPOT_HISTORY_UNAVAILABLE"}, headers=headers)
     return JSONResponse(content={"schema": "meo-spot-history/1", "pair": pair, "window_ms": doc["window_ms"],
                                  "updated_ms": doc["updated_ms"], "points": points}, headers=headers)
+
+
+@app.get("/api/operator/v1/meo/market-states")
+def get_meo_market_states():
+    """Last 12 sealed MEO market states (5-minute buckets), each re-checked against its recorded sha256. GET only."""
+    import hashlib
+    import json
+
+    headers = {"Cache-Control": "no-store"}
+    root = Path("/var/lib/cat-meo-overview/states")
+    try:
+        index = json.loads((root / "index.json").read_bytes())
+        if index.get("schema") != "meo-market-states-index/1":
+            raise ValueError("index")
+        states = []
+        for entry in reversed(index["entries"][-12:]):
+            if not isinstance(entry.get("file"), str) or ".." in entry["file"]:
+                raise ValueError("ledger")
+            try:
+                data = (root / entry["file"]).read_bytes()
+            except OSError:
+                states.append({**entry, "verified": False, "state": None})
+                continue
+            verified = hashlib.sha256(data).hexdigest() == entry["sha256"]
+            body = json.loads(data) if verified else {}
+            states.append({**entry, "verified": verified, "state": body.get("state"),
+                           "comparable": len(body.get("rows", [])) if verified else None})
+    except (OSError, ValueError, KeyError, TypeError):
+        return JSONResponse(status_code=503, content={"error_code": "MARKET_STATES_UNAVAILABLE"}, headers=headers)
+    return JSONResponse(content={"schema": "meo-market-states/1", "nature": "HISTORICAL", "states": states}, headers=headers)

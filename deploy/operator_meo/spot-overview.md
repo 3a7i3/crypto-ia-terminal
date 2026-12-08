@@ -48,3 +48,19 @@ dropped at each write; a missing minute stays missing. The API serves one pair a
 time, GET only: /api/operator/v1/meo/spot-history?pair=BTC/USDT (503 when the file
 is older than 90 s). The history describes gross gaps; it does not qualify one as
 unusual (thresholds belong to L3 and need an operator decision).
+
+## Market state and sealed states (MEO-MX-02)
+
+Each collection adds to overview.json: per comparable row `mid_diff_bp` (MEXC mid vs Kraken mid),
+`top_qty_base` / `top_notional_quote` (smaller of the quantities shown on the two legs of the
+direction — shown, not executable), per venue `bbo_qty`, `volume_quote_24h` (MEXC quoteVolume;
+Kraken base volume × 24 h VWAP) and MEXC `source_time_ms` (closeTime). `state` describes the
+cross-venue picture overall and by quote currency (never merged) with a deterministic sentence.
+
+The first collection of each 5-minute bucket writes a write-once sealed file
+/var/lib/cat-meo-overview/states/<YYYYMMDD>/meo-market-state-<stamp>.json (schema
+meo-market-state/1, nature HISTORICAL, execution_authority false) and appends its sha256 to
+states/ledger.jsonl (audit) and states/index.json (last 24 h, the file the API reads). Day folders
+older than 7 days are deleted with their ledger lines.
+GET /api/operator/v1/meo/market-states returns the last 12 entries, each re-checked against its
+recorded sha256. These sealed states are the only MEO input meant for a future decision domain (B02).

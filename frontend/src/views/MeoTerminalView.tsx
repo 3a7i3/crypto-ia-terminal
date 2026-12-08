@@ -3,7 +3,6 @@ import { DISCONNECTED, producerLabel, readMeoCollection, reportFilename, type Me
 import { fetchMeoFeed } from "../lib/meoFeedClient";
 import { fetchMeoLive, MEO_LIVE_REFRESH_MS, type MeoLive } from "../lib/meoLive";
 import { MeoSpotOverview } from "./MeoSpotOverview";
-import { MeoLiveTape } from "./MeoLiveTape";
 import "./meo-terminal.css";
 import { MeoActivityRibbon } from "./MeoActivityRibbon";
 import { MeoObserverBoard, sliceLabel, sliceOf } from "./MeoObserverBoard";
@@ -136,7 +135,8 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
         <div><dt>FLUX GÉNÉRÉ</dt><dd>{inUtc(collection.generatedAt)}</dd></div>
       </>}
     </dl>
-    {!demo && live && <MeoLiveTape live={live} />}
+    {/* 2026-12-08 (Mathieu) : le ruban des transactions live n’est plus affiché ; la collecte live continue et
+        alimente les valeurs directes A01–A06 ci-dessous. Composant MeoLiveTape conservé (ARCHIVE). */}
     {connected && <MeoObserverBoard reports={reports} live={live?.kind === "live" ? live.tape.observers ?? null : live ? null : undefined} onOpen={id => { setQuery(""); setSelectedId(id); }} />}
     {connected && expert && <section className="meo-expert" aria-label="Avis de l’expert sur les tranches MEO">
       <ExpertReviewBlock state={expert} title="Avis de l’expert · tranches MEO" rulesLabel="M1–M5" unit="tranche" />

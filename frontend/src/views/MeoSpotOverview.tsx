@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ageLabel, baseOf, comparable, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp,
+  ageLabel, baseOf, comparable, fetchSealedStates, formatSignedBp, quoteOf, type MarketState, type SealedStates, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp,
   formatPct, formatQuantity, MEO_SPOT_REFRESH_MS, MISSING_LABEL, quoteCurrencies, selectRows, shortlist, utcTime,
   VENUES, venuesOf, type Filters, type SortKey, type SpotHistory, type SpotOverview, type SpotRow, type Venue,
 } from "../lib/meoSpot";
@@ -14,8 +14,9 @@ type State = { kind: "loading" } | { kind: "ready"; data: SpotOverview } | { kin
 /** MEO multi-exchange. N1 univers, N2 à approfondir, N3 détail d'un marché. Lecture seule, GET uniquement :
  * aucune action, aucun ordre, aucun verdict. Les écarts sont ceux du producteur, bruts et hors frais. */
 export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchSpotHistory, refreshMs = MEO_SPOT_REFRESH_MS,
-  onOpenDetailed }: {
+  onOpenDetailed, loadSealed = fetchSealedStates }: {
   load?: (signal?: AbortSignal) => Promise<SpotOverview>;
+  loadSealed?: (signal?: AbortSignal) => Promise<SealedStates>;
   loadHistory?: (pair: string, signal?: AbortSignal) => Promise<SpotHistory>;
   refreshMs?: number;
   onOpenDetailed?: () => void;
@@ -53,6 +54,7 @@ export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchS
     {state.kind === "loading" && <p className="meo-secondary">Lecture des cotations…</p>}
     {state.kind === "unavailable" && <p role="alert" className="meo-mx-alert">Cotations indisponibles ou périmées (plus de 90 s). Ce n’est pas un univers vide.</p>}
     {data && <>
+      {data.state && <MarketStatePanel state={data.state} loadSealed={loadSealed} refreshMs={refreshMs} />}
       <StatusBand data={data} now={now} />
       {selected && row ? <MarketDetail row={row} data={data} loadHistory={loadHistory}
         back={() => { setSelected(undefined); window.requestAnimationFrame(() => document.getElementById("meo-mx-n1")?.focus()); }} onOpenDetailed={onOpenDetailed} />
@@ -61,6 +63,53 @@ export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchS
           <Universe rows={data.rows} open={setSelected} />
         </>}
     </>}
+  </section>;
+}
+
+type SealedView = { kind: "loading" } | { kind: "ready"; sealed: SealedStates } | { kind: "unavailable" };
+
+/** Synthèse « état du marché entre plateformes » : valeurs et phrase du producteur, jamais recalculées ici. */
+function MarketStatePanel({ state, loadSealed, refreshMs }: { state: MarketState; loadSealed: (signal?: AbortSignal) => Promise<SealedStates>; refreshMs: number }) {
+  const [sealed, setSealed] = useState<SealedView>({ kind: "loading" });
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const tick = async () => {
+      try { const next = await loadSealed(controller.signal); if (!controller.signal.aborted) setSealed({ kind: "ready", sealed: next }); }
+      catch { if (!controller.signal.aborted) setSealed({ kind: "unavailable" }); }
+      if (!controller.signal.aborted) timer = window.setTimeout(() => void tick(), Math.max(refreshMs * 4, 60_000));
+    };
+    void tick();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [loadSealed, refreshMs]);
+  const o = state.overall;
+  const quotes = Object.entries(state.by_quote).slice(0, 4);
+  const last = sealed.kind === "ready" ? sealed.sealed.states[0] : undefined;
+  return <section className="meo-mx-state" aria-labelledby="meo-mx-state-title">
+    <h3 id="meo-mx-state-title">État du marché entre plateformes</h3>
+    <p className="meo-mx-sentence">{state.sentence}</p>
+    <dl className="meo-mx-kpis">
+      <div><dt>Paires comparables</dt><dd>{o.comparable}</dd></div>
+      <div><dt>MEXC au-dessus de Kraken</dt><dd>{o.mexc_above_pct === undefined ? "—" : `${String(o.mexc_above_pct).replace(".", ",")} %`}</dd></div>
+      <div><dt>Écart médian (milieux)</dt><dd>{o.median_mid_diff_bp === undefined ? "—" : `${formatSignedBp(o.median_mid_diff_bp)} pb`}</dd></div>
+      <div><dt>90 % des écarts sous</dt><dd>{o.p90_abs_mid_diff_bp === undefined ? "—" : `${formatBp(o.p90_abs_mid_diff_bp)} pb`}</dd></div>
+      <div><dt>Écarts positifs persistants</dt><dd>{o.persistent_gaps ?? "—"}<small> / {o.positive_gaps ?? "—"} positifs · ≥ {state.persistent_streak} relevés</small></dd></div>
+      <div data-warn={(o.identity_checks ?? 0) > 0 || undefined}><dt>Identité à vérifier</dt><dd>{o.identity_checks ?? "—"}<small> écart ≥ 1 %</small></dd></div>
+    </dl>
+    {!!quotes.length && <table className="meo-mx-quotes">
+      <caption>Par devise de cotation (jamais fusionnées)</caption>
+      <thead><tr><th scope="col">Cotation</th><th scope="col">Paires</th><th scope="col">MEXC au-dessus</th><th scope="col">Écart médian</th><th scope="col">p90</th></tr></thead>
+      <tbody>{quotes.map(([quote, q]) => <tr key={quote}>
+        <th scope="row">{quote}</th><td>{q.comparable}</td>
+        <td>{q.mexc_above_pct === undefined ? "—" : `${String(q.mexc_above_pct).replace(".", ",")} %`}</td>
+        <td>{q.median_mid_diff_bp === undefined ? "—" : `${formatSignedBp(q.median_mid_diff_bp)} pb`}</td>
+        <td>{q.p90_abs_mid_diff_bp === undefined ? "—" : `${formatBp(q.p90_abs_mid_diff_bp)} pb`}</td>
+      </tr>)}</tbody>
+    </table>}
+    <p className="meo-mx-sealed" role="status">{sealed.kind === "loading" ? "Lecture des états scellés…"
+      : sealed.kind === "unavailable" ? "États scellés indisponibles. Ce n’est pas une absence d’état."
+      : !last ? "Aucun état scellé pour l’instant."
+      : <>Dernier état scellé {utcTime(last.bucket_start_ms)} · {last.verified ? "empreinte vérifiée" : "EMPREINTE NON VÉRIFIÉE"} · sha {last.sha256.slice(0, 12)} · {sealed.sealed.states.length} dernier(s) état(s) lus · un toutes les 5 min, gardés 7 jours, lus seuls par la future Décision</>}</p>
   </section>;
 }
 
@@ -77,7 +126,7 @@ function StatusBand({ data, now }: { data: SpotOverview; now: number }) {
       <div><dt>ÉCART DE RÉCEPTION</dt><dd>{data.receipt_skew_ms === null ? "indisponible" : `${data.receipt_skew_ms} ms`}</dd></div>
       <div><dt>SOURCES</dt><dd data-state={errors.length ? "warn" : "ok"}>{errors.length ? errors.map(([n, r]) => `${n} ${r}`).join(" · ") : "2/2 répondent"}</dd></div>
     </dl>
-    <p className="meo-mx-limits">Écarts bruts entre meilleur vendeur et meilleur acheteur affichés, hors frais et sans quantité. Rapprochement par symbole : l’identité des actifs reste à vérifier. Âge des prix à la source inconnu.</p>
+    <p className="meo-mx-limits">Écarts bruts entre meilleur vendeur et meilleur acheteur affichés, hors frais ; la quantité indiquée est celle affichée au meilleur prix, pas une quantité exécutable. Rapprochement par symbole : l’identité des actifs reste à vérifier. Âge des prix à la source inconnu.</p>
   </>;
 }
 
@@ -92,6 +141,7 @@ function Shortlist({ rows, open, aligned }: { rows: SpotRow[]; open: (pair: stri
           <span className="meo-mx-gap">+{formatBp(row.gap_bp ?? 0)} pb</span>
           <span className="meo-mx-dir">{row.direction}</span>
           <span className="meo-mx-reason">ÉCART_POSITIF · {row.streak} relevé(s) consécutif(s)</span>
+          <span className="meo-mx-qty">{row.top_qty_base ? <>sur {formatQuantity(row.top_qty_base)} {baseOf(row.pair)} affichés{row.top_notional_quote ? <> ≈ {formatQuantity(row.top_notional_quote)} {quoteOf(row.pair)}</> : null}</> : "quantité affichée inconnue"}</span>
           <span className="meo-mx-caveat">{(row.gap_bp ?? 0) >= 100 ? "Écart ≥ 1 % : vérifier d’abord l’identité de l’actif" : "Caractère inhabituel non établi"}</span>
         </button>
       </li>)}</ol>}
@@ -121,7 +171,7 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
         {SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     </div>
     <p className="meo-secondary" role="status">{selected.length} résultat(s){selected.length > limit ? ` · ${limit} affichés` : ""}</p>
-    <table className="meo-mx-table">
+    <div className="meo-mx-scroll"><table className="meo-mx-table">
       <thead><tr>
         {SORTS.slice(0, 3).map(([key, label]) => <SortHeader key={key} id={key} label={label} sort={sort} descending={descending} sortBy={sortBy} />)}
         <th scope="col">Sens</th>
@@ -137,7 +187,7 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
           <td data-label="Écart" className="meo-mx-num" data-sign={row.gap_bp === undefined ? undefined : row.gap_bp > 0 ? "pos" : "neg"}>
             {row.gap_bp === undefined ? <span className="meo-mx-unknown">non comparable</span> : formatBp(row.gap_bp)}</td>
           <td data-label="Série" className="meo-mx-num">{comparable(row) ? row.streak : "—"}</td>
-          <td data-label="Sens">{row.direction ?? "—"}</td>
+          <td data-label="Sens" className="meo-mx-num" title={row.direction}>{row.direction ? shortDirection(row.direction) : "—"}</td>
           {VENUES.map(v => <td key={v} data-label={v} className="meo-mx-num">{book(row, v)}</td>)}
           <td data-label="Spread" className="meo-mx-num">{VENUES.filter(v => v in row.books).map(v => {
             const s = row.observations?.[v]?.spread_bp; return <span key={v} title={v}>{v[0]} {s === null || s === undefined ? "inconnu" : formatBp(s)}</span>; })}</td>
@@ -146,10 +196,12 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
           <td data-label="Couverture"><span className="meo-mx-cov" data-coverage={cov}>{COVERAGE_LABEL[cov]}</span></td>
         </tr>;
       })}</tbody>
-    </table>
+    </table></div>
     {selected.length > limit && <button className="meo-button meo-mx-more" type="button" onClick={() => setLimit(l => l + PAGE)}>Afficher {Math.min(PAGE, selected.length - limit)} de plus</button>}
   </section>;
 }
+
+const shortDirection = (direction: string) => direction.replace("Kraken", "K").replace("MEXC", "M");
 
 function SortHeader({ id, label, sort, descending, sortBy }: { id: SortKey; label: string; sort: SortKey; descending: boolean; sortBy: (k: SortKey) => void }) {
   const active = sort === id;
@@ -189,6 +241,8 @@ function MarketDetail({ row, data, loadHistory, back, onOpenDetailed }: {
           <dt>A02 · Flux agresseur</dt><dd>transactions détaillées requises</dd>
           <dt>A03 · Spread</dt><dd>{obs?.spread_bp == null ? "inconnu" : `${formatBp(obs.spread_bp)} pb`}</dd>
           <dt>A04 · Volume 24 h</dt><dd title={obs?.volume_base_24h ?? undefined}>{obs?.volume_base_24h == null ? "inconnu" : `${formatQuantity(obs.volume_base_24h)} ${baseOf(row.pair)}`}</dd>
+          <dt>Quantité au meilleur prix</dt><dd>{obs?.bbo_qty ? `${obs.bbo_qty[0] ?? "inconnue"} / ${obs.bbo_qty[1] ?? "inconnue"} ${baseOf(row.pair)}` : "inconnue"}</dd>
+          <dt>Volume 24 h en {quoteOf(row.pair)}</dt><dd title={obs?.volume_quote_method ?? undefined}>{obs?.volume_quote_24h == null ? "inconnu" : `${formatQuantity(obs.volume_quote_24h)} ${quoteOf(row.pair)}`}</dd>
           <dt>A05 · Amplitude 24 h</dt><dd>{obs?.range_pct_24h == null ? "inconnue" : formatPct(obs.range_pct_24h)}</dd>
           <dt>A06 · Couverture</dt><dd>{!obs ? "observation absente" : obs.missing.length ? obs.missing.map(m => MISSING_LABEL[m] ?? m).join(", ") : "champs présents"} · heure du prix à la source inconnue</dd>
         </dl>

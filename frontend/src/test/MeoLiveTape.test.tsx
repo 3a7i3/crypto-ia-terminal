@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchMeoLive, readMeoLiveTape, type MeoLiveTape } from "../lib/meoLive";
+import { MeoLiveTape as MeoLiveTapeView } from "../views/MeoLiveTape";
 import { MeoTerminalRoute, MeoTerminalView } from "../views/MeoTerminalView";
 
 const tape: MeoLiveTape & Record<string, unknown> = {
@@ -23,8 +24,14 @@ const tape: MeoLiveTape & Record<string, unknown> = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Terminal MEO raw live tape (MEO-LIVE-01)", () => {
-  it("shows the live lines with their exact Kraken text, the current minute and the price line", () => {
+  it("2026-12-08: the terminal no longer shows the trade tape (the machine reads it, the operator does not)", () => {
     render(<MeoTerminalView live={{ kind: "live", tape: readMeoLiveTape(tape)! }} />);
+    expect(screen.queryByRole("region", { name: "Ruban live" })).toBeNull();
+    expect(screen.queryByText("0.00120000")).toBeNull();
+  });
+
+  it("shows the live lines with their exact Kraken text, the current minute and the price line", () => {
+    render(<MeoLiveTapeView live={{ kind: "live", tape: readMeoLiveTape(tape)! }} />);
     const section = screen.getByRole("region", { name: "Ruban live" });
     expect(within(section).getByText("LIVE · brut, non analysé")).toBeInTheDocument();
     expect(within(section).getByRole("status")).toHaveTextContent("EN DIRECT · dernière trame 20:01:04 UTC");
@@ -42,13 +49,13 @@ describe("Terminal MEO raw live tape (MEO-LIVE-01)", () => {
 
   it("states an interruption with its time and reason, never as an empty tape", () => {
     const stopped = { ...tape, state: "INTERRUPTED", state_reason: "SLICE_SEALED", state_since: "2026-12-06T20:15:00.100Z" };
-    render(<MeoTerminalView live={{ kind: "live", tape: readMeoLiveTape(stopped)! }} />);
+    render(<MeoLiveTapeView live={{ kind: "live", tape: readMeoLiveTape(stopped)! }} />);
     expect(screen.getByRole("region", { name: "Ruban live" })).toHaveAttribute("data-state", "INTERRUPTED");
     expect(screen.getAllByRole("status")[0]).toHaveTextContent("INTERROMPU depuis 20:15:00 UTC · tranche scellée, la suivante démarre");
   });
 
   it("keeps a server refusal visible", () => {
-    render(<MeoTerminalView live={{ kind: "unavailable", code: "MEO_LIVE_STALE" }} />);
+    render(<MeoLiveTapeView live={{ kind: "unavailable", code: "MEO_LIVE_STALE" }} />);
     expect(screen.getAllByRole("status")[0]).toHaveTextContent("INDISPONIBLE · le ruban n’a pas été mis à jour depuis plus de 10 s");
     expect(screen.getByText(/Ruban indisponible \(MEO_LIVE_STALE\)/)).toBeInTheDocument();
   });
@@ -71,7 +78,6 @@ describe("Terminal MEO raw live tape (MEO-LIVE-01)", () => {
   it("polls the live tape on its own rhythm next to the report feed", async () => {
     const loadLive = vi.fn(async () => ({ kind: "live" as const, tape: readMeoLiveTape(tape)! }));
     render(<MeoTerminalRoute load={async () => ({ kind: "unavailable", code: "X" })} loadLive={loadLive} liveRefreshMs={20} />);
-    expect(await screen.findByText("LIVE · brut, non analysé")).toBeInTheDocument();
     await vi.waitFor(() => expect(loadLive.mock.calls.length).toBeGreaterThan(1));
   });
 });
