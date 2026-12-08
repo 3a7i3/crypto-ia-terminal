@@ -43,6 +43,8 @@ export function validateChainHealth(x: unknown): x is ChainHealth {
   return new Set(x.links.map(l => l.key)).size === x.links.length && validStability(x.stability);
 }
 
+/** Constante de module : un tableau littéral recréé à chaque rendu relancerait la lecture en boucle. */
+const knownErrors: readonly string[] = [];
 export type ChainHealthState = PassiveSnapshotState<ChainHealth>;
 export const useChainHealth = (): ChainHealthState =>
-  usePassiveSnapshot("/api/operator/v1/chain-health", validateChainHealth, [], "CHAIN_HEALTH", 60_000);
+  usePassiveSnapshot("/api/operator/v1/chain-health", validateChainHealth, knownErrors, "CHAIN_HEALTH", 60_000);

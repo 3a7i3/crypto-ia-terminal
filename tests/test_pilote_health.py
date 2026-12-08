@@ -197,8 +197,9 @@ def readers(pub_ok=True, live_state="RECEIVING"):
                  else Res(False, error_code="MEO_PUBLICATIONS_MISSING"))
     live = Reader(Res(True, {"generated_at": iso(NOW - 1), "state": live_state,
                              "state_reason": None if live_state == "RECEIVING" else "SILENT"}))
-    hosts = lambda: ({"hosts": [{"host": "agents", "status": "FRESH", "snapshot": {"filesystems": [
-        {"mount": "/", "usage_alert": True}]}}]}, None)
+    def hosts():
+        return ({"hosts": [{"host": "agents", "status": "FRESH", "snapshot": {"filesystems": [
+            {"mount": "/", "usage_alert": True}]}}]}, None)
     return pub, live, hosts
 
 
