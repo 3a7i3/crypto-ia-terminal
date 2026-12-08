@@ -1,8 +1,10 @@
 """Observateur Marché : contrôles en lecture seule des données de marché servies sur le VPS.
 
 Famille Observation, décision opérateur 2026-11-23 : observer les DONNÉES du VPS (pas le code
-GitHub). L'agent lit des réponses GET déjà servies par la machine (scanner Spot Radar, route
-/market de l'API opérateur) et en tire des constats. Il ne recalcule aucune valeur d'autorité :
+GitHub). L'agent lit des réponses GET déjà servies par la machine (scanner Spot Radar, santé de
+la chaîne MEO → Pilote de l'API opérateur) et en tire des constats. STAB-1 (2026-12-08) : la
+source `operator_market` (/market, catalogue figé depuis 2026-10-29, toujours ALERT) est remplacée
+par `chain_health` (/chain-health) ; son lecteur reste pour relire les anciens rapports. Il ne recalcule aucune valeur d'autorité :
 il compare des champs publiés à des seuils déclarés dans la mission, et une donnée illisible
 reste UNKNOWN, jamais 0.
 
@@ -16,7 +18,7 @@ import math
 RUNTIME_REPORT_CONTRACT = "cat.observation.runtime-report.v1"
 VERDICTS = ("OK", "WARN", "ALERT", "UNKNOWN")
 # Sources attendues dans une mission Marché (identifiants fixes, URL dans la mission).
-SOURCE_IDS = ("scanner_health", "scanner_rows", "operator_market")
+SOURCE_IDS = ("scanner_health", "scanner_rows", "chain_health", "operator_market")
 
 
 def _int(v):
@@ -162,12 +164,45 @@ def _market_checks(body, th):
                    note=f"généré {gen} · classé {cls}" if gen or cls else None)], metrics
 
 
+# État publié par l'API pour chaque maillon → verdict de l'agent (repris tel quel, jamais recalculé).
+CHAIN_VERDICT = {"OK": "OK", "LATE": "WARN", "DOWN": "ALERT", "UNKNOWN": "UNKNOWN"}
+
+
+def _chain_checks(body, th):
+    """Un contrôle par maillon de la chaîne MEO → Pilote, plus la régularité du tick."""
+    src = "chain_health"
+    if body.get("schema") != "cat.operator.chain-health/1" or not isinstance(body.get("links"), list):
+        raise ValueError("schema")
+    out = []
+    for link in body["links"]:
+        key = link["key"]
+        if not isinstance(key, str) or not key.replace("_", "").isalnum():
+            raise ValueError("key")
+        out.append(_check(f"CHAIN_{key.upper()}", CHAIN_VERDICT.get(link["status"], "UNKNOWN"), source=src,
+                          field=f"links.{key}.status", observed=link["status"], threshold="OK",
+                          note=f"{link.get('label')} · {link.get('detail')}"))
+    st = body.get("stability") if isinstance(body.get("stability"), dict) else {}
+    fails = _int(st.get("consecutive_failures"))
+    v = "UNKNOWN" if fails is None else "OK" if fails == 0 else \
+        "WARN" if fails < th["tick_failures_alert"] else "ALERT"
+    out.append(_check("PILOTE_TICK_FAILURES", v, source=src, field="stability.consecutive_failures",
+                      observed=fails, threshold=[1, th["tick_failures_alert"]], note="échecs consécutifs du tick"))
+    t24 = st.get("ticks_24h") if isinstance(st.get("ticks_24h"), dict) else {}
+    metrics = {"chain_" + link["key"]: link["status"] for link in body["links"]}
+    metrics.update({"pilote_ticks_24h_ok": _int(t24.get("ok")), "pilote_ticks_24h_failed": _int(t24.get("failed")),
+                    "pilote_consecutive_failures": fails,
+                    "pilote_drawdown_pct": st.get("drawdown_pct") if isinstance(st.get("drawdown_pct"), (int, float)) else None,
+                    "pilote_max_drawdown_pct": st.get("max_drawdown_pct") if isinstance(st.get("max_drawdown_pct"), (int, float)) else None})
+    return out, metrics
+
+
 def analyse(responses: dict, mission: dict, now_ms: int) -> dict:
     """Contenu du rapport (déterministe pour des réponses et un instant donnés)."""
     th = mission["thresholds"]
     checks, metrics, unknowns, errors, sources = [], {}, [], [], []
     readers = {"scanner_health": lambda b: _scanner_checks(b, th, now_ms),
                "scanner_rows": lambda b: _rows_checks(b, th),
+               "chain_health": lambda b: _chain_checks(b, th),
                "operator_market": lambda b: _market_checks(b, th)}
     read_ok = 0
     for s in mission["sources"]:

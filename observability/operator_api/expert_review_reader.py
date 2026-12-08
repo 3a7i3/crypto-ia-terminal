@@ -26,7 +26,7 @@ EXPERT_REPORTS_PATH = Path(os.getenv(
 EXPERT = {
     "agent_id": "expert-agent",
     "runner_id": "obs-expert-ro-01",
-    "mission_id": "ca0097e5cb3697945f280ded4c980d32165827f689634dfb0d38ff0c4d4d945d",
+    "mission_id": "f9b8978212c4c0a9441c3acfad367631a4b99255850b1a035c7dae409bc9e0ac",
     "profile_blob_sha1": "57edb1dacdab3d9760f6feaeede40444980cad1c",
 }
 # É5 V4 : périmètre 2, une mission d'avis séparée sur les tranches MEO publiées (même agent expert,
