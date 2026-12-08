@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, NavLink, useOutletContext } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
 import type { PaperLiveOutletContext } from "../shells/PaperLiveShell";
 import { DecisionsView } from "../views/DecisionsView";
 import { FinancialReconciliationView } from "../views/FinancialReconciliationView";
@@ -14,8 +14,8 @@ import { PplComparisonView } from "../views/PplComparisonView";
 import { SystemView } from "../views/SystemView";
 import { RuntimeServiceView } from "../views/RuntimeServiceView";
 import { StorageView } from "../views/StorageView";
+import { HostCapacityView } from "../views/HostCapacityCard";
 import { GeneralAgentsView } from "../views/GeneralAgentsView";
-import { MocVisualLab } from "../views/MocVisualLab";
 import { SnapshotStatusBanner } from "../components/SnapshotStatusBanner";
 import { PublicationStamp } from "../components/PublicationStamp";
 import { useOperatorSnapshot } from "../lib/snapshotClient";
@@ -125,29 +125,15 @@ const AdvisorDiagnostics: React.FC = () => {
     <SnapshotStatusBanner state={state} />
   );
 };
-/** Sous-navigation du domaine Système : deux vues, de vrais liens.
- *  « Vue machine » est fusionnée dans « Agents généraux » (décision opérateur 2026-12-06 21:09Z). */
-export const SystemSubnav: React.FC = () => (
-  <nav className="module-subnav" aria-label="Vues Système" data-testid="system-subnav">
-    <NavLink to="/paper-live/system" end data-testid="tab-system-agents">
-      Agents généraux
-    </NavLink>
-    <NavLink to="/paper-live/system/moc" data-testid="tab-system-moc">
-      MOC Visual
-    </NavLink>
-  </nav>
-);
-export const SystemMocRoute: React.FC = () => (
-  <>
-    <SystemSubnav />
-    <MocVisualLab />
-  </>
-);
+/** Système = une seule page « État de la machine » (décision opérateur 2026-12-08 14:43Z) :
+ *  capacités des VM, agents qui surveillent la machine, services et stockage.
+ *  L'ancien onglet MOC Visual (démonstration synthétique) est archivé ; son lien revient ici. */
 export const SystemRoute: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState(false);
   return (
     <>
-      <SystemSubnav />
+      <h2 className="system-section-title">Capacités des VM</h2>
+      <HostCapacityView />
       <GeneralAgentsView />
       <h2 className="system-section-title">Services et stockage</h2>
       <div className="system-source-grid">

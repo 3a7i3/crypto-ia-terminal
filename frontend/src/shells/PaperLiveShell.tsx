@@ -77,7 +77,7 @@ export const PaperLiveShell: React.FC = () => {
     ],
     system: [
       "Système",
-      "Services, stockage, agents généraux et MOC ; aucune santé globale déduite.",
+      "État de la machine : capacités des VM, agents, services et stockage ; aucune santé globale déduite.",
     ],
   };
   const [title, description] = headings[key] ?? [

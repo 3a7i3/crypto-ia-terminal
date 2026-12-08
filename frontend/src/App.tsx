@@ -20,7 +20,6 @@ import {
   PaperOrderHistoryRoute,
   PiloteRoute,
   SystemRoute,
-  SystemMocRoute,
 } from "./router/PaperLiveRoutes";
 
 import { EventsView } from "./views/EventsView";
@@ -61,7 +60,7 @@ const App: React.FC = () => (
           <Route path="events" element={<EventsView />} />
           <Route path="system" element={<SystemRoute />} />
           <Route path="system/agents" element={<Navigate to="/paper-live/system" replace />} />
-          <Route path="system/moc" element={<SystemMocRoute />} />
+          <Route path="system/moc" element={<Navigate to="/paper-live/system" replace />} />
           <Route
             path="scores"
             element={<Navigate to="/paper-live/system" replace />}
