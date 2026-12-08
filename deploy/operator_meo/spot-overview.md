@@ -28,3 +28,13 @@ range in percent, and A06 field coverage describe the snapshot. A02 aggressor
 flow requires trade evidence. These spot overview fields are a separate product
 from the historical BTC observers. One failed venue leaves the other visible
 and suppresses cross-venue comparisons.
+
+After each successful collection the service runs an independent read-only
+MEO_SPOT_COVERAGE_REVIEW against the published file and logs its JSON verdict.
+Use journalctl -u cat-meo-overview to inspect it. To repeat the same review
+manually on an available snapshot:
+
+    python3 -B -m agent_bench.observation.expert_spot_overview /var/lib/cat-meo-overview/overview.json
+
+The VM agents' existing BTC publication-review mission remains scoped to
+certified envelope identities for BTC, distinct from the broad coverage review.

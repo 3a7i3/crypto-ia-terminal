@@ -43,3 +43,19 @@ def test_zero_activity_distinct_from_missing_activity():
 
     assert observe(None, None, "0", None, None)["volume_base_24h"] == "0"
     assert observe(None, None, None, None, None)["volume_base_24h"] is None
+
+
+def test_review_detects_missing_venue_and_wrong_total():
+    from agent_bench.observation.expert_spot_overview import review
+
+    doc = {"schema": "meo-spot-overview/1", "received_ms": 1000, "aligned": False,
+           "rows": [{"pair": "A/USD", "books": {"Kraken": ["1", "2"]}}],
+           "coverage": {"Kraken": {"listed": 1, "valid_bbo": 1}}, "comparable": 1,
+           "source_errors": {"MEXC": "HTTP_503"}}
+    result = review(doc, 102000)
+    assert result["field_gaps"] == {"OBSERVATION_ABSENT": 1}
+    assert result["comparable"] == 0
+    assert result["verdict"] == "REVIEW_REQUIRED"
+    assert "COVERAGE_MISMATCH" in result["findings"]
+    assert "SNAPSHOT_EXPIRED_OR_FUTURE" in result["findings"]
+    assert "SOURCE_UNAVAILABLE" in result["findings"]

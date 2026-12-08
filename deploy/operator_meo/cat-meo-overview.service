@@ -9,6 +9,7 @@ Group=cat-scanner-universe
 StateDirectory=cat-meo-overview
 WorkingDirectory=/opt/cat-meo-overview/current
 ExecStart=/usr/bin/python3 -B -m observability.meo_spot_overview
+ExecStartPost=/usr/bin/python3 -B -m agent_bench.observation.expert_spot_overview /var/lib/cat-meo-overview/overview.json
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
