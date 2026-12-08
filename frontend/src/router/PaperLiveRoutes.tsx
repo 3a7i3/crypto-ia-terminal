@@ -75,11 +75,9 @@ const CanonicalView: React.FC<{
 // M1-C1 (EO-022, D-C4): Microstructure is a top-level Market destination
 // (/paper-live/market/lmi) instead of a <details> below every Market view.
 export const MarketRoute: React.FC = () => <MarketView />;
-export const PortfolioRoute: React.FC = () => (
+export const PortfolioRoute: React.FC = () => <PaperOrdersView />;
+export const AdvisorPortfolioRoute: React.FC = () => (
   <>
-    {/* 2026-12-08 (Mathieu) : Positions = ordres du Pilote, en cours / passés. L'ancien contenu Advisor suit, archivé. */}
-    <PaperOrdersView />
-    <h2 className="system-section-title orders-archive-title">Archive · positions de l'ancien Advisor</h2>
     <CanonicalView fallback={<><PortfolioView /><PendingPaperOrders /></>}>
       {(snapshot) => <><PortfolioView snapshot={snapshot} /><PendingPaperOrders publication={snapshot.portfolio.pending_paper_orders} /></>}
     </CanonicalView>

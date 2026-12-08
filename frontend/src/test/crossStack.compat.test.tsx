@@ -78,11 +78,13 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     expect(validateOperatorSnapshot(fixture.body)).toBe(true);
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(fixture.body, 200)));
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId("tab-paper"));
+    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
+    fireEvent.click(screen.getByTestId("archive-advisor"));
     expect(screen.getByTestId("portfolio-view")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("tab-decisions"));
@@ -102,7 +104,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     expect(validateOperatorSnapshot(fixture.body)).toBe(true);
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(fixture.body, 200)));
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("mode-badge")).toHaveAttribute("data-mode", "UNKNOWN"));
   });
@@ -117,10 +119,12 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     expect(snapshot.portfolio.paper_equity_usd.value).not.toBe(snapshot.portfolio.real_account_equity_usd.value);
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(fixture.body, 200)));
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("tab-paper"));
+    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
+    fireEvent.click(screen.getByTestId("archive-advisor"));
     const text = screen.getByTestId("portfolio-view").textContent ?? "";
     expect(text).toMatch(/Indisponible/);
   });
@@ -153,7 +157,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     expect(snapshot.stale_reason).toBe("PRODUCER_RESTARTED");
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(fixture.body, 200)));
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
     expect(screen.getByTestId("instance-relation")).toHaveTextContent("PREVIOUS_INSTANCE");
@@ -167,7 +171,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     expect(errorBody.error_code).toBe("SNAPSHOT_UNSUPPORTED_SCHEMA_VERSION");
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(fixture.body, 503)));
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("snapshot-status-api-error")).toBeInTheDocument());
     expect(screen.getByTestId("no-snapshot")).toBeInTheDocument();
@@ -234,10 +238,12 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("tab-paper"));
+    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
+    fireEvent.click(screen.getByTestId("archive-advisor"));
     fireEvent.click(screen.getByTestId("tab-ppl"));
 
     await waitFor(() =>
@@ -278,7 +284,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("tab-research"));
@@ -356,7 +362,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     window.history.replaceState({}, "", "/paper-live/system");
     const fetchMock = vi.fn().mockImplementation((url) => Promise.resolve(String(url).endsWith("/runtime-service") ? jsonResponse(fixture.body, 200) : jsonResponse({ error_code: "SNAPSHOT_MISSING" }, 503)));
     vi.stubGlobal("fetch", fetchMock);
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("runtime-service-view")).toHaveTextContent("host-cross-stack"));
     const view = screen.getByTestId("runtime-service-view");

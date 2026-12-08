@@ -13,7 +13,7 @@ try {
   page.on('request', r => { if (new URL(r.url()).pathname.startsWith('/api/')) requests.push(`${r.method()} ${new URL(r.url()).pathname}`); });
   for (const [name, path, testid] of [
     ['machine','/direction','module-home'],['radar','/paper-live/market','market-view'],
-    ['finance','/paper-live/finance','financial-reconciliation-view'],['portfolio','/paper-live/portfolio','portfolio-view'],
+    ['finance','/paper-live/finance','financial-reconciliation-view'],['portfolio','/paper-live/advisor-archive','portfolio-view'],
     ['research','/research','research-lab-view'],['strategies','/research/strategies','strategy-board-view'],
     ['comparison','/paper-live/lifecycle','ppl-comparison-view'],
   ]) {

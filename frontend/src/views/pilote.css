@@ -95,3 +95,28 @@
 .orders-pending td { background: var(--warn-dim); }
 .orders-state { font-weight: 600; color: var(--warn); }
 .orders-table tr[data-cancelled] td { color: var(--text-muted); }
+
+.app-content:has(.orders, .wallet-amount, [aria-label="Vues Positions"]) { margin-block: 0; }
+.activity-switch { display: flex; gap: .4rem; margin: .8rem 0; }
+.activity-switch button { padding: .55rem .8rem; background: var(--bg-card); color: var(--text-pri); border: 1px solid var(--bg-border); border-radius: .45rem; cursor: pointer; }
+.activity-switch button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-dim); }
+.activity-row { border-top: 1px solid var(--bg-border); overflow-wrap: anywhere; }
+.activity-row summary { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto; align-items: center; gap: .5rem; padding: .72rem 0; cursor: pointer; }
+.activity-row summary::after { content: "▾"; color: var(--text-muted); }
+.activity-row[open] summary::after { content: "▴"; }
+.activity-row summary b { text-align: right; font-variant-numeric: tabular-nums; }
+.activity-fields, .wallet-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap: .75rem; margin: .6rem 0; }
+.activity-fields dt, .wallet-metrics dt { color: var(--text-muted); font-size: .8rem; }
+.activity-fields dd, .wallet-metrics dd { margin: .2rem 0; }
+.activity-leg { padding: .5rem; background: var(--bg-card-soft); }
+.activity-leg p { margin: .22rem 0; }
+.paper-archives { margin-top: 1.2rem; color: var(--text-sec); }
+.paper-archives summary { cursor: pointer; padding-block: .5rem; }
+.wallet-amount { font-size: clamp(1.65rem, 5vw, 2.5rem); margin: .35rem 0; }
+.wallet-amount ~ .pilote-equity svg { block-size: 9rem; }
+.pilote-equity figcaption span:last-child { text-align: end; }
+@media (max-width: 640px) {
+  .activity-row summary { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
+  .activity-row summary > span:nth-child(2) { grid-column: 1; grid-row: 2; font-size: .82rem; }
+  .activity-row summary b, .activity-row summary::after { grid-row: 1 / 3; }
+}

@@ -20,7 +20,7 @@ for (const [key, file] of Object.entries({
 const routes = [
   ["home","/direction","market-workspace"], ["market","/paper-live/market","market-workspace"],
   ["legacy-scanner","/legacy-proof/market-scanner.html","market-view"],
-  ["decisions","/paper-live/decisions","decisions-view"], ["positions","/paper-live/portfolio","portfolio-view"],
+  ["decisions","/paper-live/decisions","decisions-view"], ["positions","/paper-live/advisor-archive","portfolio-view"],
   ["ppl","/paper-live/lifecycle","ppl-comparison-view"], ["finance","/paper-live/finance","financial-reconciliation-view"],
   ["research","/research","research-lab-view"], ["strategies","/research/strategies","strategy-board-view"],
   ["system","/paper-live/system","runtime-service-view"], ["events","/paper-live/events","events-view"],

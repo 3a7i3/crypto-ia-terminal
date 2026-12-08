@@ -30,13 +30,15 @@ describe("PaperOrdersView", () => {
     expect(within(open).getByText("Position · 3 ordres")).toBeInTheDocument();
     expect(within(open).getByText("Ajout #2")).toBeInTheDocument();
     expect(within(open).getByText("Déplacé 1/2")).toBeInTheDocument();
-    expect(within(screen.getByTestId("orders-closed")).getByText("Retiré · signal invalide")).toBeInTheDocument();
+    expect(screen.queryByTestId("orders-closed")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Historique" }));
+    expect(within(screen.getByTestId("orders-closed")).getAllByText("Retiré · signal invalide").length).toBeGreaterThan(0);
     const closed = screen.getByTestId("orders-closed");
-    expect(within(closed).getAllByRole("row")).toHaveLength(21);
+    expect(closed.querySelectorAll("details")).toHaveLength(20);
     fireEvent.click(screen.getByRole("button", { name: "Suivant" }));
-    expect(within(screen.getByTestId("orders-closed")).getAllByRole("row")).toHaveLength(7);
+    expect(screen.getByTestId("orders-closed").querySelectorAll("details")).toHaveLength(6);
     fireEvent.change(screen.getByLabelText("Sens"), { target: { value: "SHORT" } });
-    expect(within(screen.getByTestId("orders-closed")).getAllByRole("row")).toHaveLength(10);
+    expect(screen.getByTestId("orders-closed").querySelectorAll("details")).toHaveLength(9);
   });
   it("une panne n'est pas une absence d'ordres", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error_code":"PILOTE_STATE_UNAVAILABLE"}', { status: 503 })));
