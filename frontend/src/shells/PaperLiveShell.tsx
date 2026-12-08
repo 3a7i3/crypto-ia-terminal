@@ -52,7 +52,7 @@ export const PaperLiveShell: React.FC = () => {
     market: ["Marché", "Terminal MEO · BTC/USDT Kraken Spot"],
     pilote: [
       "Pilote",
-      "Capital et stratégies · le système choisit ses stratégies et gère son risque (PAPER, MDL-PAPER-01).",
+      "Capital et stratégies · le système choisit ses stratégies et gère son risque, sur tout l'univers comparable MEO (PAPER).",
     ],
     decisions: [
       "Décisions",

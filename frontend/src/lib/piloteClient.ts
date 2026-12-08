@@ -1,4 +1,4 @@
-// PILOTE-01 — client GET de l'état PAPER MDL-PAPER-01 (pilote-state/1).
+// PILOTE-01 — client GET de l'état PAPER du Pilote (MDL-PAPER-0x) (pilote-state/1).
 // Aucune valeur n'est recalculée ici : equity, PnL et frais viennent du ledger PAPER (project()).
 // Toute réponse autre qu'un 200 au contrat exact est « indisponible » avec un code, jamais un portefeuille vide.
 import { useEffect, useState } from "react";
@@ -10,10 +10,10 @@ export const PILOTE_REFRESH_MS = 60_000;
 export type PiloteCandle = { ts_ms: number; open: number; high: number; low: number; close: number };
 export type PiloteOrder = {
   order_id: string; trade_id: string; ts_ms: number; side: "BUY" | "SELL"; intent: "OPEN" | "CLOSE";
-  price: number; fee: number; position_side: "LONG" | "SHORT" | null; strategy?: string; reason?: string;
+  price: number; fee: number; position_side: "LONG" | "SHORT" | null; strategy?: string; reason?: string; symbol?: string | null;
 };
 export type PilotePosition = {
-  trade_id: string; strategy: string; side: "LONG" | "SHORT"; entry: number; stop: number; target: number;
+  trade_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; entry: number; stop: number; target: number;
   principal: number; unrealized: number | null; opened_ms: number; expires_ms: number; risk_pct: number;
   group?: string; add_no?: number;
 };
@@ -22,21 +22,21 @@ export type PiloteStrategy = {
   last_decision: { as_of_ms: number; action: string; refused: string | null; entry_sha256: string } | null;
 };
 export type PiloteTrade = {
-  trade_id: string; strategy: string; side: "LONG" | "SHORT"; opened_ms: number; closed_ms: number;
+  trade_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; opened_ms: number; closed_ms: number;
   entry: number; exit: number; principal?: number; pnl: number; exit_reason: string;
   group?: string; add_no?: number; decision_entry_sha256?: string;
 };
 export type PilotePending = {
-  order_id: string; strategy: string; side: "LONG" | "SHORT"; limit: number; stop: number; target: number;
+  order_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; limit: number; stop: number; target: number;
   principal: number; placed_ms: number; expires_ms: number; reprices: number; max_reprices: number; add_no: number;
 };
 export type PiloteCancelled = {
-  order_id: string; strategy: string; side: "LONG" | "SHORT"; placed_ms: number; cancelled_ms: number;
+  order_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; placed_ms: number; cancelled_ms: number;
   limit: number; mark: number; reprices: number; reason: string; add_no: number; decision_entry_sha256?: string;
 };
 export type PiloteState = {
   schema: "pilote-state/1"; paper_epoch_id: string; nature: "PAPER"; execution_authority: false;
-  symbol: string; as_of_ms: number | null; written_ms?: number; mark_price: number | null;
+  symbol: string; universe?: string[]; marks?: Record<string, number> | null; candles_symbol?: string; as_of_ms: number | null; written_ms?: number; mark_price: number | null;
   capital: {
     initial: number; equity: number | null; cash: number; engaged: number; realized_pnl: number; fees_paid: number;
     roi_pct: number | null; drawdown_pct: number | null; max_drawdown_pct: number; reserved_orders?: number;

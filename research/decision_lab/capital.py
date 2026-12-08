@@ -68,6 +68,10 @@ class CapitalConfig:
     add_min_r: float = 1.0
     max_adds: int = 2
     add_risk_mult: float = 0.5
+    # Multi-actif (décision Mathieu 2026-12-08 13:51Z, univers comparable MEO) : capital commun,
+    # au plus max_per_asset ordres+positions par actif, risque ouvert total ≤ max_total_risk_pct du capital.
+    max_per_asset: int = 0  # 0 = pas de limite par actif (mono-actif historique)
+    max_total_risk_pct: float = 0.0  # 0 = pas de plafond global
     risk_floor_pct: float = 0.001  # borne humaine : jamais moins de 0,1 % par trade
     risk_ceiling_pct: float = 0.01  # borne humaine : jamais plus de 1 % par trade
 
@@ -98,6 +102,7 @@ class Portfolio:
         self.equity_curve: list = []
         self.refused: dict = {}
         self.peak = cfg.initial_capital
+        self.marks: dict = {}
         self._ev(
             LedgerEventType.EPOCH_CREATED,
             0.0,
@@ -128,9 +133,14 @@ class Portfolio:
     def _refuse(self, reason):
         self.refused[reason] = self.refused.get(reason, 0) + 1
 
+    def _mark(self, p, mark):
+        if isinstance(mark, dict):
+            return mark.get(p.get("symbol"), self.marks.get(p.get("symbol"), p["entry"]))
+        return mark
+
     def equity(self, mark):
         unreal = sum(
-            p["principal"] * p["dir"] * (mark / p["entry"] - 1)
+            p["principal"] * p["dir"] * (self._mark(p, mark) / p["entry"] - 1)
             for p in self.open.values()
         )
         return self.cash + sum(p["principal"] for p in self.open.values()) + unreal
@@ -176,13 +186,17 @@ class Portfolio:
             "raw": round(raw, 5),
         }
 
-    def manage(self, candle, close_ts_ms):
+    def manage(self, candle, close_ts_ms, symbol=None):
         hi, lo, close = (
             float(candle["high"]),
             float(candle["low"]),
             float(candle["close"]),
         )
+        if symbol is not None:
+            self.marks[symbol] = close
         for tid, p in list(self.open.items()):
+            if symbol is not None and p.get("symbol", symbol) != symbol:
+                continue
             reason, px = None, None
             if p["dir"] > 0:
                 if lo <= p["sl"]:
@@ -231,6 +245,7 @@ class Portfolio:
         self.trades.append(
             {
                 "trade_id": tid,
+                "symbol": p.get("symbol"),
                 "strategy": p["strategy"],
                 "side": "LONG" if p["dir"] > 0 else "SHORT",
                 "opened_ms": p["opened_ms"],
@@ -256,15 +271,20 @@ class Portfolio:
         cfg, action = self.cfg, line["decision"]["action"]
         direction = 1 if action == "ENTER_LONG" else -1
         strat = line["strategy"]["id"]
+        sym = line["case"]["symbol"]
         if any(
-            o["strategy"] == strat and o["dir"] == direction
+            o["strategy"] == strat
+            and o["dir"] == direction
+            and o.get("symbol", sym) == sym
             for o in self.pending.values()
         ):
             return self._refuse("ORDER_PENDING_SAME_STRATEGY_SIDE")
         same = [
             (tid, p)
             for tid, p in self.open.items()
-            if p["strategy"] == strat and p["dir"] == direction
+            if p["strategy"] == strat
+            and p["dir"] == direction
+            and p.get("symbol", sym) == sym
         ]
         group, add_no = None, 0
         if same and cfg.one_per_strategy_side:
@@ -283,6 +303,12 @@ class Portfolio:
                 return self._refuse("ADD_NOT_IN_PROFIT")
         if len(self.open) + len(self.pending) >= cfg.max_open:
             return self._refuse("MAX_OPEN_REACHED")
+        if cfg.max_per_asset and sum(
+            1
+            for x in (*self.open.values(), *self.pending.values())
+            if x.get("symbol", sym) == sym
+        ) >= cfg.max_per_asset:
+            return self._refuse("MAX_PER_ASSET_REACHED")
         day = as_of_ms // 86_400_000
         if (
             self.day_realized.get(day, 0.0)
@@ -302,10 +328,17 @@ class Portfolio:
             entry = ref + slip if direction > 0 else ref - slip
             fee_rate = cfg.fee_rate
         stop_dist = cfg.stop_atr_mult * atr
-        equity_now = self.equity(ref)
+        self.marks[sym] = ref
+        equity_now = self.equity(self.marks if cfg.max_per_asset else ref)
         risk, factors = self.risk_for(strat, case_rows_1h, equity_now)
         if add_no:
             risk *= cfg.add_risk_mult
+        if cfg.max_total_risk_pct:
+            used = sum(
+                x["risk_usd"] for x in (*self.open.values(), *self.pending.values())
+            )
+            if used + equity_now * risk > cfg.max_total_risk_pct * equity_now:
+                return self._refuse("RISK_BUDGET_FULL")
         free = self.cash - self.reserved()
         principal = min(
             equity_now * risk * entry / stop_dist,
@@ -364,6 +397,7 @@ class Portfolio:
         self.order_log.append(
             {
                 "order_id": o["order_id"],
+                "symbol": o.get("symbol"),
                 "intent": intent,
                 "ts_ms": ts_ms,
                 "side": "BUY" if o["dir"] > 0 else "SELL",
@@ -378,10 +412,12 @@ class Portfolio:
             }
         )
 
-    def fill_pending(self, candle, close_ts_ms):
+    def fill_pending(self, candle, close_ts_ms, symbol=None):
         """Un ordre placé au tick précédent est rempli si la bougie suivante touche sa limite."""
         hi, lo = float(candle["high"]), float(candle["low"])
         for oid, o in list(self.pending.items()):
+            if symbol is not None and o.get("symbol", symbol) != symbol:
+                continue
             if o["placed_ms"] >= close_ts_ms:
                 continue
             if (o["dir"] > 0 and lo <= o["limit"]) or (
@@ -397,6 +433,7 @@ class Portfolio:
         self.cancelled.append(
             {
                 "order_id": oid,
+                "symbol": o.get("symbol"),
                 "strategy": o["strategy"],
                 "side": "LONG" if o["dir"] > 0 else "SHORT",
                 "placed_ms": o["placed_ms"],
@@ -411,11 +448,13 @@ class Portfolio:
         )
 
     def review_pending(
-        self, decisions: dict, mark: float, as_of_ms: int, meo_status=None
+        self, decisions: dict, mark: float, as_of_ms: int, meo_status=None, symbol=None
     ):
         """Revue horaire de chaque ordre en attente : tient, se déplace ou se retire (motif journalisé)."""
         cfg = self.cfg
         for oid, o in list(self.pending.items()):
+            if symbol is not None and o.get("symbol", symbol) != symbol:
+                continue
             if o["placed_ms"] >= as_of_ms:
                 continue
             want = "ENTER_LONG" if o["dir"] > 0 else "ENTER_SHORT"
@@ -446,6 +485,7 @@ class Portfolio:
         self.fees += entry_fee
         self.open[tid] = {
             "dir": direction,
+            "symbol": o["symbol"],
             "entry": entry,
             "principal": principal,
             "entry_fee": entry_fee,
