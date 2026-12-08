@@ -112,9 +112,13 @@ class PaperEngine:
         self.root.mkdir(parents=True, exist_ok=True)
         self.multi = multi
         self.epoch = EPOCH_MULTI if multi else EPOCH_ID
-        self.cfg = cfg or (multi_config() if multi else CapitalConfig(
-            risk_mode="ADAPTIVE", pyramiding=True, entry_mode="LIMIT"
-        ))
+        self.cfg = cfg or (
+            multi_config()
+            if multi
+            else CapitalConfig(
+                risk_mode="ADAPTIVE", pyramiding=True, entry_mode="LIMIT"
+            )
+        )
         self.code_sha = code_sha
         self.ledger_path = self.root / "ledger.jsonl"
         self.decisions_path = self.root / "decisions.jsonl"
@@ -198,9 +202,15 @@ class PaperEngine:
         todo = []  # (as_of_ms, symbol, case)
         for sym, c in series.items():
             last = lasts.get(sym)
-            cs = [x for x in inputs.build_cases(c, states) if last is None or x.as_of_ms > last]
+            cs = [
+                x
+                for x in inputs.build_cases(c, states)
+                if last is None or x.as_of_ms > last
+            ]
             if last is None:
-                cs = cs[-1:]  # premier passage de cet actif : on démarre maintenant, pas de rattrapage
+                cs = cs[
+                    -1:
+                ]  # premier passage de cet actif : on démarre maintenant, pas de rattrapage
             todo += [(x.as_of_ms, sym, x) for x in cs]
         todo.sort(key=lambda t: (t[0], t[1]))
         idx_by = {
@@ -244,7 +254,9 @@ class PaperEngine:
             lasts[sym] = as_of
             nxt = next((t[0] for t in todo if t[0] > as_of), None)
             if self.multi:
-                if nxt is None or nxt != as_of:  # un point d'equity par heure, tous actifs marqués
+                if (
+                    nxt is None or nxt != as_of
+                ):  # un point d'equity par heure, tous actifs marqués
                     book.equity_curve.append((as_of, book.equity(book.marks)))
             else:
                 book.equity_curve.append((as_of, book.equity(close)))
@@ -277,7 +289,11 @@ class PaperEngine:
             sym = next(iter(series))
             one_h = series[sym].timeframes["1h"]
             last = lasts.get(sym)
-            mark = float(one_h[idx_by[sym][last]]["close"]) if last in idx_by[sym] else None
+            mark = (
+                float(one_h[idx_by[sym][last]]["close"])
+                if last in idx_by[sym]
+                else None
+            )
         state = self.projection(book, mark, decided, lines[0])
         main_sym = "BTC/USDT" if "BTC/USDT" in series else next(iter(series))
         state["candles_1h"] = [
@@ -399,7 +415,8 @@ class PaperEngine:
                 "target": p["tp"],
                 "principal": round(p["principal"], 2),
                 "unrealized": round(
-                    p["principal"] * p["dir"] * (book._mark(p, mark) / p["entry"] - 1), 2
+                    p["principal"] * p["dir"] * (book._mark(p, mark) / p["entry"] - 1),
+                    2,
                 )
                 if mark is not None
                 else None,
@@ -553,7 +570,11 @@ def main(argv=None) -> int:
     for path in args.candles:
         try:
             loaded.append(inputs.load_candles(path))
-        except (inputs.InputError, OSError, ValueError) as exc:  # un actif illisible n'arrête pas les autres
+        except (
+            inputs.InputError,
+            OSError,
+            ValueError,
+        ) as exc:  # un actif illisible n'arrête pas les autres
             print(f"CANDLES-REJECTED {path}: {exc}")
     if not loaded:
         print("TICK-FAIL aucune série de bougies valide")
@@ -574,7 +595,7 @@ def main(argv=None) -> int:
         os.replace(tmp, pub / "pilote-state.json")
     for o in res["orders"]:
         print(
-            f"PAPER-ORDER {o.get('symbol')} {o['side']} {o['intent']} {o.get('position_side')} {o['trade_id']} @ {o['price']:.2f} fee {o['fee']:.2f}"
+            f"PAPER-ORDER {o.get('symbol')} {o['side']} {o['intent']} {o.get('position_side')} {o.get('trade_id') or o.get('order_id')} @ {o['price']:.6g} fee {o.get('fee', 0.0):.2f}"
         )
     c = res["state"]["capital"]
     print(
