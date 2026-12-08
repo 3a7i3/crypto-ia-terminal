@@ -48,8 +48,9 @@ TARGETS = {
     "market-observer": {
         "agent_id": "market-observer",
         "runner_id": "obs-market-ro-01",
-        "mission_id": "24d40d6c142909962eff9f87b5e0739cb3a39188e86f9023866a186b6d458b2a",
-        "profile_blob_sha1": "d7a4946e6064d8e50b42b308f465aff3b3c78d5f",
+        # STAB-1 (2026-12-08) : mission chaîne MEO → Pilote (/chain-health) au lieu de /market figé.
+        "mission_id": "b2a3d2819a2fe1be5ebb71db99cb714586d24944903146ee761c04eae521d424",
+        "profile_blob_sha1": "31ec48c3f05e18a2ad9f72b3cceccabcc14ed416",
     },
 }
 

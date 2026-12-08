@@ -5,9 +5,9 @@
   },
   "contract": "cat.observation.runtime-mission.v1",
   "domain": "MARKET",
-  "mission_id": "24d40d6c142909962eff9f87b5e0739cb3a39188e86f9023866a186b6d458b2a",
+  "mission_id": "b2a3d2819a2fe1be5ebb71db99cb714586d24944903146ee761c04eae521d424",
   "profile": {
-    "blob_sha1": "d7a4946e6064d8e50b42b308f465aff3b3c78d5f",
+    "blob_sha1": "31ec48c3f05e18a2ad9f72b3cceccabcc14ed416",
     "source_path": ".github/agents/market-observer.agent.md"
   },
   "sources": [
@@ -22,8 +22,8 @@
       "port": 18906
     },
     {
-      "id": "operator_market",
-      "path": "/api/operator/v1/market",
+      "id": "chain_health",
+      "path": "/api/operator/v1/chain-health",
       "port": 8090
     }
   ],
@@ -31,10 +31,9 @@
     "collector_alert_s": 600,
     "collector_warn_s": 120,
     "live_ratio_warn": 0.9,
-    "market_alert_s": 86400,
-    "market_warn_s": 3600,
     "row_alert_s": 600,
     "row_warn_s": 120,
-    "rtt_warn_ms": 2000
+    "rtt_warn_ms": 2000,
+    "tick_failures_alert": 3
   }
 }
