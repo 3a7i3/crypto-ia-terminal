@@ -85,7 +85,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     fireEvent.click(screen.getByTestId("tab-paper"));
     fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
     fireEvent.click(screen.getByTestId("archive-advisor"));
-    expect(screen.getByTestId("portfolio-view")).toBeInTheDocument();
+    expect(await screen.findByTestId("portfolio-view")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("tab-decisions"));
     expect(screen.getByTestId("decisions-view")).toBeInTheDocument();
@@ -125,7 +125,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     fireEvent.click(screen.getByTestId("tab-paper"));
     fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
     fireEvent.click(screen.getByTestId("archive-advisor"));
-    const text = screen.getByTestId("portfolio-view").textContent ?? "";
+    const text = (await screen.findByTestId("portfolio-view")).textContent ?? "";
     expect(text).toMatch(/Indisponible/);
   });
 

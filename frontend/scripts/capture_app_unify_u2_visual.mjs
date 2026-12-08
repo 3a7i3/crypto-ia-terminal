@@ -73,7 +73,7 @@ try{
   const page=await context.newPage(),requests=[];
   page.on("request",r=>{if(new URL(r.url()).pathname.startsWith("/api/"))requests.push(r.method()+" "+new URL(r.url()).pathname);});
   await page.route("**/api/**",r=>r.fulfill({status:r.request().url().endsWith("/snapshot")?200:503,contentType:"application/json",body:JSON.stringify(r.request().url().endsWith("/snapshot")?canonical:{error_code:"SOURCE_NOT_DEPLOYED"})}));
-  for(const [from,to,marker]of [["burn-in","portfolio","portfolio-view"],["scores","system","runtime-service-view"]]){
+  for(const [from,to,marker]of [["burn-in","portfolio","orders-unavailable"],["scores","system","runtime-service-view"]]){
    await page.goto(base+"/paper-live/"+from,{waitUntil:"networkidle"});await page.getByTestId(marker).waitFor();
    if(new URL(page.url()).pathname!=="/paper-live/"+to)throw new Error("Legacy route did not redirect");
    if(await page.getByTestId("burnin-view").count() || await page.getByTestId("tab-scores").count())throw new Error("Retired UI still exposed");
