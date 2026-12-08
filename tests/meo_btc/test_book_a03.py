@@ -315,3 +315,22 @@ def test_feed_size_fits_every_reader_cap():
     web = (ROOT / "frontend/src/lib/meoPublication.ts").read_text()
     assert sl.FEED_MAX == 480 and mr.MAX_ORIGINALS == 500 and "const MAX_REPORTS = 500;" in web
     assert sl.FEED_MAX % 6 == 0  # whole slices of six observers
+
+
+def test_raw_book_is_purged_after_two_days_and_trades_after_seven(base):
+    day = 86_400 * S
+    for name in ("20261130", "20261205", "20261207"):
+        d = base / "captures" / name
+        (d / f"{name}T000000Z").mkdir(parents=True)
+        (d / f"{name}T000000Z-book").mkdir()
+        (d / f"{name}T000000Z-book" / "frames.bin").write_bytes(b"x")
+    (base / "memory").mkdir(exist_ok=True)
+    (base / "publications").mkdir(exist_ok=True)
+    now = 1_796_688_000 * S  # 2026-12-08T00:00:00Z
+    assert now // day * day == now
+    removed = sl.purge(base, now_ns=now)
+    assert removed == ["captures/20261130", "captures/20261205/20261205T000000Z-book"]
+    assert (base / "captures" / "20261205" / "20261205T000000Z").is_dir()          # trades kept 7 days
+    assert (base / "captures" / "20261207" / "20261207T000000Z-book").is_dir()     # book kept 2 days
+    reasons = [e["reason"] for e in (json.loads(line) for line in (base / "ledger.jsonl").read_text().splitlines())]
+    assert reasons == ["RETENTION_7_DAYS", "BOOK_RETENTION_2_DAYS"]
