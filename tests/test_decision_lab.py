@@ -964,3 +964,35 @@ def test_realistic_execution_trade_through_gap_and_volume_cap():
     tid = next(iter(pf2.open))
     pf2.manage(dict(c, open=90.0, high=91, low=89, close=90), 3 * H, "X/USDT")
     assert pf2.trades[-1]["exit"] < 90.0 and tid not in pf2.open
+
+
+def test_correlation_cap_and_liquidity_filter(tmp_path, monkeypatch):
+    """Chantier 4 : 5 actifs identiques (corrélation 1) → au plus 2 exposés dans le même sens ;
+    un actif au volume 24 h insuffisant n'ouvre rien."""
+    import dataclasses
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    base = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    syms = ["A/USDT", "B/USDT", "C/USDT", "D/USDT"]
+    series = [dataclasses.replace(base, symbol=s) for s in syms]
+    thin = dataclasses.replace(
+        base,
+        symbol="THIN/USDT",
+        timeframes={
+            tf: [dict(r, volume=0.001) for r in rows]
+            for tf, rows in base.timeframes.items()
+        },
+    )
+    r = paper.PaperEngine(tmp_path / "c", multi=True).tick(series + [thin])
+    st = r["state"]
+    longs = {o["symbol"] for o in st["pending_orders"]}
+    assert len(longs) == 2 and "THIN/USDT" not in longs
+    d = st["guards"]["diversification"]
+    assert d["refused_correlation"] == 2 and d["refused_liquidity"] == 1
+    assert d["illiquid_symbols"] == ["THIN/USDT"]
+    assert paper._corr([0.01, -0.01] * 5, [0.01, -0.01] * 5) is None  # < 24 h : inconnu

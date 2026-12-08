@@ -86,6 +86,13 @@ class CapitalConfig:
         False  # stop sauté par un gap à l'ouverture → rempli à l'ouverture, pas au stop
     )
     max_volume_share: float = 0.0  # part max du volume (en quote) de la bougie de remplissage ; au-delà, partiel
+    # Chantier 4 : diversification. Une entrée est refusée si l'actif est corrélé (≥ corr_threshold sur les
+    # rendements 1h des 72 dernières heures) à max_correlated actifs déjà exposés dans le même sens
+    # (un groupe corrélé compte donc au plus max_correlated actifs),
+    # ou si son volume quote des 24 dernières heures est sous min_quote_volume_24h.
+    max_correlated: int = 0
+    corr_threshold: float = 0.8
+    min_quote_volume_24h: float = 0.0
     risk_floor_pct: float = 0.001  # borne humaine : jamais moins de 0,1 % par trade
     risk_ceiling_pct: float = 0.01  # borne humaine : jamais plus de 1 % par trade
 
@@ -118,7 +125,9 @@ class Portfolio:
         self.peak = cfg.initial_capital
         self.marks: dict = {}
         self.day_start: dict = {}  # jour UTC -> equity marquée au premier tick du jour
-        self.stale: dict = {}  # symbole -> âge (h) de sa dernière bougie quand il est périmé
+        self.stale: dict = {}
+        self.liquidity: dict = {}  # symbole -> volume quote 24 h (rempli par le moteur)
+        self.corr: dict = {}  # (a, b) trié -> corrélation des rendements 1h (rempli par le moteur)  # symbole -> âge (h) de sa dernière bougie quand il est périmé
         self._ev(
             LedgerEventType.EPOCH_CREATED,
             0.0,
@@ -349,6 +358,24 @@ class Portfolio:
             return self._refuse("MAX_PER_ASSET_REACHED")
         if sym in self.stale:
             return self._refuse("STALE_DATA")
+        if (
+            cfg.min_quote_volume_24h
+            and self.liquidity.get(sym, float("inf")) < cfg.min_quote_volume_24h
+        ):
+            return self._refuse("LOW_LIQUIDITY")
+        if cfg.max_correlated:
+            peers = {
+                x.get("symbol")
+                for x in (*self.open.values(), *self.pending.values())
+                if x["dir"] == direction and x.get("symbol") not in (None, sym)
+            }
+            close = [
+                b
+                for b in peers
+                if (self.corr.get(tuple(sorted((sym, b)))) or 0.0) >= cfg.corr_threshold
+            ]
+            if len(close) >= cfg.max_correlated:
+                return self._refuse("CORRELATION_CAP")
         day = as_of_ms // 86_400_000
         if (
             self.day_realized.get(day, 0.0)

@@ -19,6 +19,7 @@ PAPER uniquement : remplissage simulé au prix de clôture public ± glissement,
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import sys
@@ -74,7 +75,44 @@ def multi_config() -> CapitalConfig:
         fill_through_bp=1.0,
         gap_fills=True,
         max_volume_share=0.05,
+        max_correlated=2,
+        corr_threshold=0.8,
+        min_quote_volume_24h=250_000.0,
     )
+
+
+def _returns(rows, as_of, n=72):
+    closed = [float(r["close"]) for r in rows if r["ts_ms"] + H <= as_of][-(n + 1) :]
+    return [b / a - 1 for a, b in itertools.pairwise(closed) if a]
+
+
+def _corr(x, y):
+    n = min(len(x), len(y))
+    if n < 24:
+        return None  # trop peu d'heures communes : inconnu, pas zéro
+    x, y = x[-n:], y[-n:]
+    mx, my = sum(x) / n, sum(y) / n
+    cov = sum((a - mx) * (b - my) for a, b in zip(x, y))
+    vx = sum((a - mx) ** 2 for a in x)
+    vy = sum((b - my) ** 2 for b in y)
+    return cov / (vx * vy) ** 0.5 if vx and vy else None
+
+
+def market_context(series: dict, as_of: int) -> tuple[dict, dict]:
+    """Volume quote 24 h par actif et corrélations des rendements 1h (72 h), bougies closes ≤ as_of."""
+    liq, rets = {}, {}
+    for sym, c in series.items():
+        rows = [r for r in c.timeframes["1h"] if r["ts_ms"] + H <= as_of][-24:]
+        liq[sym] = sum(float(r["volume"]) * float(r["close"]) for r in rows)
+        rets[sym] = _returns(c.timeframes["1h"], as_of)
+    syms = sorted(series)
+    corr = {}
+    for i, a in enumerate(syms):
+        for b in syms[i + 1 :]:
+            v = _corr(rets[a], rets[b])
+            if v is not None:
+                corr[(a, b)] = round(v, 4)
+    return liq, corr
 
 
 def _event_to_dict(ev: LedgerEvent) -> dict:
@@ -242,7 +280,15 @@ class PaperEngine:
                     book.stale[sym] = round(age, 2) if rows else None
         prev = lines[-1]["entry_sha256"]
         decided = []
+        ctx_at = None
         for as_of, sym, case in todo:
+            if (
+                self.multi
+                and (self.cfg.max_correlated or self.cfg.min_quote_volume_24h)
+                and ctx_at != as_of
+            ):
+                book.liquidity, book.corr = market_context(series, as_of)
+                ctx_at = as_of
             one_h = series[sym].timeframes["1h"]
             idx = idx_by[sym][as_of]
             candle, window = one_h[idx], one_h[max(0, idx - 95) : idx + 1]
@@ -412,6 +458,16 @@ class PaperEngine:
                 "loss_pct": round(loss, 5) if loss is not None else None,
                 "blocked": bool(loss is not None and loss >= cfg.daily_loss_limit_pct),
                 "refused": r.get("DAILY_EQUITY_LOSS", 0) + r.get("DAILY_LOSS_LIMIT", 0),
+            },
+            "diversification": {
+                "max_correlated": cfg.max_correlated or None,
+                "corr_threshold": cfg.corr_threshold if cfg.max_correlated else None,
+                "min_quote_volume_24h": cfg.min_quote_volume_24h or None,
+                "illiquid_symbols": sorted(
+                    k for k, v in book.liquidity.items() if v < cfg.min_quote_volume_24h
+                ),
+                "refused_correlation": r.get("CORRELATION_CAP", 0),
+                "refused_liquidity": r.get("LOW_LIQUIDITY", 0),
             },
             "risk_budget": {
                 "limit_pct": cfg.max_total_risk_pct or None,
