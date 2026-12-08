@@ -134,11 +134,12 @@ try {
   // Application shell on the actual Market route (Radar Spot by default): the
   // Market module tab keeps usable spacing and the phone navigation fits.
   const app = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  const appResponse = await app.goto(`${baseUrl}/paper-live/market`, { waitUntil: "networkidle" });
+  const appResponse = await app.goto(`${baseUrl}/paper-live/market`, { waitUntil: "domcontentloaded" });
   assert(appResponse?.ok(), "application Market navigation failed");
   await app.waitForURL(/\/paper-live\/market$/);
   await app.getByTestId("market-workspace").waitFor();
   assert(await app.getByTestId("market-view").count() === 0, "CryptoRadar historique mounted in the application");
+  await app.getByRole("heading", {name: "Marchés spot · Kraken et MEXC"}).waitFor();
   const activeMarketTab = await app.getByTestId("tab-market").boundingBox();
   assert(activeMarketTab !== null && activeMarketTab.width >= 65, "MARKET nav tab lacks usable spacing");
   await assertNoPageOverflow(app, "app desktop");
