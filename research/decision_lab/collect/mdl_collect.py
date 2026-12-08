@@ -1,6 +1,7 @@
 """MDL-1 — figer un dataset réel pour le Market Decision Lab. Autonome : bibliothèque standard seule.
 
     python3 mdl_collect.py candles --out ~/mdl/datasets            # bougies publiques Kraken BTC/USDT 1h/4h/1d
+    python3 mdl_collect.py universe --out ~/mdl/datasets/universe  # toutes les paires USDT comparables MEO
     python3 mdl_collect.py archive-states --src /var/lib/cat-meo-overview/states --dst ~/mdl/archive/meo-states
 
 candles : GET public Kraken /0/public/OHLC (aucune clé, aucune écriture exchange). Seules les bougies closes
@@ -101,6 +102,59 @@ def cmd_candles(out: Path, pair: str, symbol: str, fetch=_get, now_s=None) -> Pa
     return path
 
 
+def universe_pairs(overview: dict, quote: str = "USDT") -> list:
+    """Paires comparables MEO (Kraken×MEXC, gap_bp présent) cotées en `quote`, triées."""
+    out = []
+    for row in overview.get("rows") or []:
+        pair = row.get("pair", "")
+        if "gap_bp" not in row or "/" not in pair:
+            continue
+        _base, q = pair.split("/")
+        if q == quote:
+            out.append(pair)
+    return sorted(set(out))
+
+
+def kraken_pair(pair: str) -> str:
+    base, quote = pair.split("/")
+    return {"BTC": "XBT", "DOGE": "XDG"}.get(base, base) + quote
+
+
+def cmd_universe(
+    overview_path: Path, out: Path, quote="USDT", fetch=_get, now_s=None, pause_s=1.0
+) -> dict:
+    """Bougies Kraken 1h/4h/1d pour chaque paire de l'univers comparable MEO + manifeste daté.
+
+    Une paire en échec est notée (raison) et n'arrête pas les autres : UNKNOWN ≠ absent."""
+    overview = json.loads(Path(overview_path).read_bytes())
+    pairs = universe_pairs(overview, quote)
+    now_s = int(now_s if now_s is not None else time.time())
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now_s))
+    run = out / stamp
+    run.mkdir(parents=True, exist_ok=False)
+    files, failed = {}, {}
+    for i, pair in enumerate(pairs):
+        if i and pause_s:
+            time.sleep(pause_s)  # API publique Kraken : on reste sous la limite
+        try:
+            path = cmd_candles(run, kraken_pair(pair), pair, fetch, now_s)
+            files[pair] = path.name
+        except Exception as exc:  # noqa: BLE001 — la raison est gardée dans le manifeste
+            failed[pair] = str(exc)[:200]
+    manifest = {
+        "schema": "decision-lab-universe/1",
+        "source": "MEO overview comparable Kraken×MEXC, quote " + quote,
+        "overview_received_ms": overview.get("received_ms"),
+        "fetched_at_s": now_s,
+        "pairs": pairs,
+        "files": files,
+        "failed": failed,
+    }
+    (run / "universe.json").write_text(json.dumps(manifest, sort_keys=True, indent=1))
+    print(f"MDL-UNIVERSE-OK {run} pairs={len(pairs)} ok={len(files)} failed={len(failed)}")
+    return manifest
+
+
 def cmd_archive(src: Path, dst: Path) -> dict:
     """Copie write-once des états dont le sha correspond au ledger source ; ledger d'archive en ajout seul."""
     ledger = src / "ledger.jsonl"
@@ -164,12 +218,18 @@ def main(argv=None) -> int:
     c.add_argument("--out", required=True)
     c.add_argument("--pair", default="XBTUSDT")
     c.add_argument("--symbol", default="BTC/USDT")
+    u = sub.add_parser("universe")
+    u.add_argument("--overview", default="/var/lib/cat-meo-overview/overview.json")
+    u.add_argument("--out", required=True)
+    u.add_argument("--quote", default="USDT")
     a = sub.add_parser("archive-states")
     a.add_argument("--src", default="/var/lib/cat-meo-overview/states")
     a.add_argument("--dst", required=True)
     args = p.parse_args(argv)
     if args.cmd == "candles":
         cmd_candles(Path(args.out).expanduser(), args.pair, args.symbol)
+    elif args.cmd == "universe":
+        cmd_universe(Path(args.overview), Path(args.out).expanduser(), args.quote)
     else:
         cmd_archive(Path(args.src), Path(args.dst).expanduser())
     return 0

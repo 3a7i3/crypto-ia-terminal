@@ -128,7 +128,7 @@ function Body({ s }: { s: PiloteState }) {
   return <>
     <header className="pilote-head">
       <span className="pilote-pill" data-meo={s.meo_status}>MEO · {s.meo_status === "VERIFIED" ? "vérifié" : s.meo_status === "UNKNOWN" ? "inconnu" : s.meo_status}</span>
-      <span className="pilote-pill">{s.symbol} · {s.paper_epoch_id} · PAPER</span>
+      <span className="pilote-pill">{s.universe?.length ? `${s.universe.length} actifs` : s.symbol} · {s.paper_epoch_id} · PAPER</span>
       <span className="pilote-pill" data-stale={stale ? "true" : undefined}>
         {s.as_of_ms ? `Décision de ${hhmm(s.as_of_ms)} UTC` : "Aucune décision"}{ageMin !== null ? ` · écrite il y a ${ageMin} min` : ""}
       </span>
@@ -149,8 +149,10 @@ function Body({ s }: { s: PiloteState }) {
 
     <div className="pilote-grid">
       <section className="pilote-card pilote-wide" aria-label="Prix et ordres">
-        <h3>BTC/USDT · 48 h <small>dernier {usd(s.mark_price)}</small></h3>
-        <Candles candles={s.candles_1h ?? []} orders={s.recent_orders ?? []} positions={s.positions} />
+        <h3>{s.candles_symbol ?? s.symbol} · 48 h <small>dernier {usd(s.mark_price ?? s.marks?.[s.candles_symbol ?? ""] ?? null)}</small></h3>
+        <Candles candles={s.candles_1h ?? []}
+          orders={(s.recent_orders ?? []).filter(o => !o.symbol || o.symbol === (s.candles_symbol ?? s.symbol))}
+          positions={s.positions.filter(p => !p.symbol || p.symbol === (s.candles_symbol ?? s.symbol))} />
       </section>
       <section className="pilote-card" aria-label="Répartition du capital">
         <h3>Répartition</h3>
@@ -162,7 +164,7 @@ function Body({ s }: { s: PiloteState }) {
       <h3>Positions ouvertes <small>{s.positions.length} / {s.risk.max_open}</small></h3>
       {s.positions.length === 0 ? <p className="pilote-muted">Aucune position : aucune stratégie n'a d'entrée validée en ce moment.</p> :
         <div className="pilote-positions">{s.positions.map(p => <article key={p.trade_id} className="pilote-position" data-side={p.side}>
-          <header><span className="pilote-side">{p.side === "LONG" ? "ACHAT" : "VENTE"}</span><span>{STRATEGY_LABELS[p.strategy] ?? p.strategy}</span>
+          <header><span className="pilote-side">{p.side === "LONG" ? "ACHAT" : "VENTE"}{p.symbol ? ` ${p.symbol.replace("/USDT", "")}` : ""}</span><span>{STRATEGY_LABELS[p.strategy] ?? p.strategy}</span>
             <strong data-tone={tone(p.unrealized)}>{signed(p.unrealized)}</strong></header>
           <dl>
             <div><dt>Entrée</dt><dd>{usd(p.entry)}</dd></div>

@@ -731,3 +731,95 @@ def test_limit_order_chasing_price_is_cancelled_when_edge_erodes():
     book.try_open(line, rows, 30 * H)
     book.review_pending({"S-VOL-1": "ENTER_LONG"}, 106.0, 31 * H, None)
     assert not book.pending and book.cancelled[-1]["reason"] == "LOW_EDGE"
+
+
+# --- MDL-PAPER-03 : multi-actif, capital commun ---------------------------------------------------
+
+
+def test_paper_multi_asset_shares_capital_and_caps_per_asset(tmp_path, monkeypatch):
+    import dataclasses
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod,
+        "_strategies",
+        lambda ids: [
+            _Always("T-LONG", "ENTER_LONG"),
+            _Always("T-SHORT", "ENTER_SHORT"),
+            _Always("T-LONG2", "ENTER_LONG"),
+        ],
+    )
+    btc = inputs.load_candles(_candles(tmp_path, n_1h=200))
+    syms = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "ADA/USDT", "XRP/USDT"]
+    full = [dataclasses.replace(btc, symbol=s) for s in syms]
+
+    def upto(n):
+        return [
+            dataclasses.replace(
+                c,
+                timeframes={
+                    tf: [r for r in rows if r["ts_ms"] < T0 + n * H]
+                    for tf, rows in c.timeframes.items()
+                },
+            )
+            for c in full
+        ]
+
+    root = tmp_path / "p3"
+    r = paper.PaperEngine(root, multi=True).tick(upto(120))
+    st = r["state"]
+    assert st["paper_epoch_id"] == "MDL-PAPER-03" and r["cases"] == 5
+    assert st["universe"] == sorted(syms)
+    per = {}
+    for o in st["pending_orders"]:
+        per[o["symbol"]] = per.get(o["symbol"], 0) + 1
+    assert max(per.values()) <= 2 and len(st["pending_orders"]) <= 8
+    assert st["refused_entries"].get("MAX_PER_ASSET_REACHED") or st[
+        "refused_entries"
+    ].get("MAX_OPEN_REACHED")
+    risk = sum(o["principal"] for o in st["pending_orders"])
+    assert risk <= st["capital"]["initial"]
+    for n in range(121, 170):
+        r = paper.PaperEngine(root, multi=True).tick(upto(n))
+    st = r["state"]
+    assert all(p["symbol"] in syms for p in st["positions"])
+    assert all(t["symbol"] in syms for t in st["closed_trades"])
+    assert st["marks"] and set(st["marks"]) == set(syms)
+    assert paper.verify(root) == []
+
+
+def test_universe_pairs_from_meo_overview(tmp_path):
+    from research.decision_lab.collect import mdl_collect as mc
+
+    ov = {
+        "received_ms": 1,
+        "rows": [
+            {"pair": "BTC/USDT", "gap_bp": 1.0},
+            {"pair": "DOGE/USDT", "gap_bp": -2.0},
+            {"pair": "ETH/USDC", "gap_bp": 0.5},
+            {"pair": "SOL/USDT"},
+        ],
+    }
+    assert mc.universe_pairs(ov) == ["BTC/USDT", "DOGE/USDT"]
+    assert mc.kraken_pair("BTC/USDT") == "XBTUSDT"
+    assert mc.kraken_pair("DOGE/USDT") == "XDGUSDT"
+    p = tmp_path / "overview.json"
+    p.write_text(json.dumps(ov))
+    now = (T0 + 300 * H) // 1000
+
+    def fetch(url):
+        if "XDG" in url:
+            raise RuntimeError("boom")
+        m = int(url.rsplit("=", 1)[1])
+        return {
+            "error": [],
+            "result": {
+                "X": [[T0 // 1000 + i * m * 60, "1", "2", "0.5", "1.5", "1.2", "3", 4] for i in range(3)],
+                "last": 0,
+            },
+        }
+
+    man = mc.cmd_universe(p, tmp_path / "u", fetch=fetch, now_s=now, pause_s=0)
+    assert list(man["files"]) == ["BTC/USDT"] and "DOGE/USDT" in man["failed"]
