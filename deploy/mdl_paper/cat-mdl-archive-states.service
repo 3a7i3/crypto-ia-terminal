@@ -1,0 +1,13 @@
+[Unit]
+Description=CAT Pilote · archive horaire des états MEO scellés
+
+[Service]
+Type=oneshot
+User=lecanada26
+Group=lecanada26
+ExecStart=/bin/bash /home/lecanada26/mdl/mdl-archive-states.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/home/lecanada26/mdl
+TimeoutStartSec=10min

@@ -1,0 +1,18 @@
+[Unit]
+Description=CAT Pilote · tick horaire MDL-PAPER (PAPER uniquement, aucune écriture exchange)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=lecanada26
+Group=lecanada26
+ExecStart=/bin/bash /home/lecanada26/mdl/mdl-paper-tick.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/home/lecanada26/mdl /var/lib/cat-mdl-paper
+Nice=5
+CPUQuota=80%
+MemoryMax=1500M
+TimeoutStartSec=50min

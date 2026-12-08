@@ -15,6 +15,7 @@ import { SystemView } from "../views/SystemView";
 import { RuntimeServiceView } from "../views/RuntimeServiceView";
 import { StorageView } from "../views/StorageView";
 import { HostCapacityView } from "../views/HostCapacityCard";
+import { ChainHealthView } from "../views/ChainHealthCard";
 import { GeneralAgentsView } from "../views/GeneralAgentsView";
 import { SnapshotStatusBanner } from "../components/SnapshotStatusBanner";
 import { PublicationStamp } from "../components/PublicationStamp";
@@ -126,7 +127,7 @@ const AdvisorDiagnostics: React.FC = () => {
   );
 };
 /** Système = une seule page « État de la machine » (décision opérateur 2026-12-08 14:43Z) :
- *  capacités des VM, agents qui surveillent la machine, services et stockage.
+ *  chaîne MEO → Pilote, capacités des VM, agents qui surveillent la machine, services et stockage.
  *  L'ancien onglet MOC Visual (démonstration synthétique) est archivé ; son lien revient ici. */
 /** Sections pliables de Système : l'état ouvert/fermé est mémorisé sur cet appareil seulement. */
 function foldProps(key: string, defaultOpen: boolean) {
@@ -144,6 +145,10 @@ export const SystemRoute: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState(false);
   return (
     <>
+      <details className="system-fold" data-testid="fold-chain" {...foldProps("chain", true)}>
+        <summary><h2 className="system-section-title">Chaîne MEO → Pilote</h2><span>Chaque maillon et la mesure de stabilité</span></summary>
+        <ChainHealthView />
+      </details>
       <details className="system-fold" data-testid="fold-capacity" {...foldProps("capacity", false)}>
         <summary><h2 className="system-section-title">Capacités des VM</h2><span>Processeurs, mémoire, disques</span></summary>
         <HostCapacityView />
