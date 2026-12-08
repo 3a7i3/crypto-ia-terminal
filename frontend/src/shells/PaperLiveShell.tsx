@@ -60,7 +60,7 @@ export const PaperLiveShell: React.FC = () => {
     ],
     portfolio: [
       "Positions",
-      "Positions publiées et provenance de leur cycle de vie.",
+      "Ordres PAPER du Pilote : en cours et passés. Ancien Advisor archivé plus bas.",
     ],
     "order-history": ["Positions", "Historique des ordres PAPER de la session."],
     lifecycle: [

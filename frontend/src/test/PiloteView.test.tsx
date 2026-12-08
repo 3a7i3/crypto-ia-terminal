@@ -21,7 +21,7 @@ const state = {
     "S-CTRL-0": { closed_trades: 0, win_rate: null, avg_r: null, pnl: 0, open: 0, engaged: 0,
       last_decision: { as_of_ms: T0 + 47 * H, action: "NO_ENTRY", refused: null, entry_sha256: "b".repeat(64) } },
   },
-  last_trades: [{ trade_id: "PILOTE-1", strategy: "S-MOM-1", side: "LONG", opened_ms: T0, closed_ms: T0 + 5 * H,
+  closed_trades: [{ trade_id: "PILOTE-1", strategy: "S-MOM-1", side: "LONG", opened_ms: T0, closed_ms: T0 + 5 * H,
     entry: 90_000, exit: 91_000, pnl: 120.5, exit_reason: "TARGET" }],
   refused_entries: {}, meo_status: "VERIFIED",
   candles_1h: Array.from({ length: 48 }, (_, i) => ({ ts_ms: T0 + i * H, open: 90_000 + i * 10, high: 90_200 + i * 10, low: 89_900 + i * 10, close: 90_050 + i * 10 })),

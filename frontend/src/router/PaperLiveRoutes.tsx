@@ -8,6 +8,7 @@ import { PaperPositionArchive } from "../views/PaperPositionArchive";
 import { PaperOrderRegisterView } from "../views/PaperOrderRegisterView";
 import { PortfolioView } from "../views/PortfolioView";
 import { PiloteView } from "../views/PiloteView";
+import { PaperOrdersView } from "../views/PaperOrdersView";
 import { PendingPaperOrders } from "../views/PendingPaperOrders";
 import { PplComparisonView } from "../views/PplComparisonView";
 import { SystemView } from "../views/SystemView";
@@ -76,6 +77,9 @@ const CanonicalView: React.FC<{
 export const MarketRoute: React.FC = () => <MarketView />;
 export const PortfolioRoute: React.FC = () => (
   <>
+    {/* 2026-12-08 (Mathieu) : Positions = ordres du Pilote, en cours / passés. L'ancien contenu Advisor suit, archivé. */}
+    <PaperOrdersView />
+    <h2 className="system-section-title orders-archive-title">Archive · positions de l'ancien Advisor</h2>
     <CanonicalView fallback={<><PortfolioView /><PendingPaperOrders /></>}>
       {(snapshot) => <><PortfolioView snapshot={snapshot} /><PendingPaperOrders publication={snapshot.portfolio.pending_paper_orders} /></>}
     </CanonicalView>

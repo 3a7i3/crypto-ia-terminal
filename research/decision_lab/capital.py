@@ -51,6 +51,13 @@ class CapitalConfig:
     risk_mode: str = (
         "FIXED"  # FIXED | ADAPTIVE (C3 : la machine ajuste son risque elle-même)
     )
+    # Ajout sur élan (décision Mathieu 2026-12-08 12:35Z, « ajout prudent ») : si la stratégie redonne le
+    # même signal alors que sa position gagne déjà ≥ add_min_r, un ajout à add_risk_mult × le risque ;
+    # au plus max_adds ajouts ; le stop de tout le groupe remonte au prix d'entrée initial.
+    pyramiding: bool = False
+    add_min_r: float = 1.0
+    max_adds: int = 2
+    add_risk_mult: float = 0.5
     risk_floor_pct: float = 0.001  # borne humaine : jamais moins de 0,1 % par trade
     risk_ceiling_pct: float = 0.01  # borne humaine : jamais plus de 1 % par trade
 
@@ -213,6 +220,8 @@ class Portfolio:
                 "pnl": round(pnl, 6),
                 "exit_reason": reason,
                 "decision_entry_sha256": p["decision_id"],
+                "group": p.get("group", tid),
+                "add_no": p.get("add_no", 0),
                 "case_id": p["case_id"],
                 "risk_pct": round(p["risk_pct"], 5),
                 "risk_factors": p["risk_factors"],
@@ -226,10 +235,26 @@ class Portfolio:
         cfg, action = self.cfg, line["decision"]["action"]
         direction = 1 if action == "ENTER_LONG" else -1
         strat = line["strategy"]["id"]
-        if cfg.one_per_strategy_side and any(
-            p["strategy"] == strat and p["dir"] == direction for p in self.open.values()
-        ):
-            return self._refuse("ALREADY_OPEN_SAME_STRATEGY_SIDE")
+        same = [
+            (tid, p)
+            for tid, p in self.open.items()
+            if p["strategy"] == strat and p["dir"] == direction
+        ]
+        group, add_no = None, 0
+        if same and cfg.one_per_strategy_side:
+            if not cfg.pyramiding:
+                return self._refuse("ALREADY_OPEN_SAME_STRATEGY_SIDE")
+            base_tid, base = next(
+                ((t, p) for t, p in same if p.get("add_no", 0) == 0), same[0]
+            )
+            group = base.get("group", base_tid)
+            add_no = 1 + max(p.get("add_no", 0) for _, p in same)
+            if add_no > cfg.max_adds:
+                return self._refuse("MAX_ADDS_REACHED")
+            ref_now = float(case_rows_1h[-1]["close"])
+            r_now = (ref_now - base["entry"]) * direction / base["stop_dist"]
+            if r_now < cfg.add_min_r:
+                return self._refuse("ADD_NOT_IN_PROFIT")
         if len(self.open) >= cfg.max_open:
             return self._refuse("MAX_OPEN_REACHED")
         day = as_of_ms // 86_400_000
@@ -247,6 +272,8 @@ class Portfolio:
         stop_dist = cfg.stop_atr_mult * atr
         equity_now = self.equity(ref)
         risk, factors = self.risk_for(strat, case_rows_1h, equity_now)
+        if add_no:
+            risk *= cfg.add_risk_mult
         principal = min(
             equity_now * risk * entry / stop_dist,
             equity_now * cfg.max_position_pct,
@@ -272,7 +299,15 @@ class Portfolio:
             "risk_pct": risk,
             "risk_factors": factors,
             "risk_usd": equity_now * risk,
+            "stop_dist": stop_dist,
+            "group": group or tid,
+            "add_no": add_no,
         }
+        if add_no:  # stop du groupe au prix d'entrée initial (jamais reculé)
+            be = self.open[group]["entry"] if group in self.open else entry
+            for p in self.open.values():
+                if p.get("group") == group or p is self.open[tid]:
+                    p["sl"] = max(p["sl"], be) if direction > 0 else min(p["sl"], be)
         self._ev(
             LedgerEventType.POSITION_OPENED,
             as_of_ms / 1000,
@@ -285,6 +320,8 @@ class Portfolio:
                 "entry_price": entry,
                 "entry_fee": entry_fee,
                 "strategy": strat,
+                "group": group or tid,
+                "add_no": add_no,
             },
         )
 

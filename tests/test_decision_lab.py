@@ -592,7 +592,7 @@ def test_paper_tick_turns_decisions_into_buy_and_sell_orders(tmp_path, monkeypat
         ("SHORT", "BUY"),
     }
     assert len(closes) >= 2
-    assert r3["state"]["last_trades"]
+    assert r3["state"]["closed_trades"]
     assert paper.verify(root) == []
     # falsification du ledger détectée
     lines = (root / "decisions.jsonl").read_text().splitlines()
@@ -623,3 +623,41 @@ def test_pilote_state_route_serves_published_paper_state(tmp_path, monkeypatch):
     )
     assert client.get("/api/operator/v1/pilote/state").status_code == 503
     assert client.post("/api/operator/v1/pilote/state").status_code == 405
+
+
+def test_pyramiding_adds_only_when_winning_and_raises_group_stop():
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    cfg = CapitalConfig(pyramiding=True)
+    book = Portfolio("T", cfg, "x", epoch="E")
+    rows = [
+        {"ts_ms": i * H, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+        for i in range(30)
+    ]
+
+    def line(n):
+        return {
+            "decision": {"action": "ENTER_LONG"},
+            "strategy": {"id": "S-MOM-1"},
+            "entry_sha256": f"{n:064d}",
+            "case": {"case_id": f"c{n}", "symbol": "BTC/USDT"},
+        }
+
+    book.try_open(line(1), rows, 30 * H)
+    assert len(book.open) == 1
+    base = next(iter(book.open.values()))
+    book.try_open(line(2), rows, 31 * H)  # pas encore en gain
+    assert book.refused == {"ADD_NOT_IN_PROFIT": 1} and len(book.open) == 1
+    up = [*rows[:-1], dict(rows[-1], close=base["entry"] + 1.1 * base["stop_dist"])]
+    book.try_open(line(3), up, 32 * H)
+    adds = [p for p in book.open.values() if p["add_no"] == 1]
+    assert len(adds) == 1 and adds[0]["risk_pct"] == pytest.approx(
+        base["risk_pct"] * 0.5
+    )
+    assert all(p["sl"] >= base["entry"] for p in book.open.values())
+    book.try_open(line(4), up, 33 * H)
+    book.try_open(line(5), up, 34 * H)
+    assert len(book.open) == 3 and book.refused.get("MAX_ADDS_REACHED") == 1
+    from paper_trading.paper_portfolio_ledger import project
+
+    assert len(project(book.events).open_positions) == 3

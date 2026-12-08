@@ -79,3 +79,16 @@
   .pilote-trades li { grid-template-columns: 6.5em 4em 1fr 5.5em; }
   .pilote-trades li > span:nth-of-type(3), .pilote-trades li > span:nth-of-type(4) { display: none; }
 }
+/* Positions : ordres du Pilote */
+.orders { gap: .8rem; }
+.orders-table { inline-size: 100%; border-collapse: collapse; font: .8rem ui-monospace, SFMono-Regular, Consolas, monospace; }
+.orders-table th { text-align: start; font: 600 .68rem system-ui, sans-serif; text-transform: uppercase; color: var(--text-muted); padding: .35rem .5rem; border-block-end: 1px solid var(--bg-border); }
+.orders-table td { padding: .35rem .5rem; border-block-end: 1px solid var(--tint-line); white-space: nowrap; color: var(--text-pri); }
+.orders-table tbody[data-side="LONG"] .pilote-side, .orders-table tr[data-side="LONG"] .pilote-side { color: var(--p-buy); }
+.orders-table tbody[data-side="SHORT"] .pilote-side, .orders-table tr[data-side="SHORT"] .pilote-side { color: var(--p-sell); }
+.orders-group td { background: var(--bg-card-soft); font-weight: 600; }
+.orders-child td:first-child { padding-inline-start: 1.4rem; }
+.orders-filters { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; margin-block-end: .5rem; font-size: .82rem; color: var(--text-sec); }
+.orders-filters select { margin-inline-start: .3rem; }
+.orders-pager { display: flex; gap: .7rem; align-items: center; justify-content: flex-end; margin-block-start: .5rem; font-size: .82rem; }
+.orders-archive-title { margin-block-start: 1.6rem; color: var(--text-muted); }

@@ -15,6 +15,7 @@ export type PiloteOrder = {
 export type PilotePosition = {
   trade_id: string; strategy: string; side: "LONG" | "SHORT"; entry: number; stop: number; target: number;
   principal: number; unrealized: number | null; opened_ms: number; expires_ms: number; risk_pct: number;
+  group?: string; add_no?: number;
 };
 export type PiloteStrategy = {
   closed_trades: number; win_rate: number | null; avg_r: number | null; pnl: number; open: number; engaged: number;
@@ -22,7 +23,8 @@ export type PiloteStrategy = {
 };
 export type PiloteTrade = {
   trade_id: string; strategy: string; side: "LONG" | "SHORT"; opened_ms: number; closed_ms: number;
-  entry: number; exit: number; pnl: number; exit_reason: string;
+  entry: number; exit: number; principal?: number; pnl: number; exit_reason: string;
+  group?: string; add_no?: number; decision_entry_sha256?: string;
 };
 export type PiloteState = {
   schema: "pilote-state/1"; paper_epoch_id: string; nature: "PAPER"; execution_authority: false;
@@ -35,7 +37,7 @@ export type PiloteState = {
   equity_curve: [number, number][];
   positions: PilotePosition[];
   strategies: Record<string, PiloteStrategy>;
-  last_trades: PiloteTrade[];
+  closed_trades: PiloteTrade[];
   refused_entries: Record<string, number>;
   meo_status: string;
   candles_1h?: PiloteCandle[];
@@ -52,7 +54,7 @@ export function validPiloteState(v: unknown): v is PiloteState {
   const c = d.capital as Record<string, unknown> | undefined;
   return d.schema === "pilote-state/1" && d.nature === "PAPER" && d.execution_authority === false &&
     typeof c === "object" && c !== null && typeof c.initial === "number" &&
-    Array.isArray(d.equity_curve) && Array.isArray(d.positions) && Array.isArray(d.last_trades) &&
+    Array.isArray(d.equity_curve) && Array.isArray(d.positions) && Array.isArray(d.closed_trades) &&
     typeof d.strategies === "object" && d.strategies !== null && typeof d.risk === "object" && d.risk !== null;
 }
 

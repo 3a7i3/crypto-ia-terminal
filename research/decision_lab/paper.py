@@ -32,7 +32,7 @@ from research.decision_lab.bench import DEFAULT_STRATEGIES
 from research.decision_lab.canonical import encode, sha256
 from research.decision_lab.capital import CapitalConfig, H, Portfolio
 
-EPOCH_ID = "MDL-PAPER-01"
+EPOCH_ID = "MDL-PAPER-02"  # 02 : ajout sur élan (MDL-PAPER-01 = sans ajout, 11:44–… 2026-12-08)
 ORDER_SCHEMA = "paper-order/1"
 STATE_SCHEMA = "pilote-state/1"
 BOOK_SCHEMA = "pilote-book/1"
@@ -90,7 +90,7 @@ class PaperEngine:
     def __init__(self, root, cfg: CapitalConfig | None = None, code_sha="UNKNOWN"):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        self.cfg = cfg or CapitalConfig(risk_mode="ADAPTIVE")
+        self.cfg = cfg or CapitalConfig(risk_mode="ADAPTIVE", pyramiding=True)
         self.code_sha = code_sha
         self.ledger_path = self.root / "ledger.jsonl"
         self.decisions_path = self.root / "decisions.jsonl"
@@ -232,6 +232,8 @@ class PaperEngine:
             side = "BUY" if p["side"] == "LONG" else "SELL"
             intent, price, fee = "OPEN", p["entry_price"], p["entry_fee"]
             extra = {
+                "group": p.get("group", ev.trade_id),
+                "add_no": p.get("add_no", 0),
                 "position_side": p["side"],
                 "principal": p["principal"],
                 "strategy": p["strategy"],
@@ -249,7 +251,14 @@ class PaperEngine:
             pos_side = dict(opened.payload)["side"] if opened else None
             side = "SELL" if pos_side == "LONG" else "BUY"
             intent, price, fee = "CLOSE", p["exit_price"], p["exit_fee"]
-            extra = {"position_side": pos_side, "reason": p["reason"]}
+            op = dict(opened.payload) if opened else {}
+            extra = {
+                "position_side": pos_side,
+                "reason": p["reason"],
+                "group": op.get("group", ev.trade_id),
+                "add_no": op.get("add_no", 0),
+                "strategy": op.get("strategy"),
+            }
         return {
             "schema": ORDER_SCHEMA,
             "paper_epoch_id": EPOCH_ID,
@@ -328,6 +337,8 @@ class PaperEngine:
                 "opened_ms": p["opened_ms"],
                 "expires_ms": p["opened_ms"] + cfg.max_hold_h * H,
                 "risk_pct": round(p["risk_pct"], 5),
+                "group": p.get("group", tid),
+                "add_no": p.get("add_no", 0),
             }
             for tid, p in sorted(book.open.items())
         ]
@@ -364,9 +375,9 @@ class PaperEngine:
             "equity_curve": [[t, round(e, 2)] for t, e in curve[-24 * 30 :]],
             "positions": positions,
             "strategies": strategies,
-            "last_trades": [
+            "closed_trades": [
                 {
-                    k: t[k]
+                    k: t.get(k)
                     for k in (
                         "trade_id",
                         "strategy",
@@ -375,11 +386,15 @@ class PaperEngine:
                         "closed_ms",
                         "entry",
                         "exit",
+                        "principal",
                         "pnl",
                         "exit_reason",
+                        "group",
+                        "add_no",
+                        "decision_entry_sha256",
                     )
                 }
-                for t in book.trades[-10:]
+                for t in book.trades[-500:]
             ][::-1],
             "refused_entries": dict(sorted(book.refused.items())),
             "meo_status": mexo,
