@@ -134,7 +134,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
       </>}
     </dl>
     {!demo && live && <MeoLiveTape live={live} />}
-    {connected && <MeoObserverBoard reports={reports} onOpen={id => { setQuery(""); setSelectedId(id); }} />}
+    {connected && <MeoObserverBoard reports={reports} live={live?.kind === "live" ? live.tape.observers ?? null : live ? null : undefined} onOpen={id => { setQuery(""); setSelectedId(id); }} />}
     {connected && expert && <section className="meo-expert" aria-label="Avis de l’expert sur les tranches MEO">
       <ExpertReviewBlock state={expert} title="Avis de l’expert · tranches MEO" rulesLabel="M1–M5" unit="tranche" />
       <p className="meo-expert-note">L’expert relit la chaîne (complétude, régularité, qualité, inconnues). Il ne dit rien du prix et ne décide rien.</p>

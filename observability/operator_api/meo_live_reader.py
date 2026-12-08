@@ -5,16 +5,18 @@ failure is a typed error, never an empty tape. A file older than ``STALE_AFTER_S
 ``MEO_LIVE_STALE``: the tap is not running, so its last lines are not shown as live.
 """
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 
-SCHEMA = "cat.meo.live-trades/0.1"
+SCHEMA = "cat.meo.live-trades/0.2"
+SCHEMAS = ("cat.meo.live-trades/0.1", SCHEMA)
+OBSERVER_IDS = ("A01", "A02", "A03", "A04", "A05", "A06")
 KEYS = {"schema", "label", "nature", "evidence_kind", "venue", "market_type", "instrument_id", "generated_at",
         "state", "state_reason", "state_since", "slice_id", "last_frame_at", "counts", "trades", "minutes"}
 TRADE_KEYS = {"trade_id", "side", "price", "qty", "time", "received_at", "snapshot"}
@@ -57,9 +59,32 @@ def _dec(value):
     return isinstance(value, str) and bool(_DEC.fullmatch(value))
 
 
+def _scalar(v):
+    return v is None or isinstance(v, (str, bool, int)) and not isinstance(v, float) \
+        or isinstance(v, list) and len(v) <= 30 and all(x is None or isinstance(x, str) for x in v)
+
+
+def _check_observers(obs):
+    """Display-only block (B02): shape check only, values stay text."""
+    if not isinstance(obs, dict) or set(obs) != {"minute", *OBSERVER_IDS}:
+        raise ValueError("OBSERVERS")
+    if obs["minute"] is not None and not isinstance(obs["minute"], str):
+        raise ValueError("OBSERVERS")
+    for oid in OBSERVER_IDS:
+        entry = obs[oid]
+        if not isinstance(entry, dict) or "reason" not in entry or len(entry) > 24 \
+                or not all(isinstance(k, str) and _scalar(v) for k, v in entry.items()):
+            raise ValueError("OBSERVERS")
+
+
 def check_live(doc):
-    if not isinstance(doc, dict) or set(doc) != KEYS or doc["schema"] != SCHEMA or doc["nature"] != "LIVE_RAW":
+    if not isinstance(doc, dict) or doc.get("schema") not in SCHEMAS or doc.get("nature") != "LIVE_RAW":
         raise ValueError("ENVELOPE")
+    expected = KEYS if doc["schema"] != SCHEMA else KEYS | {"observers"}
+    if set(doc) != expected:
+        raise ValueError("ENVELOPE")
+    if "observers" in doc:
+        _check_observers(doc["observers"])
     if doc["evidence_kind"] not in ("LIVE", "SYNTHETIC") or not _iso(doc["generated_at"]):
         raise ValueError("EVIDENCE")
     if doc["state"] not in ("RECEIVING", "INTERRUPTED"):
