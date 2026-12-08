@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -237,9 +238,14 @@ def test_registry_and_isolation():
     # seule la comptabilité PAPER pure (sans fichier ni réseau) est réutilisée, jamais le runtime PAPER
     used = set(re.findall(r"paper_trading\.(\w+)", src))
     assert used <= {"ledger_events", "paper_portfolio_ledger"}, used
-    # la collecte (lancée par l'opérateur) ne lit que l'API publique Kraken, jamais d'ordre ni de clé
+    # la collecte (lancée par l'opérateur) ne lit que les données de marché publiques Kraken et MEXC
+    # (historique long, chantier 5), jamais d'ordre ni de clé
     collect = Path("research/decision_lab/collect/mdl_collect.py").read_text()
-    assert re.findall(r"https://[^\"/]+", collect) == ["https://api.kraken.com"]
+    assert re.findall(r"https://[^\"/]+", collect) == [
+        "https://api.kraken.com",
+        "https://api.mexc.com",
+    ]
+    assert "/api/v3/klines" in collect and "/api/v3/order" not in collect
     for forbidden in ("AddOrder", "API-Key", "private", "ccxt", "requests"):
         assert forbidden not in collect, forbidden
 
@@ -996,3 +1002,52 @@ def test_correlation_cap_and_liquidity_filter(tmp_path, monkeypatch):
     assert d["refused_correlation"] == 2 and d["refused_liquidity"] == 1
     assert d["illiquid_symbols"] == ["THIN/USDT"]
     assert paper._corr([0.01, -0.01] * 5, [0.01, -0.01] * 5) is None  # < 24 h : inconnu
+
+
+def test_mexc_history_pages_backwards_and_keeps_closed_candles(tmp_path):
+    from research.decision_lab.collect import mdl_collect as mc
+
+    now = (T0 + 3000 * H) // 1000
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        end = int(url.split("endTime=")[1].split("&")[0])
+        step = {"60m": H, "4h": 4 * H, "1d": 24 * H}[
+            url.split("interval=")[1].split("&")[0]
+        ]
+        last = (end // step) * step
+        return [
+            [t, "1", "2", "0.5", "1.5", "3", t + step - 1, "4.5"]
+            for t in range(last - 999 * step, last + 1, step)
+            if t >= T0
+        ]
+
+    tfs = mc.mexc_history("BTC/USDT", 100, fetch, now_s=now, pause_s=0)
+    one = tfs["1h"]
+    assert (
+        len(one) == 100 * 24 and one[-1]["ts_ms"] + H <= now * 1000
+    )  # bougie ouverte écartée
+    assert all(b["ts_ms"] - a["ts_ms"] == H for a, b in itertools.pairwise(one))
+    assert any("symbol=BTCUSDT" in u for u in calls)
+
+
+def test_walkforward_windows_are_independent_and_report_stability(
+    tmp_path, monkeypatch
+):
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import walkforward as wf
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    monkeypatch.setattr(wf, "_strategies", bench_mod._strategies)
+    path = _candles(tmp_path, n_1h=24 * 20)
+    body = wf.report([path, tmp_path / "absent.json"], window_days=4, step_days=4)
+    pr = body["pairs"][0]
+    ws = pr["strategies"]["T-LONG"]["windows"]
+    assert len(ws) >= 3 and all(w["end_ms"] - w["start_ms"] == 4 * wf.DAY for w in ws)
+    st = pr["strategies"]["T-LONG"]["stability"]
+    assert st["n_windows"] == len(ws) and 0 <= st["positive_share"] <= 1
+    assert str(tmp_path / "absent.json") in body["rejected_inputs"]
+    assert body["execution_authority"] is False and body["report_sha256"]
