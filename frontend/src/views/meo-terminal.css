@@ -234,6 +234,7 @@
 .meo-mx-filters .meo-mx-check { display: flex; align-items: center; gap: .45rem; min-block-size: 44px; color: var(--text-pri); font-size: .88rem; }
 .meo-mx-filters .meo-mx-check input { inline-size: 1.1rem; min-block-size: 0; margin: 0; }
 .meo-mx-sort { display: none !important; }
+.meo-mx-scroll { overflow-x: auto; max-inline-size: 100%; }
 .meo-mx-table { inline-size: 100%; border-collapse: collapse; margin-top: .4rem; font-size: .84rem; }
 .meo-mx-table th, .meo-mx-table td { padding: .4rem .5rem; border-bottom: 1px solid var(--meo-line); text-align: left; vertical-align: top; }
 .meo-mx-table thead th { font: 600 .7rem ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .04em; color: var(--meo-muted); text-transform: uppercase; white-space: nowrap; }
@@ -270,7 +271,7 @@
 .meo-mx-deep p { margin: 0; font-size: .86rem; }
 .meo-mx-deep button { display: block; margin-top: .5rem; }
 .meo-mx-divider { margin: 1.4rem 0 0; font-size: .78rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .06em; text-transform: uppercase; color: var(--meo-muted); }
-@container (width < 620px) {
+@container (width < 860px) {
   .meo-mx { padding: .8rem .75rem 1rem; }
   .meo-mx-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .meo-mx-band > div:first-child, .meo-mx-band > div:last-child { grid-column: 1 / -1; }

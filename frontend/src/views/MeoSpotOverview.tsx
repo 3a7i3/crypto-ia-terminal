@@ -121,7 +121,7 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
         {SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     </div>
     <p className="meo-secondary" role="status">{selected.length} résultat(s){selected.length > limit ? ` · ${limit} affichés` : ""}</p>
-    <table className="meo-mx-table">
+    <div className="meo-mx-scroll"><table className="meo-mx-table">
       <thead><tr>
         {SORTS.slice(0, 3).map(([key, label]) => <SortHeader key={key} id={key} label={label} sort={sort} descending={descending} sortBy={sortBy} />)}
         <th scope="col">Sens</th>
@@ -137,7 +137,7 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
           <td data-label="Écart" className="meo-mx-num" data-sign={row.gap_bp === undefined ? undefined : row.gap_bp > 0 ? "pos" : "neg"}>
             {row.gap_bp === undefined ? <span className="meo-mx-unknown">non comparable</span> : formatBp(row.gap_bp)}</td>
           <td data-label="Série" className="meo-mx-num">{comparable(row) ? row.streak : "—"}</td>
-          <td data-label="Sens">{row.direction ?? "—"}</td>
+          <td data-label="Sens" className="meo-mx-num" title={row.direction}>{row.direction ? shortDirection(row.direction) : "—"}</td>
           {VENUES.map(v => <td key={v} data-label={v} className="meo-mx-num">{book(row, v)}</td>)}
           <td data-label="Spread" className="meo-mx-num">{VENUES.filter(v => v in row.books).map(v => {
             const s = row.observations?.[v]?.spread_bp; return <span key={v} title={v}>{v[0]} {s === null || s === undefined ? "inconnu" : formatBp(s)}</span>; })}</td>
@@ -146,10 +146,12 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
           <td data-label="Couverture"><span className="meo-mx-cov" data-coverage={cov}>{COVERAGE_LABEL[cov]}</span></td>
         </tr>;
       })}</tbody>
-    </table>
+    </table></div>
     {selected.length > limit && <button className="meo-button meo-mx-more" type="button" onClick={() => setLimit(l => l + PAGE)}>Afficher {Math.min(PAGE, selected.length - limit)} de plus</button>}
   </section>;
 }
+
+const shortDirection = (direction: string) => direction.replace("Kraken", "K").replace("MEXC", "M");
 
 function SortHeader({ id, label, sort, descending, sortBy }: { id: SortKey; label: string; sort: SortKey; descending: boolean; sortBy: (k: SortKey) => void }) {
   const active = sort === id;
