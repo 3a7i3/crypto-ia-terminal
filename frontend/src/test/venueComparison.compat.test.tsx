@@ -81,7 +81,9 @@ suite("Venue publication through real offline producer/reader/API", () => {
     render(<MarketVenuesView/>);await screen.findByText("Aucune publication de comparaison disponible.");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();expect(screen.getByText(/ne sont pas déclarés vides/)).toBeInTheDocument();
   });
-  it("shows an unavailable scanner without requesting the retired venue comparison", async () => {
+  // 2026-12-08 (décision Mathieu): Marché = le Terminal MEO seul. Préservé : la comparaison
+  // des plateformes reste retirée et jamais lue ; une source absente reste une alerte explicite.
+  it("shows an unavailable Terminal MEO without requesting the retired venue comparison", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
       new Response(JSON.stringify({ error_code: "MARKET_SNAPSHOT_MISSING" }), {
         status: 503, headers: { "content-type": "application/json" },
@@ -90,16 +92,13 @@ suite("Venue publication through real offline producer/reader/API", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<MarketView />);
 
-    const scanner = screen.getByRole("region", { name: "Scanner scientifique" });
-    const rankedScannerAlert = await within(screen.getByTestId("market-panel")).findByText("Source indisponible · MARKET_SNAPSHOT_MISSING");
-    expect(rankedScannerAlert).toHaveAttribute("role", "alert");
-    expect(within(scanner).getByText("Univers indisponible").closest('[role="alert"]'))
-      .toHaveTextContent("MARKET_SNAPSHOT_MISSING");
-    expect(screen.getByRole("tab", { name: "Scanner" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByRole("tab", { name: "Comparaison des plateformes" })).not.toBeInTheDocument();
+    const panel = screen.getByTestId("market-panel");
+    expect(panel).toHaveAttribute("data-market-view", "meo");
+    expect(await within(panel).findByText(/Flux MEO indisponible \(MARKET_SNAPSHOT_MISSING\)/)).toHaveAttribute("role", "alert");
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     const requests = fetchMock.mock.calls.map(([url]) => String(url));
     expect(requests.length).toBeGreaterThan(0);
     expect(requests.some(url => url.endsWith("/venue-comparison"))).toBe(false);
-    expect(requests.every(url => url.startsWith("/api/operator/v1/") || url === "/observations/btc-atom-book-v1.json")).toBe(true);
+    expect(requests.every(url => url.startsWith("/api/operator/v1/meo/"))).toBe(true);
   });
 });

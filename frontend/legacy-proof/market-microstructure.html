@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- 2026-12-08 (décision Mathieu) : Marché = le Terminal MEO seul ; la vue Microstructure
+     (LMI + Footprint) est retirée de l'application (code gardé, ARCHIVE). Page de preuve
+     CI uniquement, comme market-scanner.html : hors build de production
+     (scripts/assert_no_legacy_proof_in_dist.mjs), non liée, absente de la navigation. -->
+<html lang="fr" data-proof="legacy-market-microstructure">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Preuve legacy · Microstructure</title>
+    <meta name="theme-color" content="#f3f7fc" />
+    <meta name="color-scheme" content="light dark" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/legacyProof/marketMicrostructureProof.tsx"></script>
+  </body>
+</html>

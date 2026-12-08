@@ -22,7 +22,7 @@ try {
   page.on("pageerror",e=>errors.push(String(e)));
   await page.route("**/api/**",r=>r.fulfill({status:503,contentType:"application/json",body:'{"error_code":"SOURCE_NOT_DEPLOYED"}'}));
   await page.goto(base+"/direction",{waitUntil:"networkidle"});
-  await page.waitForURL(/\/paper-live\/market\/radar$/);
+  await page.waitForURL(/\/paper-live\/market$/);
   const home=page.getByTestId("market-workspace");await home.waitFor();
   assert(await page.getByTestId("module-home").count()===0,"Unrouted ModuleHome mounted");
   // Six module owners plus the Accueil shortcut, in the single primary navigation.
@@ -35,15 +35,15 @@ try {
    assert(links.some(([text,path])=>text.includes(label)&&path===href),"Module owner missing: "+label+" "+JSON.stringify(links));
   if(width<=640)await page.keyboard.press("Escape");
   // Absence stays explicit: the home source states its own deployment code.
-  await page.getByTestId("market-source-not-configured").waitFor();
+  // 2026-12-08: the Market home is the Terminal MEO; its absence is its own alert.
+  await home.getByRole("alert").filter({hasText:"Flux MEO indisponible"}).waitFor();
   assert((await home.innerText()).includes("SOURCE_NOT_DEPLOYED"),"Absence fabricated availability");
   assert(!/Publication disponible|Publication récente/.test(await home.innerText()),"Absence fabricated availability");
   // Vite development runs React StrictMode mount effects twice. Production
-  // runs once; the home reads only the Radar Spot source it owns.
+  // runs once; the home reads only the MEO sources it owns.
   const bootCounts=[...new Set(requests)].map(key=>requests.filter(r=>r===key).length);
   assert(bootCounts.length>=1 && bootCounts.every(n=>n>=1&&n<=2),"Home bounded boot fetches changed: "+JSON.stringify(requests));
-  // Scanner V1: the Scanner also owns the common-universe publication.
-  assert(requests.every(r=>(r.startsWith("GET /api/operator/v1/spot-radar/")||r==="GET /api/operator/v1/scanner-universe")&&!r.endsWith("/burn-in")),"Home reads another owner's source: "+JSON.stringify(requests));
+  assert(requests.every(r=>r.startsWith("GET /api/operator/v1/meo/")&&!r.endsWith("/burn-in")),"Home reads another owner's source: "+JSON.stringify(requests));
   assert(!/Capital disponible|Burn-in|\bPF\b|Win Rate/.test(await home.innerText()),"Home duplicated domain data");
   for(const [label,theme]of [["Sombre","dark"],["Clair","light"]]){
    await page.getByRole("button",{name:"Paramètres de l’application"}).click();await page.getByRole("radio",{name:label,exact:true}).check();
@@ -53,7 +53,7 @@ try {
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Horizontal overflow");
    await page.screenshot({path:out+"/home-"+theme+"-"+width+".png",fullPage:true});
   }
-  assert(!errors.length,errors.join("\n"));checks.push({width,home:"/paper-live/market/radar",module_links:7,home_sources:[...new Set(requests)],theme_persistence:"PASS",page_errors:0});
+  assert(!errors.length,errors.join("\n"));checks.push({width,home:"/paper-live/market",module_links:7,home_sources:[...new Set(requests)],theme_persistence:"PASS",page_errors:0});
   await context.close();
  }
  await writeFile(out+"/checks.json",JSON.stringify({scope:"SOURCE_ONLY_SYNTHETIC_NOT_RUNTIME",checks},null,2));

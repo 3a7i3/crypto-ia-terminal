@@ -71,7 +71,7 @@ try {
       );
       await page.getByTestId(testid).waitFor();
       if (testid === "market-workspace") {
-        await page.waitForURL(/\/paper-live\/market\/radar$/);
+        await page.waitForURL(/\/paper-live\/market$/);
         assert(await page.getByTestId("module-home").count() === 0 && await page.getByTestId("market-view").count() === 0, `${name}: withdrawn view mounted`);
       }
       if(width === 390) await page.getByRole("button",{name:"Ouvrir les modules"}).click();

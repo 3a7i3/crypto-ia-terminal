@@ -66,7 +66,7 @@ try {
         // repeat its diagnostics, and the System module stays one link away.
         const before = requests.length;
         await page.goto(`${baseUrl}/direction`, {waitUntil:"networkidle"});
-        await page.waitForURL(/\/paper-live\/market\/radar$/);
+        await page.waitForURL(/\/paper-live\/market$/);
         const home = page.getByTestId("market-workspace"); await home.waitFor();
         assert(!requests.slice(before).some((r) => r.endsWith("/runtime-service")), "Home read the host observation");
         assert(!/MainPID|4321/.test(await home.innerText()),"Home duplicated host diagnostics");

@@ -1,4 +1,8 @@
 // Preuve visuelle locale du panneau Footprint (vue Microstructure).
+// 2026-12-08 (décision Mathieu) : Marché = le Terminal MEO seul ; la vue Microstructure
+// n'est plus routée dans l'application. Le panneau est prouvé sur la page CI-only
+// legacy-proof/market-microstructure.html (build séparé dist-legacy-proof) ; le parcours
+// Marché vérifie désormais que l'application ne lit plus la capture Footprint.
 // Vue unique BTC_USDT : arrivée directe dans Microstructure, tableau affiché dès la
 // lecture de la capture figée, sans clic. Vérifie l'absence de défilement horizontal
 // de PAGE, le thème clair/sombre, le plein écran et le fichier absent, puis le
@@ -12,6 +16,8 @@ import { mkdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
 const base = process.env.FOOTPRINT_VISUAL_BASE_URL || "http://127.0.0.1:4173";
+const legacyBase = process.env.FOOTPRINT_LEGACY_BASE_URL || base;
+const LEGACY_PAGE = `${legacyBase}/legacy-proof/market-microstructure.html`;
 const out = process.env.FOOTPRINT_VISUAL_OUT_DIR || "artifacts/footprint-mobile";
 const REPLAY = "/observations/footprint/mexc-btc_usdt-perp-replay-v1.json";
 // Commandes du panneau (hors cellules du graphique, qui défilent dans leur propre zone).
@@ -28,11 +34,12 @@ await mkdir(out, { recursive: true });
 const browser = await chromium.launch();
 const results = []; const errors = [];
 const origin = new URL(base).origin;
+const legacyOrigin = new URL(legacyBase).origin;
 
 // Le fichier servi par le build doit être exactement le rejeu attendu.
 {
   const page = await browser.newPage();
-  const res = await page.request.get(`${base}${REPLAY}`);
+  const res = await page.request.get(`${legacyBase}${REPLAY}`);
   assert(res.ok() && /json/.test(res.headers()["content-type"] ?? ""), `rejeu non servi en JSON : ${res.status()} ${res.headers()["content-type"]}`);
   const digest = createHash("sha256").update(await res.body()).digest("hex");
   assert(digest === REPLAY_SHA256, `SHA-256 du rejeu servi ${digest} ≠ ${REPLAY_SHA256}`);
@@ -119,13 +126,13 @@ async function chartChecks(page) {
   });
 }
 // Requêtes externes ou temps réel : aucune n'est admise (le seul fichier lu est le rejeu statique).
-const liveRequests = (requests) => requests.filter((u) => !u.startsWith(origin) || /^wss?:/.test(u) || /api\.mexc|contract\/deals|footprint\/(live|stream)/i.test(u));
+const liveRequests = (requests) => requests.filter((u) => !(u.startsWith(origin) || u.startsWith(legacyOrigin)) || /^wss?:/.test(u) || /api\.mexc|contract\/deals|footprint\/(live|stream)/i.test(u));
 
 try {
   for (const vp of viewports) {
     for (const scenario of ["clair", "sombre", "plein-ecran", "absent"]) {
       const { page, requests } = await open(vp, scenario);
-      assert((await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "load" }))?.ok(), "navigation");
+      assert((await page.goto(LEGACY_PAGE, { waitUntil: "load" }))?.ok(), "navigation");
       const panel = page.getByTestId("footprint-panel");
       await panel.waitFor();
       // Aucun clic : le tableau (ou « Capture indisponible ») doit apparaître seul.
@@ -147,7 +154,9 @@ try {
       await page.close();
     }
   }
-  // Parcours exigé : Marché → Microstructure à 384 px, tableau affiché sans clic.
+  // Parcours Marché à 384 px (2026-12-08) : Accueil → Marché ouvre le Terminal MEO,
+  // sans onglet Microstructure ; l'ancienne adresse /lmi y renvoie aussi, et l'application
+  // ne lit jamais la capture Footprint.
   {
     const vp = { name: "384x832-s24plus-parcours", width: 384, height: 832 };
     const { page, requests } = await open(vp, "path");
@@ -157,28 +166,26 @@ try {
     if (await toggle.isVisible()) await toggle.click();
     await page.getByTestId("tab-market").first().click();
     await page.getByTestId("market-workspace").waitFor();
-    await page.screenshot({ path: `${out}/parcours-2-marche.png` });
-    await page.getByTestId("market-tab-lmi").click();
-    await page.waitForURL("**/paper-live/market/lmi");
-    const panel = page.getByTestId("footprint-panel");
-    await panel.waitFor();
-    await page.getByTestId("footprint-chart").waitFor();
-    await page.screenshot({ path: `${out}/parcours-3-microstructure.png`, fullPage: true });
-    await page.waitForTimeout(150);
-    const m = await measure(page);
+    await page.getByRole("heading", { name: "MEO" }).waitFor();
+    await page.screenshot({ path: `${out}/parcours-2-marche-meo.png` });
+    const noTab = await page.getByRole("tab", { name: "Microstructure" }).count() === 0;
+    await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "load" });
+    await page.waitForURL(/\/paper-live\/market$/);
+    const meo = await page.getByTestId("market-panel").getAttribute("data-market-view") === "meo";
+    const noPanel = await page.getByTestId("footprint-panel").count() === 0;
+    const noReplay = !requests.some((u) => u.includes(REPLAY));
+    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     const live = liveRequests(requests);
-    const ok = m.pageScrollWidth <= m.viewport && m.panelRight <= m.viewport && m.footprintBelowLmi === true && live.length === 0
-      && m.partialBadge && m.contracts && m.dltaDayPartial && m.tables === 1 && !m.oldModes;
-    results.push({ ...m, viewport: vp.name, clientWidth: m.viewport, scenario: "marche-microstructure-direct", ok, url: page.url(), liveRequests: live });
-    await panel.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `${out}/parcours-4-footprint-capture-cadre.png` });
+    results.push({ viewport: vp.name, scenario: "marche-terminal-meo-sans-microstructure", ok: noTab && meo && noPanel && noReplay && fits && live.length === 0,
+      steps: { noTab, meo, noPanel, noReplay, fits }, url: page.url(), liveRequests: live });
+    await page.screenshot({ path: `${out}/parcours-3-lmi-retiree.png` });
     await page.close();
   }
   // Vue unique à 384 px (référence S24+) puis en desktop : tableau dès le chargement,
   // clair par défaut, sombre, plein écran ; même tableau partout, une seule lecture.
   for (const vp of [{ name: "384x832", width: 384, height: 832 }, { name: "1440x900", width: 1440, height: 900 }]) {
     const { page, requests } = await open(vp, "vue-unique");
-    assert((await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "load" }))?.ok(), "navigation vue unique");
+    assert((await page.goto(LEGACY_PAGE, { waitUntil: "load" }))?.ok(), "navigation vue unique");
     const panel = page.getByTestId("footprint-panel");
     const table = page.getByTestId("footprint-table");
     await page.getByTestId("footprint-chart").waitFor();
@@ -245,7 +252,7 @@ try {
   for (const vp of [{ name: "384x832", width: 384, height: 832 }, { name: "412x915", width: 412, height: 915 },
     { name: "832x384-paysage", width: 832, height: 384 }, { name: "1440x900", width: 1440, height: 900 }]) {
     const { page, requests } = await open(vp, "graphique");
-    assert((await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "load" }))?.ok(), "navigation graphique");
+    assert((await page.goto(LEGACY_PAGE, { waitUntil: "load" }))?.ok(), "navigation graphique");
     const panel = page.getByTestId("footprint-panel");
     await page.getByTestId("footprint-chart").waitFor();
     const steps = await chartChecks(page);

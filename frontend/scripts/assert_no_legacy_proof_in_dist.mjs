@@ -11,6 +11,8 @@ const MARKERS = [
   "market-scanner-coverage", // MarketScanner-only test id
   "market-opportunity-row",  // MarketScanner-only test id
   "Preuve de compatibilité · CryptoRadar historique",
+  "Preuve de compatibilité · Microstructure", // 2026-12-08: Microstructure proof page label
+  "footprint-panel",          // FootprintPanel-only test id (Microstructure left the application)
 ];
 async function walk(dir) {
   const out = [];
