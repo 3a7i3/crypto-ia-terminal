@@ -878,6 +878,30 @@ def get_meo_spot_history(pair: str = ""):
                                  "updated_ms": doc["updated_ms"], "points": points}, headers=headers)
 
 
+PILOTE_STATE_PATH = Path("/var/lib/cat-mdl-paper/pilote-state.json")
+
+
+@app.get("/api/operator/v1/pilote/state")
+def get_pilote_state():
+    """PILOTE-01 : état PAPER MDL-PAPER-01 (capital, positions, stratégies, ordres) écrit par le tick horaire.
+    GET seul. Pas de recalcul : la valeur vient du ledger PAPER (project()). Un état vieux reste servi,
+    l'écran affiche son âge (written_ms)."""
+    import json
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        with PILOTE_STATE_PATH.open("rb") as stream:
+            body = stream.read(2_000_001)
+        if len(body) > 2_000_000:
+            raise ValueError("size")
+        doc = json.loads(body)
+        if doc["schema"] != "pilote-state/1" or doc["nature"] != "PAPER" or doc["execution_authority"] is not False:
+            raise ValueError("contract")
+    except (OSError, ValueError, KeyError, TypeError):
+        return JSONResponse(status_code=503, content={"error_code": "PILOTE_STATE_UNAVAILABLE"}, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
+
+
 @app.get("/api/operator/v1/meo/market-states")
 def get_meo_market_states():
     """Last 12 sealed MEO market states (5-minute buckets), each re-checked against its recorded sha256. GET only."""

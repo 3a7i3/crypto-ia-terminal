@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ModuleHome } from "../views/ModuleHome";
-import { MODULES } from "../lib/moduleNavigation";
+import { LEGACY_MODULE_OWNERS as MODULES } from "../lib/moduleNavigation";
 
 // M1-C5 (EO-026, D2): /direction, / and /paper-live open the Market home (D-C5)
 // and ModuleHome is not routed (it stays in the sources). Its business

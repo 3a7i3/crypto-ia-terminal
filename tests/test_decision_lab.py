@@ -549,6 +549,12 @@ class _Always:
         return Decision(action=self.action, score=None, reasons=("test",))
 
 
+def _read_orders(root):
+    return [
+        json.loads(x) for x in (root / "orders.jsonl").read_text().splitlines() if x
+    ]
+
+
 def test_paper_tick_turns_decisions_into_buy_and_sell_orders(tmp_path, monkeypatch):
     from research.decision_lab import bench as bench_mod
     from research.decision_lab import paper
@@ -556,35 +562,172 @@ def test_paper_tick_turns_decisions_into_buy_and_sell_orders(tmp_path, monkeypat
     monkeypatch.setattr(
         bench_mod,
         "_strategies",
-        lambda ids: [_Always("T-LONG", "ENTER_LONG"), _Always("T-SHORT", "ENTER_SHORT")],
+        lambda ids: [
+            _Always("T-LONG", "ENTER_LONG"),
+            _Always("T-SHORT", "ENTER_SHORT"),
+        ],
     )
     full = inputs.load_candles(_candles(tmp_path, n_1h=200))
     root = tmp_path / "paper"
     eng = paper.PaperEngine(root)
 
     def upto(n):
-        tfs = {tf: [r for r in rows if r["ts_ms"] < T0 + n * H] for tf, rows in full.timeframes.items()}
+        tfs = {
+            tf: [r for r in rows if r["ts_ms"] < T0 + n * H]
+            for tf, rows in full.timeframes.items()
+        }
         import dataclasses
 
         return dataclasses.replace(full, timeframes=tfs)
 
     r1 = eng.tick(upto(120))
     assert r1["cases"] == 1
+    assert len(r1["state"]["candles_1h"]) == 48
+    # mode LIMIT par défaut : la décision pose un ordre limite en attente (capital réservé), pas de position
     sides = sorted((o["side"], o["intent"], o["position_side"]) for o in r1["orders"])
-    assert sides == [("BUY", "OPEN", "LONG"), ("SELL", "OPEN", "SHORT")]
-    assert r1["state"]["capital"]["engaged"] > 0
-    assert len(r1["state"]["positions"]) == 2
-    # tick sans nouvelle bougie : rien
+    assert sides == [("BUY", "PLACE", "LONG"), ("SELL", "PLACE", "SHORT")]
+    assert len(r1["state"]["pending_orders"]) == 2 and not r1["state"]["positions"]
+    assert r1["state"]["capital"]["reserved_orders"] > 0
     assert eng.tick(upto(120))["cases"] == 0
-    # 60 h plus tard : les positions se ferment (stop / objectif / 48 h) avec l'ordre opposé
-    r3 = paper.PaperEngine(root).tick(upto(190))
-    closes = [o for o in r3["orders"] if o["intent"] == "CLOSE"]
-    assert {(o["position_side"], o["side"]) for o in closes} <= {("LONG", "SELL"), ("SHORT", "BUY")}
-    assert len(closes) >= 2
-    assert r3["state"]["last_trades"]
+    # ticks suivants : chaque ordre est rempli, déplacé ou retiré avec un motif ; puis positions fermées
+    intents = set()
+    for n in range(121, 190):
+        r = paper.PaperEngine(root).tick(upto(n))
+        intents |= {(o["intent"], o.get("reason")) for o in r["orders"]}
+    assert ("FILL", None) in intents
+    assert any(i == "OPEN" for i, _ in intents) and any(
+        i == "CLOSE" for i, _ in intents
+    )
+    r3 = r
+    closes = [o for o in _read_orders(root) if o["intent"] == "CLOSE"]
+    assert {(o["position_side"], o["side"]) for o in closes} <= {
+        ("LONG", "SELL"),
+        ("SHORT", "BUY"),
+    }
+    assert r3["state"]["closed_trades"]
     assert paper.verify(root) == []
     # falsification du ledger détectée
     lines = (root / "decisions.jsonl").read_text().splitlines()
     lines[3] = lines[3].replace("ENTER_LONG", "NO_ENTRY")
     (root / "decisions.jsonl").write_text("\n".join(lines) + "\n")
     assert paper.verify(root)
+
+
+def test_pilote_state_route_serves_published_paper_state(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from observability.operator_api import app as api_app
+
+    client = TestClient(api_app.app)
+    monkeypatch.setattr(api_app, "PILOTE_STATE_PATH", tmp_path / "pilote-state.json")
+    assert client.get("/api/operator/v1/pilote/state").status_code == 503
+    doc = {
+        "schema": "pilote-state/1",
+        "nature": "PAPER",
+        "execution_authority": False,
+        "capital": {},
+    }
+    (tmp_path / "pilote-state.json").write_text(json.dumps(doc))
+    r = client.get("/api/operator/v1/pilote/state")
+    assert r.status_code == 200 and r.json() == doc
+    (tmp_path / "pilote-state.json").write_text(
+        json.dumps(dict(doc, execution_authority=True))
+    )
+    assert client.get("/api/operator/v1/pilote/state").status_code == 503
+    assert client.post("/api/operator/v1/pilote/state").status_code == 405
+
+
+def test_pyramiding_adds_only_when_winning_and_raises_group_stop():
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    cfg = CapitalConfig(pyramiding=True)
+    book = Portfolio("T", cfg, "x", epoch="E")
+    rows = [
+        {"ts_ms": i * H, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+        for i in range(30)
+    ]
+
+    def line(n):
+        return {
+            "decision": {"action": "ENTER_LONG"},
+            "strategy": {"id": "S-MOM-1"},
+            "entry_sha256": f"{n:064d}",
+            "case": {"case_id": f"c{n}", "symbol": "BTC/USDT"},
+        }
+
+    book.try_open(line(1), rows, 30 * H)
+    assert len(book.open) == 1
+    base = next(iter(book.open.values()))
+    book.try_open(line(2), rows, 31 * H)  # pas encore en gain
+    assert book.refused == {"ADD_NOT_IN_PROFIT": 1} and len(book.open) == 1
+    up = [*rows[:-1], dict(rows[-1], close=base["entry"] + 1.1 * base["stop_dist"])]
+    book.try_open(line(3), up, 32 * H)
+    adds = [p for p in book.open.values() if p["add_no"] == 1]
+    assert len(adds) == 1 and adds[0]["risk_pct"] == pytest.approx(
+        base["risk_pct"] * 0.5
+    )
+    assert all(p["sl"] >= base["entry"] for p in book.open.values())
+    book.try_open(line(4), up, 33 * H)
+    book.try_open(line(5), up, 34 * H)
+    assert len(book.open) == 3 and book.refused.get("MAX_ADDS_REACHED") == 1
+    from paper_trading.paper_portfolio_ledger import project
+
+    assert len(project(book.events).open_positions) == 3
+
+
+def test_limit_order_review_moves_then_cancels_with_reason():
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    cfg = CapitalConfig(entry_mode="LIMIT")
+    book = Portfolio("T", cfg, "x", epoch="E")
+    rows = [
+        {"ts_ms": i * H, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+        for i in range(30)
+    ]
+    line = {
+        "decision": {"action": "ENTER_LONG"},
+        "strategy": {"id": "S-MOM-1"},
+        "entry_sha256": "1" * 64,
+        "case": {"case_id": "c", "symbol": "BTC/USDT"},
+    }
+    book.try_open(line, rows, 30 * H)
+    ((oid, o),) = book.pending.items()
+    assert (
+        o["limit"] < 100.0 and book.reserved() > 0 and book.cash == cfg.initial_capital
+    )
+    book.review_pending({"S-MOM-1": "ENTER_LONG"}, 100.0, 31 * H, "VERIFIED")
+    assert (
+        book.pending[oid]["reprices"] == 1
+        and book.pending[oid]["limit"] > o["limit"] - 1e-9
+    )
+    book.review_pending({"S-MOM-1": "ENTER_LONG"}, 100.0, 32 * H, "UNKNOWN")
+    assert not book.pending and book.cancelled[-1]["reason"] == "MEO_ANOMALY"
+    book.try_open(line, rows, 33 * H)
+    book.review_pending({"S-MOM-1": "NO_ENTRY"}, 100.0, 34 * H, "VERIFIED")
+    assert book.cancelled[-1]["reason"] == "SIGNAL_INVALID"
+    book.try_open(line, rows, 35 * H)
+    ((oid, _),) = book.pending.items()
+    book.fill_pending(dict(rows[0], low=90.0), 36 * H)
+    assert not book.pending and len(book.open) == 1
+    (p,) = book.open.values()
+    assert p["entry_fee"] == p["principal"] * cfg.maker_fee_rate
+    assert [x["intent"] for x in book.order_log].count("FILL") == 1
+
+
+def test_limit_order_chasing_price_is_cancelled_when_edge_erodes():
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    book = Portfolio("T", CapitalConfig(entry_mode="LIMIT"), "x", epoch="E")
+    rows = [
+        {"ts_ms": i * H, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+        for i in range(30)
+    ]
+    line = {
+        "decision": {"action": "ENTER_LONG"},
+        "strategy": {"id": "S-VOL-1"},
+        "entry_sha256": "2" * 64,
+        "case": {"case_id": "c", "symbol": "BTC/USDT"},
+    }
+    book.try_open(line, rows, 30 * H)
+    book.review_pending({"S-VOL-1": "ENTER_LONG"}, 106.0, 31 * H, None)
+    assert not book.pending and book.cancelled[-1]["reason"] == "LOW_EDGE"

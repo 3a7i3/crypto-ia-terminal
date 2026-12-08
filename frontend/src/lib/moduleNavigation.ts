@@ -31,6 +31,62 @@ export const MODULES: {
     testId: "tab-market",
   },
   {
+    // 2026-12-08 (décision Mathieu, PILOTE-01 D4) : le Pilote remplace Décisions et Wallet.
+    to: "/paper-live/pilote",
+    label: "Pilote",
+    description: "Capital et stratégies · PAPER",
+    icon: "pilot",
+    testId: "tab-pilote",
+  },
+  {
+    to: "/paper-live/portfolio",
+    label: "Positions",
+    description: "Positions observées et cycle de vie",
+    icon: "positions",
+    testId: "tab-paper",
+  },
+  {
+    to: "/research",
+    label: "Laboratoire",
+    description: "Évaluations, preuves et stratégies",
+    icon: "research",
+    testId: "tab-research",
+  },
+  {
+    to: "/paper-live/system",
+    label: "Système",
+    description: "Services et ressources observés",
+    icon: "system",
+    testId: "tab-system",
+  },
+];
+
+/** Archive (2026-12-08) : propriétaires de l'ancienne grille ModuleHome (non routée).
+ *  Le Pilote a remplacé Décisions et Wallet dans la navigation ; ModuleHome garde sa liste figée. */
+export const LEGACY_MODULE_OWNERS: {
+  to: string;
+  label: string;
+  description: string;
+  icon: IconName;
+  testId: string;
+}[] = [
+  {
+    // M1-C1 (EO-022, D-C5): Market is the home during M1; the Accueil shortcut opens
+    // the canonical Radar route directly. Market keeps the active state.
+    to: MARKET_HOME_PATH,
+    label: "Accueil",
+    description: "Les sources de ton infrastructure",
+    icon: "home",
+    testId: "tab-overview",
+  },
+  {
+    to: "/paper-live/market",
+    label: "Marché",
+    description: "Terminal MEO · BTC/USDT Kraken",
+    icon: "market",
+    testId: "tab-market",
+  },
+  {
     to: "/paper-live/decisions",
     label: "Décisions",
     description: "Signaux, refus et explications",

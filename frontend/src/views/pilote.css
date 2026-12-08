@@ -1,0 +1,97 @@
+/* PILOTE-01 — domaine Pilote. Tokens existants uniquement (thèmes clair / sombre suivent). */
+.pilote { --p-up: var(--ok); --p-down: var(--danger); --p-buy: var(--market-long); --p-sell: var(--market-short);
+  display: grid; gap: .9rem; }
+.pilote-head { display: flex; flex-wrap: wrap; gap: .4rem; }
+.pilote-pill { font: .74rem ui-monospace, SFMono-Regular, Consolas, monospace; padding: .2rem .55rem; border-radius: 999px;
+  background: var(--neutral-dim); color: var(--text-sec); }
+.pilote-pill[data-meo="VERIFIED"] { background: var(--ok-dim); color: var(--ok); }
+.pilote-pill[data-stale] { background: var(--warn-dim); color: var(--warn); }
+.pilote-warn { background: var(--warn-dim); color: var(--warn); border-radius: .5rem; padding: .5rem .7rem; margin: 0; }
+.pilote-muted { color: var(--text-muted); font-size: .85rem; margin: .3rem 0; }
+.pilote-band, .pilote-card { background: var(--bg-card); border: 1px solid var(--bg-border); border-radius: .75rem;
+  box-shadow: var(--shadow-card); padding: .85rem 1rem; }
+.pilote-card h3 { margin: 0 0 .6rem; font-size: .95rem; color: var(--heading); display: flex; gap: .5rem; align-items: baseline; }
+.pilote-card h3 small { color: var(--text-muted); font-weight: 400; font-size: .78rem; }
+.pilote-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .6rem; margin: 0 0 .7rem; }
+.pilote-tile dt { font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+.pilote-tile dd { margin: .1rem 0 0; font: 600 1.15rem/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--text-pri); }
+.pilote-tile dd small { display: block; font: .72rem system-ui, sans-serif; color: var(--text-muted); }
+[data-tone="up"] { color: var(--p-up) !important; }
+[data-tone="down"] { color: var(--p-down) !important; }
+.pilote-tile[data-tone="up"] dd { color: var(--p-up); }
+.pilote-tile[data-tone="down"] dd { color: var(--p-down); }
+.pilote-chart { margin: 0; }
+.pilote-chart svg { display: block; inline-size: 100%; border-block: 1px solid var(--bg-border); }
+.pilote-equity svg { block-size: 96px; }
+.pilote-equity polyline { stroke: var(--accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.pilote-equity[data-tone="down"] polyline { stroke: var(--p-down); }
+.pilote-equity .pilote-area { fill: var(--accent-dim); stroke: none; }
+.pilote-baseline { stroke: var(--bg-border-strong); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.pilote-chart figcaption { display: flex; justify-content: space-between; gap: .5rem; margin-top: .25rem;
+  font: .72rem ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--text-muted); }
+.pilote-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: .9rem; }
+.pilote-candles svg { block-size: 190px; }
+.pilote-candles g[data-dir] line { stroke-width: 1; vector-effect: non-scaling-stroke; }
+.pilote-candles g[data-dir="up"] line, .pilote-candles g[data-dir="up"] rect { stroke: var(--p-up); fill: var(--p-up); }
+.pilote-candles g[data-dir="down"] line, .pilote-candles g[data-dir="down"] rect { stroke: var(--p-down); fill: var(--p-down); }
+.pilote-levels line { stroke-dasharray: 4 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.pilote-levels line[data-level="stop"] { stroke: var(--p-down); }
+.pilote-levels line[data-level="target"] { stroke: var(--p-up); }
+.pilote-order[data-side="BUY"] { fill: var(--p-buy); }
+.pilote-order[data-side="SELL"] { fill: var(--p-sell); }
+.pilote-ring { margin: 0; display: grid; grid-template-columns: 7rem 1fr; gap: .8rem; align-items: center; }
+.pilote-ring svg { inline-size: 7rem; block-size: 7rem; transform: rotate(-90deg); }
+.pilote-ring circle { fill: none; stroke-width: 5.5; }
+.pilote-ring-track { stroke: var(--tint-line); }
+.pilote-ring [data-seg="cash"] { stroke: var(--bg-border-strong); }
+.pilote-ring [data-seg="0"] { stroke: var(--accent); } .pilote-ring [data-seg="1"] { stroke: var(--cyan); }
+.pilote-ring [data-seg="2"] { stroke: var(--violet); } .pilote-ring [data-seg="3"] { stroke: var(--warn); }
+.pilote-ring [data-seg="4"] { stroke: var(--ok); }
+.pilote-ring figcaption strong { font: 600 1.3rem ui-monospace, monospace; color: var(--text-pri); }
+.pilote-ring figcaption small { color: var(--text-muted); margin-inline-start: .3rem; }
+.pilote-ring ul { list-style: none; padding: 0; margin: .4rem 0 0; font-size: .78rem; color: var(--text-sec); }
+.pilote-ring li::before { content: ""; display: inline-block; inline-size: .6rem; block-size: .6rem; border-radius: 2px;
+  margin-inline-end: .35rem; background: var(--bg-border-strong); }
+.pilote-ring li[data-seg="0"]::before { background: var(--accent); } .pilote-ring li[data-seg="1"]::before { background: var(--cyan); }
+.pilote-ring li[data-seg="2"]::before { background: var(--violet); } .pilote-ring li[data-seg="3"]::before { background: var(--warn); }
+.pilote-ring li[data-seg="4"]::before { background: var(--ok); }
+.pilote-positions, .pilote-strategies { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .6rem; }
+.pilote-position, .pilote-strategy { border: 1px solid var(--bg-border); border-radius: .6rem; padding: .6rem .7rem; background: var(--bg-card-soft); }
+.pilote-strategy[data-active] { border-color: var(--accent); }
+.pilote-position header, .pilote-strategy header { display: flex; gap: .45rem; align-items: baseline; justify-content: space-between; font-size: .85rem; }
+.pilote-strategy code { font-size: .7rem; color: var(--text-muted); }
+.pilote-position dl, .pilote-strategy dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: .3rem .6rem; margin: .45rem 0 0; }
+.pilote-position dt, .pilote-strategy dt { font-size: .66rem; text-transform: uppercase; color: var(--text-muted); }
+.pilote-position dd, .pilote-strategy dd { margin: 0; font: .82rem ui-monospace, monospace; color: var(--text-pri); }
+.pilote-side { font: 700 .72rem ui-monospace, monospace; }
+[data-side="LONG"] .pilote-side { color: var(--p-buy); }
+[data-side="SHORT"] .pilote-side { color: var(--p-sell); }
+.pilote-decision { margin: .35rem 0 0; font-size: .8rem; color: var(--text-sec); }
+.pilote-decision[data-action="ENTER_LONG"] { color: var(--p-buy); font-weight: 600; }
+.pilote-decision[data-action="ENTER_SHORT"] { color: var(--p-sell); font-weight: 600; }
+.pilote-trades { list-style: none; margin: 0; padding: 0; font: .8rem/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.pilote-trades li { display: grid; grid-template-columns: 7.5em 4.5em minmax(8em, 1fr) 14em 5em 6em; gap: .6rem; border-block-end: 1px solid var(--tint-line); }
+.pilote-trades time { color: var(--text-muted); }
+.pilote-trades strong { text-align: end; }
+@media (max-width: 860px) {
+  .pilote-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pilote-grid { grid-template-columns: 1fr; }
+  .pilote-trades li { grid-template-columns: 6.5em 4em 1fr 5.5em; }
+  .pilote-trades li > span:nth-of-type(3), .pilote-trades li > span:nth-of-type(4) { display: none; }
+}
+/* Positions : ordres du Pilote */
+.orders { gap: .8rem; }
+.orders-table { inline-size: 100%; border-collapse: collapse; font: .8rem ui-monospace, SFMono-Regular, Consolas, monospace; }
+.orders-table th { text-align: start; font: 600 .68rem system-ui, sans-serif; text-transform: uppercase; color: var(--text-muted); padding: .35rem .5rem; border-block-end: 1px solid var(--bg-border); }
+.orders-table td { padding: .35rem .5rem; border-block-end: 1px solid var(--tint-line); white-space: nowrap; color: var(--text-pri); }
+.orders-table tbody[data-side="LONG"] .pilote-side, .orders-table tr[data-side="LONG"] .pilote-side { color: var(--p-buy); }
+.orders-table tbody[data-side="SHORT"] .pilote-side, .orders-table tr[data-side="SHORT"] .pilote-side { color: var(--p-sell); }
+.orders-group td { background: var(--bg-card-soft); font-weight: 600; }
+.orders-child td:first-child { padding-inline-start: 1.4rem; }
+.orders-filters { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; margin-block-end: .5rem; font-size: .82rem; color: var(--text-sec); }
+.orders-filters select { margin-inline-start: .3rem; }
+.orders-pager { display: flex; gap: .7rem; align-items: center; justify-content: flex-end; margin-block-start: .5rem; font-size: .82rem; }
+.orders-archive-title { margin-block-start: 1.6rem; color: var(--text-muted); }
+.orders-pending td { background: var(--warn-dim); }
+.orders-state { font-weight: 600; color: var(--warn); }
+.orders-table tr[data-cancelled] td { color: var(--text-muted); }

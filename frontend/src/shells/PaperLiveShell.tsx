@@ -50,13 +50,17 @@ export const PaperLiveShell: React.FC = () => {
         : (pathname.split("/").at(-1) ?? "");
   const headings: Record<string, [string, string]> = {
     market: ["Marché", "Terminal MEO · BTC/USDT Kraken Spot"],
+    pilote: [
+      "Pilote",
+      "Capital et stratégies · le système choisit ses stratégies et gère son risque (PAPER, MDL-PAPER-01).",
+    ],
     decisions: [
       "Décisions",
       "Signaux observés, motifs de refus et traces de décision.",
     ],
     portfolio: [
       "Positions",
-      "Positions publiées et provenance de leur cycle de vie.",
+      "Ordres PAPER du Pilote : en cours et passés. Ancien Advisor archivé plus bas.",
     ],
     "order-history": ["Positions", "Historique des ordres PAPER de la session."],
     lifecycle: [
@@ -84,7 +88,8 @@ export const PaperLiveShell: React.FC = () => {
   return (
     <div data-testid="paper-live-shell">
       <ModuleHeading title={title} description={description} />
-      {(key === "portfolio" || key === "lifecycle" || key === "order-history") && (
+      {(key === "portfolio" || key === "lifecycle" || key === "order-history" ||
+        key === "decisions" || key === "finance") && (
         <nav className="module-subnav" aria-label="Vues Positions">
           <NavLink to="/paper-live/portfolio" data-testid="tab-portfolio">
             Positions observées
@@ -92,6 +97,13 @@ export const PaperLiveShell: React.FC = () => {
           <NavLink to="/paper-live/order-history">Historique des ordres</NavLink>
           <NavLink to="/paper-live/lifecycle" data-testid="tab-ppl">
             Comparaison PPL
+          </NavLink>
+          {/* 2026-12-08 : Décisions et Wallet de l'ancien Advisor sont archivés ici ; le Pilote les remplace. */}
+          <NavLink to="/paper-live/decisions" data-testid="tab-decisions">
+            Décisions Advisor
+          </NavLink>
+          <NavLink to="/paper-live/finance" data-testid="tab-finance">
+            Wallet
           </NavLink>
         </nav>
       )}

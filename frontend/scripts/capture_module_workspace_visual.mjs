@@ -85,7 +85,7 @@ try {
       if(name === "home" || name === "market") assert(/\/paper-live\/market$/.test(new URL(page.url()).pathname),label+": not the Market home");
       if(name === "home") {
         if(width===390)await page.getByRole("button",{name:"Ouvrir les modules"}).click();
-        assert(await page.getByRole("navigation",{name:"Modules de la machine"}).getByRole("link").count()===7,"Home module ownership missing");
+        assert(await page.getByRole("navigation",{name:"Modules de la machine"}).getByRole("link").count()===6,"Home module ownership missing");
         if(width===390)await page.keyboard.press("Escape");
         assert(!/Burn-in|Capital disponible|Positions ouvertes/.test(await page.getByTestId(marker).innerText()),"Home repeats detailed metrics");
       }

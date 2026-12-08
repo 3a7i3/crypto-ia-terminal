@@ -18,6 +18,7 @@ import {
   MarketRoute,
   PortfolioRoute,
   PaperOrderHistoryRoute,
+  PiloteRoute,
   SystemRoute,
   SystemMocRoute,
 } from "./router/PaperLiveRoutes";
@@ -53,6 +54,7 @@ const App: React.FC = () => (
             path="burn-in"
             element={<Navigate to="/paper-live/portfolio" replace />}
           />
+          <Route path="pilote" element={<PiloteRoute />} />
           <Route path="decisions" element={<DecisionsRoute />} />
           <Route path="lifecycle" element={<LifecycleRoute />} />
           <Route path="finance" element={<FinanceRoute />} />

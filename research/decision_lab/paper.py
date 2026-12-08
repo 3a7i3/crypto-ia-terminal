@@ -30,9 +30,9 @@ from paper_trading.paper_portfolio_ledger import project
 from research.decision_lab import RUN_SCHEMA, inputs, journal
 from research.decision_lab.bench import DEFAULT_STRATEGIES
 from research.decision_lab.canonical import encode, sha256
-from research.decision_lab.capital import H, CapitalConfig, Portfolio
+from research.decision_lab.capital import CapitalConfig, H, Portfolio
 
-EPOCH_ID = "MDL-PAPER-01"
+EPOCH_ID = "MDL-PAPER-02"  # 02 : ajout sur élan (MDL-PAPER-01 = sans ajout, 11:44–… 2026-12-08)
 ORDER_SCHEMA = "paper-order/1"
 STATE_SCHEMA = "pilote-state/1"
 BOOK_SCHEMA = "pilote-book/1"
@@ -46,6 +46,9 @@ _BOOK_FIELDS = (
     "equity_curve",
     "refused",
     "peak",
+    "pending",
+    "cancelled",
+    "n_orders",
 )
 
 
@@ -67,6 +70,12 @@ def _event_from_dict(d: dict) -> LedgerEvent:
     return LedgerEvent(**dict(d, event_type=LedgerEventType(d["event_type"])))
 
 
+def _now_ms() -> int:
+    import time
+
+    return time.time_ns() // 1_000_000
+
+
 def _read_jsonl(path: Path) -> list:
     if not path.exists():
         return []
@@ -84,7 +93,9 @@ class PaperEngine:
     def __init__(self, root, cfg: CapitalConfig | None = None, code_sha="UNKNOWN"):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        self.cfg = cfg or CapitalConfig(risk_mode="ADAPTIVE")
+        self.cfg = cfg or CapitalConfig(
+            risk_mode="ADAPTIVE", pyramiding=True, entry_mode="LIMIT"
+        )
         self.code_sha = code_sha
         self.ledger_path = self.root / "ledger.jsonl"
         self.decisions_path = self.root / "decisions.jsonl"
@@ -103,7 +114,8 @@ class PaperEngine:
                 "configuration différente de celle de l'epoch : nouvelle epoch requise"
             )
         for k in _BOOK_FIELDS:
-            setattr(book, k, saved["book"][k])
+            if k in saved["book"]:
+                setattr(book, k, saved["book"][k])
         book.day_realized = {int(k): v for k, v in book.day_realized.items()}
         book.equity_curve = [tuple(x) for x in book.equity_curve]
         book.events = [_event_from_dict(d) for d in _read_jsonl(self.ledger_path)]
@@ -129,7 +141,9 @@ class PaperEngine:
         os.replace(tmp, self.book_path)
 
     # --- tick ----------------------------------------------------------------------------------
-    def tick(self, candles, states=(), strategies=None, rejected_states=None) -> dict:
+    def tick(
+        self, candles, states=(), strategies=None, rejected_states=None, now_ms=None
+    ) -> dict:
         from research.decision_lab.bench import _strategies
 
         strats = _strategies(strategies or DEFAULT_STRATEGIES)
@@ -163,7 +177,9 @@ class PaperEngine:
             if last is None or c.as_of_ms > last
         ]
         if last is None:
-            cases = cases[-1:]  # première exécution : on démarre maintenant, pas de rattrapage
+            cases = cases[
+                -1:
+            ]  # première exécution : on démarre maintenant, pas de rattrapage
         one_h = candles.timeframes["1h"]
         by_close = {r["ts_ms"] + H: i for i, r in enumerate(one_h)}
         prev = lines[-1]["entry_sha256"]
@@ -171,7 +187,10 @@ class PaperEngine:
         for case in cases:
             idx = by_close[case.as_of_ms]
             candle, window = one_h[idx], one_h[max(0, idx - 95) : idx + 1]
+            close = float(candle["close"])
+            book.fill_pending(candle, case.as_of_ms)
             book.manage(candle, case.as_of_ms)
+            lines_now = []
             for strat in strats:
                 seq += 1
                 line = journal.seal(
@@ -179,29 +198,55 @@ class PaperEngine:
                 )
                 prev = line["entry_sha256"]
                 new_lines.append(line)
-                decided.append(line)
+                lines_now.append(line)
+            book.review_pending(
+                {x["strategy"]["id"]: x["decision"]["action"] for x in lines_now},
+                close,
+                case.as_of_ms,
+                case.meo_status,
+            )
+            for line in lines_now:
                 action = line["decision"]["action"]
                 if action in ("ENTER_LONG", "ENTER_SHORT"):
                     before = dict(book.refused)
                     book.try_open(line, window, case.as_of_ms)
                     refused = [k for k, v in book.refused.items() if v != before.get(k)]
-                    line_res = refused[0] if refused else "ORDER"
+                    decided.append(dict(line, _refused=refused[0]) if refused else line)
                 else:
-                    line_res = None
-                if line_res and line_res != "ORDER":
-                    decided[-1] = dict(line, _refused=line_res)
-            book.equity_curve.append((case.as_of_ms, book.equity(float(candle["close"]))))
+                    decided.append(line)
+            book.equity_curve.append(
+                (case.as_of_ms, book.equity(float(candle["close"])))
+            )
             last = case.as_of_ms
         new_events = book.events[n_events:]
         self._events = book.events
-        orders = [self._order(ev) for ev in new_events if ev.trade_id]
+        orders = [
+            {
+                "schema": ORDER_SCHEMA,
+                "paper_epoch_id": EPOCH_ID,
+                "fill": "SIMULATED_LIMIT",
+                "execution_authority": False,
+                **o,
+            }
+            for o in book.order_log
+        ] + [self._order(ev) for ev in new_events if ev.trade_id]
+        book.order_log = []
         _append(self.decisions_path, new_lines)
         _append(self.ledger_path, [_event_to_dict(e) for e in new_events])
         _append(self.orders_path, orders)
-        meta = {"last_as_of_ms": last, "ticks": meta.get("ticks", 0) + (1 if cases else 0)}
+        meta = {
+            "last_as_of_ms": last,
+            "ticks": meta.get("ticks", 0) + (1 if cases else 0),
+        }
         self._save_book(book, meta)
         mark = float(one_h[by_close[last]]["close"]) if last in by_close else None
         state = self.projection(book, mark, decided, lines[0])
+        state["candles_1h"] = [
+            {k: r[k] for k in ("ts_ms", "open", "high", "low", "close")}
+            for r in one_h[-48:]
+        ]
+        state["recent_orders"] = (_read_jsonl(self.orders_path))[-50:][::-1]
+        state["written_ms"] = now_ms if now_ms is not None else _now_ms()
         self.state_path.write_bytes(encode(state) + b"\n")
         return {"cases": len(cases), "orders": orders, "state": state}
 
@@ -210,7 +255,13 @@ class PaperEngine:
         if ev.event_type is LedgerEventType.POSITION_OPENED:
             side = "BUY" if p["side"] == "LONG" else "SELL"
             intent, price, fee = "OPEN", p["entry_price"], p["entry_fee"]
-            extra = {"position_side": p["side"], "principal": p["principal"], "strategy": p["strategy"]}
+            extra = {
+                "group": p.get("group", ev.trade_id),
+                "add_no": p.get("add_no", 0),
+                "position_side": p["side"],
+                "principal": p["principal"],
+                "strategy": p["strategy"],
+            }
         else:
             opened = next(
                 (
@@ -224,7 +275,14 @@ class PaperEngine:
             pos_side = dict(opened.payload)["side"] if opened else None
             side = "SELL" if pos_side == "LONG" else "BUY"
             intent, price, fee = "CLOSE", p["exit_price"], p["exit_fee"]
-            extra = {"position_side": pos_side, "reason": p["reason"]}
+            op = dict(opened.payload) if opened else {}
+            extra = {
+                "position_side": pos_side,
+                "reason": p["reason"],
+                "group": op.get("group", ev.trade_id),
+                "add_no": op.get("add_no", 0),
+                "strategy": op.get("strategy"),
+            }
         return {
             "schema": ORDER_SCHEMA,
             "paper_epoch_id": EPOCH_ID,
@@ -232,7 +290,7 @@ class PaperEngine:
             "event_id": ev.event_id,
             "trade_id": ev.trade_id,
             "decision_id": ev.decision_id,
-            "ts_ms": int(round(ev.timestamp * 1000)),
+            "ts_ms": round(ev.timestamp * 1000),
             "side": side,
             "intent": intent,
             "fill": "SIMULATED_CLOSE_PRICE",
@@ -262,10 +320,19 @@ class PaperEngine:
             strategies[s["id"]] = {
                 "closed_trades": len(mine),
                 "win_rate": round(len(wins) / len(mine), 4) if mine else None,
-                "avg_r": round(sum(t["r_multiple"] for t in mine) / len(mine), 3) if mine else None,
+                "avg_r": round(sum(t["r_multiple"] for t in mine) / len(mine), 3)
+                if mine
+                else None,
                 "pnl": round(sum(t["pnl"] for t in mine), 2),
                 "open": sum(1 for p in book.open.values() if p["strategy"] == s["id"]),
-                "engaged": round(sum(p["principal"] for p in book.open.values() if p["strategy"] == s["id"]), 2),
+                "engaged": round(
+                    sum(
+                        p["principal"]
+                        for p in book.open.values()
+                        if p["strategy"] == s["id"]
+                    ),
+                    2,
+                ),
                 "last_decision": None,
             }
         for line in decided:
@@ -286,12 +353,16 @@ class PaperEngine:
                 "stop": round(p["sl"], 2),
                 "target": round(p["tp"], 2),
                 "principal": round(p["principal"], 2),
-                "unrealized": round(p["principal"] * p["dir"] * (mark / p["entry"] - 1), 2)
+                "unrealized": round(
+                    p["principal"] * p["dir"] * (mark / p["entry"] - 1), 2
+                )
                 if mark is not None
                 else None,
                 "opened_ms": p["opened_ms"],
                 "expires_ms": p["opened_ms"] + cfg.max_hold_h * H,
                 "risk_pct": round(p["risk_pct"], 5),
+                "group": p.get("group", tid),
+                "add_no": p.get("add_no", 0),
             }
             for tid, p in sorted(book.open.items())
         ]
@@ -310,9 +381,12 @@ class PaperEngine:
                 "equity": round(equity, 2) if equity is not None else None,
                 "cash": round(st.available_cash, 2),
                 "engaged": round(st.reserved_principal, 2),
+                "reserved_orders": round(book.reserved(), 2),
                 "realized_pnl": round(st.realized_pnl, 2),
                 "fees_paid": round(st.fees_paid, 2),
-                "roi_pct": round((equity / cfg.initial_capital - 1) * 100, 3) if equity is not None else None,
+                "roi_pct": round((equity / cfg.initial_capital - 1) * 100, 3)
+                if equity is not None
+                else None,
                 "drawdown_pct": round(dd_now * 100, 3) if dd_now is not None else None,
                 "max_drawdown_pct": round(mdd * 100, 3),
             },
@@ -326,11 +400,47 @@ class PaperEngine:
             "equity_curve": [[t, round(e, 2)] for t, e in curve[-24 * 30 :]],
             "positions": positions,
             "strategies": strategies,
-            "last_trades": [
-                {k: t[k] for k in ("trade_id", "strategy", "side", "opened_ms", "closed_ms", "entry", "exit", "pnl", "exit_reason")}
-                for t in book.trades[-10:]
+            "closed_trades": [
+                {
+                    k: t.get(k)
+                    for k in (
+                        "trade_id",
+                        "strategy",
+                        "side",
+                        "opened_ms",
+                        "closed_ms",
+                        "entry",
+                        "exit",
+                        "principal",
+                        "pnl",
+                        "exit_reason",
+                        "group",
+                        "add_no",
+                        "decision_entry_sha256",
+                    )
+                }
+                for t in book.trades[-500:]
             ][::-1],
             "refused_entries": dict(sorted(book.refused.items())),
+            "entry_mode": cfg.entry_mode,
+            "pending_orders": [
+                {
+                    "order_id": oid,
+                    "strategy": o["strategy"],
+                    "side": "LONG" if o["dir"] > 0 else "SHORT",
+                    "limit": round(o["limit"], 2),
+                    "stop": round(o["sl"], 2),
+                    "target": round(o["tp"], 2),
+                    "principal": round(o["principal"], 2),
+                    "placed_ms": o["placed_ms"],
+                    "expires_ms": o["placed_ms"] + cfg.limit_ttl_h * H,
+                    "reprices": o["reprices"],
+                    "max_reprices": cfg.max_reprices,
+                    "add_no": o["add_no"],
+                }
+                for oid, o in sorted(book.pending.items())
+            ],
+            "cancelled_orders": book.cancelled[-200:][::-1],
             "meo_status": mexo,
             "ledger_last_sequence": st.last_sequence,
         }
@@ -353,7 +463,9 @@ def verify(root) -> list:
         if e.decision_id and e.decision_id not in decisions:
             problems.append(f"{e.event_id}: décision introuvable")
     orders = _read_jsonl(root / "orders.jsonl")
-    if len(orders) != sum(1 for e in events if e.trade_id):
+    if sum(1 for o in orders if o["intent"] in ("OPEN", "CLOSE")) != sum(
+        1 for e in events if e.trade_id
+    ):
         problems.append("ordres ≠ événements de position")
     return problems
 
@@ -366,21 +478,44 @@ def main(argv=None) -> int:
     t.add_argument("--candles", required=True)
     t.add_argument("--meo-states")
     t.add_argument("--code-sha", default="UNKNOWN")
+    t.add_argument(
+        "--publish",
+        help="dossier où copier pilote-state.json (lu par GET /api/operator/v1/pilote/state)",
+    )
     v = sub.add_parser("verify")
     v.add_argument("--root", required=True)
     args = p.parse_args(argv)
     os.environ.setdefault("OBS_LOG_ROOT", str(Path(args.root) / "logs"))
     if args.cmd == "verify":
         problems = verify(args.root)
-        print("PAPER-VERIFY-OK" if not problems else "PAPER-VERIFY-FAIL\n" + "\n".join(problems))
+        print(
+            "PAPER-VERIFY-OK"
+            if not problems
+            else "PAPER-VERIFY-FAIL\n" + "\n".join(problems)
+        )
         return 0 if not problems else 1
     candles = inputs.load_candles(args.candles)
-    load = inputs.load_meo_states(args.meo_states) if args.meo_states else inputs.StateLoad()
-    res = PaperEngine(args.root, code_sha=args.code_sha).tick(candles, load.states, None, load.rejected)
+    load = (
+        inputs.load_meo_states(args.meo_states)
+        if args.meo_states
+        else inputs.StateLoad()
+    )
+    res = PaperEngine(args.root, code_sha=args.code_sha).tick(
+        candles, load.states, None, load.rejected
+    )
+    if args.publish:
+        pub = Path(args.publish)
+        tmp = pub / ".pilote-state.json.tmp"
+        tmp.write_bytes(encode(res["state"]) + b"\n")
+        os.replace(tmp, pub / "pilote-state.json")
     for o in res["orders"]:
-        print(f"PAPER-ORDER {o['side']} {o['intent']} {o.get('position_side')} {o['trade_id']} @ {o['price']:.2f} fee {o['fee']:.2f}")
+        print(
+            f"PAPER-ORDER {o['side']} {o['intent']} {o.get('position_side')} {o['trade_id']} @ {o['price']:.2f} fee {o['fee']:.2f}"
+        )
     c = res["state"]["capital"]
-    print(f"cas={res['cases']} equity={c['equity']} roi={c['roi_pct']}% engagé={c['engaged']} positions={len(res['state']['positions'])}")
+    print(
+        f"cas={res['cases']} equity={c['equity']} roi={c['roi_pct']}% engagé={c['engaged']} positions={len(res['state']['positions'])}"
+    )
     print("TICK-OK")
     return 0
 
