@@ -60,6 +60,7 @@ cross-venue picture overall and by quote currency (never merged) with a determin
 The first collection of each 5-minute bucket writes a write-once sealed file
 /var/lib/cat-meo-overview/states/<YYYYMMDD>/meo-market-state-<stamp>.json (schema
 meo-market-state/1, nature HISTORICAL, execution_authority false) and appends its sha256 to
-states/ledger.jsonl. Day folders older than 7 days are deleted with their ledger lines.
-GET /api/operator/v1/meo/market-states returns the last 12 entries, each re-checked against the
-ledger. These sealed states are the only MEO input meant for a future decision domain (B02).
+states/ledger.jsonl (audit) and states/index.json (last 24 h, the file the API reads). Day folders
+older than 7 days are deleted with their ledger lines.
+GET /api/operator/v1/meo/market-states returns the last 12 entries, each re-checked against its
+recorded sha256. These sealed states are the only MEO input meant for a future decision domain (B02).

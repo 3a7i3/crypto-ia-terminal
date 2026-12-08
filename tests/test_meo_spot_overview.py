@@ -163,6 +163,8 @@ def test_sealed_state_is_write_once_ledgered_and_purged(tmp_path):
     assert seal_state(tmp_path, {**doc, "received_ms": doc["received_ms"] + 60_000}) is None   # same bucket
     assert not old.exists()                                                                   # > 7 days
     assert len((tmp_path / "ledger.jsonl").read_text().splitlines()) == 1
+    index = json.loads((tmp_path / "index.json").read_text())
+    assert index["schema"] == "meo-market-states-index/1" and index["entries"] == [entry]
 
 
 def test_market_states_route_get_only():

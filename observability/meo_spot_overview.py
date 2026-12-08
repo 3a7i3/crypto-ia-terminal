@@ -316,6 +316,9 @@ def seal_state(root, doc):
     lines = ledger.read_text().splitlines() if ledger.exists() else []
     lines = [line for line in lines if json.loads(line)["file"][:8] >= cutoff] + [json.dumps(entry, sort_keys=True)]
     _atomic_write(ledger, ("\n".join(lines) + "\n").encode())
+    # Small JSON index for the Operator API (which never reads JSON-lines ledgers): the last 24 h of entries.
+    _atomic_write(root / "index.json", encode({"schema": "meo-market-states-index/1",
+                                               "entries": [json.loads(line) for line in lines[-288:]]}))
     for day in root.iterdir():
         if day.is_dir() and re.fullmatch(r"\d{8}", day.name) and day.name < cutoff:
             shutil.rmtree(day)

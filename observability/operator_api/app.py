@@ -880,17 +880,18 @@ def get_meo_spot_history(pair: str = ""):
 
 @app.get("/api/operator/v1/meo/market-states")
 def get_meo_market_states():
-    """Last 12 sealed MEO market states (5-minute buckets), each re-checked against its ledger sha256. GET only."""
+    """Last 12 sealed MEO market states (5-minute buckets), each re-checked against its recorded sha256. GET only."""
     import hashlib
     import json
 
     headers = {"Cache-Control": "no-store"}
     root = Path("/var/lib/cat-meo-overview/states")
     try:
-        lines = (root / "ledger.jsonl").read_text().splitlines()[-12:]
+        index = json.loads((root / "index.json").read_bytes())
+        if index.get("schema") != "meo-market-states-index/1":
+            raise ValueError("index")
         states = []
-        for line in reversed(lines):
-            entry = json.loads(line)
+        for entry in reversed(index["entries"][-12:]):
             if not isinstance(entry.get("file"), str) or ".." in entry["file"]:
                 raise ValueError("ledger")
             try:
