@@ -688,7 +688,8 @@ def main(argv=None) -> int:
     t.add_argument("--meo-states")
     t.add_argument(
         "--roster",
-        help="tableau de stratégies par actif (strategy-roster/1, fabrique) ; absent = toutes autorisées",
+        help="tableau de stratégies par actif (strategy-roster/1, fabrique) ; par défaut <root>/roster.json "
+        "s'il existe ; absent = toutes autorisées",
     )
     t.add_argument("--code-sha", default="UNKNOWN")
     t.add_argument(
@@ -722,6 +723,10 @@ def main(argv=None) -> int:
         return 1
     candles = loaded if args.multi else loaded[0]
     roster = None
+    if not args.roster and (Path(args.root) / "roster.json").exists():
+        args.roster = str(
+            Path(args.root) / "roster.json"
+        )  # tableau déposé dans la racine de l'epoch
     if args.roster and Path(args.roster).exists():
         from research.decision_lab.factory import load_roster
 
