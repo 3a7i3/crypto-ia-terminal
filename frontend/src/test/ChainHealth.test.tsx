@@ -57,6 +57,15 @@ describe("STAB-1 chaîne MEO → Pilote", () => {
     expect(validateChainHealth(extra)).toBe(false);
   });
 
+  it("reads once per interval, not in a render loop", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ error_code: "X" }, false));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ChainHealthView />);
+    await waitFor(() => expect(screen.getByText("État de la chaîne indisponible")).toBeTruthy());
+    await new Promise(r => setTimeout(r, 100));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a read failure as unavailable, not as a healthy chain", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({}, false)));
     render(<ChainHealthView />);
