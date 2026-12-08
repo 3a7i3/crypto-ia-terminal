@@ -14,8 +14,8 @@ for (const [key, file] of Object.entries({
   "research-lab":"N_research_publication", "research-strategies":"O_research_strategies",
   "runtime-service":"K_runtime_service", storage:"N_storage", events:"L_events",
 })) fixtures[key] = JSON.parse(await readFile(path.join(fixtureDir,file+".json"),"utf8"));
-// M1-C5 (EO-026, D2/D3): /direction and /paper-live/market open the Market home
-// (Radar Spot, D-C5). CryptoRadar historique is proven on the CI-only legacy
+// M1-C5 (EO-026, D2/D3), 2026-12-08: /direction and /paper-live/market open the Market home,
+// now the Terminal MEO (décision Mathieu). CryptoRadar historique is proven on the CI-only legacy
 // proof page; ModuleHome invariants are kept by ModuleHome.invariants.test.tsx.
 const routes = [
   ["home","/direction","market-workspace"], ["market","/paper-live/market","market-workspace"],
@@ -82,7 +82,7 @@ try {
       await page.waitForTimeout(120);
       const label=[theme,width,scenario,name].join("-");
       assert(await page.locator("html").getAttribute("data-theme") === theme,label+": wrong theme");
-      if(name === "home" || name === "market") assert(/\/paper-live\/market\/radar$/.test(new URL(page.url()).pathname),label+": not the Market home");
+      if(name === "home" || name === "market") assert(/\/paper-live\/market$/.test(new URL(page.url()).pathname),label+": not the Market home");
       if(name === "home") {
         if(width===390)await page.getByRole("button",{name:"Ouvrir les modules"}).click();
         assert(await page.getByRole("navigation",{name:"Modules de la machine"}).getByRole("link").count()===7,"Home module ownership missing");
