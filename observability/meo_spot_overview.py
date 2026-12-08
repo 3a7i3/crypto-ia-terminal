@@ -15,7 +15,7 @@ CATALOGUES = Path("/var/lib/cat-scanner-universe/runs")
 SCHEMA = "meo-spot-overview/1"
 URLS = {
     "Kraken": "https://api.kraken.com/0/public/Ticker",
-    "MEXC": "https://api.mexc.com/api/v3/ticker/bookTicker",
+    "MEXC": "https://api.mexc.com/api/v3/ticker/24hr",
 }
 
 
@@ -52,8 +52,50 @@ def quote(bid, ask):
     return None
 
 
+def number(value, *, zero=False):
+    try:
+        result = Decimal(str(value))
+        if result.is_finite() and (result > 0 or zero and result == 0):
+            return result
+    except InvalidOperation:
+        pass
+    return None
+
+
+def observe(book, last, volume, low, high):
+    """Spot overview facts; input period for range and base volume is the venue's rolling 24h."""
+    last = number(last)
+    volume = number(volume, zero=True)
+    low, high = number(low), number(high)
+    reasons = []
+    if book is None:
+        reasons.append("BBO_UNAVAILABLE")
+    if last is None:
+        reasons.append("LAST_UNAVAILABLE")
+    if volume is None:
+        reasons.append("VOLUME_UNAVAILABLE")
+    if low is None or high is None or low > high:
+        amplitude = None
+        reasons.append("RANGE_UNAVAILABLE")
+    else:
+        amplitude = float(round((high / low - 1) * 100, 4))
+    return {
+        "last": str(last) if last is not None else None,
+        "spread_bp": float(round(20000 * (book[1] - book[0]) / sum(book), 4)) if book else None,
+        "volume_base_24h": str(volume) if volume is not None else None,
+        "range_pct_24h": amplitude,
+        "missing": reasons,
+    }
+
+
+def rolling(ticker, key):
+    values = ticker.get(key)
+    return values[1] if isinstance(values, list) and len(values) > 1 else None
+
+
 def market_maps(docs, ticks):
     kraken, mexc = {}, {}
+    observations = {}
     for key, row in docs[0]["result"].items():
         if row.get("status") != "online" or "/" not in row.get("wsname", ""):
             continue
@@ -62,13 +104,19 @@ def market_maps(docs, ticks):
         pair = {"XBT": "BTC", "XDG": "DOGE"}.get(base, base) + "/" + currency
         t = ticks[0]["result"].get(key, {})
         kraken[pair] = quote(t["b"][0], t["a"][0]) if t.get("b") and t.get("a") else None
+        last = t.get("c") or [None]
+        observations.setdefault(pair, {})["Kraken"] = observe(
+            kraken[pair], last[0], rolling(t, "v"), rolling(t, "l"), rolling(t, "h"))
     prices = {t["symbol"]: t for t in ticks[1]}
     for row in docs[1]["symbols"]:
         if str(row.get("status")) != "1" or not row.get("isSpotTradingAllowed"):
             continue
         t = prices.get(row["symbol"], {})
-        mexc[row["baseAsset"] + "/" + row["quoteAsset"]] = quote(t.get("bidPrice"), t.get("askPrice"))
-    return kraken, mexc
+        pair = row["baseAsset"] + "/" + row["quoteAsset"]
+        mexc[pair] = quote(t.get("bidPrice"), t.get("askPrice"))
+        observations.setdefault(pair, {})["MEXC"] = observe(
+            mexc[pair], t.get("lastPrice"), t.get("volume"), t.get("lowPrice"), t.get("highPrice"))
+    return (kraken, mexc), observations
 
 
 def compare(markets, aligned, previous):
@@ -96,22 +144,43 @@ def collect(root, output):
     start = now_ms()
     with ThreadPoolExecutor(max_workers=2) as pool:
         replies = list(pool.map(fetch, URLS.values()))
-    if any(r["error"] for r in replies):
-        raise ValueError("QUOTE_FETCH_FAILED")
-    ticks = [json.loads(r["raw"]) for r in replies]
-    if ticks[0]["error"] or not ticks[0]["result"] or not isinstance(ticks[1], list) or not ticks[1]:
-        raise ValueError("QUOTE_SOURCE_INVALID")
-    received = {venue: r["received_ms"] for venue, r in zip(URLS, replies)}
-    end = max(received.values())
+    ticks = []
+    failures = {}
+    received = {}
+    for (venue, _), reply in zip(URLS.items(), replies):
+        try:
+            if reply["error"]:
+                raise ValueError(reply["error"])
+            values = json.loads(reply["raw"])
+            if venue == "Kraken":
+                valid = isinstance(values, dict) and values.get("error") == [] and bool(values.get("result"))
+            else:
+                valid = isinstance(values, list) and bool(values)
+            if not valid:
+                raise ValueError("QUOTE_SOURCE_INVALID")
+            received[venue] = reply["received_ms"]
+        except (ValueError, TypeError):
+            failures[venue] = reply["error"] or "QUOTE_SOURCE_INVALID"
+            values = {"result": {}} if venue == "Kraken" else []
+        ticks.append(values)
+    end = max(r["received_ms"] for r in replies)
     previous = {}
     if output.exists():
         old = json.loads(output.read_bytes())
         if old.get("schema") == SCHEMA and 0 < start - old["received_ms"] <= 90000:
             previous = {r["pair"]: r for r in old["rows"]}
-    aligned = 0 <= end - start <= 5000
-    rows = compare(market_maps(docs, ticks), aligned, previous)
+    aligned = len(received) == 2 and 0 <= end - start <= 5000
+    markets, observations = market_maps(docs, ticks)
+    rows = compare(markets, aligned, previous)
+    for row in rows:
+        row["observations"] = observations[row["pair"]]
+    coverage = {
+        venue: {"listed": len(market), "valid_bbo": sum(bool(book) for book in market.values())}
+        for venue, market in zip(URLS, markets)
+    }
     doc = dict(schema=SCHEMA, catalogue=run, started_ms=start, received_ms=end,
-               receipt_by_venue=received, receipt_skew_ms=max(received.values())-min(received.values()),
+               receipt_by_venue=received, receipt_skew_ms=(max(received.values()) - min(received.values()) if len(received) == 2 else None),
+               coverage=coverage, source_errors=failures, aggressor_flow="UNAVAILABLE_FROM_TICKERS",
                aligned=aligned, rows=rows, comparable=sum("gap_bp" in r for r in rows))
     _atomic_write(output, encode(doc))
     return doc

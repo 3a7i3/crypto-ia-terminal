@@ -21,3 +21,10 @@ after 35 minutes. Ranking uses the larger of the two directional gross bid/ask
 differences. A positive streak counts observations in the same direction within
 90 seconds. There is no evidence of price continuity between samples, asset
 identity equivalence, fillable quantity or net profitability.
+
+Per-venue drilldown uses Kraken Ticker rolling-24h values (array index 1) and
+MEXC ticker/24hr. A01 last, A03 quoted spread, A04 base volume, A05 high/low
+range in percent, and A06 field coverage describe the snapshot. A02 aggressor
+flow requires trade evidence. These spot overview fields are a separate product
+from the historical BTC observers. One failed venue leaves the other visible
+and suppresses cross-venue comparisons.

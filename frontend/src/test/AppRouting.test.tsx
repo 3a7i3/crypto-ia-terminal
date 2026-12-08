@@ -55,7 +55,7 @@ describe("Module workspace routing", () => {
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
     // 2026-12-08: the home is the Terminal MEO, which owns the MEO feed and the live tape only.
-    expect(urls.every((url) => url === "/api/operator/v1/meo/publications" || url === "/api/operator/v1/meo/live")).toBe(true);
+    expect(urls.every((url) => url === "/api/operator/v1/meo/publications" || url === "/api/operator/v1/meo/live" || url === "/api/operator/v1/meo/spot-overview")).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
@@ -72,8 +72,8 @@ describe("Module workspace routing", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/meo/publications", "/api/operator/v1/meo/live"]));
-    expect(urls.length).toBeLessThanOrEqual(4);
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/meo/publications", "/api/operator/v1/meo/live", "/api/operator/v1/meo/spot-overview"]));
+    expect(urls.length).toBeLessThanOrEqual(6);
   });
 
   // M1-C1 reconciliation (EO-022). Was: a "Décisions" card of the Direction home.

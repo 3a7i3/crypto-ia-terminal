@@ -639,6 +639,10 @@ def review_meo_slice(sid: str, sl: dict, prev_sid: str | None, prev: dict | None
         if verdict == "INDETERMINE":
             why = [r["text"] for r in rules if r["outcome"] == "UNKNOWN"]
             lecture.append("Tranche non qualifiable : " + (why[0] if why else "règle sans conclusion.").rstrip(".") + ".")
+        elif q and q.get("quality_state") == "DEGRADED":
+            lecture.append("Publications reçues. Qualité dégradée selon A06 : "
+                           + ", ".join(str(code) for code in q.get("quality_reason_codes") or [])
+                           + ".")
         else:
             lecture.append("Tranche complète et conforme, rien de nouveau dans la chaîne MEO." if prev_sid
                            else "Première tranche revue : conforme.")
