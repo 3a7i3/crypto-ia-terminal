@@ -132,14 +132,21 @@ export const SystemRoute: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState(false);
   return (
     <>
-      <h2 className="system-section-title">Capacités des VM</h2>
-      <HostCapacityView />
-      <GeneralAgentsView />
-      <h2 className="system-section-title">Services et stockage</h2>
-      <div className="system-source-grid">
-        <RuntimeServiceView />
-        <StorageView />
-      </div>
+      <details className="system-fold" data-testid="fold-capacity">
+        <summary><h2 className="system-section-title">Capacités des VM</h2><span>Processeurs, mémoire, disques</span></summary>
+        <HostCapacityView />
+      </details>
+      <details className="system-fold" data-testid="fold-agents">
+        <summary><h2 className="system-section-title">Agents</h2><span>Surveillance de la machine et avis de l’expert</span></summary>
+        <GeneralAgentsView />
+      </details>
+      <details className="system-fold" data-testid="fold-services">
+        <summary><h2 className="system-section-title">Services et stockage</h2><span>Service Advisor, volumes, catalogue des données</span></summary>
+        <div className="system-source-grid">
+          <RuntimeServiceView />
+          <StorageView />
+        </div>
+      </details>
       <details
         className="module-details"
         onToggle={(e) => setDiagnostics(e.currentTarget.open)}
