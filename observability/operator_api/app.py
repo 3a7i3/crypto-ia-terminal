@@ -850,3 +850,29 @@ def get_meo_spot_overview():
     except (OSError, ValueError, KeyError, TypeError):
         return JSONResponse(status_code=503, content={"error_code": "SPOT_OVERVIEW_UNAVAILABLE"}, headers=headers)
     return Response(content=body, media_type="application/json", headers=headers)
+
+
+@app.get("/api/operator/v1/meo/spot-history")
+def get_meo_spot_history(pair: str = ""):
+    """24 h of cross-venue gaps for ONE pair (GET-only, read of the producer's ring file)."""
+    import json
+    import re
+    import time
+
+    headers = {"Cache-Control": "no-store"}
+    if not re.fullmatch(r"[A-Z0-9]{1,24}/[A-Z0-9]{1,24}", pair):
+        return JSONResponse(status_code=400, content={"error_code": "PAIR_INVALID"}, headers=headers)
+    try:
+        with Path("/var/lib/cat-meo-overview/history.json").open("rb") as stream:
+            body = stream.read(16_000_001)
+        if len(body) > 16_000_000:
+            raise ValueError("size")
+        doc = json.loads(body)
+        age = time.time_ns() // 1_000_000 - doc["updated_ms"]
+        if doc["schema"] != "meo-spot-history/1" or not 0 <= age <= 90_000:
+            raise ValueError("unavailable")
+        points = doc["points"].get(pair, [])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return JSONResponse(status_code=503, content={"error_code": "SPOT_HISTORY_UNAVAILABLE"}, headers=headers)
+    return JSONResponse(content={"schema": "meo-spot-history/1", "pair": pair, "window_ms": doc["window_ms"],
+                                 "updated_ms": doc["updated_ms"], "points": points}, headers=headers)

@@ -125,7 +125,8 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
         publication={selected?.publication.published_at} reportId={selectedId} />
     </header>
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
-    {spotOverview && <MeoSpotOverview />}
+    {spotOverview && <MeoSpotOverview onOpenDetailed={() => document.getElementById("meo-detailed-btc")?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
+    {spotOverview && <h2 id="meo-detailed-btc" className="meo-mx-divider" tabIndex={-1}>Observation détaillée · Kraken spot BTC/USDT</h2>}
     <dl className="meo-status">
       <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A03 A04 A05 A06"}</dd></div>
       {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}

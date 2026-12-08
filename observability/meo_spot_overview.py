@@ -13,6 +13,9 @@ from observability.scanner_universe.collect import _atomic_write, encode, fetch
 OUTPUT = Path("/var/lib/cat-meo-overview/overview.json")
 CATALOGUES = Path("/var/lib/cat-scanner-universe/runs")
 SCHEMA = "meo-spot-overview/1"
+HISTORY_SCHEMA = "meo-spot-history/1"
+HISTORY_WINDOW_MS = 24 * 3600 * 1000
+DIRECTIONS = {"Kraken → MEXC": "K>M", "MEXC → Kraken": "M>K"}
 URLS = {
     "Kraken": "https://api.kraken.com/0/public/Ticker",
     "MEXC": "https://api.mexc.com/api/v3/ticker/24hr",
@@ -183,7 +186,35 @@ def collect(root, output):
                coverage=coverage, source_errors=failures, aggressor_flow="UNAVAILABLE_FROM_TICKERS",
                aligned=aligned, rows=rows, comparable=sum("gap_bp" in r for r in rows))
     _atomic_write(output, encode(doc))
+    update_history(output.parent / "history.json", doc)
     return doc
+
+
+def append_history(history, doc):
+    """Keeps 24 h of cross-venue gaps per pair: [received_ms, gap_bp, direction code].
+
+    Only comparable observations are kept. A missing minute stays missing (no fill)."""
+    cutoff = doc["received_ms"] - HISTORY_WINDOW_MS
+    old = history.get("points", {}) if history.get("schema") == HISTORY_SCHEMA else {}
+    points = {}
+    for pair, series in old.items():
+        kept = [p for p in series if cutoff < p[0] < doc["received_ms"]]
+        if kept:
+            points[pair] = kept
+    for row in doc["rows"]:
+        if "gap_bp" in row:
+            points.setdefault(row["pair"], []).append(
+                [doc["received_ms"], row["gap_bp"], DIRECTIONS[row["direction"]]])
+    return {"schema": HISTORY_SCHEMA, "window_ms": HISTORY_WINDOW_MS,
+            "updated_ms": doc["received_ms"], "points": points}
+
+
+def update_history(path, doc):
+    try:
+        history = json.loads(path.read_bytes()) if path.exists() else {}
+    except ValueError:
+        history = {}
+    _atomic_write(path, encode(append_history(history, doc)))
 
 
 if __name__ == "__main__":
