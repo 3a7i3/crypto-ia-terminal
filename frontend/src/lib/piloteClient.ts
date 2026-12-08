@@ -36,7 +36,12 @@ export type PiloteCancelled = {
 };
 export type PiloteState = {
   schema: "pilote-state/1"; paper_epoch_id: string; nature: "PAPER"; execution_authority: false;
-  symbol: string; universe?: string[]; marks?: Record<string, number> | null; candles_symbol?: string; as_of_ms: number | null; written_ms?: number; mark_price: number | null;
+  symbol: string; universe?: string[];
+  guards?: {
+    stale_data: { max_age_h: number | null; stale_symbols: Record<string, number | null>; refused: number };
+    daily_loss: { limit_pct: number; equity_guard: boolean; day_start_equity: number | null; loss_pct: number | null; blocked: boolean; refused: number };
+    risk_budget: { limit_pct: number | null; used_pct: number | null; refused: number };
+  }; marks?: Record<string, number> | null; candles_symbol?: string; as_of_ms: number | null; written_ms?: number; mark_price: number | null;
   capital: {
     initial: number; equity: number | null; cash: number; engaged: number; realized_pnl: number; fees_paid: number;
     roi_pct: number | null; drawdown_pct: number | null; max_drawdown_pct: number; reserved_orders?: number;

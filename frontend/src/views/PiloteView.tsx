@@ -133,6 +133,16 @@ function Body({ s }: { s: PiloteState }) {
         {s.as_of_ms ? `Décision de ${hhmm(s.as_of_ms)} UTC` : "Aucune décision"}{ageMin !== null ? ` · écrite il y a ${ageMin} min` : ""}
       </span>
     </header>
+    {s.guards && <p className="pilote-guards" data-testid="pilote-guards">
+      <span className="pilote-pill" data-stale={s.guards.daily_loss.blocked ? "true" : undefined}>
+        Perte du jour {s.guards.daily_loss.loss_pct === null ? "—" : pct(s.guards.daily_loss.loss_pct * 100)} / {pct(s.guards.daily_loss.limit_pct * 100, 0)}
+        {s.guards.daily_loss.blocked ? " · entrées bloquées" : ""}</span>
+      {s.guards.risk_budget.limit_pct !== null && <span className="pilote-pill">
+        Risque engagé {s.guards.risk_budget.used_pct === null ? "—" : pct(s.guards.risk_budget.used_pct * 100)} / {pct(s.guards.risk_budget.limit_pct * 100, 0)}</span>}
+      <span className="pilote-pill" data-stale={Object.keys(s.guards.stale_data.stale_symbols).length ? "true" : undefined}>
+        Données périmées : {Object.keys(s.guards.stale_data.stale_symbols).length
+          ? Object.keys(s.guards.stale_data.stale_symbols).map(x => x.replace("/USDT", "")).join(", ") : "aucune"}</span>
+    </p>}
     {stale && <p className="pilote-warn" role="status">Le moteur n'a pas publié depuis plus d'une heure : valeurs du dernier tick connu.</p>}
 
     <section className="pilote-band" aria-label="Capital">

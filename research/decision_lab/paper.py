@@ -36,6 +36,8 @@ EPOCH_ID = "MDL-PAPER-02"  # 02 : ajout sur élan (MDL-PAPER-01 = sans ajout, 11
 # 03 : multi-actif, univers comparable MEO (décision Mathieu 2026-12-08 13:51Z), capital commun
 EPOCH_MULTI = "MDL-PAPER-03"
 ORDER_SCHEMA = "paper-order/1"
+# Garde-fous ajoutables à une epoch en cours : ils ne font que refuser des entrées, jamais en créer.
+GUARD_FIELDS = ("daily_equity_guard", "max_data_age_h")
 STATE_SCHEMA = "pilote-state/1"
 BOOK_SCHEMA = "pilote-book/1"
 _BOOK_FIELDS = (
@@ -52,6 +54,7 @@ _BOOK_FIELDS = (
     "cancelled",
     "n_orders",
     "marks",
+    "day_start",
 )
 
 
@@ -64,6 +67,8 @@ def multi_config() -> CapitalConfig:
         max_open=8,
         max_per_asset=2,
         max_total_risk_pct=0.04,
+        daily_equity_guard=True,
+        max_data_age_h=2.0,
     )
 
 
@@ -132,7 +137,13 @@ class PaperEngine:
         if not self.book_path.exists():
             return book, {"last_as_of_ms": None}
         saved = json.loads(self.book_path.read_text())
-        if saved.get("config") != asdict(self.cfg):
+        cur, old = asdict(self.cfg), dict(saved.get("config") or {})
+        defaults = asdict(CapitalConfig())
+        for k in (
+            cur.keys() - old.keys()
+        ):  # champ ajouté depuis : seulement le garde-fou
+            old[k] = cur[k] if k in GUARD_FIELDS else defaults[k]
+        if old != cur:
             raise ValueError(
                 "configuration différente de celle de l'epoch : nouvelle epoch requise"
             )
@@ -217,6 +228,13 @@ class PaperEngine:
             sym: {r["ts_ms"] + H: i for i, r in enumerate(c.timeframes["1h"])}
             for sym, c in series.items()
         }
+        book.stale = {}
+        if now_ms is not None and self.cfg.max_data_age_h:
+            for sym, c in series.items():
+                rows = c.timeframes["1h"]
+                age = (now_ms - (rows[-1]["ts_ms"] + H)) / H if rows else float("inf")
+                if age > self.cfg.max_data_age_h:
+                    book.stale[sym] = round(age, 2) if rows else None
         prev = lines[-1]["entry_sha256"]
         decided = []
         for as_of, sym, case in todo:
@@ -226,6 +244,7 @@ class PaperEngine:
             close = float(candle["close"])
             book.fill_pending(candle, as_of, sym)
             book.manage(candle, as_of, sym)
+            book.note_day(as_of, book.equity(book.marks if self.multi else close))
             lines_now = []
             for strat in strats:
                 seq += 1
@@ -361,6 +380,41 @@ class PaperEngine:
         }
 
     # --- projection pour l'écran Pilote ----------------------------------------------------------
+    def _guards(self, book: Portfolio, mark, curve) -> dict:
+        """Garde-fous mesurés (chantier 2) : état courant + nombre de refus, pour l'écran et l'audit."""
+        cfg = self.cfg
+        day = curve[-1][0] // 86_400_000 if curve else None
+        loss = (
+            book.day_loss_pct(day, mark)
+            if day is not None and mark is not None
+            else None
+        )
+        used = sum(x["risk_usd"] for x in (*book.open.values(), *book.pending.values()))
+        eq = book.equity(mark) if mark is not None else None
+        r = book.refused
+        return {
+            "stale_data": {
+                "max_age_h": cfg.max_data_age_h or None,
+                "stale_symbols": dict(sorted(book.stale.items())),
+                "refused": r.get("STALE_DATA", 0),
+            },
+            "daily_loss": {
+                "limit_pct": cfg.daily_loss_limit_pct,
+                "equity_guard": cfg.daily_equity_guard,
+                "day_start_equity": book.day_start.get(str(day))
+                if day is not None
+                else None,
+                "loss_pct": round(loss, 5) if loss is not None else None,
+                "blocked": bool(loss is not None and loss >= cfg.daily_loss_limit_pct),
+                "refused": r.get("DAILY_EQUITY_LOSS", 0) + r.get("DAILY_LOSS_LIMIT", 0),
+            },
+            "risk_budget": {
+                "limit_pct": cfg.max_total_risk_pct or None,
+                "used_pct": round(used / eq, 5) if eq else None,
+                "refused": r.get("RISK_BUDGET_FULL", 0),
+            },
+        }
+
     def projection(self, book: Portfolio, mark, decided, manifest) -> dict:
         st = project(book.events)
         if abs(st.realized_pnl - book.realized) > 1e-6:
@@ -488,6 +542,7 @@ class PaperEngine:
                 for t in book.trades[-500:]
             ][::-1],
             "refused_entries": dict(sorted(book.refused.items())),
+            "guards": self._guards(book, mark, curve),
             "entry_mode": cfg.entry_mode,
             "pending_orders": [
                 {
@@ -586,7 +641,7 @@ def main(argv=None) -> int:
         else inputs.StateLoad()
     )
     res = PaperEngine(args.root, code_sha=args.code_sha, multi=args.multi).tick(
-        candles, load.states, None, load.rejected
+        candles, load.states, None, load.rejected, now_ms=_now_ms()
     )
     if args.publish:
         pub = Path(args.publish)

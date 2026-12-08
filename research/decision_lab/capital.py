@@ -72,6 +72,12 @@ class CapitalConfig:
     # au plus max_per_asset ordres+positions par actif, risque ouvert total ≤ max_total_risk_pct du capital.
     max_per_asset: int = 0  # 0 = pas de limite par actif (mono-actif historique)
     max_total_risk_pct: float = 0.0  # 0 = pas de plafond global
+    # Chantier 2 (stabilité, GO Mathieu 2026-12-08 22:04Z) : garde-fous mesurés.
+    # Perte du jour = equity marquée (réalisé + latent) vs equity au premier tick du jour UTC.
+    daily_equity_guard: bool = False
+    # Données périmées : plus d'entrée sur un actif dont la dernière bougie 1h close a plus de N heures
+    # au moment du tick (0 = pas de contrôle ; vérifié seulement en exécution vivante).
+    max_data_age_h: float = 0.0
     risk_floor_pct: float = 0.001  # borne humaine : jamais moins de 0,1 % par trade
     risk_ceiling_pct: float = 0.01  # borne humaine : jamais plus de 1 % par trade
 
@@ -103,6 +109,8 @@ class Portfolio:
         self.refused: dict = {}
         self.peak = cfg.initial_capital
         self.marks: dict = {}
+        self.day_start: dict = {}  # jour UTC -> equity marquée au premier tick du jour
+        self.stale: dict = {}  # symbole -> âge (h) de sa dernière bougie quand il est périmé
         self._ev(
             LedgerEventType.EPOCH_CREATED,
             0.0,
@@ -132,6 +140,16 @@ class Portfolio:
 
     def _refuse(self, reason):
         self.refused[reason] = self.refused.get(reason, 0) + 1
+
+    def note_day(self, as_of_ms, equity):
+        """Mémorise l'equity marquée au premier tick de chaque jour UTC (référence du garde-fou)."""
+        self.day_start.setdefault(str(as_of_ms // 86_400_000), equity)
+
+    def day_loss_pct(self, day, mark):
+        start = self.day_start.get(str(day))
+        if not start:
+            return None
+        return max(0.0, (start - self.equity(mark)) / start)
 
     def _mark(self, p, mark):
         if isinstance(mark, dict):
@@ -315,12 +333,17 @@ class Portfolio:
             >= cfg.max_per_asset
         ):
             return self._refuse("MAX_PER_ASSET_REACHED")
+        if sym in self.stale:
+            return self._refuse("STALE_DATA")
         day = as_of_ms // 86_400_000
         if (
             self.day_realized.get(day, 0.0)
             <= -cfg.daily_loss_limit_pct * cfg.initial_capital
         ):
             return self._refuse("DAILY_LOSS_LIMIT")
+        loss = self.day_loss_pct(day, self.marks) if cfg.daily_equity_guard else None
+        if loss is not None and loss >= cfg.daily_loss_limit_pct:
+            return self._refuse("DAILY_EQUITY_LOSS")
         atr = _atr(case_rows_1h)
         if not atr:
             return self._refuse("ATR_UNKNOWN")

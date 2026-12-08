@@ -842,8 +842,68 @@ def test_paper_cli_prints_limit_orders_without_trade_id(tmp_path, monkeypatch, c
         ],
     )
     path = _candles(tmp_path, n_1h=150)
+    monkeypatch.setattr(
+        paper, "_now_ms", lambda: T0 + 150 * H + 60_000
+    )  # bougies fraîches
     rc = paper.main(
         ["tick", "--multi", "--root", str(tmp_path / "p"), "--candles", str(path)]
     )
     out = capsys.readouterr().out
     assert rc == 0 and "TICK-OK" in out and "PAPER-ORDER BTC/USDT BUY PLACE" in out
+
+
+def test_guards_refuse_stale_assets_and_daily_equity_loss(tmp_path, monkeypatch):
+    """Chantier 2 : un actif aux bougies périmées n'ouvre rien ; la perte du jour inclut le latent."""
+    import dataclasses
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    btc = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    old = dataclasses.replace(
+        btc,
+        symbol="OLD/USDT",
+        timeframes={tf: rows[:-6] for tf, rows in btc.timeframes.items()},
+    )
+    now = T0 + 150 * H + 60_000
+    r = paper.PaperEngine(tmp_path / "g", multi=True).tick([btc, old], now_ms=now)
+    g = r["state"]["guards"]
+    assert set(g["stale_data"]["stale_symbols"]) == {"OLD/USDT"}
+    assert g["stale_data"]["refused"] == 1
+    assert {o["symbol"] for o in r["state"]["pending_orders"]} == {"BTC/USDT"}
+    assert g["daily_loss"]["day_start_equity"] == 10_000
+    # perte latente du jour au-delà de la limite → plus d'entrée
+    pf = Portfolio("X", CapitalConfig(daily_equity_guard=True), "t")
+    pf.note_day(T0, 10_000.0)
+    pf.cash = 9_700.0
+    assert pf.day_loss_pct(T0 // 86_400_000, 1.0) == 0.03
+
+
+def test_guard_fields_can_be_added_to_a_running_epoch(tmp_path, monkeypatch):
+    """Une epoch créée sans garde-fou se recharge avec : ajout seulement, aucun autre paramètre."""
+    import json as _json
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    c = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    root = tmp_path / "e"
+    paper.PaperEngine(root, multi=True).tick([c])
+    book = _json.loads((root / "book.json").read_text())
+    for k in paper.GUARD_FIELDS:
+        del book["config"][k]
+    (root / "book.json").write_text(_json.dumps(book))
+    paper.PaperEngine(root, multi=True).tick([c])  # ne lève pas
+    book["config"]["max_open"] = 99
+    (root / "book.json").write_text(_json.dumps(book))
+    import pytest
+
+    with pytest.raises(ValueError):
+        paper.PaperEngine(root, multi=True).tick([c])
