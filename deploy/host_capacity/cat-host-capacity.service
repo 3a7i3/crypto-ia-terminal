@@ -6,8 +6,7 @@ Type=oneshot
 User=@USER@
 Group=@USER@
 WorkingDirectory=/opt/cat-host-capacity/@CODE_SHA@
-ExecStart=/usr/bin/python3 -I -m observability.host_capacity --host @HOST@ --role @ROLE@ --out @OUT@
-Environment=PYTHONPATH=/opt/cat-host-capacity/@CODE_SHA@
+ExecStart=/usr/bin/python3 -I observability/host_capacity.py --host @HOST@ --role @ROLE@ --out @OUT@
 PrivateNetwork=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
