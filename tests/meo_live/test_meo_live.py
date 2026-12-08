@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from observability.meo_live import tap as lt
 from observability.operator_api import app as api_app
 from observability.operator_api.meo_live_reader import check_live
+from observability.radar_composite import bbo_book
 from observability.radar_composite import kraken_trade_pilot as ktp
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -164,7 +165,7 @@ def test_live_is_never_an_input_of_a_report():
     """B02 v0.2 refuses LIVE input for the expert: the live package stays standard-library only, and
     no module that reports, reads or remembers may import it."""
     allowed = {"__future__", "argparse", "datetime", "decimal", "hashlib", "json", "os", "pathlib", "re", "signal",
-               "stat", "sys", "time"}
+               "stat", "sys", "time", "fractions", "itertools", "zlib"}
     for p in (ROOT / "observability/meo_live").glob("*.py"):
         for n in ast.walk(ast.parse(p.read_text())):
             if isinstance(n, ast.Import):
@@ -175,3 +176,70 @@ def test_live_is_never_an_input_of_a_report():
         for p in (ROOT / "observability" / pkg).rglob("*.py"):
             assert "meo_live" not in p.read_text(), p
     assert "meo_live" not in (ROOT / "observability/meo_trades_replay.py").read_text()
+
+
+# --- MEO-LIVE observers (schema 0.2): direct A01–A06, display only ---------------------------------------------
+
+
+
+def _frame(typ, bids, asks, checksum):
+    return json.dumps({"channel": "book", "type": typ, "data": [{
+        "symbol": "BTC/USDT", "checksum": checksum,
+        "bids": [{"price": p, "qty": q} for p, q in bids], "asks": [{"price": p, "qty": q} for p, q in asks]}]}).encode()
+
+
+def test_live_book_checksum_matches_the_reference_and_values_are_exact():
+    bids = [("100.0", "2.0"), ("99.5", "1.0")]
+    asks = [("100.5", "1.0"), ("101.0", "3.0")]
+    ref = bbo_book.kraken_checksum(sorted(asks, key=lambda x: float(x[0])), sorted(bids, key=lambda x: -float(x[0])))
+    assert lt.book_checksum(asks, bids) == ref
+    book = lt.LiveBook()
+    book.event("ws_message", _frame("snapshot", bids, asks, ref), 1_000)
+    v = book.values(1_000)
+    assert v["reason"] is None and v["bid"] == "100.0" and v["ask"] == "100.5"
+    assert v["mid"] == "100.25" and v["depth_imbalance"] == "-0.142857142857"
+    assert v["bid_depth"] == "3" and v["ask_depth"] == "4"
+    assert book.values(1_000 + 3 * 10**9)["reason"] == "TRANSPORT_SILENT_2S"
+
+
+def test_live_book_is_lost_on_a_bad_checksum_and_ignores_updates_until_resynced():
+    bids, asks = [("100.0", "2.0")], [("100.5", "1.0")]
+    book = lt.LiveBook()
+    book.event("ws_message", _frame("snapshot", bids, asks, lt.book_checksum(asks, bids)), 1)
+    book.event("ws_message", _frame("update", [("100.0", "1.0")], [], 12345), 2)
+    assert book.values(2)["reason"] == "BOOK_CHECKSUM_MISMATCH" and book.counts["checksum_mismatch"] == 1
+    book.event("ws_message", _frame("update", [("100.0", "1.0")], [], lt.book_checksum(asks, [("100.0", "1.0")])), 3)
+    assert book.values(3)["reason"] == "BOOK_CHECKSUM_MISMATCH"
+    book.event("ws_close", b"", 4)
+    assert book.values(4)["reason"] == "BOOK_DISCONNECTED"
+
+
+def test_document_carries_the_six_observers_and_says_why_a_value_is_missing(tmp_path, sealed):
+    growing(tmp_path, sealed, "20261128T024534Z", 10_000)
+    tap = lt.Tap(tmp_path)
+    tap.step()
+    doc = tap.document(tap.now_ns() if hasattr(tap, "now_ns") else 0)
+    check_live(doc)
+    obs = doc["observers"]
+    assert set(obs) == {"minute", "A01", "A02", "A03", "A04", "A05", "A06"}
+    assert obs["A03"]["reason"] == "NO_BOOK_CAPTURE" and obs["A03"]["mid"] is None
+    assert obs["A06"]["book_state"] == "INTERRUPTED"
+    for oid in ("A01", "A02", "A03", "A04", "A05", "A06"):
+        assert "reason" in obs[oid]
+    if obs["A01"]["reason"] is None:
+        assert obs["A02"]["delta"] is not None
+
+
+def test_reader_accepts_schema_01_without_observers_and_refuses_02_without_them(tmp_path, sealed):
+    growing(tmp_path, sealed, "20261128T024534Z", 10_000)
+    tap = lt.Tap(tmp_path)
+    tap.step()
+    doc = tap.document(0)
+    old = {k: v for k, v in doc.items() if k != "observers"}
+    check_live({**old, "schema": "cat.meo.live-trades/0.1"})
+    with pytest.raises(ValueError):
+        check_live(old)
+    with pytest.raises(ValueError):
+        check_live({**doc, "observers": {**doc["observers"], "A07": {"reason": None}}})
+    with pytest.raises(ValueError):
+        check_live({**doc, "observers": {**doc["observers"], "A05": {"realized_variance": 0.5, "reason": None}}})
