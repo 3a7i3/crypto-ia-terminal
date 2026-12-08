@@ -243,3 +243,18 @@ def test_route_is_get_only_and_never_writes(chain_files):
     assert res.status_code == 200 and res.headers["cache-control"] == "no-store"
     assert res.json()["schema"] == "cat.operator.chain-health/1"
     assert {p: p.stat().st_mtime_ns for p in chain_files.values() if p.exists()} == before
+
+
+def test_installer_cron_filter_survives_an_empty_result(tmp_path):
+    """Régression 2026-12-08 : grep -v sans ligne restante (code 1) arrêtait install.sh sous pipefail."""
+    line = next(x for x in (ROOT / "deploy/mdl_paper/install.sh").read_text().splitlines()
+                if x.startswith("{ grep -v") and "crontab -u $U -" in x)
+    saved = tmp_path / "saved"
+    saved.write_text("7 * * * * python3 /h/mdl/mdl_collect.py archive-states --dst x\n"
+                     "2 * * * * bash /h/mdl/mdl-paper-tick.sh >> /h/paper.log 2>&1\n")
+    out = tmp_path / "out"
+    script = (f'set -euo pipefail\ncrontab() {{ cat > "{out}"; }}\nU=x; MDL={tmp_path}; STAMP=s\n'
+              f'cp "{saved}" "$MDL/crontab.avant-timers-$STAMP"\n{line}\necho SUITE')
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    assert r.returncode == 0 and "SUITE" in r.stdout, r.stderr
+    assert out.read_text() == ""

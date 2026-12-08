@@ -46,7 +46,7 @@ echo "== 4/5 crontab → timers =="
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 crontab -u $U -l > "$MDL/crontab.avant-timers-$STAMP" 2>/dev/null || true
 chown $U:$U "$MDL/crontab.avant-timers-$STAMP"
-grep -v -e 'mdl-paper-tick.sh' -e 'mdl_collect.py archive-states' "$MDL/crontab.avant-timers-$STAMP" | crontab -u $U -
+{ grep -v -e 'mdl-paper-tick.sh' -e 'mdl_collect.py archive-states' "$MDL/crontab.avant-timers-$STAMP" || true; } | crontab -u $U -  # grep sans ligne restante = code 1
 echo "crontab restante :"; crontab -u $U -l || true
 systemctl enable --now cat-mdl-paper-tick.timer cat-mdl-archive-states.timer
 
