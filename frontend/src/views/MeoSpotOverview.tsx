@@ -238,7 +238,7 @@ function Sparkline({ points }: { points: SpotHistory["points"] }) {
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${points.length} relevés, de ${formatBp(Math.min(...values))} à ${formatBp(Math.max(...values))} pb`}>
       <line x1={P} x2={W - P} y1={y(0)} y2={y(0)} className="meo-mx-zero" />
       <path d={path} className="meo-mx-line" />
-      
+
     </svg>
     <p className="meo-mx-axis"><span>{utcTime(t0)}</span><span>min {formatBp(Math.min(...values))} · max {formatBp(Math.max(...values))} · {points.length} relevés</span><span>{utcTime(t1)}</span></p>
   </>;
