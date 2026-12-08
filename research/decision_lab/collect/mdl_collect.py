@@ -157,6 +157,108 @@ def cmd_universe(
     return manifest
 
 
+MEXC_KLINES = "https://api.mexc.com/api/v3/klines?symbol={symbol}&interval={interval}&endTime={end}&limit=1000"
+MEXC_INTERVALS = {"1h": ("60m", 60), "4h": ("4h", 240), "1d": ("1d", 1440)}
+
+
+def parse_mexc(rows: list, minutes: int, now_s: int) -> list:
+    """MEXC klines → bougies closes. Ligne = [openTime, open, high, low, close, volume, closeTime, quoteVolume]."""
+    out = []
+    for r in rows:
+        t = int(r[0]) // 1000
+        if t + minutes * 60 > now_s:
+            continue
+        out.append(
+            {
+                "ts_ms": t * 1000,
+                "open": float(r[1]),
+                "high": float(r[2]),
+                "low": float(r[3]),
+                "close": float(r[4]),
+                "volume": float(r[5]),
+            }
+        )
+    return out
+
+
+def mexc_history(pair: str, days: int, fetch=_get, now_s=None, pause_s=0.2) -> dict:
+    """Historique long d'une paire (MEXC public, sans clé), pages de 1000 bougies en remontant le temps."""
+    now_s = int(now_s if now_s is not None else time.time())
+    symbol = pair.replace("/", "")
+    since_ms = (now_s - days * 86_400) * 1000
+    tfs = {}
+    for tf, (interval, minutes) in MEXC_INTERVALS.items():
+        rows, end = {}, now_s * 1000
+        while end > since_ms:
+            page = fetch(MEXC_KLINES.format(symbol=symbol, interval=interval, end=end))
+            if not isinstance(page, list) or not page:
+                break
+            for c in parse_mexc(page, minutes, now_s):
+                if c["ts_ms"] >= since_ms:
+                    rows[c["ts_ms"]] = c
+            first = min(int(r[0]) for r in page)
+            if first >= end:
+                break
+            end = first - 1
+            if pause_s:
+                time.sleep(pause_s)
+        tfs[tf] = [rows[k] for k in sorted(rows)]
+    return tfs
+
+
+def cmd_history(
+    overview_path: Path,
+    out: Path,
+    days=365,
+    quote="USDT",
+    fetch=_get,
+    now_s=None,
+    pause_s=0.2,
+):
+    """Chantier 5 : historique long (MEXC public) de chaque paire de l'univers comparable MEO."""
+    overview = json.loads(Path(overview_path).read_bytes())
+    pairs = universe_pairs(overview, quote)
+    now_s = int(now_s if now_s is not None else time.time())
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now_s))
+    run = out / f"history-{stamp}"
+    run.mkdir(parents=True, exist_ok=False)
+    files, failed = {}, {}
+    for pair in pairs:
+        try:
+            tfs = mexc_history(pair, days, fetch, now_s, pause_s)
+            if not tfs.get("1h"):
+                raise RuntimeError("aucune bougie 1h")
+            doc = {
+                "schema": SCHEMA,
+                "symbol": pair,
+                "source": "MEXC_PUBLIC_KLINES",
+                "provenance": f"GET /api/v3/klines symbol={pair.replace('/', '')} {days} d at {stamp}, closed candles only",
+                "fetched_at_s": now_s,
+                "timeframes": tfs,
+            }
+            data = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
+            name = f"candles-mexc-{pair.replace('/', '').lower()}-{stamp}.json"
+            _write_once(run / name, data)
+            (run / (name + ".sha256")).write_text(f"{_sha(data)}  {name}\n")
+            files[pair] = {"file": name, "sha256": _sha(data), "n_1h": len(tfs["1h"])}
+        except Exception as exc:  # noqa: BLE001 — raison gardée dans le manifeste
+            failed[pair] = str(exc)[:200]
+    manifest = {
+        "schema": "decision-lab-history/1",
+        "source": "MEXC_PUBLIC_KLINES",
+        "days": days,
+        "fetched_at_s": now_s,
+        "pairs": pairs,
+        "files": files,
+        "failed": failed,
+    }
+    (run / "history.json").write_text(json.dumps(manifest, sort_keys=True, indent=1))
+    print(
+        f"MDL-HISTORY-OK {run} pairs={len(pairs)} ok={len(files)} failed={len(failed)}"
+    )
+    return manifest
+
+
 def cmd_archive(src: Path, dst: Path) -> dict:
     """Copie write-once des états dont le sha correspond au ledger source ; ledger d'archive en ajout seul."""
     ledger = src / "ledger.jsonl"
@@ -224,12 +326,18 @@ def main(argv=None) -> int:
     u.add_argument("--overview", default="/var/lib/cat-meo-overview/overview.json")
     u.add_argument("--out", required=True)
     u.add_argument("--quote", default="USDT")
+    hst = sub.add_parser("history")
+    hst.add_argument("--overview", default="/var/lib/cat-meo-overview/overview.json")
+    hst.add_argument("--out", required=True)
+    hst.add_argument("--days", type=int, default=365)
     a = sub.add_parser("archive-states")
     a.add_argument("--src", default="/var/lib/cat-meo-overview/states")
     a.add_argument("--dst", required=True)
     args = p.parse_args(argv)
     if args.cmd == "candles":
         cmd_candles(Path(args.out).expanduser(), args.pair, args.symbol)
+    elif args.cmd == "history":
+        cmd_history(Path(args.overview), Path(args.out).expanduser(), args.days)
     elif args.cmd == "universe":
         cmd_universe(Path(args.overview), Path(args.out).expanduser(), args.quote)
     else:

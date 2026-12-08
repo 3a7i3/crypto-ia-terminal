@@ -133,6 +133,16 @@ function Body({ s }: { s: PiloteState }) {
         {s.as_of_ms ? `Décision de ${hhmm(s.as_of_ms)} UTC` : "Aucune décision"}{ageMin !== null ? ` · écrite il y a ${ageMin} min` : ""}
       </span>
     </header>
+    {s.guards && <p className="pilote-guards" data-testid="pilote-guards">
+      <span className="pilote-pill" data-stale={s.guards.daily_loss.blocked ? "true" : undefined}>
+        Perte du jour {s.guards.daily_loss.loss_pct === null ? "—" : pct(s.guards.daily_loss.loss_pct * 100)} / {pct(s.guards.daily_loss.limit_pct * 100, 0)}
+        {s.guards.daily_loss.blocked ? " · entrées bloquées" : ""}</span>
+      {s.guards.risk_budget.limit_pct !== null && <span className="pilote-pill">
+        Risque engagé {s.guards.risk_budget.used_pct === null ? "—" : pct(s.guards.risk_budget.used_pct * 100)} / {pct(s.guards.risk_budget.limit_pct * 100, 0)}</span>}
+      <span className="pilote-pill" data-stale={Object.keys(s.guards.stale_data.stale_symbols).length ? "true" : undefined}>
+        Données périmées : {Object.keys(s.guards.stale_data.stale_symbols).length
+          ? Object.keys(s.guards.stale_data.stale_symbols).map(x => x.replace("/USDT", "")).join(", ") : "aucune"}</span>
+    </p>}
     {stale && <p className="pilote-warn" role="status">Le moteur n'a pas publié depuis plus d'une heure : valeurs du dernier tick connu.</p>}
 
     <section className="pilote-band" aria-label="Capital">
@@ -187,6 +197,12 @@ function Body({ s }: { s: PiloteState }) {
             {d ? ACTION_LABELS[d.action] ?? d.action : "Pas encore décidé"}
             {d?.refused && <small> · refusé : {d.refused}</small>}
           </p>
+          {s.roster && (() => {
+            const off = s.roster.benched.filter(([, sid]) => sid === id).map(([sym]) => sym.replace("/USDT", ""));
+            return <p className="pilote-muted" data-testid="pilote-roster">
+              {off.length ? `Écartée par la fabrique sur ${off.length} actif(s) : ${off.slice(0, 6).join(", ")}${off.length > 6 ? "…" : ""}` : "Autorisée sur tous les actifs"}
+            </p>;
+          })()}
           <dl>
             <div><dt>Trades</dt><dd>{v.closed_trades}</dd></div>
             <div><dt>Réussite</dt><dd>{v.win_rate === null ? "—" : pct(v.win_rate * 100, 0)}</dd></div>
