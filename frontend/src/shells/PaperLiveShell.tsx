@@ -11,7 +11,7 @@ export interface PaperLiveOutletContext {
 // Only dependent routes mount this reader. Independent modules never fetch Advisor.
 const CanonicalOutlet: React.FC = () => {
   const snapshotState = useOperatorSnapshot();
-  const positions = useLocation().pathname.endsWith("/portfolio");
+  const positions = useLocation().pathname.endsWith("/advisor-archive");
   return (
     <>
       {!positions && (
@@ -55,20 +55,22 @@ export const PaperLiveShell: React.FC = () => {
       "Capital et stratégies · le système choisit ses stratégies et gère son risque, sur tout l'univers comparable MEO (PAPER).",
     ],
     decisions: [
-      "Décisions",
+      "Archive Advisor · décisions",
       "Signaux observés, motifs de refus et traces de décision.",
     ],
     portfolio: [
       "Positions",
-      "Ordres PAPER du Pilote : en cours et passés. Ancien Advisor archivé plus bas.",
+      "Activité du portefeuille PAPER",
     ],
-    "order-history": ["Positions", "Historique des ordres PAPER de la session."],
+    "order-history": ["Positions", "Archive Advisor · historique des ordres PAPER."],
     lifecycle: [
       "Positions",
       "Comparaison publiée entre simulateur et PPL ; autorités distinctes.",
     ],
+    wallet: ["Wallet", "Évolution du capital PAPER"],
+    "advisor-archive": ["Archive Advisor", "Positions et ordres publiés par l’ancien Advisor."],
     finance: [
-      "Wallet",
+      "Archive financière FIN",
       "Montants FIN, frais et rapprochements. Historique PPL séparé.",
     ],
     events: [
@@ -84,30 +86,29 @@ export const PaperLiveShell: React.FC = () => {
     "Module",
     "Source de présentation en lecture seule.",
   ];
-  const canonical = key === "portfolio" || key === "decisions";
+  const canonical = key === "advisor-archive" || key === "decisions";
   return (
     <div data-testid="paper-live-shell">
       <ModuleHeading title={title} description={description} />
-      {(key === "portfolio" || key === "lifecycle" || key === "order-history" ||
-        key === "decisions" || key === "finance") && (
+      {["portfolio", "wallet", "advisor-archive", "lifecycle", "order-history", "decisions", "finance"].includes(key) && (
         <nav className="module-subnav" aria-label="Vues Positions">
-          <NavLink to="/paper-live/portfolio" data-testid="tab-portfolio">
-            Positions observées
-          </NavLink>
-          <NavLink to="/paper-live/order-history">Historique des ordres</NavLink>
-          <NavLink to="/paper-live/lifecycle" data-testid="tab-ppl">
-            Comparaison PPL
-          </NavLink>
-          {/* 2026-12-08 : Décisions et Wallet de l'ancien Advisor sont archivés ici ; le Pilote les remplace. */}
-          <NavLink to="/paper-live/decisions" data-testid="tab-decisions">
-            Décisions Advisor
-          </NavLink>
-          <NavLink to="/paper-live/finance" data-testid="tab-finance">
-            Wallet
-          </NavLink>
+          <NavLink to="/paper-live/portfolio" data-testid="tab-portfolio">Activité</NavLink>
+          <NavLink to="/paper-live/wallet">Wallet</NavLink>
         </nav>
       )}
       {canonical ? <CanonicalOutlet /> : <Outlet />}
+      {["portfolio", "wallet", "advisor-archive", "lifecycle", "order-history", "decisions", "finance"].includes(key) && (
+        <details className="paper-archives" open={!["portfolio", "wallet"].includes(key)} key={key}>
+          <summary>Archives Advisor, FIN et PPL</summary>
+          <nav className="module-subnav" aria-label="Archives">
+            <NavLink to="/paper-live/advisor-archive" data-testid="archive-advisor">Positions Advisor</NavLink>
+            <NavLink to="/paper-live/order-history">Historique des ordres</NavLink>
+            <NavLink to="/paper-live/decisions" data-testid="tab-decisions">Décisions Advisor</NavLink>
+            <NavLink to="/paper-live/finance" data-testid="tab-finance">Rapprochement FIN</NavLink>
+            <NavLink to="/paper-live/lifecycle" data-testid="tab-ppl">Comparaison PPL</NavLink>
+          </nav>
+        </details>
+      )}
     </div>
   );
 };

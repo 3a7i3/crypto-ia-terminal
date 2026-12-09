@@ -214,7 +214,7 @@ describe("WEB-RL Research Lab", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
 
     await waitFor(() =>
@@ -240,6 +240,8 @@ describe("WEB-RL Research Lab", () => {
     );
 
     fireEvent.click(screen.getByTestId("tab-paper"));
+    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
+    fireEvent.click(screen.getByTestId("archive-advisor"));
     await waitFor(() =>
       expect(screen.getByTestId("snapshot-status-api-error")).toHaveTextContent(
         "SNAPSHOT_MISSING",

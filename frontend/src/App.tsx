@@ -17,11 +17,13 @@ import {
   LifecycleRoute,
   MarketRoute,
   PortfolioRoute,
+  AdvisorPortfolioRoute,
   PaperOrderHistoryRoute,
   PiloteRoute,
   SystemRoute,
 } from "./router/PaperLiveRoutes";
 
+import { PaperWallet } from "./views/PaperWallet";
 import { EventsView } from "./views/EventsView";
 import { NotFoundView } from "./views/NotFoundView";
 import { ResearchStrategyBoardView } from "./views/ResearchStrategyBoardView";
@@ -48,6 +50,8 @@ const App: React.FC = () => (
           <Route path="overview" element={<HomeRedirect />} />
           <Route path="market/*" element={<MarketRoute />} />
           <Route path="portfolio" element={<PortfolioRoute />} />
+          <Route path="advisor-archive" element={<AdvisorPortfolioRoute />} />
+          <Route path="wallet" element={<PaperWallet />} />
           <Route path="order-history" element={<PaperOrderHistoryRoute />} />
           <Route
             path="burn-in"

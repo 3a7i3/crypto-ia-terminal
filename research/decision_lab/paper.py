@@ -194,7 +194,8 @@ class PaperEngine:
             if k in saved["book"]:
                 setattr(book, k, saved["book"][k])
         book.day_realized = {int(k): v for k, v in book.day_realized.items()}
-        book.equity_curve = [tuple(x) for x in book.equity_curve]
+        # Older multi-asset books stored intermediate marks at the same hour.
+        book.equity_curve = sorted(dict(book.equity_curve).items())
         book.events = [_event_from_dict(d) for d in _read_jsonl(self.ledger_path)]
         return book, saved["meta"]
 
@@ -290,7 +291,7 @@ class PaperEngine:
         prev = lines[-1]["entry_sha256"]
         decided = []
         ctx_at = None
-        for as_of, sym, case in todo:
+        for index, (as_of, sym, case) in enumerate(todo):
             if (
                 self.multi
                 and (self.cfg.max_correlated or self.cfg.min_quote_volume_24h)
@@ -331,14 +332,14 @@ class PaperEngine:
                 else:
                     decided.append(line)
             lasts[sym] = as_of
-            nxt = next((t[0] for t in todo if t[0] > as_of), None)
-            if self.multi:
-                if (
-                    nxt is None or nxt != as_of
-                ):  # un point d'equity par heure, tous actifs marqués
-                    book.equity_curve.append((as_of, book.equity(book.marks)))
-            else:
-                book.equity_curve.append((as_of, book.equity(close)))
+            if index + 1 == len(todo) or todo[index + 1][0] != as_of:
+                # A late asset must not backdate today's portfolio marks.
+                if not book.equity_curve or as_of >= book.equity_curve[-1][0]:
+                    point = (as_of, book.equity(book.marks if self.multi else close))
+                    if book.equity_curve and book.equity_curve[-1][0] == as_of:
+                        book.equity_curve[-1] = point
+                    else:
+                        book.equity_curve.append(point)
         new_events = book.events[n_events:]
         self._events = book.events
         orders = [

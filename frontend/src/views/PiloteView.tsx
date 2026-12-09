@@ -5,6 +5,7 @@
 // Présentation seule : aucune valeur recalculée (equity/PnL/frais viennent du ledger PAPER via project()).
 import React from "react";
 import "./pilote.css";
+import { EquityLine } from "./EquityLine";
 import {
   usePilote, type PiloteCandle, type PiloteOrder, type PiloteState, type PilotePosition,
 } from "../lib/piloteClient";
@@ -33,32 +34,6 @@ const ACTION_LABELS: Record<string, string> = {
 
 function Tile({ label, value, sub, t }: { label: string; value: string; sub?: string; t?: string }) {
   return <div className="pilote-tile" data-tone={t}><dt>{label}</dt><dd>{value}{sub && <small>{sub}</small>}</dd></div>;
-}
-
-/** B — courbe du capital, même grammaire que la courbe du ruban MEO : heures en bas, max/min. */
-function EquityLine({ s }: { s: PiloteState }) {
-  const pts = s.equity_curve;
-  if (pts.length < 2) {
-    return <figure className="pilote-chart pilote-equity" data-testid="pilote-equity">
-      <p className="pilote-muted">Courbe en construction : un point par heure ({pts.length} reçu{pts.length > 1 ? "s" : ""}).</p>
-    </figure>;
-  }
-  const vals = pts.map(p => p[1]);
-  const lo = Math.min(...vals, s.capital.initial), hi = Math.max(...vals, s.capital.initial), span = hi - lo || 1;
-  const w = 300, h = 80;
-  const x = (i: number) => (i / (pts.length - 1)) * w;
-  const y = (v: number) => h - 4 - ((v - lo) / span) * (h - 8);
-  const line = pts.map((p, i) => `${x(i)},${y(p[1])}`).join(" ");
-  const first = pts[0], last = pts[pts.length - 1];
-  return <figure className="pilote-chart pilote-equity" data-testid="pilote-equity" data-tone={tone(last[1] - s.capital.initial)}>
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img"
-      aria-label={`Capital par heure, ${dayHour(first[0])} à ${dayHour(last[0])} UTC : de ${usd(first[1])} à ${usd(last[1])} USDT, max ${usd(Math.max(...vals))}, min ${usd(Math.min(...vals))}`}>
-      <line x1="0" x2={w} y1={y(s.capital.initial)} y2={y(s.capital.initial)} className="pilote-baseline" />
-      <polyline points={`0,${h} ${line} ${w},${h}`} className="pilote-area" />
-      <polyline points={line} fill="none" />
-    </svg>
-    <figcaption><span>{hhmm(first[0])}</span><span>max {usd(Math.max(...vals))} · min {usd(Math.min(...vals))}</span><span>{hhmm(last[0])} UTC</span></figcaption>
-  </figure>;
 }
 
 /** C — bougies 1h des dernières 48 h, ordres PAPER posés dessus, stop/objectif des positions en lignes. */
@@ -101,13 +76,13 @@ function Allocation({ s }: { s: PiloteState }) {
   const total = s.capital.cash + parts.reduce((a, p) => a + p.v, 0);
   const r = 15.9155, circ = 2 * Math.PI * r;
   let offset = 0;
-  const segs = [...parts, { k: "Cash libre", v: s.capital.cash }].filter(p => p.v > 0);
+  const segs = [...parts, { k: "Cash total", v: s.capital.cash }].filter(p => p.v > 0);
   return <figure className="pilote-ring" data-testid="pilote-allocation">
     <svg viewBox="0 0 42 42" role="img" aria-label={segs.map(p => `${STRATEGY_LABELS[p.k] ?? p.k} ${pct((p.v / total) * 100, 1)}`).join(", ")}>
       <circle cx="21" cy="21" r={r} className="pilote-ring-track" />
       {segs.map((p, i) => {
         const len = total > 0 ? (p.v / total) * circ : 0;
-        const el = <circle key={p.k} cx="21" cy="21" r={r} data-seg={p.k === "Cash libre" ? "cash" : i % 5}
+        const el = <circle key={p.k} cx="21" cy="21" r={r} data-seg={p.k === "Cash total" ? "cash" : i % 5}
           strokeDasharray={`${len} ${circ - len}`} strokeDashoffset={-offset} />;
         offset += len;
         return el;
@@ -115,7 +90,7 @@ function Allocation({ s }: { s: PiloteState }) {
     </svg>
     <figcaption>
       <strong>{pct(total > 0 ? (s.capital.engaged / total) * 100 : 0, 1)}</strong><small>engagé</small>
-      <ul>{segs.map((p, i) => <li key={p.k} data-seg={p.k === "Cash libre" ? "cash" : i % 5}>{STRATEGY_LABELS[p.k] ?? p.k} · {usd(p.v, 0)}</li>)}</ul>
+      <ul>{segs.map((p, i) => <li key={p.k} data-seg={p.k === "Cash total" ? "cash" : i % 5}>{STRATEGY_LABELS[p.k] ?? p.k} · {usd(p.v, 0)}</li>)}</ul>
     </figcaption>
   </figure>;
 }

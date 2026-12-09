@@ -32,12 +32,12 @@ const frontendPort=frontend.address().port;
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  const response = await page.goto(`http://127.0.0.1:${frontendPort}/paper-live/portfolio`, { waitUntil: "networkidle" });
+  const response = await page.goto(`http://127.0.0.1:${frontendPort}/paper-live/advisor-archive`, { waitUntil: "networkidle" });
   if (!response?.ok()) throw new Error(`frontend navigation failed: ${response?.status() ?? "no-response"}`);
   await page.waitForTimeout(100);
   if (!(await page.getByTestId("portfolio-view").count())) throw new Error(`overview did not render: ${await page.textContent("body")}`);
-  for (const [tab, marker] of [["overview", "module-home"], ["system", "runtime-service-view"], ["decisions", "decisions-view"], ["paper", "portfolio-view"], ["market", "market-view"]]) {
-    if (tab === "decisions" || tab === "portfolio") await page.getByTestId("tab-paper").click();
+  for (const [tab, marker] of [["overview", "module-home"], ["system", "runtime-service-view"], ["decisions", "decisions-view"], ["paper", "paper-orders-view"], ["market", "market-view"]]) {
+    if (tab === "decisions") await page.goto(`http://127.0.0.1:${frontendPort}/paper-live/advisor-archive`);
     await page.getByTestId(`tab-${tab}`).click(); await page.getByTestId(marker).waitFor({ state: "visible" });
   }
   await page.getByTestId("market-opportunity-row").waitFor({ state: "visible" });

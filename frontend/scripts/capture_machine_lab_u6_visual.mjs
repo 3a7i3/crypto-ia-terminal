@@ -60,7 +60,7 @@ try {
       // longer routed (their proofs: ModuleHome.invariants test, legacy page).
       ["machine", "/direction", "market-workspace"],
       ["radar", "/paper-live/market", "market-workspace"],
-      ["portfolio", "/paper-live/portfolio", "portfolio-view"],
+      ["portfolio", "/paper-live/advisor-archive", "portfolio-view"],
       ["finance", "/paper-live/finance", "financial-reconciliation-view"],
       ["research", "/research", "research-lab-view"],
       ["strategies", "/research/strategies", "strategy-board-view"],

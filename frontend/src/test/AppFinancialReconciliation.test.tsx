@@ -87,11 +87,13 @@ describe("App FIN-02 domain", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/portfolio");
+    if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId("tab-paper"));
+    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
+    fireEvent.click(screen.getByTestId("archive-advisor"));
     fireEvent.click(screen.getByTestId("tab-finance"));
 
     await waitFor(() =>

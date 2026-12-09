@@ -777,6 +777,11 @@ def test_paper_multi_asset_shares_capital_and_caps_per_asset(tmp_path, monkeypat
     r = paper.PaperEngine(root, multi=True).tick(upto(120))
     st = r["state"]
     assert st["paper_epoch_id"] == "MDL-PAPER-04" and r["cases"] == 5
+    assert st["equity_curve"] == [[st["as_of_ms"], st["capital"]["equity"]]]
+    # Simulate a book produced by the older one-mark-per-asset loop.
+    saved = json.loads((root / "book.json").read_text())
+    saved["book"]["equity_curve"].insert(0, [st["as_of_ms"], 1.0])
+    (root / "book.json").write_text(json.dumps(saved))
     assert st["universe"] == sorted(syms)
     per = {}
     for o in st["pending_orders"]:
@@ -790,6 +795,9 @@ def test_paper_multi_asset_shares_capital_and_caps_per_asset(tmp_path, monkeypat
     for n in range(121, 170):
         r = paper.PaperEngine(root, multi=True).tick(upto(n))
     st = r["state"]
+    curve = st["equity_curve"]
+    assert len(curve) == len({t for t, _ in curve}) == 50
+    assert curve[0][1] == 10_000 and curve[-1][1] == st["capital"]["equity"]
     assert all(p["symbol"] in syms for p in st["positions"])
     assert all(t["symbol"] in syms for t in st["closed_trades"])
     assert st["marks"] and set(st["marks"]) == set(syms)

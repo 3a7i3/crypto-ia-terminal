@@ -94,7 +94,7 @@ describe("App", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    window.history.replaceState({}, "", "/paper-live/portfolio");
+    window.history.replaceState({}, "", "/paper-live/advisor-archive");
     fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/operator/v1/runtime-service") return Promise.resolve(jsonResponse(runtimeServiceFixture()));
@@ -164,6 +164,8 @@ describe("App", () => {
     expect(screen.queryByTestId("market-canonical-context")).toBeNull();
     expect(urls().some((u) => u.includes("burn-in") || u.includes("spot-radar") || u.includes("market-microstructure"))).toBe(false);
     fireEvent.click(screen.getByTestId("tab-paper"));
+    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
+    fireEvent.click(screen.getByTestId("archive-advisor"));
     await waitFor(() => expect(screen.getByTestId("no-snapshot")).toHaveTextContent("non résolu"));
 
     expect(screen.getAllByRole("table")).toHaveLength(2);

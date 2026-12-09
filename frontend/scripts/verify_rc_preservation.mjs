@@ -87,7 +87,7 @@ try {
     check(`${vp.name} tableau des décisions`, await page.getByRole("region", { name: "Tableau des décisions" }).isVisible() && await noHScroll());
     await shot("decisions");
 
-    await page.goto(`${base}/paper-live/portfolio`, { waitUntil: "load" });
+    await page.goto(`${base}/paper-live/advisor-archive`, { waitUntil: "load" });
     check(`${vp.name} tableau des ordres en attente`, await page.getByRole("region", { name: "Tableau des ordres en attente" }).isVisible() && await noHScroll());
     await shot("positions-ordres");
 
