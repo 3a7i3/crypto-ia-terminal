@@ -208,3 +208,12 @@
 .home-stages .home-flow { margin-top: .6rem; }
 .home .home-spark-area { fill: rgba(125, 211, 252, .10); }
 html:has(.gap-bar) { scroll-padding-bottom: 60px; }
+
+/* 2026-12-09 lot 4d — fond de page clair ; les informations du domaine dans un seul cadre sombre (comme le Marché). */
+.app-frame:has(.home) .app-content { background: transparent; }
+.app-frame:has(.home) .app-content > * > :is(h1, p), .app-frame:has(.home) .app-content .module-heading :is(h1, p) { color: inherit; }
+.home { background: #111b26; border: 1px solid #263646; border-radius: .6rem; padding: 0 1.2rem; border-top: 1px solid #263646; color: #e6edf3; }
+.home :is(h2, small, p) { color: inherit; }
+.home .home-muted, .home .home-legend, .home .home-range, .home small { color: #9fb0c3; }
+.home .home-card:last-of-type, .home .home-stages { border-bottom: 0; }
+.app-sidebar { background: #2b3a4a; border-right-color: #3a4c5e; --bg-hover: #34465a; }
