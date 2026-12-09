@@ -1,14 +1,12 @@
-import { usePilote } from "../lib/piloteClient";
+import type { PiloteState } from "../lib/piloteClient";
 import { EquityLine } from "./EquityLine";
 import "./pilote.css";
 
 const money = (v: number | null | undefined) => typeof v === "number" && Number.isFinite(v)
   ? v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USDT" : "Inconnu";
 
-export function PaperWallet() {
-  const read = usePilote();
-  if (read.kind !== "connected") return <p role="status">{read.kind === "loading" ? "Lecture du portefeuille PAPER…" : `Portefeuille PAPER indisponible (${read.code}).`}</p>;
-  const s = read.state, c = s.capital;
+export function PaperWallet({ state: s }: { state: PiloteState }) {
+  const c = s.capital;
   const free = c.reserved_orders == null ? null : c.cash - c.reserved_orders;
   return <section className="pilote" aria-label="Portefeuille PAPER">
     <div className="pilote-card">

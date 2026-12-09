@@ -1,5 +1,5 @@
 import React from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 import { useOperatorSnapshot, type SnapshotState } from "../lib/snapshotClient";
 import type { OperatorSnapshot } from "../types";
 import { ModuleHeading } from "../components/ModuleHeading";
@@ -60,14 +60,13 @@ export const PaperLiveShell: React.FC = () => {
     ],
     portfolio: [
       "Positions",
-      "Activité du portefeuille PAPER",
+      "Capital et positions PAPER",
     ],
     "order-history": ["Positions", "Archive Advisor · historique des ordres PAPER."],
     lifecycle: [
       "Positions",
       "Comparaison publiée entre simulateur et PPL ; autorités distinctes.",
     ],
-    wallet: ["Wallet", "Évolution du capital PAPER"],
     "advisor-archive": ["Archive Advisor", "Positions et ordres publiés par l’ancien Advisor."],
     finance: [
       "Archive financière FIN",
@@ -90,25 +89,7 @@ export const PaperLiveShell: React.FC = () => {
   return (
     <div data-testid="paper-live-shell">
       <ModuleHeading title={title} description={description} />
-      {["portfolio", "wallet", "advisor-archive", "lifecycle", "order-history", "decisions", "finance"].includes(key) && (
-        <nav className="module-subnav" aria-label="Vues Positions">
-          <NavLink to="/paper-live/portfolio" data-testid="tab-portfolio">Activité</NavLink>
-          <NavLink to="/paper-live/wallet">Wallet</NavLink>
-        </nav>
-      )}
       {canonical ? <CanonicalOutlet /> : <Outlet />}
-      {["portfolio", "wallet", "advisor-archive", "lifecycle", "order-history", "decisions", "finance"].includes(key) && (
-        <details className="paper-archives" open={!["portfolio", "wallet"].includes(key)} key={key}>
-          <summary>Archives Advisor, FIN et PPL</summary>
-          <nav className="module-subnav" aria-label="Archives">
-            <NavLink to="/paper-live/advisor-archive" data-testid="archive-advisor">Positions Advisor</NavLink>
-            <NavLink to="/paper-live/order-history">Historique des ordres</NavLink>
-            <NavLink to="/paper-live/decisions" data-testid="tab-decisions">Décisions Advisor</NavLink>
-            <NavLink to="/paper-live/finance" data-testid="tab-finance">Rapprochement FIN</NavLink>
-            <NavLink to="/paper-live/lifecycle" data-testid="tab-ppl">Comparaison PPL</NavLink>
-          </nav>
-        </details>
-      )}
     </div>
   );
 };

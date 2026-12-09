@@ -38,7 +38,8 @@ try {
   if (!(await page.getByTestId("portfolio-view").count())) throw new Error(`overview did not render: ${await page.textContent("body")}`);
   for (const [tab, marker] of [["overview", "module-home"], ["system", "runtime-service-view"], ["decisions", "decisions-view"], ["paper", "paper-orders-view"], ["market", "market-view"]]) {
     if (tab === "decisions") await page.goto(`http://127.0.0.1:${frontendPort}/paper-live/advisor-archive`);
-    await page.getByTestId(`tab-${tab}`).click(); await page.getByTestId(marker).waitFor({ state: "visible" });
+    if (tab === "decisions") await page.goto(`http://127.0.0.1:${frontendPort}/paper-live/decisions`);
+    else await page.getByTestId(`tab-${tab}`).click(); await page.getByTestId(marker).waitFor({ state: "visible" });
   }
   await page.getByTestId("market-opportunity-row").waitFor({ state: "visible" });
   await page.getByText("Provenance et dates des sources").click();

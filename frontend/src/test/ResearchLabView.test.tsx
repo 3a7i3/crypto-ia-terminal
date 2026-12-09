@@ -240,8 +240,8 @@ describe("WEB-RL Research Lab", () => {
     );
 
     fireEvent.click(screen.getByTestId("tab-paper"));
-    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
-    fireEvent.click(screen.getByTestId("archive-advisor"));
+    window.history.pushState({}, "", "/paper-live/advisor-archive");
+    fireEvent(window, new PopStateEvent("popstate"));
     await waitFor(() =>
       expect(screen.getByTestId("snapshot-status-api-error")).toHaveTextContent(
         "SNAPSHOT_MISSING",

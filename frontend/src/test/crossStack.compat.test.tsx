@@ -83,11 +83,12 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId("tab-paper"));
-    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
-    fireEvent.click(screen.getByTestId("archive-advisor"));
+    window.history.pushState({}, "", "/paper-live/advisor-archive");
+    fireEvent(window, new PopStateEvent("popstate"));
     expect(await screen.findByTestId("portfolio-view")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("tab-decisions"));
+    window.history.pushState({}, "", "/paper-live/decisions");
+    fireEvent(window, new PopStateEvent("popstate"));
     expect(screen.getByTestId("decisions-view")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("tab-system"));
@@ -123,8 +124,8 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("tab-paper"));
-    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
-    fireEvent.click(screen.getByTestId("archive-advisor"));
+    window.history.pushState({}, "", "/paper-live/advisor-archive");
+    fireEvent(window, new PopStateEvent("popstate"));
     const text = (await screen.findByTestId("portfolio-view")).textContent ?? "";
     expect(text).toMatch(/Indisponible/);
   });
@@ -242,9 +243,10 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("tab-paper"));
-    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
-    fireEvent.click(screen.getByTestId("archive-advisor"));
-    fireEvent.click(screen.getByTestId("tab-ppl"));
+    window.history.pushState({}, "", "/paper-live/advisor-archive");
+    fireEvent(window, new PopStateEvent("popstate"));
+    window.history.pushState({}, "", "/paper-live/lifecycle");
+    fireEvent(window, new PopStateEvent("popstate"));
 
     await waitFor(() =>
       expect(screen.getByTestId("ppl-comparison-view")).toHaveTextContent("Ancien simulateur PAPER"),
