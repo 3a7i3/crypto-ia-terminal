@@ -1004,24 +1004,22 @@ def test_correlation_cap_and_liquidity_filter(tmp_path, monkeypatch):
     assert paper._corr([0.01, -0.01] * 5, [0.01, -0.01] * 5) is None  # < 24 h : inconnu
 
 
-def test_mexc_history_pages_backwards_and_keeps_closed_candles(tmp_path):
+def test_mexc_history_pages_forward_by_ranges_and_keeps_closed_candles(tmp_path):
     from research.decision_lab.collect import mdl_collect as mc
 
     now = (T0 + 3000 * H) // 1000
     calls = []
 
-    def fetch(url):
+    def fetch(url):  # comme MEXC : au plus 500 bougies dans [startTime, endTime]
         calls.append(url)
-        end = int(url.split("endTime=")[1].split("&")[0])
-        step = {"60m": H, "4h": 4 * H, "1d": 24 * H}[
-            url.split("interval=")[1].split("&")[0]
-        ]
-        last = (end // step) * step
+        q = dict(x.split("=") for x in url.split("?")[1].split("&"))
+        step = {"60m": H, "4h": 4 * H, "1d": 24 * H}[q["interval"]]
+        a, b = int(q["startTime"]), int(q["endTime"])
+        first = -(-a // step) * step
         return [
             [t, "1", "2", "0.5", "1.5", "3", t + step - 1, "4.5"]
-            for t in range(last - 999 * step, last + 1, step)
-            if t >= T0
-        ]
+            for t in range(first, b + 1, step)
+        ][:500]
 
     tfs = mc.mexc_history("BTC/USDT", 100, fetch, now_s=now, pause_s=0)
     one = tfs["1h"]
@@ -1029,7 +1027,7 @@ def test_mexc_history_pages_backwards_and_keeps_closed_candles(tmp_path):
         len(one) == 100 * 24 and one[-1]["ts_ms"] + H <= now * 1000
     )  # bougie ouverte écartée
     assert all(b["ts_ms"] - a["ts_ms"] == H for a, b in itertools.pairwise(one))
-    assert any("symbol=BTCUSDT" in u for u in calls)
+    assert len(tfs["1d"]) == 100 and any("symbol=BTCUSDT" in u for u in calls)
 
 
 def test_walkforward_windows_are_independent_and_report_stability(
@@ -1049,6 +1047,9 @@ def test_walkforward_windows_are_independent_and_report_stability(
     assert len(ws) >= 3 and all(w["end_ms"] - w["start_ms"] == 4 * wf.DAY for w in ws)
     st = pr["strategies"]["T-LONG"]["stability"]
     assert st["n_windows"] == len(ws) and 0 <= st["positive_share"] <= 1
+    assert (
+        st["trades"] > 0
+    )  # régression : les ordres limite doivent se remplir dans la simulation
     assert str(tmp_path / "absent.json") in body["rejected_inputs"]
     assert body["execution_authority"] is False and body["report_sha256"]
 

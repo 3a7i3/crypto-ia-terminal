@@ -688,7 +688,16 @@ def simulate(lines, candles, cfg: CapitalConfig, code_sha="UNKNOWN") -> dict:
         last_mark = float(candle["close"])
         window = one_h[max(0, idx - 95) : idx + 1]
         for b in books.values():
+            b.fill_pending(
+                candle, t
+            )  # ordres limite : sans cela aucun ne se remplit (mode LIMIT)
             b.manage(candle, t)
+        decisions = {}
+        for line in by_time[t]:
+            decisions[line["strategy"]["id"]] = line["decision"]["action"]
+        for sid, b in books.items():
+            want = decisions if sid == "ALL" else {sid: decisions.get(sid)}
+            b.review_pending(want, float(candle["close"]), t)
         for line in sorted(by_time[t], key=lambda x: x["strategy"]["id"]):
             if line["decision"]["action"] in ("ENTER_LONG", "ENTER_SHORT"):
                 books[line["strategy"]["id"]].try_open(line, window, t)
