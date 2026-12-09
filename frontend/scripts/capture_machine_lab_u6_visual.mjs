@@ -77,8 +77,8 @@ try {
       }
       if(width === 390) await page.getByRole("button",{name:"Ouvrir les modules"}).click();
       const modules=page.getByRole("navigation",{name:"Modules de la machine"});
-      // 2026-12-09: Accueil, Marché, Pilote, Positions, Système (Laboratoire out of the menu).
-      assert(await modules.getByRole("link").count()===5,"Missing module navigation");
+      // 2026-12-09: Accueil, Marché, Pilote, Positions, Wallet, Système (Laboratoire out of the menu).
+      assert(await modules.getByRole("link").count()===6,"Missing module navigation");
       if(width === 390) await page.keyboard.press("Escape");
       assert(
         await page.evaluate(

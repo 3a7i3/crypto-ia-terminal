@@ -44,8 +44,8 @@ try {
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
     }
     await page.goto(`${origin}/paper-live/wallet`);
-    await page.waitForURL(`${origin}/paper-live/portfolio`);
-    await page.getByRole("heading", { name: "Positions", exact: true }).waitFor();
+    // 2026-12-09 : /paper-live/wallet est de nouveau un domaine (Wallet), plus une redirection.
+    await page.getByRole("heading", { name: "Wallet", exact: true }).waitFor();
     assert(errors.length === 0, `page errors: ${errors.join(" | ")}`);
     await page.screenshot({ path: path.join(out, `${theme}-${width}-wallet.png`), fullPage: true });
     await context.close();

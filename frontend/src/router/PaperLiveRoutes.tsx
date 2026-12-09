@@ -1,3 +1,4 @@
+import { WalletView } from "../views/WalletView";
 import React, { useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import type { PaperLiveOutletContext } from "../shells/PaperLiveShell";
@@ -88,6 +89,7 @@ export const AdvisorPortfolioRoute: React.FC = () => (
   </>
 );
 /** PILOTE-01 : domaine Pilote (capital + stratégies), source indépendante de la projection Advisor. */
+export const WalletRoute: React.FC = () => <WalletView />;
 export const PiloteRoute: React.FC = () => <PiloteView />;
 export const DecisionsRoute: React.FC = () => (
   <CanonicalView fallback={<DecisionsView />}>

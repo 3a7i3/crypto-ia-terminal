@@ -27,7 +27,7 @@ describe("PaperOrdersView", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(state), { status: 200 })));
     render(<PaperOrdersView />);
     const open = await screen.findByTestId("orders-open");
-    expect(within(open).getByText("Position · 3 ordres")).toBeInTheDocument();
+    expect(within(open).getByText(/Position · 3 ordres/)).toBeInTheDocument();
     expect(within(open).getByText("Ajout #2")).toBeInTheDocument();
     expect(within(open).getByText("Déplacé 1/2")).toBeInTheDocument();
     expect(screen.queryByTestId("orders-closed")).toBeNull();

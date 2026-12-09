@@ -21,6 +21,7 @@ import {
   AdvisorPortfolioRoute,
   PaperOrderHistoryRoute,
   PiloteRoute,
+  WalletRoute,
   SystemRoute,
 } from "./router/PaperLiveRoutes";
 
@@ -53,7 +54,7 @@ const App: React.FC = () => (
           <Route path="market/*" element={<MarketRoute />} />
           <Route path="portfolio" element={<PortfolioRoute />} />
           <Route path="advisor-archive" element={<AdvisorPortfolioRoute />} />
-          <Route path="wallet" element={<Navigate to="/paper-live/portfolio" replace />} />
+          <Route path="wallet" element={<WalletRoute />} />
           <Route path="order-history" element={<PaperOrderHistoryRoute />} />
           <Route
             path="burn-in"

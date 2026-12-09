@@ -47,6 +47,14 @@ export const MODULES: {
     icon: "positions",
     testId: "tab-paper",
   },
+  {
+    // 2026-12-09 (Mathieu) : domaine Wallet = capital et santé de rendement de la machine.
+    to: "/paper-live/wallet",
+    label: "Wallet",
+    description: "Capital PAPER et santé de rendement",
+    icon: "finance",
+    testId: "tab-wallet",
+  },
   // 2026-12-09 (simplification) : Laboratoire retiré du menu (évaluations figées de l'ancien Advisor) ;
   // la route /research reste joignable par lien direct.
   {

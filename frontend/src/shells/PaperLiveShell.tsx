@@ -58,8 +58,9 @@ export const PaperLiveShell: React.FC = () => {
     ],
     portfolio: [
       "Positions",
-      "Capital et positions PAPER",
+      "Ce que la machine tient · positions et ordres PAPER",
     ],
+    wallet: ["Wallet", "Le capital de la machine et sa santé de rendement · PAPER"],
     "order-history": ["Positions", "Archive Advisor · historique des ordres PAPER."],
     lifecycle: [
       "Positions",

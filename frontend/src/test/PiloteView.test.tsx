@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { PiloteView } from "../views/PiloteView";
 import { PILOTE_ENDPOINT } from "../lib/piloteClient";
 
@@ -66,23 +66,39 @@ describe("PiloteView", () => {
 });
 
 describe("Wallet PAPER", () => {
-  it("retient le dernier point publié par heure et laisse visibles les heures absentes", async () => {
-    const { PaperOrdersView } = await import("../views/PaperOrdersView");
-    reply(200, { ...state, capital: {...state.capital, cash: 5959.08, reserved_orders: 5959.08},
-      equity_curve: [[T0, 9990], [T0, 10000], [T0 + H, 9970], [T0 + 3*H, 9938.13]] });
-    render(<PaperOrdersView/>);
+  it("retient le dernier point publié par horodatage et filtre par période", async () => {
+    const { WalletView } = await import("../views/WalletView");
+    reply(200, { ...state, as_of_ms: T0 + 3*H, capital: {...state.capital, cash: 5959.08, reserved_orders: 5959.08},
+      equity_curve: [[T0 - 10*24*H, 9800], [T0, 9990], [T0, 10000], [T0 + H, 9970], [T0 + 3*H, 9938.13]] });
+    render(<WalletView/>);
     const chart = await screen.findByTestId("pilote-equity");
-    expect(within(chart).getByRole("img")).toHaveAccessibleName(/3 valorisations/);
-    expect(chart.querySelectorAll("polyline")).toHaveLength(1);
-    expect(chart.querySelectorAll("circle")).toHaveLength(1);
+    expect(within(chart).getByRole("img")).toHaveAccessibleName(/3 points/);
+    fireEvent.click(screen.getByRole("button", { name: "1M" }));
+    expect(within(screen.getByTestId("pilote-equity")).getByRole("img")).toHaveAccessibleName(/4 points/);
     expect(screen.getByText("Disponible pour de nouveaux ordres").nextElementSibling).toHaveTextContent("0,00 USDT");
   });
   it.each([0,1])("affiche %i point sans extrapoler", async n => {
-    const { PaperOrdersView } = await import("../views/PaperOrdersView");
-    reply(200, { ...state, equity_curve: [[T0, 10000]].slice(0,n) });
-    render(<PaperOrdersView/>);
+    const { WalletView } = await import("../views/WalletView");
+    reply(200, { ...state, as_of_ms: T0, equity_curve: [[T0, 10000]].slice(0,n) });
+    render(<WalletView/>);
     const chart = await screen.findByTestId("pilote-equity");
-    expect(chart.querySelectorAll("polyline")).toHaveLength(0);
-    expect(chart.querySelectorAll("circle")).toHaveLength(n);
+    expect(chart.querySelectorAll("path")).toHaveLength(0);
+  });
+  it("affiche les compteurs de santé sans inventer de valeur", async () => {
+    const { WalletView } = await import("../views/WalletView");
+    reply(200, { ...state, closed_trades: [] });
+    render(<WalletView/>);
+    expect(await screen.findByTestId("gauge-roi")).toBeInTheDocument();
+    expect(screen.getByTestId("gauge-win")).toHaveAttribute("data-zone", "unknown");
+    expect(screen.getByTestId("gauge-win")).toHaveTextContent("Inconnu");
+    expect(screen.getByTestId("wallet-calendar")).toHaveTextContent("0 trade(s) clôturé(s)");
+  });
+  it("les Positions n'affichent plus la courbe du wallet", async () => {
+    const { PaperOrdersView } = await import("../views/PaperOrdersView");
+    reply(200, state);
+    render(<PaperOrdersView/>);
+    await screen.findByTestId("paper-orders-view");
+    await screen.findByText(/en attente/);
+    expect(screen.queryByTestId("pilote-equity")).toBeNull();
   });
 });

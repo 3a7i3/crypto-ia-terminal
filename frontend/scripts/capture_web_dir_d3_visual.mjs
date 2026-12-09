@@ -31,7 +31,7 @@ try {
   const nav=page.getByRole("navigation",{name:"Modules de la machine"});
   assert(await nav.isVisible(),"Modules inaccessible");
   const links=await nav.getByRole("link").evaluateAll(a=>a.map(e=>[e.textContent.trim(),new URL(e.href).pathname]));
-  assert(links.length===5,"Five navigation links expected: "+JSON.stringify(links));
+  assert(links.length===6,"Six navigation links expected: "+JSON.stringify(links));
   assert(!links.some(([text])=>text.includes("Laboratoire")),"Laboratoire still in the menu: "+JSON.stringify(links));
   for(const [label,href] of [["Accueil","/paper-live/overview"],["Marché","/paper-live/market"],["Pilote","/paper-live/pilote"],["Positions","/paper-live/portfolio"],["Système","/paper-live/system"]])
    assert(links.some(([text,path])=>text.includes(label)&&path===href),"Module owner missing: "+label+" "+JSON.stringify(links));
@@ -55,7 +55,7 @@ try {
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Horizontal overflow");
    await page.screenshot({path:out+"/home-"+theme+"-"+width+".png",fullPage:true});
   }
-  assert(!errors.length,errors.join("\n"));checks.push({width,home:"/paper-live/overview",module_links:5,home_sources:[...new Set(requests)],theme_persistence:"PASS",page_errors:0});
+  assert(!errors.length,errors.join("\n"));checks.push({width,home:"/paper-live/overview",module_links:6,home_sources:[...new Set(requests)],theme_persistence:"PASS",page_errors:0});
   await context.close();
  }
  await writeFile(out+"/checks.json",JSON.stringify({scope:"SOURCE_ONLY_SYNTHETIC_NOT_RUNTIME",checks},null,2));
