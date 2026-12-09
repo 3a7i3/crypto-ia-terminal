@@ -207,3 +207,4 @@
 .home-stages summary { cursor: pointer; color: #b4c3d1; min-block-size: 44px; display: flex; align-items: center; }
 .home-stages .home-flow { margin-top: .6rem; }
 .home .home-spark-area { fill: rgba(125, 211, 252, .10); }
+html:has(.gap-bar) { scroll-padding-bottom: 60px; }
