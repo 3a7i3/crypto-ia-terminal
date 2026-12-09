@@ -7,6 +7,7 @@ import "./mobile-operator.css";
 import "./workspace.css";
 import "./radar-polish.css";
 import "./moc-controls.css";
+import "./simplify.css";
 import { AppFrame } from "./shells/AppFrame";
 import { DirectionShell } from "./shells/DirectionShell";
 import { PaperLiveShell } from "./shells/PaperLiveShell";
@@ -28,7 +29,8 @@ import { NotFoundView } from "./views/NotFoundView";
 import { ResearchStrategyBoardView } from "./views/ResearchStrategyBoardView";
 import { ResearchLabView } from "./views/ResearchLabView";
 import { LabExperimentRegistry } from "./views/LabExperimentRegistry";
-import { MARKET_HOME_PATH } from "./lib/moduleNavigation";
+import { HOME_PATH } from "./lib/moduleNavigation";
+import { HomeView } from "./views/HomeView";
 
 // M1-C1 (EO-022, D-C5): Market stays the home during M1. Former entry points land
 // on the canonical Radar route with replace, keeping their query so historical
@@ -36,7 +38,7 @@ import { MARKET_HOME_PATH } from "./lib/moduleNavigation";
 // ?radar=0 is dropped by the Radar view itself and opens Radar Spot.
 const HomeRedirect: React.FC = () => {
   const { search } = useLocation();
-  return <Navigate to={{ pathname: MARKET_HOME_PATH, search }} replace />;
+  return <Navigate to={{ pathname: HOME_PATH, search }} replace />;
 };
 
 const App: React.FC = () => (
@@ -46,7 +48,8 @@ const App: React.FC = () => (
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/paper-live" element={<PaperLiveShell />}>
           <Route index element={<HomeRedirect />} />
-          <Route path="overview" element={<HomeRedirect />} />
+          {/* 2026-12-09 : l'Accueil est la vue « la machine en un coup d'œil ». */}
+          <Route path="overview" element={<HomeView />} />
           <Route path="market/*" element={<MarketRoute />} />
           <Route path="portfolio" element={<PortfolioRoute />} />
           <Route path="advisor-archive" element={<AdvisorPortfolioRoute />} />

@@ -28,6 +28,28 @@ const STRATEGY_LABELS: Record<string, string> = {
   "S-ADV-1M": "Advisor filtré MEO",
   "S-CTRL-0": "Témoin (n'entre jamais)",
 };
+/** 2026-12-09 : motifs de refus en clair ; un code inconnu reste affiché tel quel (jamais masqué). */
+const REFUSAL_LABELS: Record<string, string> = {
+  ALREADY_OPEN_SAME_STRATEGY_SIDE: "position déjà ouverte dans ce sens",
+  ORDER_PENDING_SAME_STRATEGY_SIDE: "ordre déjà en attente dans ce sens",
+  MAX_OPEN_REACHED: "nombre maximal de positions atteint",
+  MAX_PER_ASSET_REACHED: "maximum par actif atteint",
+  MAX_ADDS_REACHED: "renforts maximaux atteints",
+  ADD_NOT_IN_PROFIT: "renfort refusé : position pas en gain",
+  CORRELATION_CAP: "trop corrélé aux positions ouvertes",
+  DAILY_LOSS_LIMIT: "perte du jour atteinte",
+  DAILY_EQUITY_LOSS: "perte du jour atteinte",
+  RISK_BUDGET_FULL: "budget de risque plein",
+  STALE_DATA: "données périmées",
+  LOW_LIQUIDITY: "liquidité insuffisante",
+  NO_LIQUIDITY: "pas de liquidité",
+  LIQUIDITY: "liquidité insuffisante",
+  LOW_EDGE: "avantage trop faible",
+  ATR_UNKNOWN: "volatilité inconnue",
+  MEO_ANOMALY: "anomalie MEO",
+  SIGNAL_INVALID: "signal invalide",
+  STRATEGY_BENCHED: "stratégie écartée sur cet actif",
+};
 const ACTION_LABELS: Record<string, string> = {
   ENTER_LONG: "Achat", ENTER_SHORT: "Vente", NO_ENTRY: "Pas d'entrée", ABSTAIN: "S'abstient",
 };
@@ -101,23 +123,26 @@ function Body({ s }: { s: PiloteState }) {
   const stale = ageMin !== null && ageMin > 75;
   const strategies = Object.entries(s.strategies);
   return <>
-    <header className="pilote-head">
-      <span className="pilote-pill" data-meo={s.meo_status}>MEO · {s.meo_status === "VERIFIED" ? "vérifié" : s.meo_status === "UNKNOWN" ? "inconnu" : s.meo_status}</span>
-      <span className="pilote-pill">{s.universe?.length ? `${s.universe.length} actifs` : s.symbol} · {s.paper_epoch_id} · PAPER</span>
-      <span className="pilote-pill" data-stale={stale ? "true" : undefined}>
-        {s.as_of_ms ? `Décision de ${hhmm(s.as_of_ms)} UTC` : "Aucune décision"}{ageMin !== null ? ` · écrite il y a ${ageMin} min` : ""}
-      </span>
-    </header>
-    {s.guards && <p className="pilote-guards" data-testid="pilote-guards">
-      <span className="pilote-pill" data-stale={s.guards.daily_loss.blocked ? "true" : undefined}>
-        Perte du jour {s.guards.daily_loss.loss_pct === null ? "—" : pct(s.guards.daily_loss.loss_pct * 100)} / {pct(s.guards.daily_loss.limit_pct * 100, 0)}
-        {s.guards.daily_loss.blocked ? " · entrées bloquées" : ""}</span>
-      {s.guards.risk_budget.limit_pct !== null && <span className="pilote-pill">
-        Risque engagé {s.guards.risk_budget.used_pct === null ? "—" : pct(s.guards.risk_budget.used_pct * 100)} / {pct(s.guards.risk_budget.limit_pct * 100, 0)}</span>}
-      <span className="pilote-pill" data-stale={Object.keys(s.guards.stale_data.stale_symbols).length ? "true" : undefined}>
-        Données périmées : {Object.keys(s.guards.stale_data.stale_symbols).length
-          ? Object.keys(s.guards.stale_data.stale_symbols).map(x => x.replace("/USDT", "")).join(", ") : "aucune"}</span>
-    </p>}
+    {/* 2026-12-09 (simplification) : une seule ligne d'état ; l'époque PAPER reste dans la source. */}
+    <p className="pilote-status-line" data-testid="pilote-guards">
+      <span data-meo={s.meo_status} data-alert={s.meo_status !== "VERIFIED" ? "true" : undefined}>
+        MEO · {s.meo_status === "VERIFIED" ? "vérifié" : s.meo_status === "UNKNOWN" ? "inconnu" : s.meo_status}</span>
+      <span data-alert={stale || !s.as_of_ms ? "true" : undefined}>
+        {s.as_of_ms ? `Décision de ${hhmm(s.as_of_ms)} UTC` : "Aucune décision"}{ageMin !== null ? ` (il y a ${ageMin} min)` : ""}
+        {s.universe?.length ? ` · ${s.universe.length} actifs` : ` · ${s.symbol}`}</span>
+      {s.guards && <>
+        <span data-alert={s.guards.daily_loss.blocked ? "true" : undefined}>
+          Perte du jour {s.guards.daily_loss.loss_pct === null ? "—" : pct(s.guards.daily_loss.loss_pct * 100)} / {pct(s.guards.daily_loss.limit_pct * 100, 0)}
+          {s.guards.daily_loss.blocked ? " · entrées bloquées" : ""}</span>
+        {s.guards.risk_budget.limit_pct !== null && <span>
+          Risque engagé {s.guards.risk_budget.used_pct === null ? "—" : pct(s.guards.risk_budget.used_pct * 100)} / {pct(s.guards.risk_budget.limit_pct * 100, 0)}</span>}
+        {(() => {
+          const off = Object.keys(s.guards.stale_data.stale_symbols);
+          return <span data-alert={off.length ? "true" : undefined}>
+            {off.length ? `Données périmées : ${off.map(x => x.replace("/USDT", "")).join(", ")}` : "Données à jour"}</span>;
+        })()}
+      </>}
+    </p>
     {stale && <p className="pilote-warn" role="status">Le moteur n'a pas publié depuis plus d'une heure : valeurs du dernier tick connu.</p>}
 
     <section className="pilote-band" aria-label="Capital">
@@ -167,15 +192,15 @@ function Body({ s }: { s: PiloteState }) {
       <div className="pilote-strategies">{strategies.map(([id, v]) => {
         const d = v.last_decision;
         return <article key={id} className="pilote-strategy" data-active={v.open > 0 ? "true" : undefined}>
-          <header><strong>{STRATEGY_LABELS[id] ?? id}</strong><code>{id}</code></header>
+          <header><strong title={id}>{STRATEGY_LABELS[id] ?? id}</strong></header>
           <p className="pilote-decision" data-action={d?.action}>
             {d ? ACTION_LABELS[d.action] ?? d.action : "Pas encore décidé"}
-            {d?.refused && <small> · refusé : {d.refused}</small>}
+            {d?.refused && <small title={d.refused}> · refusé : {REFUSAL_LABELS[d.refused] ?? d.refused}</small>}
           </p>
           {s.roster && (() => {
             const off = s.roster.benched.filter(([, sid]) => sid === id).map(([sym]) => sym.replace("/USDT", ""));
             return <p className="pilote-muted" data-testid="pilote-roster">
-              {off.length ? `Écartée par la fabrique sur ${off.length} actif(s) : ${off.slice(0, 6).join(", ")}${off.length > 6 ? "…" : ""}` : "Autorisée sur tous les actifs"}
+              {off.length ? `Écartée sur ${off.length} actif(s)` : "Autorisée sur tous les actifs"}
             </p>;
           })()}
           <dl>

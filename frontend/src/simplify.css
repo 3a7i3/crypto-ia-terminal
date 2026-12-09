@@ -1,0 +1,104 @@
+/* 2026-12-09 — simplification de l'interface (lots 1–3) : pastilles d'état uniques,
+   détails techniques repliés, graphiques de déroulement et de marché. Couleurs = jetons existants. */
+
+/* Pastille unique de fraîcheur (Marché). */
+.meo-freshness { display: inline-flex; align-items: center; gap: .5rem; margin: 0 0 1rem; padding: .4rem .8rem;
+  border: 1px solid var(--bg-border); border-radius: 999px; font-size: .88rem; color: var(--text-sec); }
+.meo-freshness-dot { inline-size: .6rem; block-size: .6rem; border-radius: 50%; background: var(--ok); }
+.meo-freshness[data-late="true"] { color: var(--warn); border-color: var(--warn); }
+.meo-freshness[data-late="true"] .meo-freshness-dot { background: var(--warn); }
+
+/* Détails techniques gardés en coulisse : un seul pli discret. */
+.meo-backstage, .system-archives { margin: 0 0 1rem; color: var(--text-muted); font-size: .88rem; }
+.meo-backstage > summary, .system-archives > summary { cursor: pointer; min-block-size: 44px; display: flex; align-items: center; }
+.meo-journal-fold { margin-block: 1rem; }
+.meo-journal-fold > summary { cursor: pointer; min-block-size: 44px; display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem;
+  font-weight: 700; font-size: 1.05rem; padding: .6rem 0; border-top: 1px solid var(--bg-border); }
+.meo-journal-fold > summary small { font-weight: 400; color: var(--text-muted); font-size: .82rem; }
+
+/* Pilote : une seule ligne d'état. */
+.pilote-status-line { display: flex; flex-wrap: wrap; gap: .4rem .9rem; align-items: center; margin: 0 0 1rem;
+  font-size: .9rem; color: var(--text-sec); }
+.pilote-status-line > span { display: inline-flex; align-items: center; gap: .35rem; }
+.pilote-status-line > span::before { content: ""; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: var(--ok); }
+.pilote-status-line > span[data-alert="true"] { color: var(--warn); }
+.pilote-status-line > span[data-alert="true"]::before { background: var(--warn); }
+
+/* Accueil · la machine en un coup d'œil. États = jetons de statut, toujours avec un libellé. */
+.home { display: grid; gap: 1.1rem; }
+.home [data-status="OK"] { --st: var(--ok); }
+.home [data-status="LATE"] { --st: var(--warn); }
+.home [data-status="DOWN"] { --st: var(--danger); }
+.home [data-status="UNKNOWN"] { --st: var(--neutral); }
+.home-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .7rem; margin: 0; font-size: 1.15rem; font-weight: 700; }
+.home-headline small { font-weight: 400; font-size: .88rem; color: var(--text-muted); }
+.home-dot { inline-size: .75rem; block-size: .75rem; border-radius: 50%; background: var(--st); align-self: center; }
+.home-flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.4rem; }
+.home-flow li { position: relative; }
+.home-flow li + li::before { content: "→"; position: absolute; inset-inline-start: -1.15rem; top: 50%; transform: translateY(-50%);
+  color: var(--text-muted); font-size: 1.1rem; }
+.home-flow a { display: grid; gap: .2rem; block-size: 100%; box-sizing: border-box; padding: .85rem .9rem; color: inherit; text-decoration: none;
+  border: 1px solid var(--bg-border); border-top: 4px solid var(--st); border-radius: 9px; background: var(--bg-card); min-block-size: 44px; }
+.home-flow a:hover { background: var(--bg-hover); }
+.home-flow-step { font: .75rem var(--font-mono, monospace); color: var(--text-muted); }
+.home-flow strong { font-size: 1.05rem; }
+.home-flow small { color: var(--text-muted); }
+.home-flow-state { font-weight: 700; color: var(--st); font-size: .88rem; }
+.home-flow-fact { font-size: .86rem; color: var(--text-sec); }
+.home-card { margin: 0; padding: 1rem; border: 1px solid var(--bg-border); border-radius: 9px; background: var(--bg-card); min-inline-size: 0; }
+.home-card h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
+.home-card h2 small { font-weight: 400; color: var(--text-muted); font-size: .82rem; }
+.home-timeline figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem; }
+.home-timeline figcaption span, .home-legend, .home-muted, .home-sentence { color: var(--text-muted); font-size: .85rem; }
+.home-timeline-box { inline-size: 100%; margin-top: .4rem; }
+.home-timeline svg { display: block; max-inline-size: 100%; }
+.home-range { margin: 0 0 .3rem; font: .78rem var(--font-mono, monospace); color: var(--text-muted); }
+.home-lane { stroke: var(--bg-border); stroke-width: 1; }
+.home-hour { stroke: var(--bg-border); stroke-dasharray: 2 4; }
+.home-lane-label, .home-axis { fill: var(--text-muted); font-size: 11px; }
+.home-mark-tick { fill: var(--ok); stroke: var(--bg-card); stroke-width: 2; }
+.home-mark-fail { fill: var(--danger); stroke: var(--bg-card); stroke-width: 2; }
+.home-mark-order[data-side="BUY"] { fill: var(--market-long); }
+.home-mark-order[data-side="SELL"] { fill: var(--market-short); }
+.home-mark-cancel { stroke: var(--neutral); stroke-width: 2; fill: none; }
+.home-mark-close { stroke: var(--bg-card); stroke-width: 2; fill: var(--neutral); }
+.home-mark-close[data-tone="up"] { fill: var(--ok); }
+.home-mark-close[data-tone="down"] { fill: var(--danger); }
+.home-legend { margin: .3rem 0 0; }
+.home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 1.1rem; }
+.home-hero { margin: 0; font: 700 1.5rem var(--font-mono, monospace); display: flex; flex-wrap: wrap; align-items: baseline; gap: .6rem; }
+.home-hero small { font: 400 .85rem var(--font-sans, sans-serif); color: var(--text-muted); }
+.home-hero small[data-tone="up"] { color: var(--ok); }
+.home-hero small[data-tone="down"] { color: var(--danger); }
+.home-spark { display: block; inline-size: 100%; block-size: 70px; margin: .5rem 0; }
+.home-spark polyline { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.home-more { display: inline-flex; align-items: center; min-block-size: 44px; }
+@media (max-width: 900px) {
+  .home-flow { grid-template-columns: 1fr; gap: .45rem; }
+  .home-flow li + li::before { content: none; }
+  .home-flow a { grid-template-columns: 1.4rem auto 1fr; grid-template-areas: "n t s" "n f f"; align-items: baseline;
+    gap: .1rem .5rem; padding: .55rem .75rem; border-top-width: 1px; border-left: 4px solid var(--st); }
+  .home-flow-step { grid-area: n; }
+  .home-flow strong { grid-area: t; font-size: 1rem; }
+  .home-flow small { display: none; }
+  .home-flow-state { grid-area: s; justify-self: end; }
+  .home-flow-fact { grid-area: f; }
+}
+
+/* Marché · lot 3 : carte des paires (une teinte, intensité = amplitude) et tendance des états scellés. */
+.meo-mx-heatmap { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 2px; }
+.meo-card .meo-mx-tile { inline-size: 100%; min-block-size: 52px; display: grid; place-content: center; gap: .1rem; cursor: pointer; text-align: center;
+  color: var(--text-pri); font: inherit; border: 1px solid var(--bg-border); border-radius: 6px;
+  background: color-mix(in srgb, var(--meo-accent, var(--accent)) var(--heat, 0%), var(--meo-surface, var(--bg-card))); }
+.meo-mx-tile small { font: .74rem var(--font-mono, monospace); color: inherit; opacity: .85; }
+.meo-card .meo-mx-tile[data-missing="true"] { background: var(--bg-card-soft, var(--bg-card)); border-style: dashed; }
+.meo-mx-tile:hover { border-color: var(--accent); }
+.meo-mx-tile:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.meo-mx-dot { fill: var(--accent); }
+.meo-mx-hit { fill: transparent; }
+.meo-mx-hit:hover { fill: var(--accent); fill-opacity: .25; }
+.meo-mx-universe > summary { cursor: pointer; min-block-size: 44px; display: flex; align-items: center; }
+.meo-mx-universe > summary h3 { display: inline; margin: 0; }
+
+/* Système : le titre du pli suffit, le titre répété de la carte est masqué (doublon visuel). */
+.system-fold > summary ~ article > .direction-card-heading > h3 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip: rect(0 0 0 0); }

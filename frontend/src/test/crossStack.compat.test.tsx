@@ -289,7 +289,7 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("portfolio-view")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("tab-research"));
+    window.history.pushState({}, "", "/research"); fireEvent(window, new PopStateEvent("popstate")); // Laboratoire hors du menu (2026-12-09)
 
     await waitFor(() =>
       expect(screen.getByTestId("research-domain-banner")).toHaveTextContent(

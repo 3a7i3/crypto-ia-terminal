@@ -15,6 +15,8 @@ const date = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", dateStyle: "med
 const inUtc = (value: string) => `${date.format(new Date(value))} UTC`;
 const natureLabel = (p: MeoPublication) => p.nature === "REAL" ? "RÉEL · HISTORICAL" : "FICTIVE";
 export const MEO_FEED_REFRESH_MS = 60_000;
+/** Un flux généré il y a plus de 20 min est signalé en retard (tranches de 15 min + marge). */
+const feedLate = (generatedAt: string) => Date.now() - Date.parse(generatedAt) > 20 * 60_000;
 
 function connectionLabel(c: MeoCollection): string {
   switch (c.kind) {
@@ -112,13 +114,14 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
   ].some(value => value.toLocaleLowerCase("fr").includes(search)));
   const selected = filtered.find(({ publication }) => publication.report_id === selectedId);
   const demo = collection.kind === "demo";
+  // 2026-12-09 : le journal texte est replié par défaut (les graphiques et les observateurs suffisent d'un coup d'œil).
+  const [journalOpen, setJournalOpen] = useState(demo);
   const connected = collection.kind === "connected";
 
   return <section className="meo-terminal" aria-labelledby="meo-title">
     <header className="meo-header" ref={header}>
       <div className="meo-title-line">
         <h1 id="meo-title"><span aria-hidden="true" className="meo-prompt">›_</span> MEO</h1>
-        <span className="meo-connection">{connectionLabel(collection)}</span>
       </div>
       <TerminalClock instrumentId="BTC/USDT" activity={demo ? activity : undefined} ribbon={demo}
         publication={selected?.publication.published_at} reportId={selectedId} />
@@ -126,15 +129,26 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
     {spotOverview && <MeoSpotOverview onOpenDetailed={() => document.getElementById("meo-detailed-btc")?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
     {spotOverview && <h2 id="meo-detailed-btc" className="meo-mx-divider" tabIndex={-1}>Observation détaillée · Kraken spot BTC/USDT</h2>}
-    <dl className="meo-status">
-      <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A03 A04 A05 A06"}</dd></div>
-      {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
-      {collection.kind === "connected" && <>
-        <div><dt>COLLECTE</dt><dd>Kraken · trades · tranches scellées de 15 min</dd></div>
-        <div><dt>RETARD DES RAPPORTS</dt><dd>~15 min (HISTORICAL, jamais LIVE)</dd></div>
-        <div><dt>FLUX GÉNÉRÉ</dt><dd>{inUtc(collection.generatedAt)}</dd></div>
-      </>}
-    </dl>
+    {connected && <p className="meo-freshness" data-late={feedLate(collection.generatedAt) ? "true" : undefined}>
+      <span aria-hidden="true" className="meo-freshness-dot" />
+      {feedLate(collection.generatedAt) ? "Rapports en retard" : "Rapports à jour"} · flux de {clock.format(new Date(collection.generatedAt))} UTC · {reports.length} rapport{reports.length > 1 ? "s" : ""}
+    </p>}
+    {/* 2026-12-09 (simplification) : le détail technique de la collecte reste consultable, replié. */}
+    <details className="meo-backstage">
+      <summary>Détails de la collecte</summary>
+      <dl className="meo-status">
+        <div><dt>ÉTAT</dt><dd className="meo-connection">{connectionLabel(collection)}</dd></div>
+        <div><dt>SOURCE</dt><dd>{demo ? "EXPERT AGENT" : "OBSERVATEURS MEO · A01 A02 A03 A04 A05 A06"}</dd></div>
+        {demo && <div><dt>PUBLICATIONS FICTIVES</dt><dd>{reports.length}</dd></div>}
+        {collection.kind === "connected" && <>
+          <div><dt>COLLECTE</dt><dd>Kraken · trades · tranches scellées de 15 min</dd></div>
+          <div><dt>RETARD DES RAPPORTS</dt><dd>~15 min (HISTORICAL, jamais LIVE)</dd></div>
+          <div><dt>FLUX GÉNÉRÉ</dt><dd>{inUtc(collection.generatedAt)}</dd></div>
+        </>}
+        <div><dt>PUBLICATIONS</dt><dd>{reports.length}</dd></div>
+        <div><dt>VERSION</dt><dd>MEO V0.3</dd></div>
+      </dl>
+    </details>
     {/* 2026-12-08 (Mathieu) : le ruban des transactions live n’est plus affiché ; la collecte live continue et
         alimente les valeurs directes A01–A06 ci-dessous. Composant MeoLiveTape conservé (ARCHIVE). */}
     {connected && <MeoObserverBoard reports={reports} live={live?.kind === "live" ? live.tape.observers ?? null : live ? null : undefined} onOpen={id => { setQuery(""); setSelectedId(id); }} />}
@@ -148,7 +162,10 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
       <div className="meo-document-icon" aria-hidden="true"><span /><span /></div>
       <h2>{collection.kind === "unavailable" ? "Publications indisponibles" : "Aucune publication"}</h2>
       <p>{collection.kind === "connected" ? "La collecte n’a encore rien publié." : (demo ? "En attente des premiers rapports Expert Agent." : "En attente des premiers rapports des observateurs MEO.")}</p>
-    </div> : <div className="meo-layout" data-selected={Boolean(selected)}>
+    </div> : <details className="meo-journal-fold" open={journalOpen || Boolean(selected)}
+      onToggle={event => { const open = event.currentTarget.open; if (!selected) setJournalOpen(open); }}>
+      <summary>Journal des rapports <small>{reports.length} rapport{reports.length > 1 ? "s" : ""} · texte intégral, recherche, export</small></summary>
+      <div className="meo-layout" data-selected={Boolean(selected)}>
       <section className="meo-card meo-journal" aria-labelledby="meo-journal-title">
         <h2 id="meo-journal-title">Journal des publications</h2>
         <label htmlFor="meo-search">Rechercher dans les rapports</label>
@@ -185,12 +202,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
         setSelectedId(undefined);
         window.requestAnimationFrame(() => (button ?? searchInput.current)?.focus());
       }} />}
-    </div>}
-    {!demo && <footer className="meo-footer">
-      <span><span>{reports.length}</span> rapport{reports.length > 1 ? "s" : ""}</span>
-      <span className="meo-footer-label">PUBLICATIONS</span>
-      <span>MEO V0.3</span>
-    </footer>}
+    </div></details>}
   </section>;
 }
 

@@ -6,6 +6,8 @@ export const MARKET_BASE = "/paper-live/market";
 export const MARKET_RADAR_PATH = MARKET_BASE + "/radar"; // retiré : redirige vers MARKET_BASE
 // 2026-12-08 : le domaine Marché est un seul bloc (Terminal MEO) ; c'est l'accueil de l'app.
 export const MARKET_HOME_PATH = MARKET_BASE;
+// 2026-12-09 (simplification) : l'Accueil est la vue « la machine en un coup d'œil ».
+export const HOME_PATH = "/paper-live/overview";
 
 export const MODULES: {
   to: string;
@@ -17,9 +19,9 @@ export const MODULES: {
   {
     // M1-C1 (EO-022, D-C5): Market is the home during M1; the Accueil shortcut opens
     // the canonical Radar route directly. Market keeps the active state.
-    to: MARKET_HOME_PATH,
+    to: HOME_PATH,
     label: "Accueil",
-    description: "Les sources de ton infrastructure",
+    description: "La machine en un coup d'œil",
     icon: "home",
     testId: "tab-overview",
   },
@@ -45,13 +47,8 @@ export const MODULES: {
     icon: "positions",
     testId: "tab-paper",
   },
-  {
-    to: "/research",
-    label: "Laboratoire",
-    description: "Évaluations, preuves et stratégies",
-    icon: "research",
-    testId: "tab-research",
-  },
+  // 2026-12-09 (simplification) : Laboratoire retiré du menu (évaluations figées de l'ancien Advisor) ;
+  // la route /research reste joignable par lien direct.
   {
     to: "/paper-live/system",
     label: "Système",

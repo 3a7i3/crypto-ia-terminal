@@ -109,3 +109,28 @@ describe("MEO multi-exchange · état du marché", () => {
     expect(screen.getAllByText("quantité affichée inconnue").length).toBeGreaterThan(0);
   });
 });
+
+describe("MEO multi-exchange · graphiques (simplification 2026-12-09)", () => {
+  it("maps every pair by its published 24 h range, most agitated first; a missing range stays grey", async () => {
+    render(<MeoSpotOverview load={async () => overview} loadHistory={async () => { throw new Error("x"); }} />);
+    const map = await screen.findByTestId("meo-heatmap");
+    const tiles = within(map).getAllByRole("button");
+    expect(tiles.map(t => t.querySelector("strong")?.textContent)).toEqual(["CC", "ETH", "BTC", "KAS"]);
+    // CC: Kraken range absent → the MEXC value is shown, never zero.
+    expect(tiles[0]).toHaveTextContent("9,00 %");
+    fireEvent.click(tiles[2]);
+    expect(await screen.findByRole("heading", { name: /BTC\/USDT/ })).toBeInTheDocument();
+  });
+  it("draws the median gap over verified sealed states only, with a hole after a missing bucket", async () => {
+    const at = (m: number) => Date.UTC(2026, 11, 9, 5, m);
+    const st = (m: number, bp: number | undefined, verified = true) => ({ bucket_start_ms: at(m), file: `f${m}`, sha256: "ab".repeat(8), verified,
+      state: bp === undefined ? null : { overall: { comparable: 10, median_mid_diff_bp: bp }, sentence: "s", persistent_streak: 5, identity_check_bp: 100, by_quote: {} } });
+    const states = [st(30, 2), st(25, 3), st(20, 9, false), st(5, -1), st(0, 1)];
+    const state = { overall: { comparable: 10 }, persistent_streak: 5, identity_check_bp: 100, sentence: "Phrase.", by_quote: {} };
+    render(<MeoSpotOverview load={async () => ({ ...overview, state })} loadSealed={async () => ({ schema: "meo-market-states/1" as const, states })} />);
+    const trend = await screen.findByTestId("meo-sealed-trend");
+    expect(within(trend).getByRole("img")).toHaveAccessibleName("4 états scellés, écart médian de -1,0 à +3,0 pb");
+    // 05:00–05:05 then 05:25–05:30: the unverified 05:20 state is not drawn and leaves a hole.
+    expect(trend.querySelectorAll("path.meo-mx-line")).toHaveLength(2);
+  });
+});

@@ -6,7 +6,6 @@ export const ModuleHeading: React.FC<{
 }> = ({ title, description, badge }) => (
   <header className="module-heading">
     <div>
-      <p className="section-kicker">CRYPTO AI TERMINAL</p>
       <h1>{title}</h1>
       <p>{description}</p>
     </div>

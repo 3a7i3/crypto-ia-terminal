@@ -143,7 +143,8 @@ describe("Domaine Système — État de la machine", () => {
     expect(screen.queryByText("Vue machine")).toBeNull();
     expect(screen.getByTestId("host-capacity")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Capacités des VM" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Services et stockage" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Données" })).toBeInTheDocument();
+    expect(screen.getByText(/^Archives · ancien Advisor/)).toBeInTheDocument();
     expect(screen.getByTestId("tab-system")).toHaveClass("is-active");
     for (const call of fetchMock.mock.calls) {
       const init = call[1] as RequestInit | undefined;
