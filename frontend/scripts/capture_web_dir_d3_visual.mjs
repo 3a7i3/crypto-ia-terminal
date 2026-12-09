@@ -42,8 +42,9 @@ try {
   assert(await home.locator('[data-testid^="home-stage-"][data-status="OK"]').count()===0,"Absence fabricated a stage on time");
   // Vite development runs React StrictMode mount effects twice. Production
   // runs once; the home reads only the chain health, the Pilote state and the MEO market state.
-  const bootCounts=[...new Set(requests)].map(key=>requests.filter(r=>r===key).length);
-  assert(bootCounts.length>=1 && bootCounts.every(n=>n>=1&&n<=2),"Home bounded boot fetches changed: "+JSON.stringify(requests));
+  // The bottom gap band (lot 4c) also reads meo/spot-overview on every page: up to 2 readers × 2 mounts.
+  const bootCounts=[...new Set(requests)].map(key=>[key,requests.filter(r=>r===key).length]);
+  assert(bootCounts.length>=1 && bootCounts.every(([k,n])=>n>=1&&n<=(k.endsWith("/meo/spot-overview")?4:2)),"Home bounded boot fetches changed: "+JSON.stringify(requests));
   assert(requests.every(r=>["GET /api/operator/v1/chain-health","GET /api/operator/v1/pilote/state","GET /api/operator/v1/meo/spot-overview"].includes(r)),"Home reads another owner's source: "+JSON.stringify(requests));
   assert(!/Capital disponible|Burn-in|\bPF\b|Win Rate/.test(await home.innerText()),"Home duplicated domain data");
   for(const [label,theme]of [["Sombre","dark"],["Clair","light"]]){
