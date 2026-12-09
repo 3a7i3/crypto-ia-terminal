@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
+import { GapTickerBar } from "../components/GapTickerBar";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
 import { HOME_PATH, MODULES } from "../lib/moduleNavigation";
@@ -87,6 +88,7 @@ export const AppFrame: React.FC = () => {
       <main className="app-content" id="app-content" tabIndex={-1}>
         <Outlet />
       </main>
+      {import.meta.env.MODE !== "test" && <GapTickerBar />}
     </div>
   );
 };

@@ -134,6 +134,7 @@ function Spark({ values, label }: { values: number[]; label: string }) {
   return <>
     <svg className="home-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={label}>
       <polygon className="home-spark-area" points={`0,${h} ${pts} ${w},${h}`} />
+      <polygon className="home-spark-area" points={`0,${h} ${pts} ${w},${h}`} />
       <polyline points={pts} fill="none" /></svg>
     <p className="home-range">min {num(lo)} · max {num(hi)}</p>
   </>;
@@ -196,12 +197,12 @@ export const HomeView: React.FC = () => {
       <span aria-hidden="true" className="home-dot" />{headline}
       {ticks24 && <small>{ticks24.ok} tick(s) réussi(s) sur 24 h{ticks24.failed ? ` · ${ticks24.failed} en échec` : ""}</small>}
     </p>
-    <Flow items={items} />
     {s ? <Timeline s={s} now={now} failureAt={failure ? Date.parse(failure.at) : null} />
       : <p className="home-muted">{pilote.kind === "unavailable" ? `État du Pilote indisponible (${pilote.code}) : la frise ne peut pas être tracée.` : "Lecture du Pilote…"}</p>}
     <div className="home-grid">
       {s && <CapitalCard s={s} />}
       <MarketCard s={s} spot={spot} />
     </div>
+    <details className="home-stages"><summary>Détail des 5 étapes</summary><Flow items={items} /></details>
   </section>;
 };
