@@ -64,10 +64,10 @@ describe("PiloteView", () => {
 
 describe("Wallet PAPER", () => {
   it("retient le dernier point publié par heure et laisse visibles les heures absentes", async () => {
-    const { PaperWallet } = await import("../views/PaperWallet");
+    const { PaperOrdersView } = await import("../views/PaperOrdersView");
     reply(200, { ...state, capital: {...state.capital, cash: 5959.08, reserved_orders: 5959.08},
       equity_curve: [[T0, 9990], [T0, 10000], [T0 + H, 9970], [T0 + 3*H, 9938.13]] });
-    render(<PaperWallet/>);
+    render(<PaperOrdersView/>);
     const chart = await screen.findByTestId("pilote-equity");
     expect(within(chart).getByRole("img")).toHaveAccessibleName(/3 valorisations/);
     expect(chart.querySelectorAll("polyline")).toHaveLength(1);
@@ -75,9 +75,9 @@ describe("Wallet PAPER", () => {
     expect(screen.getByText("Disponible pour de nouveaux ordres").nextElementSibling).toHaveTextContent("0,00 USDT");
   });
   it.each([0,1])("affiche %i point sans extrapoler", async n => {
-    const { PaperWallet } = await import("../views/PaperWallet");
+    const { PaperOrdersView } = await import("../views/PaperOrdersView");
     reply(200, { ...state, equity_curve: [[T0, 10000]].slice(0,n) });
-    render(<PaperWallet/>);
+    render(<PaperOrdersView/>);
     const chart = await screen.findByTestId("pilote-equity");
     expect(chart.querySelectorAll("polyline")).toHaveLength(0);
     expect(chart.querySelectorAll("circle")).toHaveLength(n);

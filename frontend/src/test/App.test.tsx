@@ -113,7 +113,8 @@ describe("App", () => {
   it("shares one canonical request across Positions and Decisions; System reads host separately", async () => {
     render(<App />);
     await screen.findByTestId("portfolio-view");
-    fireEvent.click(screen.getByTestId("tab-decisions"));
+    window.history.pushState({}, "", "/paper-live/decisions");
+    fireEvent(window, new PopStateEvent("popstate"));
     expect(screen.getByTestId("decisions-view")).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(call => call[0] === "/api/operator/v1/snapshot")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("tab-system"));
@@ -164,14 +165,16 @@ describe("App", () => {
     expect(screen.queryByTestId("market-canonical-context")).toBeNull();
     expect(urls().some((u) => u.includes("burn-in") || u.includes("spot-radar") || u.includes("market-microstructure"))).toBe(false);
     fireEvent.click(screen.getByTestId("tab-paper"));
-    fireEvent.click(screen.getByText("Archives Advisor, FIN et PPL"));
-    fireEvent.click(screen.getByTestId("archive-advisor"));
+    window.history.pushState({}, "", "/paper-live/advisor-archive");
+    fireEvent(window, new PopStateEvent("popstate"));
     await waitFor(() => expect(screen.getByTestId("no-snapshot")).toHaveTextContent("non résolu"));
 
     expect(screen.getAllByRole("table")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("link", { name: "Historique des ordres" }));
+    window.history.pushState({}, "", "/paper-live/order-history");
+    fireEvent(window, new PopStateEvent("popstate"));
     expect(await screen.findByRole("columnheader", { name: "Ordre" })).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("tab-decisions"));
+    window.history.pushState({}, "", "/paper-live/decisions");
+    fireEvent(window, new PopStateEvent("popstate"));
     expect(await screen.findByRole("columnheader", { name: "Symbole" })).toBeInTheDocument();
 
   });

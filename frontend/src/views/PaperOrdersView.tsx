@@ -1,3 +1,4 @@
+import { PaperWallet } from "./PaperWallet";
 import React, { useMemo, useState } from "react";
 import "./pilote.css";
 import { usePilote, type PiloteCancelled, type PilotePosition, type PiloteState, type PiloteTrade } from "../lib/piloteClient";
@@ -52,7 +53,7 @@ function OpenOrders({ s }: { s: PiloteState }) {
       }}/>)}
     {groups.map(([group, rows]) => {
       const pnl = rows.every(r => r.unrealized != null) ? rows.reduce((total,r) => total + (r.unrealized ?? 0), 0) : null;
-      return <OrderRow key={group} symbol={symbol(rows[0].symbol)} side={rows[0].side} status="Position ouverte"
+      return <OrderRow key={group} symbol={symbol(rows[0].symbol)} side={rows[0].side} status={`Position ouverte · ${group}`}
         value={`PnL ${signed(pnl)} USDT`} fields={{ Groupe: group, Stratégie: rows[0].strategy,
           Taille: num(rows.reduce((sum,r) => sum + r.principal, 0)) + " USDT" }}>
         {rows.length > 1 && <p>Position · {rows.length} ordres</p>}
@@ -122,6 +123,7 @@ export const PaperOrdersView: React.FC = () => {
     {read.kind === "unavailable" && <p className="pilote-warn" role="status" data-testid="orders-unavailable">
       Ordres du Pilote indisponibles ({read.code}) : la source n'a pas répondu, ce n'est pas une absence d'ordres.</p>}
     {read.kind === "connected" && <>
+      <PaperWallet state={read.state} />
       <div className="pilote-card">
         <p className="pilote-muted">Simulation PAPER · {read.state.paper_epoch_id} · {read.state.as_of_ms == null ? "Heure inconnue" : when(read.state.as_of_ms) + " UTC"}</p>
         <div className="activity-switch" aria-label="Période">

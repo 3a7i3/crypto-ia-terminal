@@ -23,7 +23,6 @@ import {
   SystemRoute,
 } from "./router/PaperLiveRoutes";
 
-import { PaperWallet } from "./views/PaperWallet";
 import { EventsView } from "./views/EventsView";
 import { NotFoundView } from "./views/NotFoundView";
 import { ResearchStrategyBoardView } from "./views/ResearchStrategyBoardView";
@@ -51,7 +50,7 @@ const App: React.FC = () => (
           <Route path="market/*" element={<MarketRoute />} />
           <Route path="portfolio" element={<PortfolioRoute />} />
           <Route path="advisor-archive" element={<AdvisorPortfolioRoute />} />
-          <Route path="wallet" element={<PaperWallet />} />
+          <Route path="wallet" element={<Navigate to="/paper-live/portfolio" replace />} />
           <Route path="order-history" element={<PaperOrderHistoryRoute />} />
           <Route
             path="burn-in"
