@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import "./pilote.css";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
-import { EquityLine } from "./EquityLine";
+import { RangeSwitch, TimeChart, inRange, type Point, type RangeKey } from "./TimeChart";
 
 // 2026-12-09 (Mathieu) : domaine Wallet = le portefeuille PAPER de la machine en un coup d'œil.
 // Toutes les valeurs viennent de pilote-state/1 ; rien n'est inventé, une valeur absente reste « Inconnu ».
@@ -114,8 +114,22 @@ export function PnlCalendar({ s }: { s: PiloteState }) {
   </div>;
 }
 
+/** Séries publiées : valeur (dernier point par horodatage), PnL réalisé cumulé, rendement en %. */
+export function walletSeries(s: PiloteState) {
+  const last = new Map<number, number>();
+  for (const p of s.equity_curve) if (Array.isArray(p) && typeof p[0] === "number" && Number.isFinite(p[1])) last.set(p[0], p[1]);
+  const equity: Point[] = [...last].sort((a, b) => a[0] - b[0]);
+  let acc = 0;
+  const pnl: Point[] = [...s.closed_trades].sort((a, b) => a.closed_ms - b.closed_ms).map(t => [t.closed_ms, acc += t.pnl]);
+  const ratio: Point[] = equity.map(([t, v]) => [t, 100 * (v - s.capital.initial) / s.capital.initial]);
+  return { equity, pnl, ratio };
+}
+
 function Wallet({ s }: { s: PiloteState }) {
   const c = s.capital;
+  const [range, setRange] = useState<RangeKey>("7J");
+  const series = useMemo(() => walletSeries(s), [s]);
+  const now = s.as_of_ms ?? Date.now();
   const free = c.reserved_orders == null ? null : c.cash - c.reserved_orders;
   const delta = c.equity == null ? null : c.equity - c.initial;
   const share = (v: number | null) => c.equity && v != null ? Math.max(0, Math.min(100, 100 * v / c.equity)) : 0;
@@ -139,7 +153,17 @@ function Wallet({ s }: { s: PiloteState }) {
         </dl>
       </div>
     </div>
-    <div className="pilote-card"><EquityLine s={s}/></div>
+    <div className="pilote-card tc-main">
+      <RangeSwitch value={range} onChange={setRange}/>
+      <TimeChart testId="pilote-equity" label="Valeur du portefeuille" unit="USDT" height={120}
+        points={inRange(series.equity, range, now)} baseline={c.initial}/>
+    </div>
+    <div className="tc-pair">
+      <div className="pilote-card"><TimeChart testId="wallet-pnl" label="PnL cumulé réalisé" unit="USDT" height={70} color="#5fd4a8"
+        points={inRange(series.pnl, range, now)} baseline={0}/></div>
+      <div className="pilote-card"><TimeChart testId="wallet-ratio" label="Rendement cumulé" unit="%" height={70} color="#f2c46d"
+        points={inRange(series.ratio, range, now)} baseline={0}/></div>
+    </div>
     <PnlCalendar s={s}/>
     <div className="wallet-gauges">{gauges(s).map(g => <Gauge key={g.id} g={g}/>)}</div>
     <dl className="pilote-card wallet-metrics">{Object.entries({
