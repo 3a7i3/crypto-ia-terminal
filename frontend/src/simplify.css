@@ -350,3 +350,21 @@ html:has(.gap-bar) { scroll-padding-bottom: 60px; }
 .orders-sub { font-size: .9rem; margin: 1.1rem 0 .4rem; color: #c3d0dc; }
 @media (max-width: 700px) { .orders-kpis { grid-template-columns: repeat(2, minmax(0,1fr)); } }
 .pilote-table-wrap { overflow-x: auto; }
+
+.orders-progress { position: relative; display: inline-block; inline-size: 110px; block-size: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, rgba(242,139,130,.55), rgba(226,236,245,.18) 50%, rgba(95,212,168,.55)); vertical-align: middle; }
+.orders-progress i { position: absolute; inset-block: -3px; inline-size: 1px; background: #9fb0c3; }
+.orders-progress b { position: absolute; inset-block-start: -3px; inline-size: 12px; block-size: 12px; margin-inline-start: -6px; border-radius: 50%; background: #e6edf3; border: 2px solid #111b26; }
+.wallet-cal { margin: 1rem 0; } .wallet-cal-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.wallet-cal-head h3 { margin: 0; font-size: 1rem; }
+.wallet-cal-head button { background: transparent; color: #e6edf3; border: 1px solid rgba(226,236,245,.3); border-radius: 6px; padding: .2rem .6rem; cursor: pointer; }
+.wallet-cal-head button:disabled { opacity: .35; cursor: default; }
+.wallet-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.wallet-cal-grid > span { text-align: center; font-size: .74rem; color: #9fb0c3; padding: .2rem 0; }
+.wallet-cal-day { min-block-size: 3.2rem; border-radius: 6px; display: grid; place-content: center; text-align: center; gap: .1rem; }
+.wallet-cal-day strong { font-size: .9rem; } .wallet-cal-day small { font: .74rem ui-monospace, monospace; color: #6b7c8f; }
+.wallet-cal-day[data-has="true"] { background: #1a2633; }
+.wallet-cal-day[data-sign="+"] small { color: #5fd4a8; } .wallet-cal-day[data-sign="-"] small { color: #f28b82; }
+.wallet-cal-day[data-today="true"] { outline: 1px solid rgba(226,236,245,.5); }
+.wallet-cal-foot { display: flex; justify-content: space-between; margin-top: .5rem; font-size: .82rem; color: #c3d0dc; }
+.wallet .wallet-cal-foot b[data-sign="+"] { color: #5fd4a8; } .wallet .wallet-cal-foot b[data-sign="-"] { color: #f28b82; }

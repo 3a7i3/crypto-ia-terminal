@@ -92,6 +92,7 @@ describe("Wallet PAPER", () => {
     expect(await screen.findByTestId("gauge-roi")).toBeInTheDocument();
     expect(screen.getByTestId("gauge-win")).toHaveAttribute("data-zone", "unknown");
     expect(screen.getByTestId("gauge-win")).toHaveTextContent("Inconnu");
+    expect(screen.getByTestId("wallet-calendar")).toHaveTextContent("0 trade(s) clôturé(s)");
   });
   it("les Positions n'affichent plus la courbe du wallet", async () => {
     const { PaperOrdersView } = await import("../views/PaperOrdersView");

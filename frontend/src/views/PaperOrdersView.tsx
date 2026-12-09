@@ -30,6 +30,16 @@ function OrderRow({ symbol, side, status, value, fields, children }: {
   </details>;
 }
 
+/** Où en est le prix entre le stop (0 %) et l'objectif (100 %) ; repère = entrée. Pas de prix publié → « — ». */
+export function Progress({ stop, target, entry, mark }: { stop: number; target: number; entry: number; mark: number | null }) {
+  if (mark == null || !Number.isFinite(mark) || target === stop) return <span className="pilote-muted">—</span>;
+  const f = (v: number) => Math.max(0, Math.min(100, 100 * (v - stop) / (target - stop)));
+  const p = f(mark), e = f(entry);
+  return <span className="orders-progress" data-testid="orders-progress" role="img"
+    aria-label={`${Math.round(p)} % du chemin entre le stop et l'objectif`} data-gain={p >= e ? "true" : "false"}>
+    <i style={{ insetInlineStart: `${e}%` }}/><b style={{ insetInlineStart: `${p}%` }}/></span>;
+}
+
 function OpenOrders({ s }: { s: PiloteState }) {
   const groups = useMemo(() => {
     const m = new Map<string, PilotePosition[]>();
@@ -54,7 +64,7 @@ function OpenOrders({ s }: { s: PiloteState }) {
       <div><dt>PnL latent</dt><dd data-sign={sign(total)}>{signed(total)} USDT</dd></div>
     </dl>
     {groups.length > 0 && <div className="pilote-table-wrap"><table className="pilote-table orders-table" aria-label="Positions ouvertes">
-      <thead><tr><th>Actif</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Entrée</th><th>Prix actuel</th><th>Stop</th><th>Objectif</th><th>Taille</th><th>PnL latent</th><th>Échéance (UTC)</th></tr></thead>
+      <thead><tr><th>Actif</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Entrée</th><th>Prix actuel</th><th>Stop</th><th>Objectif</th><th>Stop → objectif</th><th>Taille</th><th>PnL latent</th><th>Échéance (UTC)</th></tr></thead>
       <tbody>{groups.flatMap(([group, rows]) => {
         const pnl = rows.every(r => r.unrealized != null) ? rows.reduce((t, r) => t + (r.unrealized ?? 0), 0) : null;
         const sym = rows[0].symbol ?? s.symbol;
@@ -63,11 +73,12 @@ function OpenOrders({ s }: { s: PiloteState }) {
           <td><span className="pilote-side">{sideFr(rows[0].side)}</span></td><td>{rows[0].strategy}</td>
           <td>{rows.length > 1 ? "Groupe" : "Initial"}</td><td>{px(rows[0].entry)}</td><td>{px(marks[sym] ?? null)}</td>
           <td>{px(rows[0].stop)}</td><td>{px(rows[0].target)}</td>
+          <td><Progress stop={rows[0].stop} target={rows[0].target} entry={rows[0].entry} mark={marks[sym] ?? null}/></td>
           <td>{num(rows.reduce((t, r) => t + r.principal, 0))}</td>
           <td data-sign={sign(pnl)}>{signed(pnl)}</td><td>{when(rows[0].expires_ms)}</td></tr>;
         return rows.length < 2 ? [head] : [head, ...rows.map(r => <tr key={r.trade_id} className="orders-leg">
           <td colSpan={3}>{r.trade_id}</td><td>{r.add_no ? `Ajout #${r.add_no}` : "Initial"}</td><td>{px(r.entry)}</td><td></td>
-          <td>{px(r.stop)}</td><td>{px(r.target)}</td><td>{num(r.principal)}</td>
+          <td>{px(r.stop)}</td><td>{px(r.target)}</td><td></td><td>{num(r.principal)}</td>
           <td data-sign={sign(r.unrealized)}>{signed(r.unrealized)}</td><td>{when(r.expires_ms)}</td></tr>)];
       })}</tbody></table></div>}
     {pending.length > 0 && <>

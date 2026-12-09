@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import "./pilote.css";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
 import { EquityLine } from "./EquityLine";
@@ -72,6 +72,48 @@ export const WalletView: React.FC = () => {
   </section>;
 };
 
+const DAY = 86_400_000;
+const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** Calendrier des gains et pertes réalisés, jour par jour (UTC), à partir des trades clôturés publiés. */
+export function PnlCalendar({ s }: { s: PiloteState }) {
+  const byDay = useMemo(() => {
+    const m = new Map<string, { pnl: number; n: number }>();
+    for (const t of s.closed_trades) { const k = dayKey(t.closed_ms), v = m.get(k) ?? { pnl: 0, n: 0 };
+      m.set(k, { pnl: v.pnl + t.pnl, n: v.n + 1 }); }
+    return m;
+  }, [s.closed_trades]);
+  const now = s.as_of_ms ?? Date.now();
+  const firstMs = Math.min(now, ...s.closed_trades.map(t => t.closed_ms));
+  const cur = new Date(now), first = new Date(firstMs);
+  const maxIdx = cur.getUTCFullYear() * 12 + cur.getUTCMonth(), minIdx = first.getUTCFullYear() * 12 + first.getUTCMonth();
+  const [idx, setIdx] = useState(maxIdx);
+  const y = Math.floor(idx / 12), mo = idx % 12;
+  const start = Date.UTC(y, mo, 1), days = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+  const lead = (new Date(start).getUTCDay() + 6) % 7;
+  let total = 0, n = 0;
+  const cells = Array.from({ length: days }, (_, i) => { const k = dayKey(start + i * DAY), v = byDay.get(k);
+    if (v) { total += v.pnl; n += v.n; } return { d: i + 1, k, v }; });
+  const fmt = (v: number) => `${v > 0 ? "+" : ""}${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const label = new Date(start).toLocaleDateString("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" });
+  return <div className="pilote-card wallet-cal" data-testid="wallet-calendar">
+    <div className="wallet-cal-head">
+      <button type="button" aria-label="Mois précédent" disabled={idx <= minIdx} onClick={() => setIdx(idx - 1)}>‹</button>
+      <h3>Gains et pertes · {label}</h3>
+      <button type="button" aria-label="Mois suivant" disabled={idx >= maxIdx} onClick={() => setIdx(idx + 1)}>›</button>
+    </div>
+    <div className="wallet-cal-grid">
+      {["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"].map(d => <span key={d}>{d}</span>)}
+      {Array.from({ length: lead }, (_, i) => <div key={"x" + i}/>)}
+      {cells.map(c => <div key={c.k} className="wallet-cal-day" data-has={c.v ? "true" : "false"}
+        data-sign={c.v ? (c.v.pnl >= 0 ? "+" : "-") : "0"} data-today={c.k === dayKey(now) ? "true" : "false"}
+        title={c.v ? `${c.v.n} trade(s) clôturé(s)` : undefined}>
+        <strong>{c.d}</strong><small>{c.v ? fmt(c.v.pnl) : "--"}</small></div>)}
+    </div>
+    <div className="wallet-cal-foot"><span>{n} trade(s) clôturé(s)</span>
+      <b data-sign={total >= 0 ? "+" : "-"}>{n ? fmt(total) + " USDT" : "--"}</b></div>
+  </div>;
+}
+
 function Wallet({ s }: { s: PiloteState }) {
   const c = s.capital;
   const free = c.reserved_orders == null ? null : c.cash - c.reserved_orders;
@@ -98,6 +140,7 @@ function Wallet({ s }: { s: PiloteState }) {
       </div>
     </div>
     <div className="pilote-card"><EquityLine s={s}/></div>
+    <PnlCalendar s={s}/>
     <div className="wallet-gauges">{gauges(s).map(g => <Gauge key={g.id} g={g}/>)}</div>
     <dl className="pilote-card wallet-metrics">{Object.entries({
       "Capital de départ": c.initial, "Cash total": c.cash, "Disponible pour de nouveaux ordres": free,
