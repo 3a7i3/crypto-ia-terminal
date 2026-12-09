@@ -19,6 +19,7 @@ PAPER uniquement : remplissage simulé au prix de clôture public ± glissement,
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import sys
@@ -34,8 +35,12 @@ from research.decision_lab.capital import CapitalConfig, H, Portfolio
 
 EPOCH_ID = "MDL-PAPER-02"  # 02 : ajout sur élan (MDL-PAPER-01 = sans ajout, 11:44–… 2026-12-08)
 # 03 : multi-actif, univers comparable MEO (décision Mathieu 2026-12-08 13:51Z), capital commun
-EPOCH_MULTI = "MDL-PAPER-03"
+EPOCH_MULTI = (
+    "MDL-PAPER-04"  # 04 : + exécution réaliste (chantier 3) ; 03 = 2026-12-08 21:44Z–…
+)
 ORDER_SCHEMA = "paper-order/1"
+# Garde-fous ajoutables à une epoch en cours : ils ne font que refuser des entrées, jamais en créer.
+GUARD_FIELDS = ("daily_equity_guard", "max_data_age_h")
 STATE_SCHEMA = "pilote-state/1"
 BOOK_SCHEMA = "pilote-book/1"
 _BOOK_FIELDS = (
@@ -52,11 +57,12 @@ _BOOK_FIELDS = (
     "cancelled",
     "n_orders",
     "marks",
+    "day_start",
 )
 
 
 def multi_config() -> CapitalConfig:
-    """MDL-PAPER-03 : 10k communs, 8 ordres+positions au total, 2 par actif, risque ouvert ≤ 4 %."""
+    """MDL-PAPER-04 : 10k communs, 8 ordres+positions au total, 2 par actif, risque ouvert ≤ 4 %."""
     return CapitalConfig(
         risk_mode="ADAPTIVE",
         pyramiding=True,
@@ -64,7 +70,49 @@ def multi_config() -> CapitalConfig:
         max_open=8,
         max_per_asset=2,
         max_total_risk_pct=0.04,
+        daily_equity_guard=True,
+        max_data_age_h=2.0,
+        fill_through_bp=1.0,
+        gap_fills=True,
+        max_volume_share=0.05,
+        max_correlated=2,
+        corr_threshold=0.8,
+        min_quote_volume_24h=250_000.0,
     )
+
+
+def _returns(rows, as_of, n=72):
+    closed = [float(r["close"]) for r in rows if r["ts_ms"] + H <= as_of][-(n + 1) :]
+    return [b / a - 1 for a, b in itertools.pairwise(closed) if a]
+
+
+def _corr(x, y):
+    n = min(len(x), len(y))
+    if n < 24:
+        return None  # trop peu d'heures communes : inconnu, pas zéro
+    x, y = x[-n:], y[-n:]
+    mx, my = sum(x) / n, sum(y) / n
+    cov = sum((a - mx) * (b - my) for a, b in zip(x, y))
+    vx = sum((a - mx) ** 2 for a in x)
+    vy = sum((b - my) ** 2 for b in y)
+    return cov / (vx * vy) ** 0.5 if vx and vy else None
+
+
+def market_context(series: dict, as_of: int) -> tuple[dict, dict]:
+    """Volume quote 24 h par actif et corrélations des rendements 1h (72 h), bougies closes ≤ as_of."""
+    liq, rets = {}, {}
+    for sym, c in series.items():
+        rows = [r for r in c.timeframes["1h"] if r["ts_ms"] + H <= as_of][-24:]
+        liq[sym] = sum(float(r["volume"]) * float(r["close"]) for r in rows)
+        rets[sym] = _returns(c.timeframes["1h"], as_of)
+    syms = sorted(series)
+    corr = {}
+    for i, a in enumerate(syms):
+        for b in syms[i + 1 :]:
+            v = _corr(rets[a], rets[b])
+            if v is not None:
+                corr[(a, b)] = round(v, 4)
+    return liq, corr
 
 
 def _event_to_dict(ev: LedgerEvent) -> dict:
@@ -132,7 +180,13 @@ class PaperEngine:
         if not self.book_path.exists():
             return book, {"last_as_of_ms": None}
         saved = json.loads(self.book_path.read_text())
-        if saved.get("config") != asdict(self.cfg):
+        cur, old = asdict(self.cfg), dict(saved.get("config") or {})
+        defaults = asdict(CapitalConfig())
+        for k in (
+            cur.keys() - old.keys()
+        ):  # champ ajouté depuis : seulement le garde-fou
+            old[k] = cur[k] if k in GUARD_FIELDS else defaults[k]
+        if old != cur:
             raise ValueError(
                 "configuration différente de celle de l'epoch : nouvelle epoch requise"
             )
@@ -166,7 +220,13 @@ class PaperEngine:
 
     # --- tick ----------------------------------------------------------------------------------
     def tick(
-        self, candles, states=(), strategies=None, rejected_states=None, now_ms=None
+        self,
+        candles,
+        states=(),
+        strategies=None,
+        rejected_states=None,
+        now_ms=None,
+        roster=None,
     ) -> dict:
         """candles : un FrozenCandles (mono-actif) ou une liste (multi-actif, capital commun)."""
         from research.decision_lab.bench import _strategies
@@ -218,15 +278,34 @@ class PaperEngine:
             sym: {r["ts_ms"] + H: i for i, r in enumerate(c.timeframes["1h"])}
             for sym, c in series.items()
         }
+        from research.decision_lab.factory import benched
+
+        book.benched = benched(roster)
+        book.stale = {}
+        if now_ms is not None and self.cfg.max_data_age_h:
+            for sym, c in series.items():
+                rows = c.timeframes["1h"]
+                age = (now_ms - (rows[-1]["ts_ms"] + H)) / H if rows else float("inf")
+                if age > self.cfg.max_data_age_h:
+                    book.stale[sym] = round(age, 2) if rows else None
         prev = lines[-1]["entry_sha256"]
         decided = []
+        ctx_at = None
         for index, (as_of, sym, case) in enumerate(todo):
+            if (
+                self.multi
+                and (self.cfg.max_correlated or self.cfg.min_quote_volume_24h)
+                and ctx_at != as_of
+            ):
+                book.liquidity, book.corr = market_context(series, as_of)
+                ctx_at = as_of
             one_h = series[sym].timeframes["1h"]
             idx = idx_by[sym][as_of]
             candle, window = one_h[idx], one_h[max(0, idx - 95) : idx + 1]
             close = float(candle["close"])
             book.fill_pending(candle, as_of, sym)
             book.manage(candle, as_of, sym)
+            book.note_day(as_of, book.equity(book.marks if self.multi else close))
             lines_now = []
             for strat in strats:
                 seq += 1
@@ -304,6 +383,18 @@ class PaperEngine:
         state["candles_symbol"] = main_sym
         if self.multi:
             state["universe"] = sorted(series)
+        state["roster"] = (
+            {
+                "roster_sha256": roster["roster_sha256"],
+                "benched": sorted([list(x) for x in book.benched]),
+                "pairs": {
+                    sym: {sid: v["status"] for sid, v in strats.items()}
+                    for sym, strats in roster["pairs"].items()
+                },
+            }
+            if roster
+            else None
+        )
         state["recent_orders"] = (_read_jsonl(self.orders_path))[-50:][::-1]
         state["written_ms"] = now_ms if now_ms is not None else _now_ms()
         self.state_path.write_bytes(encode(state) + b"\n")
@@ -362,6 +453,51 @@ class PaperEngine:
         }
 
     # --- projection pour l'écran Pilote ----------------------------------------------------------
+    def _guards(self, book: Portfolio, mark, curve) -> dict:
+        """Garde-fous mesurés (chantier 2) : état courant + nombre de refus, pour l'écran et l'audit."""
+        cfg = self.cfg
+        day = curve[-1][0] // 86_400_000 if curve else None
+        loss = (
+            book.day_loss_pct(day, mark)
+            if day is not None and mark is not None
+            else None
+        )
+        used = sum(x["risk_usd"] for x in (*book.open.values(), *book.pending.values()))
+        eq = book.equity(mark) if mark is not None else None
+        r = book.refused
+        return {
+            "stale_data": {
+                "max_age_h": cfg.max_data_age_h or None,
+                "stale_symbols": dict(sorted(book.stale.items())),
+                "refused": r.get("STALE_DATA", 0),
+            },
+            "daily_loss": {
+                "limit_pct": cfg.daily_loss_limit_pct,
+                "equity_guard": cfg.daily_equity_guard,
+                "day_start_equity": book.day_start.get(str(day))
+                if day is not None
+                else None,
+                "loss_pct": round(loss, 5) if loss is not None else None,
+                "blocked": bool(loss is not None and loss >= cfg.daily_loss_limit_pct),
+                "refused": r.get("DAILY_EQUITY_LOSS", 0) + r.get("DAILY_LOSS_LIMIT", 0),
+            },
+            "diversification": {
+                "max_correlated": cfg.max_correlated or None,
+                "corr_threshold": cfg.corr_threshold if cfg.max_correlated else None,
+                "min_quote_volume_24h": cfg.min_quote_volume_24h or None,
+                "illiquid_symbols": sorted(
+                    k for k, v in book.liquidity.items() if v < cfg.min_quote_volume_24h
+                ),
+                "refused_correlation": r.get("CORRELATION_CAP", 0),
+                "refused_liquidity": r.get("LOW_LIQUIDITY", 0),
+            },
+            "risk_budget": {
+                "limit_pct": cfg.max_total_risk_pct or None,
+                "used_pct": round(used / eq, 5) if eq else None,
+                "refused": r.get("RISK_BUDGET_FULL", 0),
+            },
+        }
+
     def projection(self, book: Portfolio, mark, decided, manifest) -> dict:
         st = project(book.events)
         if abs(st.realized_pnl - book.realized) > 1e-6:
@@ -489,6 +625,7 @@ class PaperEngine:
                 for t in book.trades[-500:]
             ][::-1],
             "refused_entries": dict(sorted(book.refused.items())),
+            "guards": self._guards(book, mark, curve),
             "entry_mode": cfg.entry_mode,
             "pending_orders": [
                 {
@@ -550,6 +687,11 @@ def main(argv=None) -> int:
         help="epoch MDL-PAPER-03 : plusieurs actifs, capital commun",
     )
     t.add_argument("--meo-states")
+    t.add_argument(
+        "--roster",
+        help="tableau de stratégies par actif (strategy-roster/1, fabrique) ; par défaut <root>/roster.json "
+        "s'il existe ; absent = toutes autorisées",
+    )
     t.add_argument("--code-sha", default="UNKNOWN")
     t.add_argument(
         "--publish",
@@ -581,13 +723,27 @@ def main(argv=None) -> int:
         print("TICK-FAIL aucune série de bougies valide")
         return 1
     candles = loaded if args.multi else loaded[0]
+    roster = None
+    if not args.roster and (Path(args.root) / "roster.json").exists():
+        args.roster = str(
+            Path(args.root) / "roster.json"
+        )  # tableau déposé dans la racine de l'epoch
+    if args.roster and Path(args.roster).exists():
+        from research.decision_lab.factory import load_roster
+
+        try:
+            roster = load_roster(args.roster)
+        except (
+            ValueError
+        ) as exc:  # tableau invalide : on l'ignore et on le dit, jamais d'arrêt du tick
+            print(f"ROSTER-REJECTED {exc}")
     load = (
         inputs.load_meo_states(args.meo_states)
         if args.meo_states
         else inputs.StateLoad()
     )
     res = PaperEngine(args.root, code_sha=args.code_sha, multi=args.multi).tick(
-        candles, load.states, None, load.rejected
+        candles, load.states, None, load.rejected, now_ms=_now_ms(), roster=roster
     )
     if args.publish:
         pub = Path(args.publish)

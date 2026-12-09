@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -237,9 +238,14 @@ def test_registry_and_isolation():
     # seule la comptabilité PAPER pure (sans fichier ni réseau) est réutilisée, jamais le runtime PAPER
     used = set(re.findall(r"paper_trading\.(\w+)", src))
     assert used <= {"ledger_events", "paper_portfolio_ledger"}, used
-    # la collecte (lancée par l'opérateur) ne lit que l'API publique Kraken, jamais d'ordre ni de clé
+    # la collecte (lancée par l'opérateur) ne lit que les données de marché publiques Kraken et MEXC
+    # (historique long, chantier 5), jamais d'ordre ni de clé
     collect = Path("research/decision_lab/collect/mdl_collect.py").read_text()
-    assert re.findall(r"https://[^\"/]+", collect) == ["https://api.kraken.com"]
+    assert re.findall(r"https://[^\"/]+", collect) == [
+        "https://api.kraken.com",
+        "https://api.mexc.com",
+    ]
+    assert "/api/v3/klines" in collect and "/api/v3/order" not in collect
     for forbidden in ("AddOrder", "API-Key", "private", "ccxt", "requests"):
         assert forbidden not in collect, forbidden
 
@@ -770,7 +776,7 @@ def test_paper_multi_asset_shares_capital_and_caps_per_asset(tmp_path, monkeypat
     root = tmp_path / "p3"
     r = paper.PaperEngine(root, multi=True).tick(upto(120))
     st = r["state"]
-    assert st["paper_epoch_id"] == "MDL-PAPER-03" and r["cases"] == 5
+    assert st["paper_epoch_id"] == "MDL-PAPER-04" and r["cases"] == 5
     assert st["equity_curve"] == [[st["as_of_ms"], st["capital"]["equity"]]]
     # Simulate a book produced by the older one-mark-per-asset loop.
     saved = json.loads((root / "book.json").read_text())
@@ -850,8 +856,307 @@ def test_paper_cli_prints_limit_orders_without_trade_id(tmp_path, monkeypatch, c
         ],
     )
     path = _candles(tmp_path, n_1h=150)
+    monkeypatch.setattr(
+        paper, "_now_ms", lambda: T0 + 150 * H + 60_000
+    )  # bougies fraîches
     rc = paper.main(
         ["tick", "--multi", "--root", str(tmp_path / "p"), "--candles", str(path)]
     )
     out = capsys.readouterr().out
     assert rc == 0 and "TICK-OK" in out and "PAPER-ORDER BTC/USDT BUY PLACE" in out
+
+
+def test_guards_refuse_stale_assets_and_daily_equity_loss(tmp_path, monkeypatch):
+    """Chantier 2 : un actif aux bougies périmées n'ouvre rien ; la perte du jour inclut le latent."""
+    import dataclasses
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    btc = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    old = dataclasses.replace(
+        btc,
+        symbol="OLD/USDT",
+        timeframes={tf: rows[:-6] for tf, rows in btc.timeframes.items()},
+    )
+    now = T0 + 150 * H + 60_000
+    r = paper.PaperEngine(tmp_path / "g", multi=True).tick([btc, old], now_ms=now)
+    g = r["state"]["guards"]
+    assert set(g["stale_data"]["stale_symbols"]) == {"OLD/USDT"}
+    assert g["stale_data"]["refused"] == 1
+    assert {o["symbol"] for o in r["state"]["pending_orders"]} == {"BTC/USDT"}
+    assert g["daily_loss"]["day_start_equity"] == 10_000
+    # perte latente du jour au-delà de la limite → plus d'entrée
+    pf = Portfolio("X", CapitalConfig(daily_equity_guard=True), "t")
+    pf.note_day(T0, 10_000.0)
+    pf.cash = 9_700.0
+    assert pf.day_loss_pct(T0 // 86_400_000, 1.0) == 0.03
+
+
+def test_guard_fields_can_be_added_to_a_running_epoch(tmp_path, monkeypatch):
+    """Une epoch créée sans garde-fou se recharge avec : ajout seulement, aucun autre paramètre."""
+    import json as _json
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    c = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    root = tmp_path / "e"
+    paper.PaperEngine(root, multi=True).tick([c])
+    book = _json.loads((root / "book.json").read_text())
+    for k in paper.GUARD_FIELDS:
+        del book["config"][k]
+    (root / "book.json").write_text(_json.dumps(book))
+    paper.PaperEngine(root, multi=True).tick([c])  # ne lève pas
+    book["config"]["max_open"] = 99
+    (root / "book.json").write_text(_json.dumps(book))
+    import pytest
+
+    with pytest.raises(ValueError):
+        paper.PaperEngine(root, multi=True).tick([c])
+
+
+def test_realistic_execution_trade_through_gap_and_volume_cap():
+    """Chantier 3 : limite traversée, gap à l'ouverture, remplissage partiel selon le volume."""
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    cfg = CapitalConfig(
+        entry_mode="LIMIT", fill_through_bp=1.0, gap_fills=True, max_volume_share=0.05
+    )
+
+    def order(pf, limit, principal=1000.0):
+        o = {
+            "order_id": "O1",
+            "dir": 1,
+            "limit": limit,
+            "principal": principal,
+            "fee_rate": 0.0025,
+            "sl": limit * 0.98,
+            "tp": limit * 1.04,
+            "placed_ms": 0,
+            "reprices": 0,
+            "strategy": "S",
+            "symbol": "X/USDT",
+            "decision_id": "d",
+            "case_id": "c",
+            "risk_pct": 0.005,
+            "risk_factors": {},
+            "risk_usd": 50.0,
+            "stop_dist": limit * 0.02,
+            "group": None,
+            "add_no": 0,
+        }
+        pf.pending["O1"] = o
+
+    c = {"open": 100.5, "high": 101, "low": 100.0, "close": 100.6, "volume": 1e6}
+    pf = Portfolio("A", cfg, "t")
+    order(pf, 100.0)
+    pf.fill_pending(c, H, "X/USDT")  # touché sans traverser : pas de remplissage
+    assert pf.pending and not pf.open
+    pf.fill_pending(
+        dict(c, open=99.0, low=98.9), 2 * H, "X/USDT"
+    )  # gap : ouverture meilleure
+    assert not pf.pending and next(iter(pf.open.values()))["entry"] == 99.0
+    pf2 = Portfolio("B", cfg, "t")
+    order(pf2, 100.0)
+    pf2.fill_pending(
+        dict(c, low=99.0, volume=100), H, "X/USDT"
+    )  # 5 % de 100×100,6 ≈ 503
+    p = next(iter(pf2.open.values()))
+    assert (
+        abs(p["principal"] - 0.05 * 100 * 100.6) < 1
+        and pf2.refused["PARTIAL_FILL"] == 1
+    )
+    # stop sauté par un gap : sortie à l'ouverture, pas au stop
+    tid = next(iter(pf2.open))
+    pf2.manage(dict(c, open=90.0, high=91, low=89, close=90), 3 * H, "X/USDT")
+    assert pf2.trades[-1]["exit"] < 90.0 and tid not in pf2.open
+
+
+def test_correlation_cap_and_liquidity_filter(tmp_path, monkeypatch):
+    """Chantier 4 : 5 actifs identiques (corrélation 1) → au plus 2 exposés dans le même sens ;
+    un actif au volume 24 h insuffisant n'ouvre rien."""
+    import dataclasses
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    base = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    syms = ["A/USDT", "B/USDT", "C/USDT", "D/USDT"]
+    series = [dataclasses.replace(base, symbol=s) for s in syms]
+    thin = dataclasses.replace(
+        base,
+        symbol="THIN/USDT",
+        timeframes={
+            tf: [dict(r, volume=0.001) for r in rows]
+            for tf, rows in base.timeframes.items()
+        },
+    )
+    r = paper.PaperEngine(tmp_path / "c", multi=True).tick(series + [thin])
+    st = r["state"]
+    longs = {o["symbol"] for o in st["pending_orders"]}
+    assert len(longs) == 2 and "THIN/USDT" not in longs
+    d = st["guards"]["diversification"]
+    assert d["refused_correlation"] == 2 and d["refused_liquidity"] == 1
+    assert d["illiquid_symbols"] == ["THIN/USDT"]
+    assert paper._corr([0.01, -0.01] * 5, [0.01, -0.01] * 5) is None  # < 24 h : inconnu
+
+
+def test_mexc_history_pages_forward_by_ranges_and_keeps_closed_candles(tmp_path):
+    from research.decision_lab.collect import mdl_collect as mc
+
+    now = (T0 + 3000 * H) // 1000
+    calls = []
+
+    def fetch(url):  # comme MEXC : au plus 500 bougies dans [startTime, endTime]
+        calls.append(url)
+        q = dict(x.split("=") for x in url.split("?")[1].split("&"))
+        step = {"60m": H, "4h": 4 * H, "1d": 24 * H}[q["interval"]]
+        a, b = int(q["startTime"]), int(q["endTime"])
+        first = -(-a // step) * step
+        return [
+            [t, "1", "2", "0.5", "1.5", "3", t + step - 1, "4.5"]
+            for t in range(first, b + 1, step)
+        ][:500]
+
+    tfs = mc.mexc_history("BTC/USDT", 100, fetch, now_s=now, pause_s=0)
+    one = tfs["1h"]
+    assert (
+        len(one) == 100 * 24 and one[-1]["ts_ms"] + H <= now * 1000
+    )  # bougie ouverte écartée
+    assert all(b["ts_ms"] - a["ts_ms"] == H for a, b in itertools.pairwise(one))
+    assert len(tfs["1d"]) == 100 and any("symbol=BTCUSDT" in u for u in calls)
+
+
+def test_walkforward_windows_are_independent_and_report_stability(
+    tmp_path, monkeypatch
+):
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import walkforward as wf
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    monkeypatch.setattr(wf, "_strategies", bench_mod._strategies)
+    path = _candles(tmp_path, n_1h=24 * 20)
+    body = wf.report([path, tmp_path / "absent.json"], window_days=4, step_days=4)
+    pr = body["pairs"][0]
+    ws = pr["strategies"]["T-LONG"]["windows"]
+    assert len(ws) >= 3 and all(w["end_ms"] - w["start_ms"] == 4 * wf.DAY for w in ws)
+    st = pr["strategies"]["T-LONG"]["stability"]
+    assert st["n_windows"] == len(ws) and 0 <= st["positive_share"] <= 1
+    assert (
+        st["trades"] > 0
+    )  # régression : les ordres limite doivent se remplir dans la simulation
+    assert str(tmp_path / "absent.json") in body["rejected_inputs"]
+    assert body["execution_authority"] is False and body["report_sha256"]
+
+
+def test_factory_roster_benches_only_on_evidence_and_pilote_obeys(
+    tmp_path, monkeypatch
+):
+    """Chantier 6 : BENCHED seulement avec assez de preuves ; UNKNOWN reste autorisé ; le Pilote applique."""
+    import json as _json
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import factory, paper
+
+    good = {
+        "n_windows": 5,
+        "trades": 12,
+        "positive_share": 0.8,
+        "median_roi_pct": 0.4,
+        "worst_drawdown_pct": 1.0,
+    }
+    bad = dict(good, positive_share=0.2, median_roi_pct=-0.5)
+    thin = {"n_windows": 1, "trades": 1}
+    wf = {
+        "schema": "walkforward-report/1",
+        "report_sha256": "x",
+        "pairs": [
+            {
+                "symbol": "BTC/USDT",
+                "strategies": {
+                    "T-LONG": {"stability": bad},
+                    "T-SHORT": {"stability": good},
+                    "T-X": {"stability": thin},
+                    "ALL": {"stability": good},
+                },
+            }
+        ],
+    }
+    roster = factory.build_roster(wf)
+    st = {k: v["status"] for k, v in roster["pairs"]["BTC/USDT"].items()}
+    assert st == {"T-LONG": "BENCHED", "T-SHORT": "ACTIVE", "T-X": "UNKNOWN"}
+    path = tmp_path / "roster.json"
+    path.write_text(_json.dumps(roster))
+    assert factory.load_roster(path)["roster_sha256"] == roster["roster_sha256"]
+    roster_bad = dict(roster, rules={"min_windows": 0})
+    (tmp_path / "bad.json").write_text(_json.dumps(roster_bad))
+    import pytest
+
+    with pytest.raises(ValueError):
+        factory.load_roster(tmp_path / "bad.json")
+    monkeypatch.setattr(
+        bench_mod,
+        "_strategies",
+        lambda ids: [
+            _Always("T-LONG", "ENTER_LONG"),
+            _Always("T-SHORT", "ENTER_SHORT"),
+        ],
+    )
+    c = inputs.load_candles(_candles(tmp_path, n_1h=150))
+    r = paper.PaperEngine(tmp_path / "p", multi=True).tick([c], roster=roster)
+    s = r["state"]
+    assert {o["strategy"] for o in s["pending_orders"]} == {"T-SHORT"}
+    assert s["refused_entries"]["STRATEGY_BENCHED"] == 1
+    assert s["roster"]["benched"] == [["BTC/USDT", "T-LONG"]]
+
+
+def test_cli_picks_roster_from_epoch_root(tmp_path, monkeypatch, capsys):
+    import json as _json
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import factory, paper
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    good = {
+        "n_windows": 5,
+        "trades": 12,
+        "positive_share": 0.1,
+        "median_roi_pct": -1.0,
+        "worst_drawdown_pct": 1.0,
+    }
+    roster = factory.build_roster(
+        {
+            "schema": "walkforward-report/1",
+            "pairs": [
+                {"symbol": "BTC/USDT", "strategies": {"T-LONG": {"stability": good}}}
+            ],
+        }
+    )
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / "roster.json").write_text(_json.dumps(roster))
+    monkeypatch.setattr(paper, "_now_ms", lambda: T0 + 150 * H + 60_000)
+    path = _candles(tmp_path, n_1h=150)
+    assert (
+        paper.main(["tick", "--multi", "--root", str(root), "--candles", str(path)])
+        == 0
+    )
+    st = _json.loads((root / "pilote-state.json").read_text())
+    assert (
+        st["roster"]["benched"] == [["BTC/USDT", "T-LONG"]] and not st["pending_orders"]
+    )

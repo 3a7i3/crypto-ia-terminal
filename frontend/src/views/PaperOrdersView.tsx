@@ -15,7 +15,7 @@ const sideFr = (s: string) => (s === "LONG" ? "Achat" : "Vente");
 const REASONS: Record<string, string> = {
   STOP: "Stop", TARGET: "Objectif", TIMEOUT: "48 h",
   SIGNAL_INVALID: "Retiré · signal invalide", LOW_EDGE: "Retiré · rentabilité trop faible",
-  MEO_ANOMALY: "Retiré · anomalie marché", EXPIRED: "Retiré · expiré (3 h)",
+  MEO_ANOMALY: "Retiré · anomalie marché", NO_LIQUIDITY: "Retiré · volume insuffisant", EXPIRED: "Retiré · expiré (3 h)",
 };
 function OrderRow({ symbol, side, status, value, fields, children }: {
   symbol: string; side: string; status: string; value: string;

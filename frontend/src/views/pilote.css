@@ -2,6 +2,7 @@
 .pilote { --p-up: var(--ok); --p-down: var(--danger); --p-buy: var(--market-long); --p-sell: var(--market-short);
   display: grid; gap: .9rem; }
 .pilote-head { display: flex; flex-wrap: wrap; gap: .4rem; }
+.pilote-guards { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0 0; }
 .pilote-pill { font: .74rem ui-monospace, SFMono-Regular, Consolas, monospace; padding: .2rem .55rem; border-radius: 999px;
   background: var(--neutral-dim); color: var(--text-sec); }
 .pilote-pill[data-meo="VERIFIED"] { background: var(--ok-dim); color: var(--ok); }
