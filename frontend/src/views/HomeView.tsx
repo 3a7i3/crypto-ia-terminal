@@ -11,7 +11,6 @@ import { fetchSpotOverview, type SpotOverview } from "../lib/meoSpot";
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const RANK: Record<LinkStatus, number> = { OK: 0, UNKNOWN: 1, LATE: 2, DOWN: 3 };
-const STATUS_FR: Record<LinkStatus, string> = { OK: "À l'heure", LATE: "En retard", DOWN: "Arrêté", UNKNOWN: "Inconnu" };
 const num = (v: number, d = 2) => v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 const worst = (links: ChainLink[]): LinkStatus =>
@@ -50,19 +49,6 @@ function stages(links: ChainLink[] | null, s: PiloteState | null, now: number): 
 }
 
 /** Schéma du déroulement : une étape par maillon, couleur = état, flèche = sens du processus. */
-function Flow({ items }: { items: Stage[] }) {
-  return <ol className="home-flow" aria-label="Déroulement de la machine" data-testid="home-flow">
-    {items.map((st, i) => <li key={st.key} data-status={st.status} data-testid={`home-stage-${st.key}`}>
-      <Link to={st.to}>
-        <span className="home-flow-step" aria-hidden="true">{i + 1}</span>
-        <strong>{st.title}</strong>
-        <small>{st.verb}</small>
-        <span className="home-flow-state">{STATUS_FR[st.status]}</span>
-        <span className="home-flow-fact">{st.fact}</span>
-      </Link>
-    </li>)}
-  </ol>;
-}
 
 /** Largeur réelle du conteneur : le SVG est tracé en pixels, pour que le texte garde sa taille sur tout écran. */
 function useWidth(fallback: number): [React.RefObject<HTMLDivElement>, number] {
@@ -231,6 +217,5 @@ export const HomeView: React.FC = () => {
       {s && <CapitalCard s={s} />}
       <MarketCard s={s} spot={spot} />
     </div>
-    <details className="home-stages"><summary>Détail des 5 étapes</summary><Flow items={items} /></details>
   </section>;
 };

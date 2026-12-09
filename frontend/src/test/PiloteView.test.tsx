@@ -38,10 +38,13 @@ describe("PiloteView", () => {
     await screen.findByLabelText("Capital");
     expect(screen.getByLabelText("Capital")).toHaveTextContent(/10\s120,50 USDT/);
     expect(screen.getByTestId("pilote-equity").querySelector("polyline")).not.toBeNull();
-    expect(screen.getByTestId("pilote-candles").querySelectorAll("rect")).toHaveLength(48);
-    expect(screen.getByTestId("pilote-candles").querySelector('.pilote-order[data-side="SELL"]')).not.toBeNull();
+    expect(screen.queryByTestId("pilote-candles")).toBeNull();
+    expect(screen.queryByTestId("pilote-chain")).toBeNull();
+    expect(screen.getByTestId("pilote-risk")).toHaveTextContent("Perte du jour");
+    expect(screen.getByTestId("pilote-strategy-info")).toHaveTextContent("EMA50");
+    expect(screen.getByTestId("pilote-slots").children.length).toBeGreaterThan(0);
     expect(within(screen.getByTestId("pilote-positions")).getByText("VENTE")).toBeInTheDocument();
-    expect(within(screen.getByTestId("pilote-strategies")).getByText("Tendance (momentum)")).toBeInTheDocument();
+    expect(within(screen.getByTestId("pilote-strategies")).getAllByText("Tendance (momentum)")[0]).toBeInTheDocument();
     expect(screen.queryByTestId("pilote-trades")).toBeNull();
     expect(screen.getByText(/MEO · vérifié/)).toBeInTheDocument();
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;

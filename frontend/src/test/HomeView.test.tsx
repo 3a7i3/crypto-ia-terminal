@@ -60,16 +60,12 @@ const show = () => render(<MemoryRouter><HomeView /></MemoryRouter>);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Accueil · la machine en un coup d'œil", () => {
-  it("draws the five stages of the process with their own state, in GET only", async () => {
+  it("sums up the machine in one headline from the worst stage, in GET only", async () => {
     const fetchMock = serve();
     show();
-    await waitFor(() => expect(screen.getByTestId("home-stage-act").textContent).toContain("1 ordre(s) sur 24 h"));
-    // Observer = pire état des flux MEO (un ruban en retard), jamais une moyenne.
-    expect(screen.getByTestId("home-stage-observe").dataset.status).toBe("LATE");
-    expect(screen.getByTestId("home-stage-observe").textContent).toContain("3 / 4 flux à l'heure");
-    expect(screen.getByTestId("home-stage-decide").dataset.status).toBe("OK");
-    expect(screen.getByTestId("home-stage-guard").textContent).toContain("3 refus cumulés");
-    expect(screen.getByTestId("home-stage-manage").textContent).toContain("1 / 5 positions");
+    // Pire état des flux MEO (un ruban en retard), jamais une moyenne.
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Une étape est en retard."));
+    expect(screen.queryByTestId("home-stage-observe")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Une étape est en retard.");
     expect(screen.getByRole("status")).toHaveTextContent("23 tick(s) réussi(s) sur 24 h · 1 en échec");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
@@ -98,9 +94,7 @@ describe("Accueil · la machine en un coup d'œil", () => {
         daily_loss: { ...pilote.guards.daily_loss, loss_pct: 0.031, blocked: true } } }],
     });
     show();
-    await waitFor(() => expect(screen.getByTestId("home-stage-guard").dataset.status).toBe("DOWN"));
-    expect(screen.getByTestId("home-stage-guard").textContent).toContain("Entrées bloquées");
-    expect(screen.getByTestId("home-stage-decide").dataset.status).toBe("DOWN");
+    await waitFor(() => expect(screen.getByRole("status").dataset.status).toBe("DOWN"));
     expect(screen.getByRole("status")).toHaveTextContent("Une étape est arrêtée ou bloquée.");
   });
 
@@ -111,9 +105,7 @@ describe("Accueil · la machine en un coup d'œil", () => {
     });
     show();
     expect(await screen.findByText(/PILOTE_STATE_UNAVAILABLE/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("home-stage-observe").dataset.status).toBe("UNKNOWN"));
-    for (const key of ["observe", "decide", "guard", "act", "manage"])
-      expect(screen.getByTestId(`home-stage-${key}`).dataset.status).toBe("UNKNOWN");
+    await waitFor(() => expect(screen.getByRole("status").dataset.status).toBe("UNKNOWN"));
     expect(screen.queryByTestId("home-timeline")).toBeNull();
     expect(screen.queryByTestId("home-capital")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Une partie de l'état est inconnue.");
