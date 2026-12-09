@@ -1,13 +1,13 @@
 // PILOTE-01 — domaine « Pilote · capital et stratégies » (remplace Décisions + Wallet, décision 2026-12-08).
 // Un seul écran, sans flux de rapports : A bandeau, B courbe du capital (modèle : ruban MEO),
-// C bougies 1h + ordres PAPER, D positions, E répartition (anneau), F stratégies, H MEO.
+// 2026-12-09 lot 5 : chaîne du MDL, capital, garde-fous (jauges), répartition, tableaux stratégies / positions / refus ; bougies BTC retirées.
 // Les ordres (en cours / passés) vivent dans le domaine Positions (décision Mathieu 2026-12-08 12:34Z).
 // Présentation seule : aucune valeur recalculée (equity/PnL/frais viennent du ledger PAPER via project()).
 import React from "react";
 import "./pilote.css";
 import { EquityLine } from "./EquityLine";
 import {
-  usePilote, type PiloteCandle, type PiloteOrder, type PiloteState, type PilotePosition,
+  usePilote, type PiloteState,
 } from "../lib/piloteClient";
 
 const usd = (v: number | null | undefined, digits = 2) =>
@@ -58,40 +58,6 @@ function Tile({ label, value, sub, t }: { label: string; value: string; sub?: st
   return <div className="pilote-tile" data-tone={t}><dt>{label}</dt><dd>{value}{sub && <small>{sub}</small>}</dd></div>;
 }
 
-/** C — bougies 1h des dernières 48 h, ordres PAPER posés dessus, stop/objectif des positions en lignes. */
-function Candles({ candles, orders, positions }: { candles: PiloteCandle[]; orders: PiloteOrder[]; positions: PilotePosition[] }) {
-  if (!candles.length) return <p className="pilote-muted">Bougies non publiées.</p>;
-  const levels = positions.flatMap(p => [p.stop, p.target, p.entry]);
-  const lo = Math.min(...candles.map(c => c.low), ...levels), hi = Math.max(...candles.map(c => c.high), ...levels);
-  const span = hi - lo || 1, w = 480, h = 160, step = w / candles.length, bw = Math.max(1.5, step * 0.62);
-  const y = (v: number) => 6 + (1 - (v - lo) / span) * (h - 12);
-  const t0 = candles[0].ts_ms, t1 = candles[candles.length - 1].ts_ms + 3_600_000;
-  const xAt = (ms: number) => ((ms - t0) / (t1 - t0)) * w;
-  const shown = orders.filter(o => o.ts_ms >= t0 && o.ts_ms <= t1);
-  return <figure className="pilote-chart pilote-candles" data-testid="pilote-candles">
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img"
-      aria-label={`Bougies 1h BTC/USDT, ${candles.length} heures, ${shown.length} ordre(s) PAPER`}>
-      {candles.map((c, i) => {
-        const cx = i * step + step / 2, up = c.close >= c.open;
-        return <g key={c.ts_ms} data-dir={up ? "up" : "down"}>
-          <line x1={cx} x2={cx} y1={y(c.high)} y2={y(c.low)} />
-          <rect x={cx - bw / 2} width={bw} y={y(Math.max(c.open, c.close))} height={Math.max(1, Math.abs(y(c.open) - y(c.close)))} />
-        </g>;
-      })}
-      {positions.map(p => <g key={p.trade_id} className="pilote-levels">
-        <line x1="0" x2={w} y1={y(p.stop)} y2={y(p.stop)} data-level="stop" />
-        <line x1="0" x2={w} y1={y(p.target)} y2={y(p.target)} data-level="target" />
-      </g>)}
-      {shown.map(o => {
-        const cx = xAt(o.ts_ms), cy = y(o.price);
-        return <path key={o.order_id} data-side={o.side} className="pilote-order"
-          d={o.side === "BUY" ? `M${cx} ${cy + 2} l-5 9 h10 Z` : `M${cx} ${cy - 2} l-5 -9 h10 Z`} />;
-      })}
-    </svg>
-    <figcaption><span>{dayHour(t0)}</span><span>▲ achat · ▼ vente · pointillés : stop / objectif</span><span>{hhmm(t1)} UTC</span></figcaption>
-  </figure>;
-}
-
 /** E — répartition cash libre / capital engagé par stratégie (vraie « part d'un tout »). */
 function Allocation({ s }: { s: PiloteState }) {
   const parts = Object.entries(s.strategies).filter(([, v]) => v.engaged > 0).map(([k, v]) => ({ k, v: v.engaged }));
@@ -117,35 +83,69 @@ function Allocation({ s }: { s: PiloteState }) {
   </figure>;
 }
 
+/** 2026-12-09 (lot 5) : jauge horizontale « valeur / limite » ; inconnu reste « — », jamais 0. */
+function Gauge({ label, value, limit, unit = "%", sub }: { label: string; value: number | null; limit: number | null; unit?: string; sub?: string }) {
+  const ratio = value === null || !limit ? null : Math.min(1, Math.max(0, value / limit));
+  const level = ratio === null ? "unknown" : ratio >= 1 ? "full" : ratio >= 0.7 ? "high" : "ok";
+  const fmt = (v: number | null) => v === null ? "—" : `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })}${unit === "%" ? " %" : ""}`;
+  return <div className="pilote-gauge" data-level={level}>
+    <div className="pilote-gauge-head"><span>{label}</span><b>{fmt(value)} <small>/ {fmt(limit)}</small></b></div>
+    <div className="pilote-gauge-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={limit ?? undefined} aria-valuenow={value ?? undefined}>
+      <span style={{ inlineSize: `${ratio === null ? 0 : ratio * 100}%` }} /></div>
+    {sub && <small className="pilote-gauge-sub">{sub}</small>}
+  </div>;
+}
+
+/** Les étapes du MDL, chacune avec ce qu'elle a fait au dernier tick (valeurs publiées, jamais recalculées). */
+function Chain({ s }: { s: PiloteState }) {
+  const strategies = Object.values(s.strategies);
+  const decided = strategies.filter(v => v.last_decision).length;
+  const entries = strategies.filter(v => v.last_decision && v.last_decision.action.startsWith("ENTER")).length;
+  const pairs = s.universe?.length ?? (s.roster ? Object.keys(s.roster.pairs).length : null);
+  const benched = s.roster?.benched.length ?? null;
+  const stale = s.guards ? Object.keys(s.guards.stale_data.stale_symbols).length : null;
+  const refusedTotal = Object.values(s.refused_entries ?? {}).reduce((a, b) => a + b, 0);
+  const steps = [
+    { k: "obs", n: "1", t: "Observer", d: "MEO + bougies", v: s.meo_status === "VERIFIED" ? "MEO vérifié" : `MEO ${s.meo_status === "UNKNOWN" ? "inconnu" : s.meo_status}`,
+      f: `${pairs ?? "—"} actifs · ${stale === null ? "fraîcheur inconnue" : stale ? `${stale} périmé(s)` : "données à jour"}`, ok: s.meo_status === "VERIFIED" && !stale },
+    { k: "dec", n: "2", t: "Décider", d: "stratégies", v: `${decided} / ${strategies.length} ont décidé`, f: `${entries} veulent entrer`, ok: decided > 0 },
+    { k: "sel", n: "3", t: "Sélectionner", d: "roster", v: s.roster ? `${benched} couple(s) écarté(s)` : "pas de roster", f: s.roster ? `empreinte ${s.roster.roster_sha256.slice(0, 8)}` : "toutes autorisées", ok: true },
+    { k: "grd", n: "4", t: "Filtrer", d: "garde-fous", v: s.guards?.daily_loss.blocked ? "Entrées bloquées" : "Entrées ouvertes", f: `${refusedTotal} refus cumulés`, ok: !s.guards?.daily_loss.blocked },
+    { k: "exe", n: "5", t: "Exécuter", d: `PAPER · ${s.entry_mode === "LIMIT" ? "ordres limites" : s.entry_mode ?? "au marché"}`,
+      v: `${(s.pending_orders ?? []).length} ordre(s) en attente`, f: `frais payés ${usd(s.capital.fees_paid)}`, ok: true },
+    { k: "mgt", n: "6", t: "Gérer", d: "positions et risque", v: `${s.positions.length} / ${s.risk.max_open} positions`, f: `drawdown ${pct(s.capital.drawdown_pct)}`, ok: s.positions.length <= s.risk.max_open },
+  ];
+  return <ol className="pilote-chain" aria-label="Chaîne du MDL" data-testid="pilote-chain">
+    {steps.map(st => <li key={st.k} data-ok={st.ok ? "true" : "false"}>
+      <span className="pilote-chain-n">{st.n}</span><strong>{st.t}</strong><small>{st.d}</small>
+      <b>{st.v}</b><span className="pilote-chain-f">{st.f}</span></li>)}
+  </ol>;
+}
+
 function Body({ s }: { s: PiloteState }) {
   const c = s.capital;
   const ageMin = s.written_ms ? Math.round((Date.now() - s.written_ms) / 60_000) : null;
   const stale = ageMin !== null && ageMin > 75;
   const strategies = Object.entries(s.strategies);
+  const refusals = Object.entries(s.refused_entries ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  const g = s.guards;
+  const benchedOf = (id: string) => s.roster ? s.roster.benched.filter(([, sid]) => sid === id).length : null;
+  const pairs = s.universe?.length ?? null;
   return <>
-    {/* 2026-12-09 (simplification) : une seule ligne d'état ; l'époque PAPER reste dans la source. */}
     <p className="pilote-status-line" data-testid="pilote-guards">
       <span data-meo={s.meo_status} data-alert={s.meo_status !== "VERIFIED" ? "true" : undefined}>
         MEO · {s.meo_status === "VERIFIED" ? "vérifié" : s.meo_status === "UNKNOWN" ? "inconnu" : s.meo_status}</span>
       <span data-alert={stale || !s.as_of_ms ? "true" : undefined}>
         {s.as_of_ms ? `Décision de ${hhmm(s.as_of_ms)} UTC` : "Aucune décision"}{ageMin !== null ? ` (il y a ${ageMin} min)` : ""}
         {s.universe?.length ? ` · ${s.universe.length} actifs` : ` · ${s.symbol}`}</span>
-      {s.guards && <>
-        <span data-alert={s.guards.daily_loss.blocked ? "true" : undefined}>
-          Perte du jour {s.guards.daily_loss.loss_pct === null ? "—" : pct(s.guards.daily_loss.loss_pct * 100)} / {pct(s.guards.daily_loss.limit_pct * 100, 0)}
-          {s.guards.daily_loss.blocked ? " · entrées bloquées" : ""}</span>
-        {s.guards.risk_budget.limit_pct !== null && <span>
-          Risque engagé {s.guards.risk_budget.used_pct === null ? "—" : pct(s.guards.risk_budget.used_pct * 100)} / {pct(s.guards.risk_budget.limit_pct * 100, 0)}</span>}
-        {(() => {
-          const off = Object.keys(s.guards.stale_data.stale_symbols);
-          return <span data-alert={off.length ? "true" : undefined}>
-            {off.length ? `Données périmées : ${off.map(x => x.replace("/USDT", "")).join(", ")}` : "Données à jour"}</span>;
-        })()}
-      </>}
+      <span>Époque {s.paper_epoch_id} · PAPER</span>
     </p>
     {stale && <p className="pilote-warn" role="status">Le moteur n'a pas publié depuis plus d'une heure : valeurs du dernier tick connu.</p>}
 
-    <section className="pilote-band" aria-label="Capital">
+    <Chain s={s} />
+
+    <section className="pilote-card pilote-band" aria-label="Capital">
+      <h3>Capital PAPER</h3>
       <dl className="pilote-tiles">
         <Tile label="Capital" value={`${usd(c.equity)} USDT`} sub={`départ ${usd(c.initial, 0)}`} />
         <Tile label="ROI" value={pct(c.roi_pct)} t={tone(c.roi_pct)} />
@@ -158,11 +158,15 @@ function Body({ s }: { s: PiloteState }) {
     </section>
 
     <div className="pilote-grid">
-      <section className="pilote-card pilote-wide" aria-label="Prix et ordres">
-        <h3>{s.candles_symbol ?? s.symbol} · 48 h <small>dernier {usd(s.mark_price ?? s.marks?.[s.candles_symbol ?? ""] ?? null)}</small></h3>
-        <Candles candles={s.candles_1h ?? []}
-          orders={(s.recent_orders ?? []).filter(o => !o.symbol || o.symbol === (s.candles_symbol ?? s.symbol))}
-          positions={s.positions.filter(p => !p.symbol || p.symbol === (s.candles_symbol ?? s.symbol))} />
+      <section className="pilote-card" aria-label="Garde-fous" data-testid="pilote-gauges">
+        <h3>Garde-fous <small>ce qui peut bloquer une entrée</small></h3>
+        <Gauge label="Perte du jour" value={g?.daily_loss.loss_pct == null ? null : g.daily_loss.loss_pct * 100} limit={g ? g.daily_loss.limit_pct * 100 : null}
+          sub={g?.daily_loss.blocked ? "limite atteinte : entrées bloquées" : `${g?.daily_loss.refused ?? 0} refus`} />
+        <Gauge label="Risque engagé" value={g?.risk_budget.used_pct == null ? null : g.risk_budget.used_pct * 100} limit={g?.risk_budget.limit_pct == null ? null : g.risk_budget.limit_pct * 100}
+          sub={`${g?.risk_budget.refused ?? 0} refus`} />
+        <Gauge label="Positions ouvertes" value={s.positions.length} limit={s.risk.max_open} unit="" />
+        <Gauge label="Actifs aux données périmées" value={g ? Object.keys(g.stale_data.stale_symbols).length : null} limit={pairs} unit=""
+          sub={g && Object.keys(g.stale_data.stale_symbols).length ? Object.keys(g.stale_data.stale_symbols).map(x => x.replace("/USDT", "")).join(", ") : `${g?.stale_data.refused ?? 0} refus`} />
       </section>
       <section className="pilote-card" aria-label="Répartition du capital">
         <h3>Répartition</h3>
@@ -170,49 +174,47 @@ function Body({ s }: { s: PiloteState }) {
       </section>
     </div>
 
+    <section className="pilote-card" aria-label="Stratégies" data-testid="pilote-strategies">
+      <h3>Stratégies <small>le Pilote choisit parmi {strategies.length}{s.roster ? ` · roster ${s.roster.roster_sha256.slice(0, 8)}` : ""}</small></h3>
+      <div className="pilote-scroll"><table className="pilote-table">
+        <thead><tr><th scope="col">Stratégie</th><th scope="col">Dernière décision</th><th scope="col">Actifs</th>
+          <th scope="col">Ouvertes</th><th scope="col">Trades</th><th scope="col">Réussite</th><th scope="col">R moyen</th><th scope="col">PnL</th></tr></thead>
+        <tbody>{strategies.map(([id, v]) => {
+          const d = v.last_decision, off = benchedOf(id);
+          return <tr key={id} data-active={v.open > 0 ? "true" : undefined}>
+            <th scope="row" title={id}>{STRATEGY_LABELS[id] ?? id}</th>
+            <td className="pilote-decision" data-action={d?.action}>{d ? ACTION_LABELS[d.action] ?? d.action : "Pas encore décidé"}
+              {d?.refused && <small title={d.refused}> · {REFUSAL_LABELS[d.refused] ?? d.refused}</small>}</td>
+            <td data-testid="pilote-roster">{off === null ? "tous" : off ? `${off} écarté(s)` : "tous"}</td>
+            <td>{v.open}</td><td>{v.closed_trades}</td>
+            <td>{v.win_rate === null ? "—" : pct(v.win_rate * 100, 0)}</td>
+            <td>{v.avg_r === null ? "—" : v.avg_r.toFixed(2)}</td>
+            <td data-tone={tone(v.pnl)}>{signed(v.pnl)}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+    </section>
+
     <section className="pilote-card" aria-label="Positions ouvertes" data-testid="pilote-positions">
       <h3>Positions ouvertes <small>{s.positions.length} / {s.risk.max_open}</small></h3>
       {s.positions.length === 0 ? <p className="pilote-muted">Aucune position : aucune stratégie n'a d'entrée validée en ce moment.</p> :
-        <div className="pilote-positions">{s.positions.map(p => <article key={p.trade_id} className="pilote-position" data-side={p.side}>
-          <header><span className="pilote-side">{p.side === "LONG" ? "ACHAT" : "VENTE"}{p.symbol ? ` ${p.symbol.replace("/USDT", "")}` : ""}</span><span>{STRATEGY_LABELS[p.strategy] ?? p.strategy}</span>
-            <strong data-tone={tone(p.unrealized)}>{signed(p.unrealized)}</strong></header>
-          <dl>
-            <div><dt>Entrée</dt><dd>{usd(p.entry)}</dd></div>
-            <div><dt>Stop</dt><dd>{usd(p.stop)}</dd></div>
-            <div><dt>Objectif</dt><dd>{usd(p.target)}</dd></div>
-            <div><dt>Taille</dt><dd>{usd(p.principal, 0)}</dd></div>
-            <div><dt>Risque</dt><dd>{pct(p.risk_pct * 100)}</dd></div>
-            <div><dt>Fin max</dt><dd>{dayHour(p.expires_ms)}</dd></div>
-          </dl>
-        </article>)}</div>}
+        <div className="pilote-scroll"><table className="pilote-table">
+          <thead><tr><th scope="col">Sens</th><th scope="col">Actif</th><th scope="col">Stratégie</th><th scope="col">Entrée</th><th scope="col">Stop</th>
+            <th scope="col">Objectif</th><th scope="col">Taille</th><th scope="col">Risque</th><th scope="col">Fin max</th><th scope="col">Latent</th></tr></thead>
+          <tbody>{s.positions.map(p => <tr key={p.trade_id} data-side={p.side}>
+            <td className="pilote-side">{p.side === "LONG" ? "ACHAT" : "VENTE"}</td><td>{p.symbol ?? s.symbol}</td>
+            <td>{STRATEGY_LABELS[p.strategy] ?? p.strategy}</td><td>{usd(p.entry)}</td><td>{usd(p.stop)}</td><td>{usd(p.target)}</td>
+            <td>{usd(p.principal, 0)}</td><td>{pct(p.risk_pct * 100)}</td><td>{dayHour(p.expires_ms)}</td>
+            <td data-tone={tone(p.unrealized)}>{signed(p.unrealized)}</td></tr>)}</tbody>
+        </table></div>}
     </section>
 
-    <section className="pilote-card" aria-label="Stratégies" data-testid="pilote-strategies">
-      <h3>Stratégies <small>le Pilote choisit parmi {strategies.length}</small></h3>
-      <div className="pilote-strategies">{strategies.map(([id, v]) => {
-        const d = v.last_decision;
-        return <article key={id} className="pilote-strategy" data-active={v.open > 0 ? "true" : undefined}>
-          <header><strong title={id}>{STRATEGY_LABELS[id] ?? id}</strong></header>
-          <p className="pilote-decision" data-action={d?.action}>
-            {d ? ACTION_LABELS[d.action] ?? d.action : "Pas encore décidé"}
-            {d?.refused && <small title={d.refused}> · refusé : {REFUSAL_LABELS[d.refused] ?? d.refused}</small>}
-          </p>
-          {s.roster && (() => {
-            const off = s.roster.benched.filter(([, sid]) => sid === id).map(([sym]) => sym.replace("/USDT", ""));
-            return <p className="pilote-muted" data-testid="pilote-roster">
-              {off.length ? `Écartée sur ${off.length} actif(s)` : "Autorisée sur tous les actifs"}
-            </p>;
-          })()}
-          <dl>
-            <div><dt>Trades</dt><dd>{v.closed_trades}</dd></div>
-            <div><dt>Réussite</dt><dd>{v.win_rate === null ? "—" : pct(v.win_rate * 100, 0)}</dd></div>
-            <div><dt>R moyen</dt><dd>{v.avg_r === null ? "—" : v.avg_r.toFixed(2)}</dd></div>
-            <div><dt>PnL</dt><dd data-tone={tone(v.pnl)}>{signed(v.pnl)}</dd></div>
-          </dl>
-        </article>;
-      })}</div>
+    <section className="pilote-card" aria-label="Refus" data-testid="pilote-refusals">
+      <h3>Pourquoi le Pilote n'est pas entré <small>refus cumulés sur l'époque</small></h3>
+      {refusals.length === 0 ? <p className="pilote-muted">Aucun refus publié.</p> :
+        <table className="pilote-table pilote-refusals"><tbody>{refusals.map(([code, n]) => <tr key={code}>
+          <th scope="row" title={code}>{REFUSAL_LABELS[code] ?? code}</th><td>{n}</td></tr>)}</tbody></table>}
     </section>
-
   </>;
 }
 

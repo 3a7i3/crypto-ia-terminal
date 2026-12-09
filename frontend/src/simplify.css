@@ -237,3 +237,45 @@ html:has(.gap-bar) { scroll-padding-bottom: 60px; }
 .home-table tr[data-tone="up"] td:last-child { color: #5fd4a8; }
 .home-table tr[data-tone="down"] td:last-child { color: #f87171; }
 .gap-bar { inset-inline: 0; left: 0; right: 0; inline-size: 100vw; bottom: 0; z-index: 1000; }
+
+/* 2026-12-09 lot 5 — Pilote dans un seul cadre sombre, chaîne du MDL, jauges, tableaux. */
+.pilote { background: #111b26; border: 1px solid #263646; border-radius: .6rem; padding: 1rem 1.2rem 1.2rem; color: #e6edf3;
+  --bg-card: transparent; --bg-card-soft: transparent; --bg-border: rgba(226, 236, 245, .3); --bg-border-strong: #5b7085;
+  --text-pri: #e6edf3; --text-sec: #c3d0dc; --text-muted: #9fb0c3; --heading: #f3f7fa; --ok: #5fd4a8; --danger: #f87171; --warn: #f2c46d;
+  --accent: #7dd3fc; --accent-dim: rgba(125, 211, 252, .14); --cyan: #4cc9f0; --violet: #a78bfa; --tint-line: #263646;
+  --market-long: #38bdf8; --market-short: #c084fc; --shadow-card: none; }
+.pilote .pilote-card, .pilote .pilote-band { border: 1px solid rgba(226, 236, 245, .3); border-radius: 8px; background: transparent; box-shadow: none; }
+.pilote .pilote-status-line span { color: #c3d0dc; }
+.pilote-equity polyline { stroke: #7dd3fc; stroke-width: 1.5; }
+.pilote-chain { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5rem; }
+.pilote-chain li { display: grid; gap: .15rem; padding: .6rem .7rem; border: 1px solid rgba(226, 236, 245, .3); border-top: 3px solid #5fd4a8; border-radius: 8px; }
+.pilote-chain li[data-ok="false"] { border-top-color: #f2c46d; }
+.pilote-chain-n { font: .7rem ui-monospace, monospace; color: #9fb0c3; }
+.pilote-chain strong { font-size: .95rem; }
+.pilote-chain small, .pilote-chain-f { color: #9fb0c3; font-size: .76rem; }
+.pilote-chain b { font-size: .84rem; color: #e6edf3; }
+.pilote-gauge { margin: .2rem 0 .8rem; }
+.pilote-gauge-head { display: flex; justify-content: space-between; gap: .5rem; font-size: .85rem; color: #c3d0dc; }
+.pilote-gauge-head b { font: 600 .85rem ui-monospace, monospace; color: #e6edf3; }
+.pilote-gauge-head small { color: #9fb0c3; font-weight: 400; }
+.pilote-gauge-bar { block-size: 8px; margin-top: .3rem; border-radius: 4px; background: rgba(226, 236, 245, .12); overflow: hidden; }
+.pilote-gauge-bar span { display: block; block-size: 100%; background: #5fd4a8; border-radius: 4px; }
+.pilote-gauge[data-level="high"] .pilote-gauge-bar span { background: #f2c46d; }
+.pilote-gauge[data-level="full"] .pilote-gauge-bar span { background: #f87171; }
+.pilote-gauge-sub { color: #9fb0c3; font-size: .74rem; }
+.pilote-scroll { overflow-x: auto; }
+.pilote-table { inline-size: 100%; border-collapse: collapse; font-size: .84rem; }
+.pilote-table :is(th, td) { padding: .45rem .55rem; border: 1px solid rgba(226, 236, 245, .22); text-align: start; color: #e6edf3; white-space: nowrap; }
+.pilote-table thead th { color: #9fb0c3; font-weight: 600; font-size: .74rem; text-transform: uppercase; letter-spacing: .03em; }
+.pilote-table td { font-variant-numeric: tabular-nums; }
+.pilote-table tbody th { font-weight: 600; }
+.pilote-table tr[data-active="true"] th { color: #7dd3fc; }
+.pilote-table .pilote-decision small { color: #9fb0c3; }
+.pilote-table tr[data-side="LONG"] .pilote-side { color: #38bdf8; font-weight: 700; }
+.pilote-table tr[data-side="SHORT"] .pilote-side { color: #c084fc; font-weight: 700; }
+.pilote-refusals { max-inline-size: 32rem; }
+.pilote-refusals td { text-align: end; font-family: ui-monospace, monospace; }
+@media (max-width: 900px) { .pilote-chain { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pilote { padding: .8rem; } }
+.app-frame > .app-content { margin-block: 0; grid-column: 2; }
+.pilote, .pilote > *, .pilote-grid > * { min-inline-size: 0; }
+@media (max-width: 1280px) { .pilote-chain { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pilote-grid { grid-template-columns: 1fr; } .pilote-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
