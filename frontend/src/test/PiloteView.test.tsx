@@ -39,10 +39,12 @@ describe("PiloteView", () => {
     expect(screen.getByLabelText("Capital")).toHaveTextContent(/10\s120,50 USDT/);
     expect(screen.getByTestId("pilote-equity").querySelector("polyline")).not.toBeNull();
     expect(screen.queryByTestId("pilote-candles")).toBeNull();
-    expect(screen.getByTestId("pilote-chain").querySelectorAll("li")).toHaveLength(6);
+    expect(screen.queryByTestId("pilote-chain")).toBeNull();
+    expect(screen.getByTestId("pilote-risk")).toHaveTextContent("Perte du jour");
+    expect(screen.getByTestId("pilote-strategy-info")).toHaveTextContent("EMA50");
     expect(screen.getByTestId("pilote-gauges")).toHaveTextContent("Perte du jour");
     expect(within(screen.getByTestId("pilote-positions")).getByText("VENTE")).toBeInTheDocument();
-    expect(within(screen.getByTestId("pilote-strategies")).getByText("Tendance (momentum)")).toBeInTheDocument();
+    expect(within(screen.getByTestId("pilote-strategies")).getAllByText("Tendance (momentum)")[0]).toBeInTheDocument();
     expect(screen.queryByTestId("pilote-trades")).toBeNull();
     expect(screen.getByText(/MEO · vérifié/)).toBeInTheDocument();
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;

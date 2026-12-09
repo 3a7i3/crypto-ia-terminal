@@ -39,7 +39,7 @@ try {
   // Absence stays explicit: the Pilote states its own deployment code and every stage stays unknown.
   await home.getByText(/SOURCE_NOT_DEPLOYED/).waitFor();
   assert((await home.getByRole("status").first().innerText()).includes("inconnue"),"Absence fabricated a running machine");
-  assert(await home.locator('[data-testid^="home-stage-"][data-status="OK"]').count()===0,"Absence fabricated a stage on time");
+  assert(await home.locator('[data-status="OK"]').count()===0,"Absence fabricated a state on time");
   // Vite development runs React StrictMode mount effects twice. Production
   // runs once; the home reads only the chain health, the Pilote state and the MEO market state.
   // The bottom gap band (lot 4c) also reads meo/spot-overview on every page: up to 2 readers × 2 mounts.

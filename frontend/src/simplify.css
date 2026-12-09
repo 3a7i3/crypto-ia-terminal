@@ -279,3 +279,10 @@ html:has(.gap-bar) { scroll-padding-bottom: 60px; }
 .app-frame > .app-content { margin-block: 0; grid-column: 2; }
 .pilote, .pilote > *, .pilote-grid > * { min-inline-size: 0; }
 @media (max-width: 1280px) { .pilote-chain { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pilote-grid { grid-template-columns: 1fr; } .pilote-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.pilote-explain { display: grid; gap: .5rem; margin: .9rem 0 0; }
+.pilote-explain div { border: 1px solid rgba(226, 236, 245, .22); border-radius: 6px; padding: .5rem .7rem; }
+.pilote-explain dt { font-weight: 600; font-size: .86rem; }
+.pilote-explain dd { margin: .15rem 0 0; color: #c3d0dc; font-size: .84rem; }
+.pilote-note { margin: .8rem 0 0; font-size: .84rem; color: #c3d0dc; }
+.pilote-rules th { inline-size: 12rem; color: #9fb0c3; font-weight: 500; vertical-align: top; }
+.pilote-rules td { white-space: normal; }

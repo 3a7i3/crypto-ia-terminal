@@ -96,30 +96,47 @@ function Gauge({ label, value, limit, unit = "%", sub }: { label: string; value:
   </div>;
 }
 
-/** Les étapes du MDL, chacune avec ce qu'elle a fait au dernier tick (valeurs publiées, jamais recalculées). */
-function Chain({ s }: { s: PiloteState }) {
-  const strategies = Object.values(s.strategies);
-  const decided = strategies.filter(v => v.last_decision).length;
-  const entries = strategies.filter(v => v.last_decision && v.last_decision.action.startsWith("ENTER")).length;
-  const pairs = s.universe?.length ?? (s.roster ? Object.keys(s.roster.pairs).length : null);
-  const benched = s.roster?.benched.length ?? null;
-  const stale = s.guards ? Object.keys(s.guards.stale_data.stale_symbols).length : null;
-  const refusedTotal = Object.values(s.refused_entries ?? {}).reduce((a, b) => a + b, 0);
-  const steps = [
-    { k: "obs", n: "1", t: "Observer", d: "MEO + bougies", v: s.meo_status === "VERIFIED" ? "MEO vérifié" : `MEO ${s.meo_status === "UNKNOWN" ? "inconnu" : s.meo_status}`,
-      f: `${pairs ?? "—"} actifs · ${stale === null ? "fraîcheur inconnue" : stale ? `${stale} périmé(s)` : "données à jour"}`, ok: s.meo_status === "VERIFIED" && !stale },
-    { k: "dec", n: "2", t: "Décider", d: "stratégies", v: `${decided} / ${strategies.length} ont décidé`, f: `${entries} veulent entrer`, ok: decided > 0 },
-    { k: "sel", n: "3", t: "Sélectionner", d: "roster", v: s.roster ? `${benched} couple(s) écarté(s)` : "pas de roster", f: s.roster ? `empreinte ${s.roster.roster_sha256.slice(0, 8)}` : "toutes autorisées", ok: true },
-    { k: "grd", n: "4", t: "Filtrer", d: "garde-fous", v: s.guards?.daily_loss.blocked ? "Entrées bloquées" : "Entrées ouvertes", f: `${refusedTotal} refus cumulés`, ok: !s.guards?.daily_loss.blocked },
-    { k: "exe", n: "5", t: "Exécuter", d: `PAPER · ${s.entry_mode === "LIMIT" ? "ordres limites" : s.entry_mode ?? "au marché"}`,
-      v: `${(s.pending_orders ?? []).length} ordre(s) en attente`, f: `frais payés ${usd(s.capital.fees_paid)}`, ok: true },
-    { k: "mgt", n: "6", t: "Gérer", d: "positions et risque", v: `${s.positions.length} / ${s.risk.max_open} positions`, f: `drawdown ${pct(s.capital.drawdown_pct)}`, ok: s.positions.length <= s.risk.max_open },
+/** 2026-12-09 (lot 5b) : ce que fait chaque stratégie, d'après research/decision_lab/strategies (code installé). */
+const STRATEGY_INFO: Record<string, { family: string; how: string }> = {
+  "S-MOM-1": { family: "Suivi de tendance", how: "Achète quand la tendance 4 h (clôture au-dessus de l'EMA50) et la 1 h (EMA20 > EMA50, élan > 1 % sur 96 h) montent ensemble ; vend dans le cas inverse." },
+  "S-MR-1": { family: "Retour à la moyenne", how: "Achète un excès de baisse (RSI < 30 et prix sous la bande de Bollinger basse), vend un excès de hausse (RSI > 70, bande haute) ; jamais contre une tendance 4 h établie." },
+  "S-VOL-1": { family: "Cassure de volatilité", how: "Entre quand la clôture sort du canal des 24 dernières heures et que l'amplitude de la bougie s'élargit ; une cassure sans élargissement est refusée." },
+  "S-ADV-1": { family: "Vote d'indicateurs (ancien Advisor)", how: "Reprend tel quel le moteur de l'ancien Advisor : score 0–100 (plusieurs unités de temps, régime, qualité, mémoire), entrée à partir de 70." },
+  "S-ADV-1M": { family: "Ancien Advisor + filtre MEO", how: "Même moteur que l'ancien Advisor, mais s'abstient si l'état de marché MEO n'est pas vérifié et sain." },
+  "S-CTRL-0": { family: "Témoin", how: "N'entre jamais : sert de référence pour voir si les autres stratégies font mieux que ne rien faire." },
+};
+const ROSTER_FR: Record<string, string> = { ACTIVE: "tient", BENCHED: "écartée", UNKNOWN: "à prouver" };
+
+function rosterCounts(s: PiloteState, id: string): Record<string, number> | null {
+  if (!s.roster) return null;
+  const out: Record<string, number> = {};
+  for (const bySid of Object.values(s.roster.pairs)) { const st = bySid[id]; if (st) out[st] = (out[st] ?? 0) + 1; }
+  return out;
+}
+
+const EXIT_FR: Record<string, string> = { STOP: "stop touché", TARGET: "objectif atteint", TIMEOUT: "durée max", EXPIRED: "durée max" };
+
+/** Règles de gestion du risque : valeurs publiées par le Pilote quand elles existent, sinon règle du moteur installé. */
+function RiskRules({ s }: { s: PiloteState }) {
+  const g = s.guards;
+  const rules: [string, string][] = [
+    ["Risque par trade", `${s.risk.mode === "ADAPTIVE" ? "adaptatif" : "fixe"}, entre ${pct(s.risk.floor_pct * 100, 1)} et ${pct(s.risk.ceiling_pct * 100, 1)} du capital ; dernier utilisé ${s.risk.last_used_pct === null ? "—" : pct(s.risk.last_used_pct * 100)}`],
+    ["Taille d'une position", "risque ÷ distance du stop, plafonnée par le cash disponible"],
+    ["Stop et objectif", "stop à 2 × ATR 1 h ; objectif à 2 fois la distance du stop (2 R) ; si les deux sont touchés dans la même heure, le stop est retenu"],
+    ["Durée", "sortie forcée après 48 h"],
+    ["Positions", `au plus ${s.risk.max_open} ouvertes, 2 par actif ; une seule par stratégie et par sens`],
+    ["Risque total", g?.risk_budget.limit_pct == null ? "pas de plafond publié" : `risque ouvert total ≤ ${pct(g.risk_budget.limit_pct * 100, 0)} du capital`],
+    ["Perte du jour", g ? `plus aucune entrée si le capital du jour baisse de ${pct(g.daily_loss.limit_pct * 100, 0)}` : "non publiée"],
+    ["Données périmées", g?.stale_data.max_age_h ? `pas d'entrée sur un actif dont la dernière bougie a plus de ${g.stale_data.max_age_h} h` : "contrôle non publié"],
+    ["Corrélation", "pas plus de 2 actifs corrélés (≥ 0,8 sur 72 h) exposés dans le même sens"],
+    ["Liquidité", "pas d'entrée sous 250 000 de volume sur 24 h ; remplissage limité à 5 % du volume de l'heure"],
+    ["Entrée", s.entry_mode === "LIMIT" ? "ordre limite légèrement sous le prix, valable 3 h, déplacé au plus 2 fois, retiré si le signal ou l'avantage disparaît" : "au marché"],
+    ["Renfort", "un ajout possible si la position gagne déjà 1 R, à moitié du risque ; le stop du groupe remonte à l'entrée"],
   ];
-  return <ol className="pilote-chain" aria-label="Chaîne du MDL" data-testid="pilote-chain">
-    {steps.map(st => <li key={st.k} data-ok={st.ok ? "true" : "false"}>
-      <span className="pilote-chain-n">{st.n}</span><strong>{st.t}</strong><small>{st.d}</small>
-      <b>{st.v}</b><span className="pilote-chain-f">{st.f}</span></li>)}
-  </ol>;
+  return <section className="pilote-card" aria-label="Gestion du risque" data-testid="pilote-risk">
+    <h3>Gestion du risque <small>les règles que le Pilote s'impose, PAPER</small></h3>
+    <table className="pilote-table pilote-rules"><tbody>{rules.map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td>{v}</td></tr>)}</tbody></table>
+  </section>;
 }
 
 function Body({ s }: { s: PiloteState }) {
@@ -129,7 +146,6 @@ function Body({ s }: { s: PiloteState }) {
   const strategies = Object.entries(s.strategies);
   const refusals = Object.entries(s.refused_entries ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
   const g = s.guards;
-  const benchedOf = (id: string) => s.roster ? s.roster.benched.filter(([, sid]) => sid === id).length : null;
   const pairs = s.universe?.length ?? null;
   return <>
     <p className="pilote-status-line" data-testid="pilote-guards">
@@ -141,8 +157,6 @@ function Body({ s }: { s: PiloteState }) {
       <span>Époque {s.paper_epoch_id} · PAPER</span>
     </p>
     {stale && <p className="pilote-warn" role="status">Le moteur n'a pas publié depuis plus d'une heure : valeurs du dernier tick connu.</p>}
-
-    <Chain s={s} />
 
     <section className="pilote-card pilote-band" aria-label="Capital">
       <h3>Capital PAPER</h3>
@@ -177,15 +191,16 @@ function Body({ s }: { s: PiloteState }) {
     <section className="pilote-card" aria-label="Stratégies" data-testid="pilote-strategies">
       <h3>Stratégies <small>le Pilote choisit parmi {strategies.length}{s.roster ? ` · roster ${s.roster.roster_sha256.slice(0, 8)}` : ""}</small></h3>
       <div className="pilote-scroll"><table className="pilote-table">
-        <thead><tr><th scope="col">Stratégie</th><th scope="col">Dernière décision</th><th scope="col">Actifs</th>
+        <thead><tr><th scope="col">Stratégie</th><th scope="col">Famille</th><th scope="col">Dernière décision</th><th scope="col">Sur les actifs</th>
           <th scope="col">Ouvertes</th><th scope="col">Trades</th><th scope="col">Réussite</th><th scope="col">R moyen</th><th scope="col">PnL</th></tr></thead>
         <tbody>{strategies.map(([id, v]) => {
-          const d = v.last_decision, off = benchedOf(id);
+          const d = v.last_decision, rc = rosterCounts(s, id);
           return <tr key={id} data-active={v.open > 0 ? "true" : undefined}>
             <th scope="row" title={id}>{STRATEGY_LABELS[id] ?? id}</th>
+            <td>{STRATEGY_INFO[id]?.family ?? "—"}</td>
             <td className="pilote-decision" data-action={d?.action}>{d ? ACTION_LABELS[d.action] ?? d.action : "Pas encore décidé"}
               {d?.refused && <small title={d.refused}> · {REFUSAL_LABELS[d.refused] ?? d.refused}</small>}</td>
-            <td data-testid="pilote-roster">{off === null ? "tous" : off ? `${off} écarté(s)` : "tous"}</td>
+            <td data-testid="pilote-roster">{rc === null ? "toutes autorisées" : ["ACTIVE", "BENCHED", "UNKNOWN"].filter(k => rc[k]).map(k => `${rc[k]} ${ROSTER_FR[k]}`).join(" · ") || "—"}</td>
             <td>{v.open}</td><td>{v.closed_trades}</td>
             <td>{v.win_rate === null ? "—" : pct(v.win_rate * 100, 0)}</td>
             <td>{v.avg_r === null ? "—" : v.avg_r.toFixed(2)}</td>
@@ -193,7 +208,15 @@ function Body({ s }: { s: PiloteState }) {
           </tr>;
         })}</tbody>
       </table></div>
+      <dl className="pilote-explain" data-testid="pilote-strategy-info">{strategies.map(([id]) => STRATEGY_INFO[id] && <div key={id}>
+        <dt>{STRATEGY_LABELS[id] ?? id}</dt><dd>{STRATEGY_INFO[id].how}</dd></div>)}</dl>
+      <p className="pilote-note"><b>Pourquoi une stratégie tient ou est écartée.</b> Chaque nuit de calcul, la fabrique rejoue chaque couple
+        actif × stratégie sur l'historique, fenêtre après fenêtre. Elle <b>tient</b> si au moins la moitié des fenêtres sont positives,
+        que la médiane est positive et que le pire drawdown reste sous 5 %. Elle est <b>écartée</b> sur cet actif si les preuves sont là
+        et mauvaises. Avec moins de 3 fenêtres ou 3 trades, elle reste <b>à prouver</b> : autorisée, le Pilote continue d'apprendre.</p>
     </section>
+
+    <RiskRules s={s} />
 
     <section className="pilote-card" aria-label="Positions ouvertes" data-testid="pilote-positions">
       <h3>Positions ouvertes <small>{s.positions.length} / {s.risk.max_open}</small></h3>
@@ -214,6 +237,19 @@ function Body({ s }: { s: PiloteState }) {
       {refusals.length === 0 ? <p className="pilote-muted">Aucun refus publié.</p> :
         <table className="pilote-table pilote-refusals"><tbody>{refusals.map(([code, n]) => <tr key={code}>
           <th scope="row" title={code}>{REFUSAL_LABELS[code] ?? code}</th><td>{n}</td></tr>)}</tbody></table>}
+    </section>
+
+    <section className="pilote-card" aria-label="Historique des trades" data-testid="pilote-history">
+      <h3>Historique des trades fermés <small>{s.closed_trades.length} trade(s) sur l'époque, le plus récent d'abord</small></h3>
+      {s.closed_trades.length === 0 ? <p className="pilote-muted">Aucun trade fermé sur cette époque.</p> :
+        <div className="pilote-scroll"><table className="pilote-table">
+          <thead><tr><th scope="col">Fermé</th><th scope="col">Actif</th><th scope="col">Stratégie</th><th scope="col">Sens</th>
+            <th scope="col">Entrée</th><th scope="col">Sortie</th><th scope="col">Motif</th><th scope="col">PnL</th></tr></thead>
+          <tbody>{[...s.closed_trades].sort((a, b) => b.closed_ms - a.closed_ms).slice(0, 30).map(t => <tr key={t.trade_id} data-side={t.side}>
+            <td>{dayHour(t.closed_ms)}</td><td>{t.symbol ?? s.symbol}</td><td>{STRATEGY_LABELS[t.strategy] ?? t.strategy}</td>
+            <td className="pilote-side">{t.side === "LONG" ? "ACHAT" : "VENTE"}</td><td>{usd(t.entry)}</td><td>{usd(t.exit)}</td>
+            <td>{EXIT_FR[t.exit_reason] ?? t.exit_reason}</td><td data-tone={tone(t.pnl)}>{signed(t.pnl)}</td></tr>)}</tbody>
+        </table></div>}
     </section>
   </>;
 }
