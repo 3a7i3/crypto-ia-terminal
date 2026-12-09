@@ -81,14 +81,14 @@ function useWidth(fallback: number): [React.RefObject<HTMLDivElement>, number] {
 /** Frise des 24 dernières heures : valorisations horaires, ordres, annulations et clôtures. */
 function Timeline({ s, now, failureAt }: { s: PiloteState; now: number; failureAt: number | null }) {
   const [box, w] = useWidth(600);
-  const t0 = now - DAY, lane = 30, top = 6, left = w < 480 ? 62 : 80;
+  const t0 = now - DAY, lane = 40, top = 6, left = w < 480 ? 104 : 130;
   const x = (ms: number) => left + ((ms - t0) / DAY) * (w - left - 10);
   const inside = (ms: number) => ms >= t0 && ms <= now;
   const ticks = [...new Set(s.equity_curve.map(p => p[0]).filter(t => typeof t === "number" && inside(t)))];
   const orders = (s.recent_orders ?? []).filter(o => inside(o.ts_ms));
   const cancelled = (s.cancelled_orders ?? []).filter(o => inside(o.cancelled_ms));
   const closed = s.closed_trades.filter(t => inside(t.closed_ms));
-  const lanes = ["Ticks", "Ordres", "Annulés", "Clôtures"];
+  const lanes = ["Tick horaire", "Ordres passés", "Ordres annulés", "Positions fermées"];
   const yOf = (i: number) => top + lane * i + lane / 2;
   const h = top * 2 + lane * lanes.length + 16;
   const hours = Array.from({ length: 5 }, (_, i) => t0 + i * 6 * HOUR);
@@ -123,8 +123,31 @@ function Timeline({ s, now, failureAt }: { s: PiloteState; now: number; failureA
         cx={x(t.closed_ms)} cy={yOf(3)} r="5">
         <title>Clôture {t.symbol ?? ""} · {t.pnl > 0 ? "+" : ""}{num(t.pnl)} USDT · {t.exit_reason} · {hhmm(t.closed_ms)} UTC</title></circle>)}
     </svg></div>
-    <p className="home-legend">● tick horaire · ▲ achat ▼ vente · ✕ ordre annulé · ● clôture (vert gain, rouge perte) · heures UTC</p>
+    <p className="home-legend">● tick réussi (rouge = échec) · ▲ achat ▼ vente · ✕ ordre annulé · ● position fermée (vert gain, rouge perte) · heures UTC</p>
+    <EventTable rows={[
+      ...orders.map(o => ({ t: o.ts_ms, kind: o.side === "BUY" ? "Achat" : "Vente", detail: `${o.symbol ?? s.symbol} à ${num(o.price)}` })),
+      ...cancelled.map(o => ({ t: o.cancelled_ms, kind: "Ordre annulé", detail: `${o.symbol ?? ""} · ${o.reason}` })),
+      ...closed.map(c => ({ t: c.closed_ms, kind: "Position fermée", detail: `${c.symbol ?? ""} · ${c.pnl > 0 ? "+" : ""}${num(c.pnl)} USDT · ${c.exit_reason}`, tone: c.pnl > 0 ? "up" : c.pnl < 0 ? "down" : undefined })),
+      ...(failureAt !== null && inside(failureAt) ? [{ t: failureAt, kind: "Tick en échec", detail: "valorisation non publiée", tone: "down" }] : []),
+    ]} ticks={ticks.length} />
   </figure>;
+}
+
+type Ev = { t: number; kind: string; detail: string; tone?: string };
+function EventTable({ rows, ticks }: { rows: Ev[]; ticks: number }) {
+  const list = [...rows].sort((a, b) => b.t - a.t).slice(0, 12);
+  return <table className="home-table" data-testid="home-events">
+    <caption>Événements des 24 h · {ticks} tick(s) horaire(s) réussi(s), le plus récent d'abord</caption>
+    <thead><tr><th scope="col">Heure UTC</th><th scope="col">Événement</th><th scope="col">Détail</th></tr></thead>
+    <tbody>{list.length ? list.map((r, i) => <tr key={`${r.t}-${i}`} data-tone={r.tone}>
+      <td>{hhmm(r.t)}</td><td>{r.kind}</td><td>{r.detail}</td></tr>)
+      : <tr><td colSpan={3}>Aucun ordre ni clôture sur 24 h.</td></tr>}</tbody>
+  </table>;
+}
+
+function KeyTable({ rows, label }: { rows: [string, string][]; label: string }) {
+  return <table className="home-table home-keys"><caption>{label}</caption>
+    <tbody>{rows.map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td>{v}</td></tr>)}</tbody></table>;
 }
 
 function Spark({ values, label }: { values: number[]; label: string }) {
@@ -133,7 +156,6 @@ function Spark({ values, label }: { values: number[]; label: string }) {
   const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${hi === lo ? h / 2 : 4 + (1 - (v - lo) / (hi - lo)) * (h - 8)}`).join(" ");
   return <>
     <svg className="home-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={label}>
-      <polygon className="home-spark-area" points={`0,${h} ${pts} ${w},${h}`} />
       <polygon className="home-spark-area" points={`0,${h} ${pts} ${w},${h}`} />
       <polyline points={pts} fill="none" /></svg>
     <p className="home-range">min {num(lo)} · max {num(hi)}</p>
@@ -150,6 +172,9 @@ function CapitalCard({ s }: { s: PiloteState }) {
     <p className="home-hero">{s.capital.equity === null ? "Inconnu" : `${num(s.capital.equity)} USDT`}
       <small data-tone={roi === null || roi === 0 ? "flat" : roi > 0 ? "up" : "down"}>{roi === null ? "ROI inconnu" : `${roi > 0 ? "+" : ""}${num(roi)} %`}</small></p>
     <Spark values={values} label={`Capital PAPER, ${values.length} valorisations`} />
+    {values.length > 1 && <KeyTable label="Capital PAPER en chiffres" rows={[
+      ["Départ de la courbe", `${num(values[0])} USDT`], ["Plus bas", `${num(Math.min(...values))} USDT`],
+      ["Plus haut", `${num(Math.max(...values))} USDT`], ["Valorisations", String(values.length)]]} />}
     <Link className="home-more" to="/paper-live/pilote">Voir le Pilote →</Link>
   </section>;
 }
@@ -161,6 +186,9 @@ function MarketCard({ s, spot }: { s: PiloteState | null; spot: SpotOverview | n
     <h2>Marché <small>{sym} · 48 h</small></h2>
     <p className="home-hero">{candles.length ? num(candles[candles.length - 1].close) : "Inconnu"}<small>dernier cours 1 h</small></p>
     <Spark values={candles.map(c => c.close)} label={`Clôtures horaires ${sym}, ${candles.length} heures`} />
+    {candles.length > 1 && <KeyTable label={`${sym} en chiffres`} rows={[
+      ["Il y a 48 h", num(candles[0].close)], ["Plus bas", num(Math.min(...candles.map(c => c.close)))],
+      ["Plus haut", num(Math.max(...candles.map(c => c.close)))], ["Heures publiées", String(candles.length)]]} />}
     {spot?.state?.sentence && <p className="home-sentence">{spot.state.sentence}</p>}
     <Link className="home-more" to="/paper-live/market">Voir le marché →</Link>
   </section>;

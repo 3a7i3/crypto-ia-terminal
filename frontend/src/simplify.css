@@ -217,3 +217,23 @@ html:has(.gap-bar) { scroll-padding-bottom: 60px; }
 .home .home-muted, .home .home-legend, .home .home-range, .home small { color: #9fb0c3; }
 .home .home-card:last-of-type, .home .home-stages { border-bottom: 0; }
 .app-sidebar { background: #2b3a4a; border-right-color: #3a4c5e; --bg-hover: #34465a; }
+
+/* 2026-12-09 lot 4e — cadres clairs, tableau sous chaque graphique, frise plus lisible, bande collée en bas. */
+.home { padding: 1rem 1.2rem 1.2rem; display: grid; gap: 1rem; }
+.home .home-headline { border-bottom: 0; padding: 0; }
+.home .home-card, .home .home-stages { border: 1px solid rgba(226, 236, 245, .35) !important; border-radius: 8px; padding: 1rem !important; }
+.home .home-grid { gap: 1rem; }
+.home .home-grid > .home-card + .home-card { border-inline-start: 1px solid rgba(226, 236, 245, .35); }
+.home-lane-label { font-size: 12.5px; fill: #c3d0dc; }
+.home-axis { font-size: 12px; }
+.home-lane { stroke: rgba(226, 236, 245, .22); }
+.home-table { inline-size: 100%; border-collapse: collapse; margin-top: .8rem; font-size: .85rem; }
+.home-table caption { text-align: start; color: #9fb0c3; font-size: .8rem; padding-bottom: .35rem; }
+.home-table :is(th, td) { padding: .4rem .55rem; border: 1px solid rgba(226, 236, 245, .25); text-align: start; color: #e6edf3; }
+.home-table thead th { color: #9fb0c3; font-weight: 600; font-size: .78rem; }
+.home-table td:first-child { font-family: ui-monospace, monospace; white-space: nowrap; }
+.home-keys th { color: #9fb0c3; font-weight: 500; inline-size: 45%; }
+.home-keys td { font-family: ui-monospace, monospace; text-align: end; }
+.home-table tr[data-tone="up"] td:last-child { color: #5fd4a8; }
+.home-table tr[data-tone="down"] td:last-child { color: #f87171; }
+.gap-bar { inset-inline: 0; left: 0; right: 0; inline-size: 100vw; bottom: 0; z-index: 1000; }

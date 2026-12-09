@@ -2,6 +2,7 @@
 // GET seul (meo/spot-overview). Valeurs du producteur (mid_diff_bp) ; la variation affichée est la différence
 // entre deux relevés publiés successifs, pour signaler un mouvement, jamais une décision.
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { fetchSpotOverview, formatSignedBp, type SpotRow } from "../lib/meoSpot";
 import { MARKET_HOME_PATH } from "../lib/moduleNavigation";
@@ -52,7 +53,7 @@ export function GapTickerBar({ load = fetchSpotOverview, refreshMs = TICKER_REFR
       <small>{d === undefined ? "" : d >= 0 ? "MEXC plus cher" : "Kraken plus cher"}</small>
     </span>;
   };
-  return <div className="gap-bar" data-testid="gap-bar" role="region" aria-label="Écarts de prix Kraken / MEXC">
+  return createPortal(<div className="gap-bar" data-testid="gap-bar" role="region" aria-label="Écarts de prix Kraken / MEXC">
     <Link className="gap-bar-label" to={MARKET_HOME_PATH}>KRAKEN · MEXC</Link>
     <div className="gap-bar-window">
       {items === null ? <span className="gap-bar-chip is-muted">Écarts indisponibles pour l’instant</span>
@@ -61,5 +62,5 @@ export function GapTickerBar({ load = fetchSpotOverview, refreshMs = TICKER_REFR
           {items.map(it => chip(it, it.row.pair))}{items.map(it => chip(it, `d-${it.row.pair}`, true))}
         </div>}
     </div>
-  </div>;
+  </div>, document.body);
 }
