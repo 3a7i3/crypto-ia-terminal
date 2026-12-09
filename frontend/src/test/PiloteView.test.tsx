@@ -42,7 +42,7 @@ describe("PiloteView", () => {
     expect(screen.queryByTestId("pilote-chain")).toBeNull();
     expect(screen.getByTestId("pilote-risk")).toHaveTextContent("Perte du jour");
     expect(screen.getByTestId("pilote-strategy-info")).toHaveTextContent("EMA50");
-    expect(screen.getByTestId("pilote-gauges")).toHaveTextContent("Perte du jour");
+    expect(screen.getByTestId("pilote-slots").children.length).toBeGreaterThan(0);
     expect(within(screen.getByTestId("pilote-positions")).getByText("VENTE")).toBeInTheDocument();
     expect(within(screen.getByTestId("pilote-strategies")).getAllByText("Tendance (momentum)")[0]).toBeInTheDocument();
     expect(screen.queryByTestId("pilote-trades")).toBeNull();

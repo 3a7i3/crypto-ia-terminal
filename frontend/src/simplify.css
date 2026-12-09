@@ -286,3 +286,30 @@ html:has(.gap-bar) { scroll-padding-bottom: 60px; }
 .pilote-note { margin: .8rem 0 0; font-size: .84rem; color: #c3d0dc; }
 .pilote-rules th { inline-size: 12rem; color: #9fb0c3; font-weight: 500; vertical-align: top; }
 .pilote-rules td { white-space: normal; }
+/* lot 5c — risque sans légende */
+.pilote-risk { display: grid; gap: .85rem; }
+.risk-row { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 12rem; align-items: center; gap: .8rem; }
+.risk-label { color: #c3d0dc; font-size: .88rem; }
+.risk-end { color: #9fb0c3; font: .8rem ui-monospace, monospace; text-align: end; }
+.risk-stack { display: flex; block-size: 34px; border-radius: 6px; overflow: hidden; background: rgba(226,236,245,.06); gap: 2px; }
+.risk-stack span { display: flex; align-items: center; justify-content: center; min-inline-size: 0; overflow: hidden; white-space: nowrap;
+  font: 600 .76rem ui-monospace, monospace; color: #0b111c; background: #38bdf8; }
+.risk-stack span[data-side="SHORT"] { background: #c084fc; }
+.risk-stack .risk-free { background: repeating-linear-gradient(45deg, rgba(95,212,168,.18) 0 6px, rgba(95,212,168,.08) 6px 12px); color: #5fd4a8; }
+.risk-slots { display: flex; gap: 4px; }
+.risk-slots span { flex: 1; block-size: 30px; border-radius: 5px; border: 1px dashed rgba(226,236,245,.3); display: flex; align-items: center;
+  justify-content: center; font: 600 .7rem ui-monospace, monospace; color: #0b111c; overflow: hidden; }
+.risk-slots span[data-side="LONG"] { background: #38bdf8; border-style: solid; border-color: #38bdf8; }
+.risk-slots span[data-side="SHORT"] { background: #c084fc; border-style: solid; border-color: #c084fc; }
+.risk-track { block-size: 14px; border-radius: 7px; background: rgba(226,236,245,.1); overflow: hidden; }
+.risk-track span { display: block; block-size: 100%; background: #5fd4a8; }
+.risk-track[data-level="high"] span { background: #f2c46d; } .risk-track[data-level="full"] span { background: #f87171; }
+.risk-range { position: relative; block-size: 14px; border-radius: 7px; background: linear-gradient(90deg, rgba(95,212,168,.35), rgba(242,196,109,.45)); }
+.risk-range i { position: absolute; inset-block: -5px; inline-size: 4px; margin-inline-start: -2px; border-radius: 2px; background: #f3f7fa; }
+.risk-range-lo, .risk-range-hi { position: absolute; top: 17px; font: .68rem ui-monospace, monospace; color: #9fb0c3; }
+.risk-range-lo { inset-inline-start: 0; } .risk-range-hi { inset-inline-end: 0; }
+.risk-chip { justify-self: start; padding: .25rem .7rem; border-radius: 999px; font-size: .82rem; background: rgba(95,212,168,.15); color: #5fd4a8; }
+.risk-chip[data-ok="false"] { background: rgba(242,196,109,.15); color: #f2c46d; }
+.pilote-more summary { cursor: pointer; color: #9fb0c3; font-size: .85rem; min-block-size: 44px; display: flex; align-items: center; }
+@media (max-width: 700px) { .risk-row { grid-template-columns: 1fr; gap: .3rem; } .risk-end { text-align: start; } }
+.risk-stack span { min-inline-size: 3.2rem; flex-shrink: 0; } .risk-stack .risk-free { flex-shrink: 1; min-inline-size: 0; }

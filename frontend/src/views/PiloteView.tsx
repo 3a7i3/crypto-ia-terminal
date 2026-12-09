@@ -83,18 +83,6 @@ function Allocation({ s }: { s: PiloteState }) {
   </figure>;
 }
 
-/** 2026-12-09 (lot 5) : jauge horizontale « valeur / limite » ; inconnu reste « — », jamais 0. */
-function Gauge({ label, value, limit, unit = "%", sub }: { label: string; value: number | null; limit: number | null; unit?: string; sub?: string }) {
-  const ratio = value === null || !limit ? null : Math.min(1, Math.max(0, value / limit));
-  const level = ratio === null ? "unknown" : ratio >= 1 ? "full" : ratio >= 0.7 ? "high" : "ok";
-  const fmt = (v: number | null) => v === null ? "—" : `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })}${unit === "%" ? " %" : ""}`;
-  return <div className="pilote-gauge" data-level={level}>
-    <div className="pilote-gauge-head"><span>{label}</span><b>{fmt(value)} <small>/ {fmt(limit)}</small></b></div>
-    <div className="pilote-gauge-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={limit ?? undefined} aria-valuenow={value ?? undefined}>
-      <span style={{ inlineSize: `${ratio === null ? 0 : ratio * 100}%` }} /></div>
-    {sub && <small className="pilote-gauge-sub">{sub}</small>}
-  </div>;
-}
 
 /** 2026-12-09 (lot 5b) : ce que fait chaque stratégie, d'après research/decision_lab/strategies (code installé). */
 const STRATEGY_INFO: Record<string, { family: string; how: string }> = {
@@ -133,9 +121,61 @@ function RiskRules({ s }: { s: PiloteState }) {
     ["Entrée", s.entry_mode === "LIMIT" ? "ordre limite légèrement sous le prix, valable 3 h, déplacé au plus 2 fois, retiré si le signal ou l'avantage disparaît" : "au marché"],
     ["Renfort", "un ajout possible si la position gagne déjà 1 R, à moitié du risque ; le stop du groupe remonte à l'entrée"],
   ];
-  return <section className="pilote-card" aria-label="Gestion du risque" data-testid="pilote-risk">
-    <h3>Gestion du risque <small>les règles que le Pilote s'impose, PAPER</small></h3>
+  return <details className="pilote-more"><summary>Toutes les règles de risque</summary>
     <table className="pilote-table pilote-rules"><tbody>{rules.map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td>{v}</td></tr>)}</tbody></table>
+  </details>;
+}
+
+/** 2026-12-09 (lot 5c) : le risque en un coup d'œil, sans légende. Chaque barre dit elle-même ce qu'elle mesure. */
+function RiskPanel({ s }: { s: PiloteState }) {
+  const g = s.guards;
+  const cap = g?.risk_budget.limit_pct == null ? null : g.risk_budget.limit_pct * 100;
+  const used = s.positions.map(p => ({ k: p.trade_id, name: (p.symbol ?? s.symbol).replace(/\/USDT$/, ""), v: p.risk_pct * 100, side: p.side }));
+  const usedSum = used.reduce((a, u) => a + u.v, 0);
+  const scale = Math.max(cap ?? 0, usedSum) || 1;
+  const loss = g?.daily_loss.loss_pct == null ? null : Math.max(0, g.daily_loss.loss_pct * 100), lossCap = g ? g.daily_loss.limit_pct * 100 : null;
+  const lo = s.risk.floor_pct * 100, hi = s.risk.ceiling_pct * 100, last = s.risk.last_used_pct === null ? null : s.risk.last_used_pct * 100;
+  const stale = g ? Object.keys(g.stale_data.stale_symbols) : null;
+  const slots = Array.from({ length: s.risk.max_open }, (_, i) => s.positions[i]);
+  const fmt = (v: number) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} %`;
+  return <section className="pilote-card pilote-risk" aria-label="Gestion du risque" data-testid="pilote-risk">
+    <h3>Gestion du risque</h3>
+    <div className="risk-row">
+      <span className="risk-label">Risque ouvert</span>
+      <div className="risk-stack" role="img" aria-label={`Risque ouvert ${fmt(usedSum)}${cap !== null ? ` sur ${fmt(cap)} autorisés` : ""}`}>
+        {used.map(u => <span key={u.k} data-side={u.side} style={{ inlineSize: `${(u.v / scale) * 100}%` }} title={`${u.name} ${fmt(u.v)}`}>{u.name}</span>)}
+        {cap !== null && cap > usedSum && <span className="risk-free" style={{ inlineSize: `${((cap - usedSum) / scale) * 100}%` }}>libre</span>}
+      </div>
+      <span className="risk-end">{fmt(usedSum)} sur {cap === null ? "sans plafond" : fmt(cap)}</span>
+    </div>
+    <div className="risk-row">
+      <span className="risk-label">Places</span>
+      <div className="risk-slots" data-testid="pilote-slots">{slots.map((p, i) => <span key={i} data-side={p?.side} title={p ? `${p.symbol ?? s.symbol}` : "place libre"}>
+        {p ? (p.symbol ?? s.symbol).replace(/\/USDT$/, "") : ""}</span>)}</div>
+      <span className="risk-end">{s.positions.length} sur {s.risk.max_open}</span>
+    </div>
+    <div className="risk-row">
+      <span className="risk-label">Perte du jour</span>
+      <div className="risk-track" data-level={g?.daily_loss.blocked ? "full" : loss !== null && lossCap && loss / lossCap >= 0.7 ? "high" : "ok"}>
+        <span style={{ inlineSize: `${loss === null || !lossCap ? 0 : Math.min(100, (loss / lossCap) * 100)}%` }} /></div>
+      <span className="risk-end">{loss === null ? "inconnue" : fmt(loss)} sur {lossCap === null ? "—" : fmt(lossCap)}{g?.daily_loss.blocked ? " · bloqué" : ""}</span>
+    </div>
+    <div className="risk-row">
+      <span className="risk-label">Mise par trade</span>
+      <div className="risk-range" role="img" aria-label={`Mise par trade entre ${fmt(lo)} et ${fmt(hi)}, dernière ${last === null ? "inconnue" : fmt(last)}`}>
+        <span className="risk-range-lo">{fmt(lo)}</span>
+        {last !== null && <i style={{ insetInlineStart: `${hi > lo ? Math.min(100, Math.max(0, ((last - lo) / (hi - lo)) * 100)) : 50}%` }} />}
+        <span className="risk-range-hi">{fmt(hi)}</span>
+      </div>
+      <span className="risk-end">{last === null ? "pas encore de mise" : `dernière ${fmt(last)}`} · {s.risk.mode === "ADAPTIVE" ? "s'ajuste seule" : "fixe"}</span>
+    </div>
+    <div className="risk-row">
+      <span className="risk-label">Données</span>
+      <span className="risk-chip" data-ok={stale !== null && !stale.length ? "true" : "false"}>
+        {stale === null ? "fraîcheur inconnue" : stale.length ? `périmées : ${stale.map(x => x.replace("/USDT", "")).join(", ")}` : "toutes à jour"}</span>
+      <span className="risk-end">{Object.values(s.refused_entries ?? {}).reduce((a, b) => a + b, 0)} entrée(s) refusée(s)</span>
+    </div>
+    <RiskRules s={s} />
   </section>;
 }
 
@@ -145,8 +185,6 @@ function Body({ s }: { s: PiloteState }) {
   const stale = ageMin !== null && ageMin > 75;
   const strategies = Object.entries(s.strategies);
   const refusals = Object.entries(s.refused_entries ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
-  const g = s.guards;
-  const pairs = s.universe?.length ?? null;
   return <>
     <p className="pilote-status-line" data-testid="pilote-guards">
       <span data-meo={s.meo_status} data-alert={s.meo_status !== "VERIFIED" ? "true" : undefined}>
@@ -172,16 +210,7 @@ function Body({ s }: { s: PiloteState }) {
     </section>
 
     <div className="pilote-grid">
-      <section className="pilote-card" aria-label="Garde-fous" data-testid="pilote-gauges">
-        <h3>Garde-fous <small>ce qui peut bloquer une entrée</small></h3>
-        <Gauge label="Perte du jour" value={g?.daily_loss.loss_pct == null ? null : g.daily_loss.loss_pct * 100} limit={g ? g.daily_loss.limit_pct * 100 : null}
-          sub={g?.daily_loss.blocked ? "limite atteinte : entrées bloquées" : `${g?.daily_loss.refused ?? 0} refus`} />
-        <Gauge label="Risque engagé" value={g?.risk_budget.used_pct == null ? null : g.risk_budget.used_pct * 100} limit={g?.risk_budget.limit_pct == null ? null : g.risk_budget.limit_pct * 100}
-          sub={`${g?.risk_budget.refused ?? 0} refus`} />
-        <Gauge label="Positions ouvertes" value={s.positions.length} limit={s.risk.max_open} unit="" />
-        <Gauge label="Actifs aux données périmées" value={g ? Object.keys(g.stale_data.stale_symbols).length : null} limit={pairs} unit=""
-          sub={g && Object.keys(g.stale_data.stale_symbols).length ? Object.keys(g.stale_data.stale_symbols).map(x => x.replace("/USDT", "")).join(", ") : `${g?.stale_data.refused ?? 0} refus`} />
-      </section>
+      <RiskPanel s={s} />
       <section className="pilote-card" aria-label="Répartition du capital">
         <h3>Répartition</h3>
         <Allocation s={s} />
@@ -208,15 +237,12 @@ function Body({ s }: { s: PiloteState }) {
           </tr>;
         })}</tbody>
       </table></div>
-      <dl className="pilote-explain" data-testid="pilote-strategy-info">{strategies.map(([id]) => STRATEGY_INFO[id] && <div key={id}>
-        <dt>{STRATEGY_LABELS[id] ?? id}</dt><dd>{STRATEGY_INFO[id].how}</dd></div>)}</dl>
-      <p className="pilote-note"><b>Pourquoi une stratégie tient ou est écartée.</b> Chaque nuit de calcul, la fabrique rejoue chaque couple
-        actif × stratégie sur l'historique, fenêtre après fenêtre. Elle <b>tient</b> si au moins la moitié des fenêtres sont positives,
-        que la médiane est positive et que le pire drawdown reste sous 5 %. Elle est <b>écartée</b> sur cet actif si les preuves sont là
-        et mauvaises. Avec moins de 3 fenêtres ou 3 trades, elle reste <b>à prouver</b> : autorisée, le Pilote continue d'apprendre.</p>
+      <details className="pilote-more" data-testid="pilote-strategy-info"><summary>Comment chaque stratégie décide</summary>
+        <dl className="pilote-explain">{strategies.map(([id]) => STRATEGY_INFO[id] && <div key={id}>
+          <dt>{STRATEGY_LABELS[id] ?? id}</dt><dd>{STRATEGY_INFO[id].how}</dd></div>)}</dl>
+        <p className="pilote-note">Tient = assez de preuves et elles sont bonnes ; écartée = assez de preuves et elles sont mauvaises ; à prouver = pas encore assez de trades.</p>
+      </details>
     </section>
-
-    <RiskRules s={s} />
 
     <section className="pilote-card" aria-label="Positions ouvertes" data-testid="pilote-positions">
       <h3>Positions ouvertes <small>{s.positions.length} / {s.risk.max_open}</small></h3>
