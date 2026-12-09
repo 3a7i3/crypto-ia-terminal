@@ -142,3 +142,27 @@
 .meo-mx-chip small { grid-column: 1 / -1; font-size: .7rem; color: var(--meo-muted); }
 .app-frame > .app-content { grid-row: 2 / 4; align-self: start; }
 .meo-instrument > span { text-align: left; }
+
+/* 2026-12-09 lot 4b — panneaux sombres façon Marché, aussi en thème clair : menu des domaines et Accueil. */
+.app-sidebar, .home-flow a, .home-card {
+  --bg-card: #111b26; --bg-hover: #1a2836; --bg-border: #263646; --text-pri: #e6edf3; --text-sec: #c3d0dc;
+  --text-muted: #9fb0c3; --heading: #f3f7fa; --ok: #5fd4a8; --warn: #f2c46d; --danger: #f87171; --neutral: #8a9bb0;
+  --market-long: #38bdf8; --market-short: #c084fc; --chart-line: #4cc9f0; --chart-fill: rgba(76, 201, 240, .14);
+  --accent: #5fd4a8;
+  --dom-home: #2dd4bf; --dom-market: #60a5fa; --dom-pilot: #a78bfa; --dom-positions: #fb923c; --dom-system: #f472b6;
+  color: var(--text-pri);
+}
+.app-sidebar { background: #0a1119; border-right-color: #263646; }
+.home-flow a, .home-card { background: #0a1119; border-color: #263646; }
+.home-flow a { border-top-color: var(--st); box-shadow: 0 1px 0 rgba(0,0,0,.04); }
+.home-card a { color: #7dd3fc; }
+.home-flow a:hover { background: #111b26; }
+.home-spark { block-size: 90px; }
+.home-spark-area { fill: var(--chart-fill); stroke: none; }
+.home-hero { font-size: 1.8rem; color: #f3f7fa; }
+.home-flow-state { font-size: .95rem; }
+.home-headline { font-size: 1.25rem; }
+.home-flow [data-status="OK"] a { --st: #5fd4a8; }
+.home-flow [data-status="LATE"] a { --st: #f2c46d; }
+.home-flow [data-status="DOWN"] a { --st: #f87171; }
+.home-flow [data-status="UNKNOWN"] a { --st: #8a9bb0; }

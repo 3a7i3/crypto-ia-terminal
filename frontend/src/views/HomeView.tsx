@@ -133,6 +133,7 @@ function Spark({ values, label }: { values: number[]; label: string }) {
   const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${hi === lo ? h / 2 : 4 + (1 - (v - lo) / (hi - lo)) * (h - 8)}`).join(" ");
   return <>
     <svg className="home-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={label}>
+      <polygon className="home-spark-area" points={`0,${h} ${pts} ${w},${h}`} />
       <polyline points={pts} fill="none" /></svg>
     <p className="home-range">min {num(lo)} · max {num(hi)}</p>
   </>;
