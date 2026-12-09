@@ -40,7 +40,7 @@ install -o root -g root -m 644 cat-host-capacity.timer /etc/systemd/system/
 if [ "$ROLE" = operator ]; then
   D=/etc/systemd/system/crypto-operator-api.service.d
   [ -d "$D" ] || { echo "ERREUR : $D absent"; exit 1; }
-  printf '[Service]\nEnvironment=OPERATOR_HOST_CAPACITY_FILES=cat-operators=%s/cat-operators.json,agents=/srv/cat-obs/reports/host-capacity/agents.json\n' "$OUT" \
+  printf '[Service]\nEnvironment=OPERATOR_HOST_CAPACITY_FILES=cat-operators=%s/cat-operators.json\n' "$OUT" \
     > "$D/45-host-capacity.conf"
   echo "drop-in API : $D/45-host-capacity.conf (pris en compte au prochain redémarrage de l'API)"
 fi
