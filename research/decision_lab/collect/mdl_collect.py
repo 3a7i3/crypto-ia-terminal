@@ -157,7 +157,7 @@ def cmd_universe(
     return manifest
 
 
-MEXC_KLINES = "https://api.mexc.com/api/v3/klines?symbol={symbol}&interval={interval}&endTime={end}&limit=1000"
+MEXC_KLINES = "https://api.mexc.com/api/v3/klines?symbol={symbol}&interval={interval}&startTime={start}&endTime={end}&limit=500"
 MEXC_INTERVALS = {"1h": ("60m", 60), "4h": ("4h", 240), "1d": ("1d", 1440)}
 
 
@@ -182,24 +182,26 @@ def parse_mexc(rows: list, minutes: int, now_s: int) -> list:
 
 
 def mexc_history(pair: str, days: int, fetch=_get, now_s=None, pause_s=0.2) -> dict:
-    """Historique long d'une paire (MEXC public, sans clé), pages de 1000 bougies en remontant le temps."""
+    """Historique long d'une paire (MEXC public, sans clé), tranches de 500 bougies dans le temps."""
     now_s = int(now_s if now_s is not None else time.time())
     symbol = pair.replace("/", "")
     since_ms = (now_s - days * 86_400) * 1000
     tfs = {}
     for tf, (interval, minutes) in MEXC_INTERVALS.items():
-        rows, end = {}, now_s * 1000
-        while end > since_ms:
-            page = fetch(MEXC_KLINES.format(symbol=symbol, interval=interval, end=end))
-            if not isinstance(page, list) or not page:
-                break
-            for c in parse_mexc(page, minutes, now_s):
-                if c["ts_ms"] >= since_ms:
-                    rows[c["ts_ms"]] = c
-            first = min(int(r[0]) for r in page)
-            if first >= end:
-                break
-            end = first - 1
+        # MEXC plafonne une page à 500 bougies et ignore endTime seul : on avance par tranches [start, end].
+        rows, start, step = {}, since_ms, minutes * 60_000
+        while start < now_s * 1000:
+            end = min(start + 500 * step - 1, now_s * 1000)
+            page = fetch(
+                MEXC_KLINES.format(
+                    symbol=symbol, interval=interval, start=start, end=end
+                )
+            )
+            if isinstance(page, list):
+                for c in parse_mexc(page, minutes, now_s):
+                    if c["ts_ms"] >= since_ms:
+                        rows[c["ts_ms"]] = c
+            start = end + 1
             if pause_s:
                 time.sleep(pause_s)
         tfs[tf] = [rows[k] for k in sorted(rows)]
