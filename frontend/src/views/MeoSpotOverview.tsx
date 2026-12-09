@@ -54,6 +54,7 @@ export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchS
     {state.kind === "loading" && <p className="meo-secondary">Lecture des cotations…</p>}
     {state.kind === "unavailable" && <p role="alert" className="meo-mx-alert">Cotations indisponibles ou périmées (plus de 90 s). Ce n’est pas un univers vide.</p>}
     {data && <>
+      <GapTicker rows={data.rows} open={setSelected} />
       {data.state && <MarketStatePanel state={data.state} loadSealed={loadSealed} refreshMs={refreshMs} />}
       <StatusBand data={data} now={now} />
       {selected && row ? <MarketDetail row={row} data={data} loadHistory={loadHistory}
@@ -87,7 +88,9 @@ function MarketStatePanel({ state, loadSealed, refreshMs }: { state: MarketState
   const quotes = Object.entries(state.by_quote).slice(0, 4);
   const last = sealed.kind === "ready" ? sealed.sealed.states[0] : undefined;
   return <section className="meo-mx-state" aria-labelledby="meo-mx-state-title">
-    <h3 id="meo-mx-state-title">État du marché entre plateformes</h3>
+    <h3 id="meo-mx-state-title" className="meo-visually-hidden">État du marché entre plateformes</h3>
+    {sealed.kind === "ready" && <SealedTrend states={sealed.sealed.states} />}
+    <details className="meo-backstage"><summary>Chiffres de l’état du marché</summary>
     <p className="meo-mx-sentence">{state.sentence}</p>
     <dl className="meo-mx-kpis">
       <div><dt>Paires comparables</dt><dd>{o.comparable}</dd></div>
@@ -96,8 +99,7 @@ function MarketStatePanel({ state, loadSealed, refreshMs }: { state: MarketState
       <div><dt>90 % des écarts sous</dt><dd>{o.p90_abs_mid_diff_bp === undefined ? "—" : `${formatBp(o.p90_abs_mid_diff_bp)} pb`}</dd></div>
       <div><dt>Écarts positifs persistants</dt><dd>{o.persistent_gaps ?? "—"}<small> / {o.positive_gaps ?? "—"} positifs · ≥ {state.persistent_streak} relevés</small></dd></div>
       <div data-warn={(o.identity_checks ?? 0) > 0 || undefined}><dt>Identité à vérifier</dt><dd>{o.identity_checks ?? "—"}<small> écart ≥ 1 %</small></dd></div>
-    </dl>
-    {sealed.kind === "ready" && <SealedTrend states={sealed.sealed.states} />}
+    </dl></details>
     {!!quotes.length && <details className="meo-backstage"><summary>Par devise de cotation</summary><table className="meo-mx-quotes">
       <caption>Par devise de cotation (jamais fusionnées)</caption>
       <thead><tr><th scope="col">Cotation</th><th scope="col">Paires</th><th scope="col">MEXC au-dessus</th><th scope="col">Écart médian</th><th scope="col">p90</th></tr></thead>
@@ -113,6 +115,37 @@ function MarketStatePanel({ state, loadSealed, refreshMs }: { state: MarketState
       : !last ? "Aucun état scellé pour l’instant."
       : <>Dernier état scellé {utcTime(last.bucket_start_ms)} · {last.verified ? "empreinte vérifiée" : "EMPREINTE NON VÉRIFIÉE"} · sha {last.sha256.slice(0, 12)} · {sealed.sealed.states.length} état(s) lus</>}</p>
   </section>;
+}
+
+/** 2026-12-09 (lot 4) : bandeau défilant des écarts entre plateformes, façon notifications d'exchange.
+ *  Ne montre que les paires où il se passe quelque chose : écart brut positif (opportunité apparente) ou
+ *  milieux de fourchette décalés d'au moins TICKER_MIN_BP. Valeurs du producteur, jamais recalculées. */
+export const TICKER_MIN_BP = 10;
+export function tickerRows(rows: SpotRow[], size = 16): SpotRow[] {
+  return rows.filter(r => (r.gap_bp ?? 0) > 0 || Math.abs(r.mid_diff_bp ?? 0) >= TICKER_MIN_BP)
+    .sort((a, b) => Math.abs(b.mid_diff_bp ?? b.gap_bp ?? 0) - Math.abs(a.mid_diff_bp ?? a.gap_bp ?? 0) || a.pair.localeCompare(b.pair))
+    .slice(0, size);
+}
+function GapTicker({ rows, open }: { rows: SpotRow[]; open: (pair: string) => void }) {
+  const items = tickerRows(rows);
+  if (!items.length) return <p className="meo-mx-ticker is-calm" data-testid="meo-ticker">Prix alignés entre Kraken et MEXC : aucun écart notable sur ce relevé.</p>;
+  const chip = (r: SpotRow, k: string, hidden?: boolean) => {
+    const d = r.mid_diff_bp;
+    const up = (d ?? 0) >= 0;
+    return <button key={k} type="button" className="meo-mx-chip" data-tone={(r.gap_bp ?? 0) > 0 ? "gap" : up ? "up" : "down"}
+      tabIndex={hidden ? -1 : undefined} aria-hidden={hidden || undefined} onClick={() => open(r.pair)}
+      title={`${r.pair} · milieu MEXC vs Kraken ${d === undefined ? "inconnu" : formatSignedBp(d) + " pb"}${(r.gap_bp ?? 0) > 0 ? ` · écart brut +${formatBp(r.gap_bp ?? 0)} pb (${r.direction ?? ""})` : ""}`}>
+      <strong>{r.pair}</strong>
+      <span className="meo-mx-chip-val">{d === undefined ? "—" : `${up ? "▲" : "▼"} ${formatSignedBp(d)} pb`}</span>
+      <small>{up ? "MEXC plus cher" : "Kraken plus cher"}{(r.gap_bp ?? 0) > 0 ? ` · écart +${formatBp(r.gap_bp ?? 0)} pb` : ""}</small>
+    </button>;
+  };
+  return <div className="meo-mx-ticker" data-testid="meo-ticker" role="region" aria-label="Écarts de prix Kraken / MEXC">
+    <span className="meo-mx-ticker-label">ÉCARTS</span>
+    <div className="meo-mx-ticker-window"><div className="meo-mx-ticker-track" style={{ "--ticker-s": `${Math.max(20, items.length * 5)}s` } as React.CSSProperties}>
+      {items.map(r => chip(r, r.pair))}{items.map(r => chip(r, `dup-${r.pair}`, true))}
+    </div></div>
+  </div>;
 }
 
 /** 2026-12-09 (lot 3) : écart médian entre plateformes dans le temps, un point par état scellé de 5 min.

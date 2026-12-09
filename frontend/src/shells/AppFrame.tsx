@@ -71,6 +71,7 @@ export const AppFrame: React.FC = () => {
               key={m.to}
               to={m.to}
               data-testid={m.testId}
+              data-domain={m.icon}
               aria-current="page"
               className={({ isActive }) =>
                 `module-link ${isActive || (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
