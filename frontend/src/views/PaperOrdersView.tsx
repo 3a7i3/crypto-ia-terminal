@@ -1,4 +1,3 @@
-import { PaperWallet } from "./PaperWallet";
 import React, { useMemo, useState } from "react";
 import "./pilote.css";
 import { usePilote, type PiloteCancelled, type PilotePosition, type PiloteState, type PiloteTrade } from "../lib/piloteClient";
@@ -43,28 +42,43 @@ function OpenOrders({ s }: { s: PiloteState }) {
   const pending = s.pending_orders ?? [];
   if (!groups.length && !pending.length) return <p className="pilote-muted">Aucun ordre en cours.</p>;
   const symbol = (v?: string | null) => asset(v ?? (s.symbol === "MULTI" ? null : s.symbol));
+  const marks = s.marks ?? {};
+  const total = s.positions.every(r => r.unrealized != null) ? s.positions.reduce((t, r) => t + (r.unrealized ?? 0), 0) : null;
+  const engaged = s.positions.reduce((t, r) => t + r.principal, 0);
+  const sign = (v: number | null | undefined) => v == null ? "0" : v >= 0 ? "+" : "-";
   return <div data-testid="orders-open">
-    {pending.map(o => <OrderRow key={o.order_id} symbol={symbol(o.symbol)} side={o.side} status="En attente"
-      value={`Limite ${px(o.limit)}`} fields={{
-        Ordre: o.order_id, Stratégie: o.strategy, Taille: num(o.principal) + " USDT",
-        Stop: px(o.stop), Objectif: px(o.target), "Placé (UTC)": when(o.placed_ms),
-        "Échéance (UTC)": when(o.expires_ms), Ajustements: `Déplacé ${o.reprices}/${o.max_reprices}`,
-        Type: o.add_no ? `Ajout #${o.add_no}` : "Initial",
-      }}/>)}
-    {groups.map(([group, rows]) => {
-      const pnl = rows.every(r => r.unrealized != null) ? rows.reduce((total,r) => total + (r.unrealized ?? 0), 0) : null;
-      return <OrderRow key={group} symbol={symbol(rows[0].symbol)} side={rows[0].side} status={`Position ouverte · ${group}`}
-        value={`PnL ${signed(pnl)} USDT`} fields={{ Groupe: group, Stratégie: rows[0].strategy,
-          Taille: num(rows.reduce((sum,r) => sum + r.principal, 0)) + " USDT" }}>
-        {rows.length > 1 && <p>Position · {rows.length} ordres</p>}
-        {rows.map(r => <div key={r.trade_id} className="activity-leg">
-          <strong>{r.add_no ? `Ajout #${r.add_no}` : "Initial"}</strong> · {r.trade_id}
-          <p>Entrée {px(r.entry)} · Stop {px(r.stop)} · Objectif {px(r.target)}</p>
-          <p>{num(r.principal)} USDT · PnL {signed(r.unrealized)} USDT</p>
-          <p>Ouverture {when(r.opened_ms)} UTC · Échéance {when(r.expires_ms)} UTC</p>
-        </div>)}
-      </OrderRow>;
-    })}
+    <dl className="orders-kpis">
+      <div><dt>Positions ouvertes</dt><dd>{groups.length}</dd></div>
+      <div><dt>Ordres en attente</dt><dd>{pending.length}</dd></div>
+      <div><dt>Montant engagé</dt><dd>{num(engaged)} USDT</dd></div>
+      <div><dt>PnL latent</dt><dd data-sign={sign(total)}>{signed(total)} USDT</dd></div>
+    </dl>
+    {groups.length > 0 && <div className="pilote-table-wrap"><table className="pilote-table orders-table" aria-label="Positions ouvertes">
+      <thead><tr><th>Actif</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Entrée</th><th>Prix actuel</th><th>Stop</th><th>Objectif</th><th>Taille</th><th>PnL latent</th><th>Échéance (UTC)</th></tr></thead>
+      <tbody>{groups.flatMap(([group, rows]) => {
+        const pnl = rows.every(r => r.unrealized != null) ? rows.reduce((t, r) => t + (r.unrealized ?? 0), 0) : null;
+        const sym = rows[0].symbol ?? s.symbol;
+        const head = <tr key={group} className="orders-group" data-side={rows[0].side}>
+          <td><strong>{symbol(rows[0].symbol)}</strong>{rows.length > 1 && <small> · Position · {rows.length} ordres</small>}</td>
+          <td><span className="pilote-side">{sideFr(rows[0].side)}</span></td><td>{rows[0].strategy}</td>
+          <td>{rows.length > 1 ? "Groupe" : "Initial"}</td><td>{px(rows[0].entry)}</td><td>{px(marks[sym] ?? null)}</td>
+          <td>{px(rows[0].stop)}</td><td>{px(rows[0].target)}</td>
+          <td>{num(rows.reduce((t, r) => t + r.principal, 0))}</td>
+          <td data-sign={sign(pnl)}>{signed(pnl)}</td><td>{when(rows[0].expires_ms)}</td></tr>;
+        return rows.length < 2 ? [head] : [head, ...rows.map(r => <tr key={r.trade_id} className="orders-leg">
+          <td colSpan={3}>{r.trade_id}</td><td>{r.add_no ? `Ajout #${r.add_no}` : "Initial"}</td><td>{px(r.entry)}</td><td></td>
+          <td>{px(r.stop)}</td><td>{px(r.target)}</td><td>{num(r.principal)}</td>
+          <td data-sign={sign(r.unrealized)}>{signed(r.unrealized)}</td><td>{when(r.expires_ms)}</td></tr>)];
+      })}</tbody></table></div>}
+    {pending.length > 0 && <>
+      <h3 className="orders-sub">Ordres limites en attente</h3>
+      <div className="pilote-table-wrap"><table className="pilote-table orders-table" aria-label="Ordres en attente">
+        <thead><tr><th>Actif</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Limite</th><th>Stop</th><th>Objectif</th><th>Taille</th><th>Ajustements</th><th>Échéance (UTC)</th></tr></thead>
+        <tbody>{pending.map(o => <tr key={o.order_id} data-side={o.side}>
+          <td><strong>{symbol(o.symbol)}</strong></td><td><span className="pilote-side">{sideFr(o.side)}</span></td><td>{o.strategy}</td>
+          <td>{o.add_no ? `Ajout #${o.add_no}` : "Initial"}</td><td>{px(o.limit)}</td><td>{px(o.stop)}</td><td>{px(o.target)}</td>
+          <td>{num(o.principal)}</td><td>{`Déplacé ${o.reprices}/${o.max_reprices}`}</td><td>{when(o.expires_ms)}</td></tr>)}</tbody>
+      </table></div></>}
   </div>;
 }
 
@@ -123,7 +137,6 @@ export const PaperOrdersView: React.FC = () => {
     {read.kind === "unavailable" && <p className="pilote-warn" role="status" data-testid="orders-unavailable">
       Ordres du Pilote indisponibles ({read.code}) : la source n'a pas répondu, ce n'est pas une absence d'ordres.</p>}
     {read.kind === "connected" && <>
-      <PaperWallet state={read.state} />
       <div className="pilote-card">
         <p className="pilote-muted">Simulation PAPER · {read.state.paper_epoch_id} · {read.state.as_of_ms == null ? "Heure inconnue" : when(read.state.as_of_ms) + " UTC"}</p>
         <div className="activity-switch" aria-label="Période">
@@ -131,7 +144,6 @@ export const PaperOrdersView: React.FC = () => {
           <button type="button" aria-pressed={history} onClick={() => setHistory(true)}>Historique</button>
         </div>
         {history ? <PastOrders key={read.state.paper_epoch_id} trades={toPast(read.state.closed_trades, read.state.cancelled_orders ?? [], read.state.symbol)}/> : <>
-          <p>{read.state.pending_orders?.length ?? 0} en attente · {new Set(read.state.positions.map(p => p.group ?? p.trade_id)).size} position(s) ouverte(s)</p>
           <OpenOrders s={read.state}/>
         </>}
       </div>

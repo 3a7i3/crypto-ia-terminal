@@ -30,7 +30,7 @@ describe("Module workspace routing", () => {
     const primary = screen.getAllByRole("navigation", { name: "Modules de la machine" });
     expect(primary).toHaveLength(1);
     // Accueil, Marché, Pilote, Positions, Système (Laboratoire hors du menu depuis 2026-12-09).
-    expect(within(primary[0]).getAllByRole("link")).toHaveLength(5);
+    expect(within(primary[0]).getAllByRole("link")).toHaveLength(6);
     expect(screen.queryByText("Ordres & Burn-in")).toBeNull();
     expect(screen.queryByTestId("tab-scores")).toBeNull();
   });
