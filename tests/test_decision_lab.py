@@ -1112,3 +1112,42 @@ def test_factory_roster_benches_only_on_evidence_and_pilote_obeys(
     assert {o["strategy"] for o in s["pending_orders"]} == {"T-SHORT"}
     assert s["refused_entries"]["STRATEGY_BENCHED"] == 1
     assert s["roster"]["benched"] == [["BTC/USDT", "T-LONG"]]
+
+
+def test_cli_picks_roster_from_epoch_root(tmp_path, monkeypatch, capsys):
+    import json as _json
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import factory, paper
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    good = {
+        "n_windows": 5,
+        "trades": 12,
+        "positive_share": 0.1,
+        "median_roi_pct": -1.0,
+        "worst_drawdown_pct": 1.0,
+    }
+    roster = factory.build_roster(
+        {
+            "schema": "walkforward-report/1",
+            "pairs": [
+                {"symbol": "BTC/USDT", "strategies": {"T-LONG": {"stability": good}}}
+            ],
+        }
+    )
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / "roster.json").write_text(_json.dumps(roster))
+    monkeypatch.setattr(paper, "_now_ms", lambda: T0 + 150 * H + 60_000)
+    path = _candles(tmp_path, n_1h=150)
+    assert (
+        paper.main(["tick", "--multi", "--root", str(root), "--candles", str(path)])
+        == 0
+    )
+    st = _json.loads((root / "pilote-state.json").read_text())
+    assert (
+        st["roster"]["benched"] == [["BTC/USDT", "T-LONG"]] and not st["pending_orders"]
+    )
