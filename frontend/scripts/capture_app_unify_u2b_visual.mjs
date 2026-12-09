@@ -47,6 +47,8 @@ try {
       });
       const response = await page.goto(`${baseUrl}/paper-live/system`, { waitUntil: "networkidle" });
       assert(response?.ok(), "System navigation failed");
+      // 2026-12-09 (simplification) : la carte du service Advisor vit dans le pli « Archives » de Système.
+      await page.locator('[data-testid="fold-services"] > summary').click();
       const card = page.getByTestId("runtime-service-view");
       await card.waitFor();
       for(const label of ["Source et diagnostic","Paramètres et preuve du service"]) {const control=card.getByText(label,{exact:true});if(await control.count())await control.click();}
@@ -61,13 +63,13 @@ try {
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: path.join(out, `system-${scenario.name}-${viewport.width}.png`), fullPage: true });
       if (scenario.name === "active") {
-        // M1-C5 (EO-026, D2): /direction opens the Market home (D-C5). The home
+        // 2026-12-09: /direction opens the Accueil (machine view). Was the Market home (M1-C5, D-C5). The home
         // stays independent of the host observation: it does not read it, does not
         // repeat its diagnostics, and the System module stays one link away.
         const before = requests.length;
         await page.goto(`${baseUrl}/direction`, {waitUntil:"networkidle"});
-        await page.waitForURL(/\/paper-live\/market$/);
-        const home = page.getByTestId("market-workspace"); await home.waitFor();
+        await page.waitForURL(/\/paper-live\/overview$/);
+        const home = page.getByTestId("home-view"); await home.waitFor();
         assert(!requests.slice(before).some((r) => r.endsWith("/runtime-service")), "Home read the host observation");
         assert(!/MainPID|4321/.test(await home.innerText()),"Home duplicated host diagnostics");
         if (viewport.width <= 640) await page.getByRole("button",{name:"Ouvrir les modules"}).click();

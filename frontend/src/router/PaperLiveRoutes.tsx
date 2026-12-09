@@ -17,6 +17,7 @@ import { StorageView } from "../views/StorageView";
 import { HostCapacityView } from "../views/HostCapacityCard";
 import { ChainHealthView } from "../views/ChainHealthCard";
 import { GeneralAgentsView } from "../views/GeneralAgentsView";
+import { DataCatalogueView } from "../views/DataCatalogueCard";
 import { SnapshotStatusBanner } from "../components/SnapshotStatusBanner";
 import { PublicationStamp } from "../components/PublicationStamp";
 import { useOperatorSnapshot } from "../lib/snapshotClient";
@@ -155,23 +156,29 @@ export const SystemRoute: React.FC = () => {
         <summary><h2 className="system-section-title">Agents</h2><span>Surveillance de la machine et avis de l’expert</span></summary>
         <GeneralAgentsView />
       </details>
-      <details className="system-fold" data-testid="fold-services" {...foldProps("services", true)}>
-        <summary><h2 className="system-section-title">Services et stockage</h2><span>Service Advisor, volumes, catalogue des données</span></summary>
+      <details className="system-fold" data-testid="fold-data" {...foldProps("data", false)}>
+        <summary><h2 className="system-section-title">Données</h2><span>Catalogue de ce que la machine conserve</span></summary>
+        <DataCatalogueView />
+      </details>
+      {/* 2026-12-09 (simplification) : l'ancien Advisor (service, DecisionPackets, diagnostic) et le détail des
+          volumes (déjà résumés dans Capacités des VM) restent consultables, dans un seul pli d'archives. */}
+      <details className="system-archives" data-testid="fold-services" {...foldProps("archives", false)}>
+        <summary>Archives · ancien Advisor, stockage détaillé, journal des événements</summary>
         <div className="system-source-grid">
           <RuntimeServiceView />
           <StorageView />
         </div>
+        <details
+          className="module-details"
+          onToggle={(e) => setDiagnostics(e.currentTarget.open)}
+        >
+          <summary>Diagnostic applicatif Advisor</summary>
+          {diagnostics && <AdvisorDiagnostics />}
+        </details>
+        <Link className="module-secondary-link" to="/paper-live/events">
+          Consulter le journal des événements →
+        </Link>
       </details>
-      <details
-        className="module-details"
-        onToggle={(e) => setDiagnostics(e.currentTarget.open)}
-      >
-        <summary>Diagnostic applicatif Advisor</summary>
-        {diagnostics && <AdvisorDiagnostics />}
-      </details>
-      <Link className="module-secondary-link" to="/paper-live/events">
-        Consulter le journal des événements →
-      </Link>
     </>
   );
 };

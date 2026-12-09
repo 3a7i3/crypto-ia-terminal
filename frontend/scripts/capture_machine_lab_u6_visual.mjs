@@ -55,10 +55,10 @@ try {
       });
     });
     for (const [name, route, testid] of [
-      // M1-C5 (EO-026, D2): /direction and /paper-live/market open the Market
-      // home (Radar Spot, D-C5); ModuleHome and CryptoRadar historique are no
+      // 2026-12-09: /direction opens the Accueil (machine view, home-view); /paper-live/market
+      // stays the Market workspace. ModuleHome and CryptoRadar historique are no
       // longer routed (their proofs: ModuleHome.invariants test, legacy page).
-      ["machine", "/direction", "market-workspace"],
+      ["machine", "/direction", "home-view"],
       ["radar", "/paper-live/market", "market-workspace"],
       ["portfolio", "/paper-live/advisor-archive", "portfolio-view"],
       ["finance", "/paper-live/finance", "financial-reconciliation-view"],
@@ -70,13 +70,15 @@ try {
         `${name}: navigation failed`,
       );
       await page.getByTestId(testid).waitFor();
+      if (testid === "home-view") await page.waitForURL(/\/paper-live\/overview$/);
       if (testid === "market-workspace") {
         await page.waitForURL(/\/paper-live\/market$/);
         assert(await page.getByTestId("module-home").count() === 0 && await page.getByTestId("market-view").count() === 0, `${name}: withdrawn view mounted`);
       }
       if(width === 390) await page.getByRole("button",{name:"Ouvrir les modules"}).click();
       const modules=page.getByRole("navigation",{name:"Modules de la machine"});
-      assert(await modules.getByRole("link").count()===6,"Missing module navigation");
+      // 2026-12-09: Accueil, Marché, Pilote, Positions, Système (Laboratoire out of the menu).
+      assert(await modules.getByRole("link").count()===5,"Missing module navigation");
       if(width === 390) await page.keyboard.press("Escape");
       assert(
         await page.evaluate(

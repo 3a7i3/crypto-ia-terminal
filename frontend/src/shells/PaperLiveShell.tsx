@@ -49,11 +49,9 @@ export const PaperLiveShell: React.FC = () => {
         ? "system"
         : (pathname.split("/").at(-1) ?? "");
   const headings: Record<string, [string, string]> = {
-    market: ["Marché", "Terminal MEO · BTC/USDT Kraken Spot"],
-    pilote: [
-      "Pilote",
-      "Capital et stratégies · le système choisit ses stratégies et gère son risque, sur tout l'univers comparable MEO (PAPER).",
-    ],
+    overview: ["Accueil", "Ce que fait la machine, en un coup d'œil"],
+    market: ["Marché", "Ce que la machine observe · Kraken et MEXC spot"],
+    pilote: ["Pilote", "Ce que la machine décide · PAPER"],
     decisions: [
       "Archive Advisor · décisions",
       "Signaux observés, motifs de refus et traces de décision.",
@@ -76,10 +74,7 @@ export const PaperLiveShell: React.FC = () => {
       "Événements",
       "Journal publié des événements, dans son périmètre de couverture.",
     ],
-    system: [
-      "Système",
-      "État de la machine : capacités des VM, agents, services et stockage ; aucune santé globale déduite.",
-    ],
+    system: ["Système", "La chaîne tourne-t-elle ? Maillons, VM et agents"],
   };
   const [title, description] = headings[key] ?? [
     "Module",

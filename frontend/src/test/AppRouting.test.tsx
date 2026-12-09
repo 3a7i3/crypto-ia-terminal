@@ -23,14 +23,14 @@ describe("Module workspace routing", () => {
   // Preserved: one home, one primary navigation, no scores or burn-in surface.
   it("opens one home with six modules and one primary navigation", async () => {
     render(<App />);
-    await screen.findByTestId("market-workspace");
-    // 2026-12-08 (décision Mathieu) : le domaine Marché est un seul bloc, le Terminal MEO.
-    expect(window.location.pathname).toBe("/paper-live/market");
+    await screen.findByTestId("home-view");
+    // 2026-12-09 (simplification) : l'Accueil est la vue « la machine en un coup d'œil ».
+    expect(window.location.pathname).toBe("/paper-live/overview");
     expect(screen.queryByTestId("module-home")).toBeNull();
     const primary = screen.getAllByRole("navigation", { name: "Modules de la machine" });
     expect(primary).toHaveLength(1);
-    // 2026-12-08 (PILOTE-01 D4) : Pilote remplace Décisions et Wallet → cinq modules + Accueil.
-    expect(within(primary[0]).getAllByRole("link")).toHaveLength(6);
+    // Accueil, Marché, Pilote, Positions, Système (Laboratoire hors du menu depuis 2026-12-09).
+    expect(within(primary[0]).getAllByRole("link")).toHaveLength(5);
     expect(screen.queryByText("Ordres & Burn-in")).toBeNull();
     expect(screen.queryByTestId("tab-scores")).toBeNull();
   });
@@ -54,12 +54,12 @@ describe("Module workspace routing", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
-    // 2026-12-08: the home is the Terminal MEO, which owns the MEO feed and the live tape only.
-    expect(urls.every((url) => url === "/api/operator/v1/meo/publications" || url === "/api/operator/v1/meo/live" || url === "/api/operator/v1/meo/spot-overview")).toBe(true);
+    // 2026-12-09: the home reads the chain health, the Pilote state and the MEO market state only.
+    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/spot-overview"].includes(url))).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
-    expect(screen.getByTestId("market-workspace")).not.toHaveTextContent(
+    expect(screen.getByTestId("home-view")).not.toHaveTextContent(
       "Capital disponible",
     );
   });
@@ -72,7 +72,7 @@ describe("Module workspace routing", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/meo/publications", "/api/operator/v1/meo/live", "/api/operator/v1/meo/spot-overview"]));
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/spot-overview"]));
     expect(urls.length).toBeLessThanOrEqual(6);
   });
 
@@ -81,7 +81,7 @@ describe("Module workspace routing", () => {
   // through the single primary navigation. Preserved: Décisions opens its own route.
   it("opens the owned source from a home card", async () => {
     render(<App />);
-    await screen.findByTestId("market-workspace");
+    await screen.findByTestId("home-view");
     fireEvent.click(
       within(
         screen.getByRole("navigation", { name: "Modules de la machine" }),
@@ -94,8 +94,7 @@ describe("Module workspace routing", () => {
   // -> /direction. Decisions D-C1/D-C5: they land on the canonical Market Radar route.
   // Preserved: obsolete routes redirect and never request burn-in.
   it.each([
-    ["/paper-live", "/paper-live/market"],
-    ["/paper-live/overview", "/paper-live/market"],
+    ["/paper-live", "/paper-live/overview"],
     ["/paper-live/burn-in", "/paper-live/portfolio"],
     ["/paper-live/scores", "/paper-live/system"],
   ])("redirects obsolete %s to %s", async (from, to) => {

@@ -1,0 +1,120 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { HomeView } from "../views/HomeView";
+
+// 2026-12-09 — Accueil « la machine en un coup d'œil ». LOCAL TEST FIXTURE (synthétique), jamais une preuve runtime.
+const H = 3_600_000;
+const now = Date.now();
+const pilote = {
+  schema: "pilote-state/1", paper_epoch_id: "MDL-PAPER-04", nature: "PAPER", execution_authority: false, symbol: "BTC/USDT",
+  universe: ["BTC/USDT", "ETH/USDT"], as_of_ms: now - 30 * 60_000, written_ms: now - 28 * 60_000, mark_price: 91_000,
+  capital: { initial: 10_000, equity: 10_120.5, cash: 7_900, engaged: 2_000, realized_pnl: 80.25, fees_paid: 16.4,
+    roi_pct: 1.205, drawdown_pct: 0.4, max_drawdown_pct: 1.1 },
+  risk: { mode: "ADAPTIVE", floor_pct: 0.001, ceiling_pct: 0.01, last_used_pct: 0.0042, max_open: 5 },
+  guards: { stale_data: { max_age_h: 3, stale_symbols: {}, refused: 0 },
+    daily_loss: { limit_pct: 0.03, equity_guard: true, day_start_equity: 10_000, loss_pct: 0, blocked: false, refused: 0 },
+    risk_budget: { limit_pct: 0.05, used_pct: 0.01, refused: 0 } },
+  equity_curve: [[now - 3 * H, 10_000], [now - 2 * H, 9_990], [now - H, 10_120.5], [now - 40 * H, 10_000]],
+  positions: [{ trade_id: "P-3", strategy: "S-MR-1", side: "SHORT", entry: 91_500, stop: 92_500, target: 89_500,
+    principal: 2_000, unrealized: 10.9, opened_ms: now - 2 * H, expires_ms: now + 40 * H, risk_pct: 0.0042 }],
+  strategies: {}, refused_entries: { STALE: 2, BUDGET: 1 }, meo_status: "VERIFIED",
+  closed_trades: [{ trade_id: "P-1", strategy: "S-MR-1", side: "LONG", opened_ms: now - 6 * H, closed_ms: now - 5 * H,
+    entry: 90_000, exit: 91_000, pnl: 120.5, exit_reason: "TARGET" }],
+  candles_1h: Array.from({ length: 48 }, (_, i) => ({ ts_ms: now - (48 - i) * H, open: 90_000, high: 90_200, low: 89_900, close: 90_000 + i * 10 })),
+  recent_orders: [
+    { order_id: "o1", trade_id: "P-3", ts_ms: now - 2 * H, side: "SELL", intent: "OPEN", price: 91_500, fee: 8, position_side: "SHORT" },
+    { order_id: "o0", trade_id: "P-0", ts_ms: now - 30 * H, side: "BUY", intent: "OPEN", price: 90_000, fee: 8, position_side: "LONG" },
+  ],
+  cancelled_orders: [{ order_id: "c1", strategy: "S-MR-1", side: "LONG", placed_ms: now - 4 * H, cancelled_ms: now - 3 * H,
+    limit: 90_000, mark: 90_500, reprices: 2, reason: "EXPIRED", add_no: 0 }],
+};
+const link = (key: string, status: string) =>
+  ({ key, label: key, status, detail: "d", observed_at: "2026-12-09T05:00:00Z", age_s: 60 });
+const chain = (tick = "OK") => ({
+  schema: "cat.operator.chain-health/1", observed_at: "2026-12-09T05:00:00Z",
+  links: [link("meo_btc", "OK"), link("meo_live", "LATE"), link("meo_overview", "OK"), link("meo_states", "OK"),
+    link("pilote_tick", tick), link("pilote_state", "OK"), link("disks", "OK")],
+  stability: { drawdown_pct: 0.4, max_drawdown_pct: 1.1, ticks_24h: { ok: 23, failed: 1 }, ticks_7d: { ok: 160, failed: 1 },
+    consecutive_failures: 0, last_failure: { at: new Date(now - 10 * H).toISOString().slice(0, 19) + "Z", step: "TICK", exit_code: 1 } },
+});
+const spot = { schema: "meo-spot-overview/1", comparable: 30, receipt_skew_ms: 10, received_ms: now, rows: [],
+  state: { sentence: "Kraken et MEXC alignés sur 30 paires.", overall: { comparable: 30 }, persistent_streak: 0, identity_check_bp: 1, by_quote: {} } };
+
+function serve(over: Partial<Record<string, [number, unknown]>> = {}) {
+  const routes: Record<string, [number, unknown]> = {
+    "/api/operator/v1/chain-health": [200, chain()],
+    "/api/operator/v1/pilote/state": [200, pilote],
+    "/api/operator/v1/meo/spot-overview": [200, spot],
+    ...over,
+  };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    expect((init?.method ?? "GET").toUpperCase()).toBe("GET");
+    const [status, body] = routes[url] ?? [404, { error_code: "UNEXPECTED" }];
+    return new Response(JSON.stringify(body), { status });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+const show = () => render(<MemoryRouter><HomeView /></MemoryRouter>);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("Accueil · la machine en un coup d'œil", () => {
+  it("draws the five stages of the process with their own state, in GET only", async () => {
+    const fetchMock = serve();
+    show();
+    await waitFor(() => expect(screen.getByTestId("home-stage-act").textContent).toContain("1 ordre(s) sur 24 h"));
+    // Observer = pire état des flux MEO (un ruban en retard), jamais une moyenne.
+    expect(screen.getByTestId("home-stage-observe").dataset.status).toBe("LATE");
+    expect(screen.getByTestId("home-stage-observe").textContent).toContain("3 / 4 flux à l'heure");
+    expect(screen.getByTestId("home-stage-decide").dataset.status).toBe("OK");
+    expect(screen.getByTestId("home-stage-guard").textContent).toContain("3 refus cumulés");
+    expect(screen.getByTestId("home-stage-manage").textContent).toContain("1 / 5 positions");
+    expect(screen.getByRole("status")).toHaveTextContent("Une étape est en retard.");
+    expect(screen.getByRole("status")).toHaveTextContent("23 tick(s) réussi(s) sur 24 h · 1 en échec");
+    expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
+      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/spot-overview": 1 })));
+  });
+
+  it("puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
+    serve();
+    show();
+    const timeline = await screen.findByTestId("home-timeline");
+    expect(timeline.querySelectorAll(".home-mark-tick")).toHaveLength(3);
+    expect(timeline.querySelectorAll(".home-mark-order")).toHaveLength(1);
+    expect(timeline.querySelector('.home-mark-order[data-side="SELL"]')).not.toBeNull();
+    expect(timeline.querySelectorAll(".home-mark-cancel")).toHaveLength(1);
+    expect(timeline.querySelector('.home-mark-close[data-tone="up"]')).not.toBeNull();
+    await waitFor(() => expect(timeline.querySelectorAll(".home-mark-fail")).toHaveLength(1));
+    expect(within(screen.getByTestId("home-capital")).getByText(/10\s120,50 USDT/)).toBeInTheDocument();
+    expect(await screen.findByText("Kraken et MEXC alignés sur 30 paires.")).toBeInTheDocument();
+  });
+
+  it("shows a blocked guard and a stopped tick as stopped, never as running", async () => {
+    serve({
+      "/api/operator/v1/chain-health": [200, chain("DOWN")],
+      "/api/operator/v1/pilote/state": [200, { ...pilote, guards: { ...pilote.guards,
+        daily_loss: { ...pilote.guards.daily_loss, loss_pct: 0.031, blocked: true } } }],
+    });
+    show();
+    await waitFor(() => expect(screen.getByTestId("home-stage-guard").dataset.status).toBe("DOWN"));
+    expect(screen.getByTestId("home-stage-guard").textContent).toContain("Entrées bloquées");
+    expect(screen.getByTestId("home-stage-decide").dataset.status).toBe("DOWN");
+    expect(screen.getByRole("status")).toHaveTextContent("Une étape est arrêtée ou bloquée.");
+  });
+
+  it("keeps an unreadable source unknown: no timeline, no capital, no invented state", async () => {
+    serve({
+      "/api/operator/v1/chain-health": [503, { error_code: "CHAIN_HEALTH_UNAVAILABLE" }],
+      "/api/operator/v1/pilote/state": [503, { error_code: "PILOTE_STATE_UNAVAILABLE" }],
+    });
+    show();
+    expect(await screen.findByText(/PILOTE_STATE_UNAVAILABLE/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("home-stage-observe").dataset.status).toBe("UNKNOWN"));
+    for (const key of ["observe", "decide", "guard", "act", "manage"])
+      expect(screen.getByTestId(`home-stage-${key}`).dataset.status).toBe("UNKNOWN");
+    expect(screen.queryByTestId("home-timeline")).toBeNull();
+    expect(screen.queryByTestId("home-capital")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Une partie de l'état est inconnue.");
+  });
+});

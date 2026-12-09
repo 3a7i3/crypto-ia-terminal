@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ageLabel, baseOf, comparable, fetchSealedStates, formatSignedBp, quoteOf, type MarketState, type SealedStates, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp,
+  ageLabel, baseOf, comparable, fetchSealedStates, formatSignedBp, quoteOf, type MarketState, type SealedState, type SealedStates, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp,
   formatPct, formatQuantity, MEO_SPOT_REFRESH_MS, MISSING_LABEL, quoteCurrencies, selectRows, shortlist, utcTime,
   VENUES, venuesOf, type Filters, type SortKey, type SpotHistory, type SpotOverview, type SpotRow, type Venue,
 } from "../lib/meoSpot";
@@ -59,6 +59,7 @@ export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchS
       {selected && row ? <MarketDetail row={row} data={data} loadHistory={loadHistory}
         back={() => { setSelected(undefined); window.requestAnimationFrame(() => document.getElementById("meo-mx-n1")?.focus()); }} onOpenDetailed={onOpenDetailed} />
         : <>
+          <PairHeatmap rows={data.rows} open={setSelected} />
           <Shortlist rows={shortlist(data.rows)} open={setSelected} aligned={data.aligned !== false} />
           <Universe rows={data.rows} open={setSelected} />
         </>}
@@ -96,7 +97,8 @@ function MarketStatePanel({ state, loadSealed, refreshMs }: { state: MarketState
       <div><dt>Écarts positifs persistants</dt><dd>{o.persistent_gaps ?? "—"}<small> / {o.positive_gaps ?? "—"} positifs · ≥ {state.persistent_streak} relevés</small></dd></div>
       <div data-warn={(o.identity_checks ?? 0) > 0 || undefined}><dt>Identité à vérifier</dt><dd>{o.identity_checks ?? "—"}<small> écart ≥ 1 %</small></dd></div>
     </dl>
-    {!!quotes.length && <table className="meo-mx-quotes">
+    {sealed.kind === "ready" && <SealedTrend states={sealed.sealed.states} />}
+    {!!quotes.length && <details className="meo-backstage"><summary>Par devise de cotation</summary><table className="meo-mx-quotes">
       <caption>Par devise de cotation (jamais fusionnées)</caption>
       <thead><tr><th scope="col">Cotation</th><th scope="col">Paires</th><th scope="col">MEXC au-dessus</th><th scope="col">Écart médian</th><th scope="col">p90</th></tr></thead>
       <tbody>{quotes.map(([quote, q]) => <tr key={quote}>
@@ -105,11 +107,67 @@ function MarketStatePanel({ state, loadSealed, refreshMs }: { state: MarketState
         <td>{q.median_mid_diff_bp === undefined ? "—" : `${formatSignedBp(q.median_mid_diff_bp)} pb`}</td>
         <td>{q.p90_abs_mid_diff_bp === undefined ? "—" : `${formatBp(q.p90_abs_mid_diff_bp)} pb`}</td>
       </tr>)}</tbody>
-    </table>}
+    </table></details>}
     <p className="meo-mx-sealed" role="status">{sealed.kind === "loading" ? "Lecture des états scellés…"
       : sealed.kind === "unavailable" ? "États scellés indisponibles. Ce n’est pas une absence d’état."
       : !last ? "Aucun état scellé pour l’instant."
-      : <>Dernier état scellé {utcTime(last.bucket_start_ms)} · {last.verified ? "empreinte vérifiée" : "EMPREINTE NON VÉRIFIÉE"} · sha {last.sha256.slice(0, 12)} · {sealed.sealed.states.length} dernier(s) état(s) lus · un toutes les 5 min, gardés 7 jours, lus seuls par la future Décision</>}</p>
+      : <>Dernier état scellé {utcTime(last.bucket_start_ms)} · {last.verified ? "empreinte vérifiée" : "EMPREINTE NON VÉRIFIÉE"} · sha {last.sha256.slice(0, 12)} · {sealed.sealed.states.length} état(s) lus</>}</p>
+  </section>;
+}
+
+/** 2026-12-09 (lot 3) : écart médian entre plateformes dans le temps, un point par état scellé de 5 min.
+ *  Valeurs du producteur, jamais recalculées ; un état non vérifié ou sans mesure n'est pas tracé (trou visible). */
+function SealedTrend({ states }: { states: SealedState[] }) {
+  const pts = states.filter(st => st.verified && typeof st.state?.overall.median_mid_diff_bp === "number")
+    .map(st => [st.bucket_start_ms, st.state!.overall.median_mid_diff_bp as number] as const)
+    .sort((a, b) => a[0] - b[0]);
+  if (pts.length < 2) return <p className="meo-secondary">Moins de deux états scellés mesurés : pas encore de tendance.</p>;
+  const W = 640, H = 120, P = 8;
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+  const vals = pts.map(p => p[1]);
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const x = (t: number) => P + (t1 === t0 ? 0 : (t - t0) / (t1 - t0)) * (W - 2 * P);
+  const y = (v: number) => H - P - (hi === lo ? 0.5 : (v - lo) / (hi - lo)) * (H - 2 * P);
+  const segs: (readonly [number, number])[][] = [];
+  for (const p of pts) {
+    const seg = segs[segs.length - 1];
+    if (!seg || p[0] - seg[seg.length - 1][0] > 11 * 60_000) segs.push([p]); else seg.push(p);
+  }
+  return <figure className="meo-mx-history" data-testid="meo-sealed-trend">
+    <figcaption>Écart médian Kraken / MEXC dans le temps (pb, un point par état scellé de 5 min)</figcaption>
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
+      aria-label={`${pts.length} états scellés, écart médian de ${formatSignedBp(Math.min(...vals))} à ${formatSignedBp(Math.max(...vals))} pb`}>
+      <line x1={P} x2={W - P} y1={y(0)} y2={y(0)} className="meo-mx-zero" />
+      {segs.map(seg => seg.length === 1
+        ? <circle key={seg[0][0]} cx={x(seg[0][0])} cy={y(seg[0][1])} r="3" className="meo-mx-dot" />
+        : <path key={seg[0][0]} className="meo-mx-line" d={seg.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("")} />)}
+      {pts.map(p => <circle key={`h${p[0]}`} cx={x(p[0])} cy={y(p[1])} r="6" className="meo-mx-hit">
+        <title>{utcTime(p[0])} · {formatSignedBp(p[1])} pb</title></circle>)}
+    </svg>
+    <p className="meo-mx-axis"><span>{utcTime(t0)}</span><span>min {formatSignedBp(Math.min(...vals))} · max {formatSignedBp(Math.max(...vals))} pb · pointillé 0 = prix alignés · au-dessus : MEXC plus cher</span><span>{utcTime(t1)}</span></p>
+  </figure>;
+}
+
+/** 2026-12-09 (lot 3) : carte des paires. Une tuile par paire, teinte = amplitude sur 24 h publiée par la plateforme
+ *  (une seule teinte, plus foncée = plus d'amplitude). Clic = détail de la paire. Amplitude absente = tuile grise. */
+function PairHeatmap({ rows, open }: { rows: SpotRow[]; open: (pair: string) => void }) {
+  const amp = (row: SpotRow): number | null => {
+    for (const venue of VENUES) { const v = row.observations?.[venue]?.range_pct_24h; if (typeof v === "number") return v; }
+    return null;
+  };
+  const tiles = rows.map(row => ({ row, a: amp(row) })).sort((p, q) => (q.a ?? -1) - (p.a ?? -1)).slice(0, 60);
+  const max = Math.max(0, ...tiles.map(t => t.a ?? 0));
+  if (!tiles.length) return null;
+  return <section className="meo-mx-section" aria-labelledby="meo-mx-heat">
+    <h3 id="meo-mx-heat">Carte des paires <small>amplitude sur 24 h · plus foncé = plus agité · {tiles.length} paire(s)</small></h3>
+    <ul className="meo-mx-heatmap" data-testid="meo-heatmap">{tiles.map(({ row, a }) => <li key={row.pair}>
+      <button type="button" className="meo-mx-tile" onClick={() => open(row.pair)}
+        data-missing={a === null ? "true" : undefined}
+        style={{ "--heat": a === null || max === 0 ? "0%" : `${Math.round(10 + 50 * (a / max))}%` } as React.CSSProperties}
+        title={`${row.pair} · amplitude ${a === null ? "inconnue" : formatPct(a)}${row.gap_bp !== undefined ? ` · écart ${formatBp(row.gap_bp)} pb` : ""}`}>
+        <strong>{baseOf(row.pair)}</strong><small>{a === null ? "—" : formatPct(a)}</small>
+      </button>
+    </li>)}</ul>
   </section>;
 }
 
@@ -126,7 +184,7 @@ function StatusBand({ data, now }: { data: SpotOverview; now: number }) {
       <div><dt>ÉCART DE RÉCEPTION</dt><dd>{data.receipt_skew_ms === null ? "indisponible" : `${data.receipt_skew_ms} ms`}</dd></div>
       <div><dt>SOURCES</dt><dd data-state={errors.length ? "warn" : "ok"}>{errors.length ? errors.map(([n, r]) => `${n} ${r}`).join(" · ") : "2/2 répondent"}</dd></div>
     </dl>
-    <p className="meo-mx-limits">Écarts bruts entre meilleur vendeur et meilleur acheteur affichés, hors frais ; la quantité indiquée est celle affichée au meilleur prix, pas une quantité exécutable. Rapprochement par symbole : l’identité des actifs reste à vérifier. Âge des prix à la source inconnu.</p>
+    <details className="meo-backstage"><summary>Limites de la mesure</summary><p className="meo-mx-limits">Écarts bruts entre meilleur vendeur et meilleur acheteur affichés, hors frais ; la quantité indiquée est celle affichée au meilleur prix, pas une quantité exécutable. Rapprochement par symbole : l’identité des actifs reste à vérifier. Âge des prix à la source inconnu.</p></details>
   </>;
 }
 
@@ -158,8 +216,9 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
   const update = (patch: Partial<Filters>) => { setFilters(f => ({ ...f, ...patch })); setLimit(PAGE); };
   const sortBy = (key: SortKey) => { if (key === sort) setDescending(d => !d); else { setSort(key); setDescending(key !== "pair" && key !== "spread"); } };
   const venue = filters.venue;
-  return <section className="meo-mx-section" aria-labelledby="meo-mx-n1">
-    <h3 id="meo-mx-n1" tabIndex={-1}>Univers <small>{rows.length} paires recensées</small></h3>
+  // 2026-12-09 (simplification) : la carte des paires donne la vue d'ensemble ; le tableau complet est replié.
+  return <section className="meo-mx-section" aria-labelledby="meo-mx-n1"><details className="meo-mx-universe">
+    <summary><h3 id="meo-mx-n1" tabIndex={-1}>Univers <small>{rows.length} paires recensées · tableau complet, filtres et tri</small></h3></summary>
     <div className="meo-mx-filters">
       <label>Rechercher<input type="search" value={filters.query} placeholder="BTC, KAS/USDT…" onChange={e => update({ query: e.target.value })} /></label>
       <label>Plateforme<select value={venue} onChange={e => update({ venue: e.target.value as Filters["venue"] })}>
@@ -198,7 +257,7 @@ function Universe({ rows, open }: { rows: SpotRow[]; open: (pair: string) => voi
       })}</tbody>
     </table></div>
     {selected.length > limit && <button className="meo-button meo-mx-more" type="button" onClick={() => setLimit(l => l + PAGE)}>Afficher {Math.min(PAGE, selected.length - limit)} de plus</button>}
-  </section>;
+  </details></section>;
 }
 
 const shortDirection = (direction: string) => direction.replace("Kraken", "K").replace("MEXC", "M");
@@ -255,7 +314,7 @@ function MarketDetail({ row, data, loadHistory, back, onOpenDetailed }: {
         {onOpenDetailed && <> <button className="meo-button" type="button" onClick={onOpenDetailed}>Ouvrir l’observation détaillée</button></>}</p>
         : <p>Observation détaillée encore indisponible pour {row.pair}. Le marché reste observé ici au niveau des meilleurs prix.</p>}
     </div>
-    <p className="meo-mx-limits">Aucune action possible depuis MEO. Identité de l’actif, frais, quantités et transférabilité non vérifiés.</p>
+    <details className="meo-backstage"><summary>Limites de la mesure</summary><p className="meo-mx-limits">Aucune action possible depuis MEO. Identité de l’actif, frais, quantités et transférabilité non vérifiés.</p></details>
   </section>;
 }
 

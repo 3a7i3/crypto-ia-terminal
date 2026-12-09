@@ -52,7 +52,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Market = one block, the Terminal MEO", () => {
-  it.each(["/", "/direction", "/paper-live", "/paper-live/overview", MARKET, MARKET + "/"])(
+  it.each([MARKET, MARKET + "/"])(
     "lands %s on the Terminal MEO without an extra history entry", async (from) => {
       at(from);
       const before = window.history.length;
@@ -60,7 +60,7 @@ describe("Market = one block, the Terminal MEO", () => {
       expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
       await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(MARKET));
       expect(window.history.length).toBe(before);
-      expect(screen.getByText("Terminal MEO · BTC/USDT Kraken Spot")).toBeInTheDocument();
+      expect(screen.getByText("Ce que la machine observe · Kraken et MEXC spot")).toBeInTheDocument();
       expect(families()).toEqual(MEO_FAMILIES);
     });
 
@@ -103,17 +103,20 @@ describe("Market = one block, the Terminal MEO", () => {
     expect(screen.queryByText("Travaux et roadmap")).toBeNull();
   });
 
-  it("points Accueil and the brand at Market; Marché keeps the active state", async () => {
+  it("points Accueil and the brand at the machine view; each tab keeps its own active state", async () => {
     at("/paper-live/decisions");
     render(<App />);
     await screen.findByTestId("paper-live-shell");
     const nav = screen.getByRole("navigation", { name: "Modules de la machine" });
     const home = within(nav).getByRole("link", { name: "Accueil" });
-    expect(home).toHaveAttribute("href", MARKET);
-    expect(screen.getByRole("link", { name: /Crypto AI Terminal/ })).toHaveAttribute("href", MARKET);
+    expect(home).toHaveAttribute("href", "/paper-live/overview");
+    expect(screen.getByRole("link", { name: /Crypto AI Terminal/ })).toHaveAttribute("href", "/paper-live/overview");
     fireEvent.click(home);
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/overview"));
+    expect(home).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("tab-market")).not.toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByTestId("tab-market"));
     await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(MARKET));
-    expect(home).not.toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("tab-market")).toHaveAttribute("aria-current", "page");
     expect(urls().some((u) => u.includes("/burn-in"))).toBe(false);
   });

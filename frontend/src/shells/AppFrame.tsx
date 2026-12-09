@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
-import { MARKET_HOME_PATH, MODULES } from "../lib/moduleNavigation";
+import { HOME_PATH, MODULES } from "../lib/moduleNavigation";
 
 export const AppFrame: React.FC = () => {
   useDisplayLayout();
@@ -14,10 +14,10 @@ export const AppFrame: React.FC = () => {
     setMenuOpen(false);
     document.getElementById("app-content")?.focus({ preventScroll: true });
   }, [pathname]);
-  // The Accueil shortcut (D-C5) points into Market and never claims the active state.
+  // 2026-12-09 : l'Accueil est une page à part entière (vue machine) et prend l'état actif comme les autres.
   const active = MODULES.find(
     (m) =>
-      (m.testId !== "tab-overview" && m.to === pathname) ||
+      m.to === pathname ||
       (m.testId === "tab-market" && pathname.startsWith("/paper-live/market/")) ||
       (m.to === "/research" && pathname.startsWith("/research/")) ||
       (m.testId === "tab-system" && pathname.startsWith("/paper-live/system/")) ||
@@ -48,36 +48,32 @@ export const AppFrame: React.FC = () => {
         >
           <AppIcon name={menuOpen ? "close" : "menu"} />
         </button>
-        <Link className="app-brand" to={MARKET_HOME_PATH}>
+        <Link className="app-brand" to={HOME_PATH}>
           <span className="app-brand-symbol" aria-hidden="true">
             <img src="/icons/operator-agents-5f8e38bca670-192.png" width={38} height={38} alt="" />
           </span>
           <span>
             Crypto AI <b>Terminal</b>
-            <small>Infrastructure de recherche</small>
           </span>
         </Link>
         <span className="app-current">
           {active?.label ?? "Exploration"}
         </span>
-        <span className="app-readonly">Lecture seule</span>
         <AppearanceSettings />
       </header>
       <aside
         id="module-sidebar"
         className={`app-sidebar ${menuOpen ? "is-open" : ""}`}
       >
-        <p className="sidebar-label">ESPACE DE RECHERCHE</p>
         <nav aria-label="Modules de la machine">
           {MODULES.map((m) => (
             <NavLink
               key={m.to}
               to={m.to}
-              end={m.testId === "tab-overview"}
               data-testid={m.testId}
-              aria-current={m.testId === "tab-overview" ? false : "page"}
+              aria-current="page"
               className={({ isActive }) =>
-                `module-link ${(isActive && m.testId !== "tab-overview") || (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
+                `module-link ${isActive || (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
         pathname.endsWith("/decisions") || pathname.endsWith("/finance") || pathname.endsWith("/wallet") || pathname.endsWith("/advisor-archive"))) ? "is-active" : ""}`
               }
             >
@@ -86,18 +82,10 @@ export const AppFrame: React.FC = () => {
             </NavLink>
           ))}
         </nav>
-        <div className="sidebar-foot">
-          <span>Observer. Comprendre. Rechercher.</span>
-          <small>Les sources gardent leur propre date et leur autorité.</small>
-        </div>
       </aside>
       <main className="app-content" id="app-content" tabIndex={-1}>
         <Outlet />
       </main>
-      <footer className="app-footer">
-        Crypto AI Terminal{" "}
-        <span>Présentation passive · aucune commande d’exécution</span>
-      </footer>
     </div>
   );
 };
