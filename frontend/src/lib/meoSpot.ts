@@ -49,7 +49,7 @@ export type SpotHistory = { schema: "meo-spot-history/1"; pair: string; window_m
 
 export async function fetchSpotOverview(signal?: AbortSignal): Promise<SpotOverview> {
   const response = await fetch("/api/operator/v1/meo/spot-overview", { signal, cache: "no-store" });
-  if (!response.ok) throw new Error("unavailable");
+  if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new Error("unavailable"); }
   const next = await response.json();
   if (next?.schema !== "meo-spot-overview/1" || !Array.isArray(next.rows)) throw new Error("schema");
   return next as SpotOverview;
@@ -57,7 +57,7 @@ export async function fetchSpotOverview(signal?: AbortSignal): Promise<SpotOverv
 
 export async function fetchSpotHistory(pair: string, signal?: AbortSignal): Promise<SpotHistory> {
   const response = await fetch(`/api/operator/v1/meo/spot-history?pair=${encodeURIComponent(pair)}`, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error("unavailable");
+  if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new Error("unavailable"); }
   const next = await response.json();
   if (next?.schema !== "meo-spot-history/1" || !Array.isArray(next.points)) throw new Error("schema");
   return next as SpotHistory;
@@ -153,7 +153,7 @@ export const DETAILED_OBSERVATION: Record<string, Venue> = { "BTC/USDT": "Kraken
 
 export async function fetchSealedStates(signal?: AbortSignal): Promise<SealedStates> {
   const response = await fetch("/api/operator/v1/meo/market-states", { signal, cache: "no-store" });
-  if (!response.ok) throw new Error("unavailable");
+  if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new Error("unavailable"); }
   const next = await response.json();
   if (next?.schema !== "meo-market-states/1" || !Array.isArray(next.states)) throw new Error("schema");
   return next as SealedStates;

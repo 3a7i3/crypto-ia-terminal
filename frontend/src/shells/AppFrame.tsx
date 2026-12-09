@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
+import { GapTickerBar } from "../components/GapTickerBar";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
 import { HOME_PATH, MODULES } from "../lib/moduleNavigation";
@@ -71,6 +72,7 @@ export const AppFrame: React.FC = () => {
               key={m.to}
               to={m.to}
               data-testid={m.testId}
+              data-domain={m.icon}
               aria-current="page"
               className={({ isActive }) =>
                 `module-link ${isActive || (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
@@ -86,6 +88,7 @@ export const AppFrame: React.FC = () => {
       <main className="app-content" id="app-content" tabIndex={-1}>
         <Outlet />
       </main>
+      {import.meta.env.MODE !== "test" && <GapTickerBar />}
     </div>
   );
 };

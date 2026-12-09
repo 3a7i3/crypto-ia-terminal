@@ -86,7 +86,8 @@ describe("Accueil · la machine en un coup d'œil", () => {
     expect(timeline.querySelectorAll(".home-mark-cancel")).toHaveLength(1);
     expect(timeline.querySelector('.home-mark-close[data-tone="up"]')).not.toBeNull();
     await waitFor(() => expect(timeline.querySelectorAll(".home-mark-fail")).toHaveLength(1));
-    expect(within(screen.getByTestId("home-capital")).getByText(/10\s120,50 USDT/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("home-capital")).getAllByText(/10\s120,50 USDT/)[0]).toBeInTheDocument();
+    expect(screen.getByTestId("home-events").textContent).toContain("Position fermée");
     expect(await screen.findByText("Kraken et MEXC alignés sur 30 paires.")).toBeInTheDocument();
   });
 

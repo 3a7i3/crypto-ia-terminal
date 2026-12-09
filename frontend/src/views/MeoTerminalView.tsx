@@ -40,7 +40,6 @@ function TerminalClock({ instrumentId, activity, publication, reportId, ribbon }
   const time = simulation ? new Date(simulation.end) : now;
   return <>
     <div className="meo-instrument">
-      <div><strong>{instrumentId}</strong><small>Kraken · Spot</small></div>
       <span><time dateTime={time.toISOString()}>{clock.format(time)} UTC</time><small>{simulation ? "Temps simulé" : "Horloge du terminal"}</small></span>
     </div>
     {ribbon && <MeoActivityRibbon key={reportId} now={time.getTime()} activity={simulation} publication={publication} reportId={reportId} />}
