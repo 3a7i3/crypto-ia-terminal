@@ -132,19 +132,18 @@ describe("Domaine Système — État de la machine", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("Système = une seule page État de la machine (capacités, agents, services et stockage), en GET seulement", async () => {
+  it("Système = placard d'outils (chaîne, machine, données ; agents retirés), en GET seulement", async () => {
     window.history.replaceState({}, "", "/paper-live/system/moc");
     render(<App />);
-    await screen.findByTestId("general-agents");
+    await screen.findByTestId("system-overview");
+    expect(screen.queryByTestId("general-agents")).toBeNull();
     // Les anciens liens /system/agents et /system/moc reviennent sur la page unique.
     await waitFor(() => expect(window.location.pathname).toBe("/paper-live/system"));
     expect(screen.queryByTestId("system-subnav")).toBeNull();
     expect(screen.queryByTestId("moc-visual-lab")).toBeNull();
     expect(screen.queryByText("Vue machine")).toBeNull();
     expect(screen.getByTestId("host-capacity")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Capacités des VM" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Données" })).toBeInTheDocument();
-    expect(screen.getByText(/^Archives · ancien Advisor/)).toBeInTheDocument();
+    expect(screen.getByText(/^Placard à outils/)).toBeInTheDocument();
     expect(screen.getByTestId("tab-system")).toHaveClass("is-active");
     for (const call of fetchMock.mock.calls) {
       const init = call[1] as RequestInit | undefined;

@@ -23,7 +23,7 @@ const routes = [
   ["decisions","/paper-live/decisions","decisions-view"], ["positions","/paper-live/advisor-archive","portfolio-view"],
   ["ppl","/paper-live/lifecycle","ppl-comparison-view"], ["finance","/paper-live/finance","financial-reconciliation-view"],
   ["research","/research","research-lab-view"], ["strategies","/research/strategies","strategy-board-view"],
-  ["system","/paper-live/system","chain-health"], ["events","/paper-live/events","events-view"],
+  ["system","/paper-live/system","system-overview"], ["events","/paper-live/events","events-view"],
 ];
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const checks=[], errors=[], requests=[], blocked=[];

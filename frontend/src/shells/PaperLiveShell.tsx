@@ -75,7 +75,7 @@ export const PaperLiveShell: React.FC = () => {
       "Événements",
       "Journal publié des événements, dans son périmètre de couverture.",
     ],
-    system: ["Système", "La chaîne tourne-t-elle ? Maillons, VM et agents"],
+    system: ["Système", "Le placard d'outils de la machine · chaîne, machine, données"],
   };
   const [title, description] = headings[key] ?? [
     "Module",
