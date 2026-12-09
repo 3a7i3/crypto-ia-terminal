@@ -14,16 +14,16 @@ for (const [key, file] of Object.entries({
   "research-lab":"N_research_publication", "research-strategies":"O_research_strategies",
   "runtime-service":"K_runtime_service", storage:"N_storage", events:"L_events",
 })) fixtures[key] = JSON.parse(await readFile(path.join(fixtureDir,file+".json"),"utf8"));
-// M1-C5 (EO-026, D2/D3), 2026-12-08: /direction and /paper-live/market open the Market home,
-// now the Terminal MEO (décision Mathieu). CryptoRadar historique is proven on the CI-only legacy
+// 2026-12-09 (simplification): /direction opens the Accueil (machine view); /paper-live/market stays the
+// Terminal MEO. Système shows the chain first; the old Advisor service card is folded in « Archives ». CryptoRadar historique is proven on the CI-only legacy
 // proof page; ModuleHome invariants are kept by ModuleHome.invariants.test.tsx.
 const routes = [
-  ["home","/direction","market-workspace"], ["market","/paper-live/market","market-workspace"],
+  ["home","/direction","home-view"], ["market","/paper-live/market","market-workspace"],
   ["legacy-scanner","/legacy-proof/market-scanner.html","market-view"],
   ["decisions","/paper-live/decisions","decisions-view"], ["positions","/paper-live/advisor-archive","portfolio-view"],
   ["ppl","/paper-live/lifecycle","ppl-comparison-view"], ["finance","/paper-live/finance","financial-reconciliation-view"],
   ["research","/research","research-lab-view"], ["strategies","/research/strategies","strategy-board-view"],
-  ["system","/paper-live/system","runtime-service-view"], ["events","/paper-live/events","events-view"],
+  ["system","/paper-live/system","chain-health"], ["events","/paper-live/events","events-view"],
 ];
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const checks=[], errors=[], requests=[], blocked=[];
@@ -82,10 +82,11 @@ try {
       await page.waitForTimeout(120);
       const label=[theme,width,scenario,name].join("-");
       assert(await page.locator("html").getAttribute("data-theme") === theme,label+": wrong theme");
-      if(name === "home" || name === "market") assert(/\/paper-live\/market$/.test(new URL(page.url()).pathname),label+": not the Market home");
+      if(name === "home") assert(/\/paper-live\/overview$/.test(new URL(page.url()).pathname),label+": not the Accueil");
+      if(name === "market") assert(/\/paper-live\/market$/.test(new URL(page.url()).pathname),label+": not the Market workspace");
       if(name === "home") {
         if(width===390)await page.getByRole("button",{name:"Ouvrir les modules"}).click();
-        assert(await page.getByRole("navigation",{name:"Modules de la machine"}).getByRole("link").count()===6,"Home module ownership missing");
+        assert(await page.getByRole("navigation",{name:"Modules de la machine"}).getByRole("link").count()===5,"Home module ownership missing");
         if(width===390)await page.keyboard.press("Escape");
         assert(!/Burn-in|Capital disponible|Positions ouvertes/.test(await page.getByTestId(marker).innerText()),"Home repeats detailed metrics");
       }

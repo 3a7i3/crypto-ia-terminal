@@ -87,6 +87,8 @@ try {
       return route.fulfill({ status: scenario.status ?? 200, contentType: "application/json", body: JSON.stringify(scenario.body) });
     });
     await page.goto(`${base}/paper-live/system`, { waitUntil: "networkidle" });
+    // 2026-12-09 (simplification) : le stockage détaillé vit dans le pli « Archives » de Système.
+    await page.locator('[data-testid="fold-services"] > summary').click();
     const view = page.getByTestId("storage-view");
     await view.locator("summary").evaluateAll(nodes => nodes.forEach(n => n.click()));
     assert((await view.innerText()).includes(scenario.text), `storage/${scenario.name}/${width}: missing state`);

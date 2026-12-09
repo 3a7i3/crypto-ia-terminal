@@ -45,19 +45,16 @@ try {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(out, `research-${scenario}-${width}.png`), fullPage: true });
     if (["published", "missing"].includes(scenario)) {
-      // M1-C5 (EO-026, D2): /direction opens the Market home (D-C5). Research
-      // stays an independent module: reachable from the home's module
-      // navigation, keeping its own published/unavailable state, and the home
-      // never reads it.
+      // 2026-12-09 (simplification, plan validé par l'opérateur) : /direction ouvre l'Accueil (vue machine) et
+      // Laboratoire n'est plus dans le menu principal. Préservé : Research reste un module indépendant, joignable
+      // par son lien direct, avec son propre état publié/indisponible, et l'Accueil ne le lit jamais.
       const before = requests.length;
       await page.goto(`${base}/direction`, { waitUntil: "networkidle" });
-      await page.waitForURL(/\/paper-live\/market$/);
-      await page.getByTestId("market-workspace").waitFor();
+      await page.waitForURL(/\/paper-live\/overview$/);
+      await page.getByTestId("home-view").waitFor();
       assert(!requests.slice(before).some((r) => r.endsWith("/research-lab")), "Home read Research");
-      if (width <= 640) await page.getByRole("button", { name: "Ouvrir les modules" }).click();
-      const card = page.getByRole("navigation", { name: "Modules de la machine" }).getByRole("link", { name: /Laboratoire/ });
-      await card.waitFor();
-      await card.click();
+      assert(await page.getByRole("navigation", { name: "Modules de la machine" }).getByRole("link", { name: /Laboratoire/ }).count() === 0, "Laboratoire still in the primary navigation");
+      await page.goto(`${base}/research`, { waitUntil: "networkidle" });
       await page.waitForURL(/\/research$/);
       const lab = page.getByTestId("research-lab-view"); await lab.waitFor();
       // The view mounts before its GET settles: wait for the published or
@@ -67,7 +64,7 @@ try {
       else assert(await settled(lab.getByText(/NON AUTORITAIRE/)) && await settled(page.getByTestId("research-metric-card")), "Home hides independent Research");
       await lab.screenshot({ path: path.join(out, `direction-research-${scenario}-${width}.png`), style: ".operator-header, .direction-header { visibility: hidden !important; }" });
       await page.goto(`${base}/direction`, { waitUntil: "networkidle" });
-      await page.waitForURL(/\/paper-live\/market$/);
+      await page.waitForURL(/\/paper-live\/overview$/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), "Direction overflow");
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: path.join(out, `direction-full-${scenario}-${width}.png`), fullPage: true });
