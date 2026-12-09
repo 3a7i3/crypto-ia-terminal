@@ -5,7 +5,7 @@ const categories = ["raw", "candles", "generations", "root"] as const;
 const errors = ["STORAGE_INVENTORY_UNAVAILABLE"];
 type Category = typeof categories[number];
 type Row = { files: number; bytes: number; modified_at: string | null };
-type Inventory = {
+export type Inventory = {
   version: 1;
   agent_reports?: { observed_at: string; runs: Pick<Row, "files" | "bytes">; rehearsals: Pick<Row, "files" | "bytes"> } | null;
   observed_at: string;
@@ -16,7 +16,7 @@ type Inventory = {
 const uint = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
 const stamp = (x: unknown): x is string => typeof x === "string" && x.endsWith("Z") && Number.isFinite(Date.parse(x));
 
-function valid(value: unknown): value is Inventory {
+export function validInventory(value: unknown): value is Inventory {
   const doc = value as Inventory | null;
   if (!doc || doc.version !== 1 || !stamp(doc.observed_at)) return false;
   const d = doc.disk;
@@ -55,7 +55,7 @@ function ageLabel(stamp: string) {
 }
 
 export function StorageInventory({ packets }: { packets: StorageState }) {
-  const state = usePassiveSnapshot("/api/operator/v1/storage-inventory", valid,
+  const state = usePassiveSnapshot("/api/operator/v1/storage-inventory", validInventory,
     errors, "STORAGE_INVENTORY");
   const snapshot = state.status === "success" ? state.snapshot : null;
   const scanner = snapshot?.scanner ?? null;
@@ -116,3 +116,5 @@ export function StorageInventory({ packets }: { packets: StorageState }) {
     </section>
   </article>;
 }
+
+export const useStorageInventory = () => usePassiveSnapshot("/api/operator/v1/storage-inventory", validInventory, errors, "STORAGE_INVENTORY");

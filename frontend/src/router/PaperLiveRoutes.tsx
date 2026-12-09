@@ -17,7 +17,7 @@ import { RuntimeServiceView } from "../views/RuntimeServiceView";
 import { StorageView } from "../views/StorageView";
 import { HostCapacityView } from "../views/HostCapacityCard";
 import { ChainHealthView } from "../views/ChainHealthCard";
-import { GeneralAgentsView } from "../views/GeneralAgentsView";
+import { SystemOverview } from "../views/SystemOverview";
 import { DataCatalogueView } from "../views/DataCatalogueCard";
 import { SnapshotStatusBanner } from "../components/SnapshotStatusBanner";
 import { PublicationStamp } from "../components/PublicationStamp";
@@ -144,43 +144,26 @@ function foldProps(key: string, defaultOpen: boolean) {
 }
 export const SystemRoute: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState(false);
+  // 2026-12-09 (Mathieu) : Système = placard d'outils. L'essentiel en mini graphiques, le reste replié.
+  // Les agents ne sont plus affichés (arrêtés sur décision opérateur) ; leur code reste dans le dépôt.
   return (
-    <>
-      <details className="system-fold" data-testid="fold-chain" {...foldProps("chain", true)}>
-        <summary><h2 className="system-section-title">Chaîne MEO → Pilote</h2><span>Chaque maillon et la mesure de stabilité</span></summary>
+    <section className="pilote sys" data-testid="system-overview">
+      <SystemOverview />
+      <details className="system-archives sys-placard" data-testid="fold-services" {...foldProps("archives", false)}>
+        <summary>Placard à outils · détail de la chaîne, VM, catalogue, ancien Advisor, journal</summary>
         <ChainHealthView />
-      </details>
-      <details className="system-fold" data-testid="fold-capacity" {...foldProps("capacity", false)}>
-        <summary><h2 className="system-section-title">Capacités des VM</h2><span>Processeurs, mémoire, disques</span></summary>
         <HostCapacityView />
-      </details>
-      <details className="system-fold" data-testid="fold-agents" {...foldProps("agents", false)}>
-        <summary><h2 className="system-section-title">Agents</h2><span>Surveillance de la machine et avis de l’expert</span></summary>
-        <GeneralAgentsView />
-      </details>
-      <details className="system-fold" data-testid="fold-data" {...foldProps("data", false)}>
-        <summary><h2 className="system-section-title">Données</h2><span>Catalogue de ce que la machine conserve</span></summary>
         <DataCatalogueView />
-      </details>
-      {/* 2026-12-09 (simplification) : l'ancien Advisor (service, DecisionPackets, diagnostic) et le détail des
-          volumes (déjà résumés dans Capacités des VM) restent consultables, dans un seul pli d'archives. */}
-      <details className="system-archives" data-testid="fold-services" {...foldProps("archives", false)}>
-        <summary>Archives · ancien Advisor, stockage détaillé, journal des événements</summary>
         <div className="system-source-grid">
           <RuntimeServiceView />
           <StorageView />
         </div>
-        <details
-          className="module-details"
-          onToggle={(e) => setDiagnostics(e.currentTarget.open)}
-        >
+        <details className="module-details" onToggle={(e) => setDiagnostics(e.currentTarget.open)}>
           <summary>Diagnostic applicatif Advisor</summary>
           {diagnostics && <AdvisorDiagnostics />}
         </details>
-        <Link className="module-secondary-link" to="/paper-live/events">
-          Consulter le journal des événements →
-        </Link>
+        <Link className="module-secondary-link" to="/paper-live/events">Consulter le journal des événements →</Link>
       </details>
-    </>
+    </section>
   );
 };
