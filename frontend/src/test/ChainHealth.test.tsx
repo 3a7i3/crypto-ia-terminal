@@ -53,6 +53,9 @@ describe("STAB-1 chaîne MEO → Pilote", () => {
     expect(validateChainHealth(dup)).toBe(false);
     const bad = fixture() as unknown as { links: { status: string }[] }; bad.links[0].status = "GREEN";
     expect(validateChainHealth(bad)).toBe(false);
+    // Le ruban live publie des millisecondes (2026-12-10T01:31:55.148Z) : c'est une date valide.
+    const ms = fixture(); ms.links[1] = { ...ms.links[1], observed_at: "2026-12-10T01:31:55.148Z" };
+    expect(validateChainHealth(ms)).toBe(true);
     const extra = { ...fixture(), verdict: "OK" };
     expect(validateChainHealth(extra)).toBe(false);
   });

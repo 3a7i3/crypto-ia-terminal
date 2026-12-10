@@ -47,11 +47,21 @@ export type SpotOverview = {
 export type SpotHistoryPoint = [number, number, "K>M" | "M>K"];
 export type SpotHistory = { schema: "meo-spot-history/1"; pair: string; window_ms: number; updated_ms: number; points: SpotHistoryPoint[] };
 
+// 2026-12-10 (fluidité) : dernière vue reçue gardée en mémoire (la bande du bas la relit toutes les 15 s),
+// pour que Marché s'affiche tout de suite à l'ouverture puis se rafraîchisse. Jamais plus vieille que 90 s.
+let lastOverview: { at: number; data: SpotOverview } | null = null;
+export const SPOT_CACHE_MAX_MS = 90_000;
+export function peekSpotOverview(now = Date.now()): SpotOverview | null {
+  return lastOverview && now - lastOverview.at <= SPOT_CACHE_MAX_MS ? lastOverview.data : null;
+}
+export function resetSpotOverviewCache() { lastOverview = null; }
+
 export async function fetchSpotOverview(signal?: AbortSignal): Promise<SpotOverview> {
   const response = await fetch("/api/operator/v1/meo/spot-overview", { signal, cache: "no-store" });
   if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new Error("unavailable"); }
   const next = await response.json();
   if (next?.schema !== "meo-spot-overview/1" || !Array.isArray(next.rows)) throw new Error("schema");
+  lastOverview = { at: Date.now(), data: next as SpotOverview };
   return next as SpotOverview;
 }
 
