@@ -17,7 +17,7 @@ const has = (x: unknown, keys: readonly string[]): x is Record<string, unknown> 
   typeof x === "object" && x !== null && !Array.isArray(x) &&
   Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
 const uint = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
-const iso = (x: unknown) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(x);
+const iso = (x: unknown) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(x);
 const numOrNull = (x: unknown) => x === null || (typeof x === "number" && Number.isFinite(x));
 const count = (x: unknown) => x === null || (has(x, ["ok", "failed"]) && uint(x.ok) && uint(x.failed));
 

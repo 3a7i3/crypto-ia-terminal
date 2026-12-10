@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ageLabel, baseOf, comparable, fetchSealedStates, formatSignedBp, quoteOf, type MarketState, type SealedState, type SealedStates, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp,
+  ageLabel, baseOf, comparable, fetchSealedStates, formatSignedBp, quoteOf, type MarketState, type SealedState, type SealedStates, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp, peekSpotOverview,
   formatPct, formatQuantity, MEO_SPOT_REFRESH_MS, MISSING_LABEL, quoteCurrencies, selectRows, shortlist, utcTime,
   VENUES, venuesOf, type Filters, type SortKey, type SpotHistory, type SpotOverview, type SpotRow, type Venue,
 } from "../lib/meoSpot";
@@ -21,7 +21,10 @@ export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchS
   refreshMs?: number;
   onOpenDetailed?: () => void;
 }) {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const [state, setState] = useState<State>(() => {
+    const cached = load === fetchSpotOverview ? peekSpotOverview() : null;
+    return cached ? { kind: "ready", data: cached } : { kind: "loading" };
+  });
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<string>();
   useEffect(() => {
