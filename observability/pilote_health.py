@@ -25,7 +25,7 @@ FILE = "pilote-health.json"
 HISTORY_DAYS = 7
 MAX_HISTORY = 24 * HISTORY_DAYS + 24
 STATUSES = ("OK", "FAIL")
-STEPS = ("PREPARE", "COLLECT", "TICK", "PUBLISH", "VERIFY", "DONE")
+STEPS = ("PREPARE", "DISK", "PRECHECK", "COLLECT", "TICK", "PUBLISH", "VERIFY", "DONE")  # DISK, PRECHECK : audit 2026-12-10
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _SHA = re.compile(r"[0-9a-f]{40}|UNKNOWN")
 

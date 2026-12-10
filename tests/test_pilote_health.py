@@ -71,6 +71,8 @@ case "$*" in
      echo "MDL-UNIVERSE-OK $d pairs=3 ok=2 failed=1"; exit ${FAIL_COLLECT:-0} ;;
   *paper\\ tick*) echo "TICK-OK"; [[ -n ${FAIL_TICK:-} ]] && { echo "KeyError: 'trade_id'" >&2; exit 1; }; exit 0 ;;
   *paper\\ verify*) echo "PAPER-VERIFY-OK"; exit ${FAIL_VERIFY:-0} ;;
+  *paper\\ close-note*) while [[ $# -gt 0 ]]; do [[ $1 == --root ]] && r=$2; shift; done
+     echo '{"schema":"paper-epoch-close/1"}' > "$r/epoch-close.json"; echo PAPER-CLOSE-NOTE-OK; exit 0 ;;
 esac
 exit 9
 """
@@ -94,7 +96,7 @@ def machine(tmp_path):
     fake.write_text(FAKE_PY)
     fake.chmod(0o755)
     env = {**os.environ, "CAT_MDL_HOME": str(mdl), "CAT_MDL_PY": str(fake), "CAT_PILOTE_PUB": str(pub),
-           "CAT_PILOTE_HEALTH_PY": str(ROOT / "observability/pilote_health.py")}
+           "CAT_PILOTE_HEALTH_PY": str(ROOT / "observability/pilote_health.py"), "CAT_MDL_MIN_FREE_MB": "1"}
     return env, pub, sha
 
 
@@ -149,6 +151,75 @@ def test_epoch_comes_from_tick_env(machine):
     (mdl / "tick.env").write_text(f"TICK_SHA={sha}\nTICK_EPOCH=../etc\n")
     assert tick(env).returncode != 0
     assert health(pub)["last_run"]["step"] == "PREPARE"
+
+
+# --- audit sécurité des données 2026-12-10 : disque, vérification avant écriture, clôture, archive, purge ------
+
+def test_tick_archives_the_candles_it_used_before_the_purge(machine):
+    env, pub, _ = machine
+    assert tick(env).returncode == 0
+    arc = Path(env["CAT_MDL_HOME"]) / "archive/candles/20261208/20261208T220201Z.tar.gz"
+    names = subprocess.run(["tar", "-tzf", str(arc)], capture_output=True, text=True, check=True).stdout
+    assert "candles-kraken-xbtusdt-1.json" in names and "candles-kraken-ethusdt-1.json" in names
+    raw = arc.read_bytes()
+    assert tick(env).returncode == 0 and arc.read_bytes() == raw  # write-once
+
+
+def test_disk_guard_stops_before_any_write(machine):
+    env, pub, _ = machine
+    out = tick(env, CAT_MDL_MIN_FREE_MB=str(10**12))
+    assert out.returncode != 0 and "MDL-PAPER-TICK-FAIL étape=DISK" in out.stdout
+    assert not (Path(env["CAT_MDL_HOME"]) / "paper").exists()
+
+
+def test_inconsistent_epoch_is_never_written_over(machine):
+    env, pub, _ = machine
+    root = Path(env["CAT_MDL_HOME"]) / "paper/MDL-PAPER-03"
+    root.mkdir(parents=True)
+    (root / "ledger.jsonl").write_text("{}\n")
+    out = tick(env, FAIL_VERIFY="1")
+    assert "MDL-PAPER-TICK-FAIL étape=PRECHECK" in out.stdout
+    assert "TICK-OK" not in out.stdout.replace("MDL-PAPER-TICK-OK", "")
+    assert health(pub)["last_run"]["step"] == "PRECHECK"
+
+
+def test_superseded_epochs_get_a_close_note_once(machine):
+    env, pub, _ = machine
+    paper = Path(env["CAT_MDL_HOME"]) / "paper"
+    for name, book in (("MDL-PAPER-01", False), ("MDL-PAPER-02", True)):
+        (paper / name).mkdir(parents=True)
+        if book:
+            (paper / name / "book.json").write_text("{}")
+    assert tick(env).returncode == 0
+    assert (paper / "MDL-PAPER-02/epoch-close.json").exists()
+    assert not (paper / "MDL-PAPER-01/epoch-close.json").exists()
+    assert not (paper / "MDL-PAPER-03/epoch-close.json").exists()
+    (paper / "MDL-PAPER-02/epoch-close.json").write_text("garde")
+    assert tick(env).returncode == 0
+    assert (paper / "MDL-PAPER-02/epoch-close.json").read_text() == "garde"
+
+
+def test_old_code_copies_are_purged_but_current_one_kept(machine):
+    env, pub, sha = machine
+    src = Path(env["CAT_MDL_HOME"]) / "src"
+    cur = src / sha[:12]
+    os.utime(cur, (1, 1))  # la copie courante est la plus ancienne : elle doit rester quand même
+    for i, name in enumerate(("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd")):
+        (src / name).mkdir()
+        os.utime(src / name, (1000 + i, 1000 + i))
+    assert tick(env).returncode == 0
+    assert sorted(p.name for p in src.iterdir()) == sorted([sha[:12], "cccccccccccc", "dddddddddddd"])
+
+
+def test_archive_states_runs_from_the_pinned_code_copy(machine, tmp_path):
+    env, _, sha = machine
+    script = ROOT / "deploy/mdl_paper/mdl-archive-states.sh"
+    mdl = Path(env["CAT_MDL_HOME"])
+    out = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
+    assert out.returncode != 0 and "mdl_collect.py" in out.stderr  # la copie de test n'a pas le collecteur
+    (mdl / "tick.env").write_text(f"TICK_SHA={'0' * 40}\nTICK_EPOCH=MDL-PAPER-03\n")
+    out = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
+    assert out.returncode != 0 and "ARRÊT" in out.stdout
 
 
 # --- santé de la chaîne ---------------------------------------------------------------------------------------

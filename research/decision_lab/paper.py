@@ -146,10 +146,13 @@ def _read_jsonl(path: Path) -> list:
 
 
 def _append(path: Path, rows) -> None:
+    """Ajout seul, forcé sur disque avant de passer au fichier suivant (une coupure ne perd pas un ajout déjà fait)."""
     if rows:
         with path.open("ab") as f:
             for r in rows:
                 f.write(encode(r) + b"\n")
+            f.flush()
+            os.fsync(f.fileno())
 
 
 class PaperEngine:
@@ -215,7 +218,10 @@ class PaperEngine:
             },
         }
         tmp = self.book_path.with_suffix(".tmp")
-        tmp.write_bytes(encode(body) + b"\n")
+        with tmp.open("wb") as f:
+            f.write(encode(body) + b"\n")
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, self.book_path)
 
     # --- tick ----------------------------------------------------------------------------------
@@ -289,6 +295,10 @@ class PaperEngine:
                 if age > self.cfg.max_data_age_h:
                     book.stale[sym] = round(age, 2) if rows else None
         prev = lines[-1]["entry_sha256"]
+        provenance = {
+            "code_sha": self.code_sha,
+            "roster_sha256": roster["roster_sha256"] if roster else None,
+        }
         decided = []
         ctx_at = None
         for index, (as_of, sym, case) in enumerate(todo):
@@ -310,7 +320,10 @@ class PaperEngine:
             for strat in strats:
                 seq += 1
                 line = journal.seal(
-                    journal.entry(seq, run_id, strat, case, strat.decide(case)), prev
+                    journal.entry(
+                        seq, run_id, strat, case, strat.decide(case), provenance
+                    ),
+                    prev,
                 )
                 prev = line["entry_sha256"]
                 new_lines.append(line)
@@ -405,6 +418,11 @@ class PaperEngine:
         if ev.event_type is LedgerEventType.POSITION_OPENED:
             side = "BUY" if p["side"] == "LONG" else "SELL"
             intent, price, fee = "OPEN", p["entry_price"], p["entry_fee"]
+            fill = (
+                "SIMULATED_LIMIT"
+                if self.cfg.entry_mode == "LIMIT"
+                else "SIMULATED_CLOSE_PRICE"
+            )
             extra = {
                 "symbol": p.get("symbol"),
                 "group": p.get("group", ev.trade_id),
@@ -426,6 +444,7 @@ class PaperEngine:
             pos_side = dict(opened.payload)["side"] if opened else None
             side = "SELL" if pos_side == "LONG" else "BUY"
             intent, price, fee = "CLOSE", p["exit_price"], p["exit_fee"]
+            fill = "SIMULATED_CLOSE_PRICE"
             op = dict(opened.payload) if opened else {}
             extra = {
                 "symbol": op.get("symbol") if opened else None,
@@ -445,7 +464,7 @@ class PaperEngine:
             "ts_ms": round(ev.timestamp * 1000),
             "side": side,
             "intent": intent,
-            "fill": "SIMULATED_CLOSE_PRICE",
+            "fill": fill,
             "price": price,
             "fee": fee,
             "execution_authority": False,
@@ -675,6 +694,110 @@ def verify(root) -> list:
     return problems
 
 
+CLOSE_SCHEMA = "paper-epoch-close/1"
+
+
+def _file_sha(path: Path):
+    return sha256(path.read_bytes()) if path.exists() else None
+
+
+def close_note(root, superseded_by=None, now_ms=None) -> dict:
+    """Note de clôture d'une epoch remplacée : epoch-close.json, écrite une seule fois, sans toucher au registre.
+
+    Les positions encore ouvertes et les ordres en attente restent ce qu'ils sont : non résolus (UNRESOLVED IS
+    DATA). Leur valeur au dernier prix connu est une estimation marquée comme telle, jamais un résultat réalisé.
+    Les empreintes des fichiers figent l'état de l'epoch au moment de la note."""
+    root = Path(root)
+    out = root / "epoch-close.json"
+    if out.exists():
+        return json.loads(out.read_text())
+    doc = json.loads((root / "book.json").read_text())
+    b, meta = doc["book"], doc.get("meta") or {}
+    marks = b.get("marks") or {}
+    positions = []
+    for tid, p in sorted((b.get("open") or {}).items()):
+        mark = marks.get(p.get("symbol"))
+        positions.append(
+            {
+                "trade_id": tid,
+                "symbol": p.get("symbol"),
+                "strategy": p.get("strategy"),
+                "side": "LONG" if p["dir"] > 0 else "SHORT",
+                "entry": p["entry"],
+                "principal": p["principal"],
+                "stop": p.get("sl"),
+                "target": p.get("tp"),
+                "opened_ms": p.get("opened_ms"),
+                "decision_entry_sha256": p.get("decision_id"),
+                "last_mark": mark,
+                "unrealized_estimate_usd": (
+                    round(p["principal"] * p["dir"] * (mark / p["entry"] - 1), 2)
+                    if mark
+                    else None
+                ),
+                "status": "UNRESOLVED",
+            }
+        )
+    pending = [
+        {
+            "order_id": oid,
+            "symbol": o.get("symbol"),
+            "strategy": o.get("strategy"),
+            "side": "LONG" if o["dir"] > 0 else "SHORT",
+            "limit": o.get("limit"),
+            "principal": o.get("principal"),
+            "placed_ms": o.get("placed_ms"),
+            "status": "ABANDONED_UNFILLED",
+        }
+        for oid, o in sorted((b.get("pending") or {}).items())
+    ]
+    body = {
+        "schema": CLOSE_SCHEMA,
+        "paper_epoch_id": doc.get("epoch"),
+        "nature": "PAPER",
+        "execution_authority": False,
+        "reason": "EPOCH_SUPERSEDED",
+        "superseded_by": superseded_by,
+        "written_ms": now_ms if now_ms is not None else _now_ms(),
+        "last_as_of_ms": meta.get("last_as_of_ms"),
+        "cash": b.get("cash"),
+        "realized_pnl": b.get("realized"),
+        "fees": b.get("fees"),
+        "result_status": "UNRESOLVED" if positions or pending else "FINAL",
+        "open_positions": positions,
+        "pending_orders": pending,
+        "unrealized_estimate_usd": (
+            round(sum(x["unrealized_estimate_usd"] for x in positions), 2)
+            if positions and all(x["unrealized_estimate_usd"] is not None for x in positions)
+            else (None if positions else 0.0)
+        ),
+        "verify_problems": verify(root),
+        "files_sha256": {
+            n: _file_sha(root / n)
+            for n in ("decisions.jsonl", "ledger.jsonl", "orders.jsonl", "book.json")
+        },
+    }
+    body["close_sha256"] = sha256(encode(body))
+    tmp = root / ".epoch-close.json.tmp"
+    tmp.write_bytes(encode(body) + b"\n")
+    os.replace(tmp, out)
+    return body
+
+
+def archive_roster(root, roster_path) -> Path | None:
+    """Copie write-once du tableau de stratégies lu par ce tick : <root>/rosters/<roster_sha256>.json.
+    La fabrique remplace roster.json chaque nuit ; l'empreinte inscrite dans chaque décision retrouve ici son tableau."""
+    data = Path(roster_path).read_bytes()
+    rsha = json.loads(data)["roster_sha256"]
+    out = Path(root) / "rosters" / f"{rsha}.json"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(out.name + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, out)
+    return out
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="research.decision_lab.paper")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -699,6 +822,11 @@ def main(argv=None) -> int:
     )
     v = sub.add_parser("verify")
     v.add_argument("--root", required=True)
+    c = sub.add_parser(
+        "close-note", help="note de clôture write-once d'une epoch remplacée"
+    )
+    c.add_argument("--root", required=True)
+    c.add_argument("--superseded-by")
     args = p.parse_args(argv)
     os.environ.setdefault("OBS_LOG_ROOT", str(Path(args.root) / "logs"))
     if args.cmd == "verify":
@@ -709,6 +837,14 @@ def main(argv=None) -> int:
             else "PAPER-VERIFY-FAIL\n" + "\n".join(problems)
         )
         return 0 if not problems else 1
+    if args.cmd == "close-note":
+        note = close_note(args.root, args.superseded_by)
+        print(
+            f"PAPER-CLOSE-NOTE-OK {note['paper_epoch_id']} {note['result_status']} "
+            f"positions={len(note['open_positions'])} ordres={len(note['pending_orders'])} "
+            f"sha256={note['close_sha256']}"
+        )
+        return 0
     loaded = []
     for path in args.candles:
         try:
@@ -733,6 +869,7 @@ def main(argv=None) -> int:
 
         try:
             roster = load_roster(args.roster)
+            archive_roster(args.root, args.roster)
         except (
             ValueError
         ) as exc:  # tableau invalide : on l'ignore et on le dit, jamais d'arrêt du tick

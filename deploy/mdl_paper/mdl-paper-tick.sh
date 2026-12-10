@@ -4,12 +4,17 @@
 # Ajout : chaque passage, réussi ou non, se termine par un constat de santé
 #   /var/lib/cat-mdl-paper/pilote-health.json (étape en échec, code de sortie, paires, historique 7 j).
 # Le SHA du moteur et l'epoch viennent de ~/mdl/tick.env (TICK_SHA=…, TICK_EPOCH=MDL-PAPER-NN → racine ~/mdl/paper/$TICK_EPOCH) ; le module de santé de /opt/cat-pilote-health/current.
+# Sécurité des données (audit 2026-12-10) : seuil disque (DISK), vérification de l'epoch AVANT écriture (PRECHECK),
+# note de clôture write-once des epochs remplacées (CLOSE), archive compressée de chaque jeu de bougies utilisé
+# (~/mdl/archive/candles/AAAAMMJJ/), purge des copies de code inutilisées (garde le SHA courant + 2 autres).
 set -uo pipefail
 # Les variables CAT_* ne servent qu'aux tests ; l'unité systemd n'en définit aucune.
 MDL=${CAT_MDL_HOME:-/home/lecanada26/mdl}
 PY=${CAT_MDL_PY:-/home/lecanada26/crypto-install/releases/85376c5e7725c9fa45f8d05fb0051f25a127aba4/.venv/bin/python}
 HEALTH=${CAT_PILOTE_HEALTH_PY:-/opt/cat-pilote-health/current/observability/pilote_health.py}
 UNI=$MDL/datasets/universe
+CANDLE_ARCHIVE=$MDL/archive/candles
+MIN_FREE_MB=${CAT_MDL_MIN_FREE_MB:-2048}
 PUB=${CAT_PILOTE_PUB:-/var/lib/cat-mdl-paper}
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 STEP=PREPARE; SHA=UNKNOWN; PAIRS_OK=; PAIRS_FAILED=; SKIPPED=0
@@ -45,13 +50,41 @@ if [[ ! -d $SRC ]]; then
   git -C "$SRC" -c advice.detachedHead=false checkout --quiet "$SHA"
 fi
 [[ $(git -C "$SRC" rev-parse HEAD) == "$SHA" ]] || { echo "ARRÊT : HEAD différent"; exit 1; }
-mkdir -p "$ROOT" "$UNI"
+
+STEP=DISK
+FREE_MB=$(df --output=avail -BM "$MDL" | tail -1 | tr -dc 0-9)
+(( FREE_MB >= MIN_FREE_MB )) || { echo "ARRÊT : ${FREE_MB} Mo libres < ${MIN_FREE_MB} Mo"; exit 1; }
+
+STEP=PREPARE
+mkdir -p "$ROOT" "$UNI" "$CANDLE_ARCHIVE"
 cd "$SRC"
 export OBS_LOG_ROOT=$ROOT/logs
+
+# Une epoch incohérente n'est jamais écrite par-dessus : l'échec reste visible jusqu'à décision humaine.
+if [[ -f $ROOT/ledger.jsonl ]]; then
+  STEP=PRECHECK
+  "$PY" -m research.decision_lab.paper verify --root "$ROOT"
+fi
+
+# Epochs remplacées : une note de clôture write-once (positions ouvertes = UNRESOLVED), registres intacts.
+# Un échec ici concerne une epoch ancienne : il est écrit au journal mais n'arrête pas l'epoch courante.
+for OLD in "$MDL"/paper/MDL-PAPER-*/; do
+  OLD=${OLD%/}
+  [[ $OLD == "$ROOT" || -f $OLD/epoch-close.json || ! -f $OLD/book.json ]] && continue
+  "$PY" -m research.decision_lab.paper close-note --root "$OLD" --superseded-by "$EPOCH" \
+    || echo "CLOSE-NOTE-FAIL $OLD"
+done
 
 STEP=COLLECT
 "$PY" -m research.decision_lab.collect.mdl_collect universe --out "$UNI" >>"$ROOT/collect.log" 2>&1
 RUN=$(ls -1dt "$UNI"/*/ | head -1)
+# Archive avant purge : les décisions citent l'empreinte de chaque fichier de bougies ; les octets restent ici.
+DAY=$(basename "$RUN"); DAY=${DAY:0:8}
+ARC=$CANDLE_ARCHIVE/$DAY/$(basename "$RUN").tar.gz
+if [[ ! -f $ARC ]]; then
+  mkdir -p "$CANDLE_ARCHIVE/$DAY"
+  tar -czf "$ARC.tmp" -C "$RUN" . && mv "$ARC.tmp" "$ARC"
+fi
 ls -1dt "$UNI"/*/ | tail -n +4 | xargs -r rm -rf
 LINE=$(grep -F "MDL-UNIVERSE-OK ${RUN%/} " "$ROOT/collect.log" | tail -1 || true)
 [[ $LINE =~ ok=([0-9]+)\ failed=([0-9]+) ]] && { PAIRS_OK=${BASH_REMATCH[1]}; PAIRS_FAILED=${BASH_REMATCH[2]}; }
@@ -66,4 +99,9 @@ PUBARG=(); [[ -w $PUB ]] && PUBARG=(--publish "$PUB")
 STEP=VERIFY
 "$PY" -m research.decision_lab.paper verify --root "$ROOT"
 echo "$(date -u +%FT%TZ) univers: $RUN (${#FILES[@]} paires)"
+
+# Copies du code : le SHA courant + les 2 plus récentes (retour arrière). Le code reste dans Git. Jamais bloquant.
+for D in $(ls -1dt "$MDL"/src/*/ | grep -vxF "$SRC/" | tail -n +3 || true); do
+  rm -rf "$D" || echo "PURGE-FAIL $D"
+done
 STEP=DONE
