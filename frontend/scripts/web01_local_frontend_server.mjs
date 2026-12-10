@@ -8,6 +8,7 @@ import https from "node:https";
 import path from "node:path";
 import { startPaperBalanceHistory } from "./paper-balance-history.mjs";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 export const LOOPBACK_HOST = "127.0.0.1";
 export const FRONTEND_PORT = 8181;
@@ -53,6 +54,12 @@ export function isMainEntrypoint(entryPath = process.argv[1], moduleUrl = import
     return false;
   }
 }
+
+// 2026-12-09 (fluidité) : compression gzip des réponses texte quand le navigateur l'accepte.
+// Les octets décompressés sont identiques ; seule la taille transférée change.
+const COMPRESSIBLE = /^(application\/json|text\/|application\/manifest\+json|image\/svg\+xml)/i;
+export function acceptsGzip(request) { return /\bgzip\b/i.test(String(request.headers["accept-encoding"] ?? "")); }
+function gzipStream() { return zlib.createGzip({ level: 6 }); }
 
 function apiError(response, status, code, message) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -164,12 +171,16 @@ function proxyToOperatorApi(request, response, target, identity = null, onOversi
     // perspective even when an upstream route omits explicit cache metadata.
     // Override any upstream cache directive at the presentation boundary.
     headers["cache-control"] = "no-store";
+    const zip = request.method !== "HEAD" && acceptsGzip(request) && !headers["content-encoding"] &&
+      COMPRESSIBLE.test(String(headers["content-type"] ?? ""));
+    if (zip) { delete headers["content-length"]; headers["content-encoding"] = "gzip"; headers.vary = "accept-encoding"; }
     response.writeHead(upstreamResponse.statusCode ?? 502, headers);
     if (request.method === "HEAD") response.end();
     else {
       upstreamResponse.once("error", () => response.destroy());
       upstreamResponse.once("aborted", () => response.destroy());
-      upstreamResponse.pipe(response);
+      if (zip) { const z = gzipStream(); z.once("error", () => response.destroy()); upstreamResponse.pipe(z).pipe(response); }
+      else upstreamResponse.pipe(response);
     }
   });
   upstream.setTimeout(UPSTREAM_TIMEOUT_MS, () => upstream.destroy(new Error("UPSTREAM_TIMEOUT")));
@@ -207,7 +218,7 @@ async function resolveStaticPath(distRoot, pathname) {
   }
 }
 
-async function serveFile(response, filename, method) {
+async function serveFile(response, filename, method, request = null) {
   const info = await stat(filename);
   const basename = path.basename(filename);
   const ext = path.extname(filename);
@@ -220,11 +231,18 @@ async function serveFile(response, filename, method) {
   if (basename === "sw.js" || basename === "pwa-policy.js" || ext === ".webmanifest") {
     headers["cache-control"] = "no-cache";
   }
+  // Fichiers Vite à empreinte (assets/<nom>-<hash>.<ext>) : immuables, le navigateur peut les garder.
+  if (/[\\/]assets[\\/][^\\/]+-[A-Za-z0-9_-]{8,}\.(js|css|woff2|png|svg)$/.test(filename)) {
+    headers["cache-control"] = "public, max-age=31536000, immutable";
+  }
+  const zip = method !== "HEAD" && request && acceptsGzip(request) && COMPRESSIBLE.test(headers["content-type"]) && info.size > 1024;
+  if (zip) { delete headers["content-length"]; headers["content-encoding"] = "gzip"; headers.vary = "accept-encoding"; }
   response.writeHead(200, headers);
   if (method === "HEAD") return response.end();
   const stream = createReadStream(filename);
   stream.once("error", () => response.destroy());
-  stream.pipe(response);
+  if (zip) { const z = gzipStream(); z.once("error", () => response.destroy()); stream.pipe(z).pipe(response); }
+  else stream.pipe(response);
 }
 
 // Every request failure becomes a structured answer or a closed connection;
@@ -275,7 +293,7 @@ export function createServer({ host = LOOPBACK_HOST, port = FRONTEND_PORT, distR
       const requested = await resolveStaticPath(distRoot, url.pathname);
       // SPA fallback applies only to non-API frontend routes; API paths never
       // reach this branch, including when the Operator API is unavailable.
-      await serveFile(response, requested ?? path.join(distRoot, "index.html"), request.method);
+      await serveFile(response, requested ?? path.join(distRoot, "index.html"), request.method, request);
     } catch {
       failRequest(response, 503, "FRONTEND_ASSET_UNAVAILABLE", "Frontend bundle is unavailable.");
     }

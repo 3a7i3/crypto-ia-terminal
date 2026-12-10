@@ -421,3 +421,30 @@ test("P6-GOV-03 : CAT_WEB_LISTEN=systemd sans socket transmise refuse de démarr
   assert.throws(() => resolveListen({ CAT_WEB_LISTEN: "systemd", LISTEN_FDS: "1", LISTEN_PID: "41" }, 42), /SYSTEMD_SOCKET_REQUIRED/);
   assert.throws(() => resolveListen({ CAT_WEB_LISTEN: "tcp" }, 42), /INVALID_CAT_WEB_LISTEN/);
 });
+
+test("compresse JSON et assets en gzip quand accepté, assets à empreinte immuables, octets identiques", async (t) => {
+  const zlib = await import("node:zlib");
+  const distRoot = await mkdtemp(path.join(tmpdir(), "web01g-gzip-"));
+  await mkdir(path.join(distRoot, "assets"));
+  const js = "console.log(1);".repeat(500);
+  await writeFile(path.join(distRoot, "index.html"), "<main>operator</main>");
+  await writeFile(path.join(distRoot, "assets", "index-CUMIU-FW.js"), js);
+  const body = JSON.stringify({ rows: Array.from({ length: 300 }, (_, i) => ({ pair: "BTC/USDT", i })) });
+  const api = http.createServer((req, res) => { res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); });
+  const apiPort = await listen(api);
+  const server = createServer({ port: 0, distRoot, apiTarget: `http://127.0.0.1:${apiPort}`, balanceHistory: false });
+  const port = await listen(server);
+  t.after(async () => { await close(server); await close(api); await rm(distRoot, { recursive: true, force: true }); });
+  const raw = (p, enc) => new Promise((resolve, reject) => http.get({ port, path: p, headers: enc ? { "accept-encoding": enc } : {} }, (r) => {
+    const c = []; r.on("data", (d) => c.push(d)); r.on("end", () => resolve({ h: r.headers, b: Buffer.concat(c) })); }).on("error", reject));
+  const a = await raw("/api/operator/v1/meo/spot-overview", "gzip, deflate");
+  assert.equal(a.h["content-encoding"], "gzip"); assert.equal(a.h["cache-control"], "no-store");
+  assert.equal(zlib.gunzipSync(a.b).toString(), body); assert.ok(a.b.length < body.length / 3);
+  const plain = await raw("/api/operator/v1/meo/spot-overview");
+  assert.equal(plain.h["content-encoding"], undefined); assert.equal(plain.b.toString(), body);
+  const s = await raw("/assets/index-CUMIU-FW.js", "gzip");
+  assert.equal(s.h["content-encoding"], "gzip"); assert.match(s.h["cache-control"], /immutable/);
+  assert.equal(zlib.gunzipSync(s.b).toString(), js);
+  const i = await raw("/", "gzip");
+  assert.equal(i.h["cache-control"], "no-store");
+});
