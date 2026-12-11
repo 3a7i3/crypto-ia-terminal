@@ -640,6 +640,7 @@ class Portfolio:
             tid,
             o["decision_id"],
             {
+                "source_order_id": o["order_id"],
                 "symbol": o["symbol"],
                 "side": "LONG" if direction > 0 else "SHORT",
                 "principal": principal,

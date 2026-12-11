@@ -23,6 +23,7 @@ import itertools
 import json
 import os
 import sys
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -153,6 +154,40 @@ def _append(path: Path, rows) -> None:
                 f.write(encode(r) + b"\n")
             f.flush()
             os.fsync(f.fileno())
+
+
+def publish_orders(source: Path, published: Path, epoch: str) -> None:
+    """Called under the tick lock. Keep the last complete snapshot on any read or validation failure."""
+    try:
+        journal_stream = source.open("rb")
+    except FileNotFoundError:
+        # Before the first order there is no journal to publish.
+        if (published / epoch / "orders.jsonl").exists():
+            raise
+        return
+    with journal_stream:
+        directory = published / epoch
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stage:
+            staged = Path(stage.name)
+            try:
+                for line in journal_stream:
+                    row = json.loads(line)
+                    if (not line.endswith(b"\n") or row.get("paper_epoch_id") != epoch
+                            or row.get("execution_authority") is not False):
+                        raise ValueError("Incomplete or mismatched PAPER order record")
+                    stage.write(line)
+                stage.flush()
+                os.fchmod(stage.fileno(), 0o440)
+                os.fsync(stage.fileno())
+                os.replace(staged, directory / "orders.jsonl")
+                fd = os.open(directory, os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            finally:
+                staged.unlink(missing_ok=True)
 
 
 class PaperEngine:
@@ -424,6 +459,7 @@ class PaperEngine:
                 else "SIMULATED_CLOSE_PRICE"
             )
             extra = {
+                **({"source_order_id": p["source_order_id"]} if p.get("source_order_id") else {}),
                 "symbol": p.get("symbol"),
                 "group": p.get("group", ev.trade_id),
                 "add_no": p.get("add_no", 0),
@@ -884,6 +920,7 @@ def main(argv=None) -> int:
     )
     if args.publish:
         pub = Path(args.publish)
+        publish_orders(Path(args.root) / "orders.jsonl", pub / "history", res["state"]["paper_epoch_id"])
         tmp = pub / ".pilote-state.json.tmp"
         tmp.write_bytes(encode(res["state"]) + b"\n")
         os.replace(tmp, pub / "pilote-state.json")

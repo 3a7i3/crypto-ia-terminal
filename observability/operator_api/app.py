@@ -19,6 +19,7 @@ Every route in this module is a GET. There is no mutating business route.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Dict
 
@@ -916,6 +917,21 @@ def get_meo_spot_history(pair: str = ""):
 
 
 PILOTE_STATE_PATH = Path("/var/lib/cat-mdl-paper/pilote-state.json")
+
+
+@app.get("/api/operator/v1/pilote/history/{epoch}/{kind}/{identifier}")
+def get_paper_order_history(epoch: str, kind: str, identifier: str):
+    from observability.operator_api.paper_order_history import read_history
+
+    root = Path(os.environ.get("PILOTE_ORDER_HISTORY_ROOT", "/var/lib/cat-mdl-paper/history"))
+    headers = {"Cache-Control": "no-store"}
+    try:
+        result = read_history(root, epoch, kind, identifier)
+    except KeyError:
+        return JSONResponse({"error_code": "ORDER_NOT_FOUND"}, status_code=404, headers=headers)
+    except (ValueError, OSError, TypeError):
+        return JSONResponse({"error_code": "ORDER_HISTORY_UNAVAILABLE"}, status_code=503, headers=headers)
+    return JSONResponse(result, headers=headers)
 
 
 @app.get("/api/operator/v1/pilote/state")
