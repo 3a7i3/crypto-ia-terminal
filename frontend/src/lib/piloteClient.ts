@@ -9,8 +9,9 @@ export const PILOTE_REFRESH_MS = 60_000;
 
 export type PiloteCandle = { ts_ms: number; open: number; high: number; low: number; close: number };
 export type PiloteOrder = {
-  order_id: string; trade_id: string; ts_ms: number; side: "BUY" | "SELL"; intent: "OPEN" | "CLOSE";
-  price: number; fee: number; position_side: "LONG" | "SHORT" | null; strategy?: string; reason?: string; symbol?: string | null;
+  order_id: string; trade_id?: string; ts_ms: number; side: "BUY" | "SELL"; intent: string;
+  decision_id?: string; paper_epoch_id?: string; principal?: number; stop?: number; target?: number; estimated_loss_usd?: number;
+  price: number; fee?: number; position_side: "LONG" | "SHORT" | null; strategy?: string; reason?: string; symbol?: string | null;
 };
 export type PilotePosition = {
   trade_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; entry: number; stop: number; target: number;

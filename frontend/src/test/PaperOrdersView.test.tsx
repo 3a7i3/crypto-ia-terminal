@@ -40,6 +40,30 @@ describe("PaperOrdersView", () => {
     fireEvent.change(screen.getByLabelText("Sens"), { target: { value: "SHORT" } });
     expect(screen.getByTestId("orders-closed").querySelectorAll("details")).toHaveLength(9);
   });
+  it("relie un remplissage partiel et conserve les limites des preuves", async () => {
+    const trade = { ...trades[0], trade_id: "PILOTE-3" };
+    const event = { order_id: "PILOTE-O6", decision_id: trade.decision_entry_sha256, ts_ms: T0, price: 34.547 };
+    const recent_orders = [
+      { ...event, intent: "CLOSE", trade_id: trade.trade_id, order_id: "close", reason: "STOP" },
+      { ...event, intent: "OPEN", trade_id: trade.trade_id, order_id: "open" },
+      { ...event, intent: "FILL", principal: 149.69, reason: "PARTIAL" },
+      { ...event, intent: "PLACE", principal: 2004.12, estimated_loss_usd: 8 },
+      { ...event, intent: "PLACE", order_id: "étranger", paper_epoch_id: "ancienne" },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      ...state, recent_orders, closed_trades: [trade], cancelled_orders: [],
+    }))));
+    render(<PaperOrdersView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Historique" }));
+    const row = screen.getByTestId("orders-closed").querySelector("details")!;
+    fireEvent.click(row.querySelector("summary")!);
+    const entries = within(row).getAllByRole("listitem");
+    expect(entries.map(x => x.querySelector("strong")?.textContent)).toEqual(["PLACE", "FILL", "OPEN", "CLOSE"]);
+    expect(entries[0]).toHaveTextContent(/2.004,12 USDT/);
+    expect(entries[1]).toHaveTextContent("149,69 USDT");
+    expect(row).toHaveTextContent("8,00");
+    expect(row).toHaveTextContent("Indéterminée");
+  });
   it("une panne n'est pas une absence d'ordres", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error_code":"PILOTE_STATE_UNAVAILABLE"}', { status: 503 })));
     render(<PaperOrdersView />);
