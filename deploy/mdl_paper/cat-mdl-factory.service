@@ -1,0 +1,18 @@
+[Unit]
+Description=CAT MDL · fabrique de stratégies nocturne (PAPER/recherche, aucune écriture exchange)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=lecanada26
+Group=lecanada26
+ExecStart=/bin/bash -c '/bin/bash /home/lecanada26/mdl/mdl-factory.sh >> /home/lecanada26/mdl/factory.log 2>&1'
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/home/lecanada26/mdl
+Nice=10
+CPUQuota=80%
+MemoryMax=2G
+TimeoutStartSec=50min

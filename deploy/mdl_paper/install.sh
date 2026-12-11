@@ -7,11 +7,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 U=lecanada26; H=/home/$U; MDL=$H/mdl; PUB=/var/lib/cat-mdl-paper; OPT=/opt/cat-pilote-health
-UNITS="cat-mdl-paper-tick.service cat-mdl-paper-tick.timer cat-mdl-archive-states.service cat-mdl-archive-states.timer"
+UNITS="cat-mdl-paper-tick.service cat-mdl-paper-tick.timer cat-mdl-archive-states.service cat-mdl-archive-states.timer cat-mdl-factory.service cat-mdl-factory.timer"
+TIMERS="cat-mdl-paper-tick.timer cat-mdl-archive-states.timer cat-mdl-factory.timer"
 [[ $EUID == 0 ]] || { echo "Lancer avec sudo."; exit 1; }
 [[ -d /opt/cat-app/releases && -d $MDL ]] || { echo "ERREUR : ce n'est pas cat-operators (ou ~/mdl absent)"; exit 1; }
 if [[ ${1:-} == --uninstall ]]; then
-  systemctl disable --now cat-mdl-paper-tick.timer cat-mdl-archive-states.timer 2>/dev/null || true
+  systemctl disable --now $TIMERS 2>/dev/null || true
   for u in $UNITS; do rm -f "/etc/systemd/system/$u"; done
   systemctl daemon-reload
   B=$(ls -1t "$MDL"/crontab.avant-timers-* 2>/dev/null | head -1 || true)
@@ -36,6 +37,8 @@ echo "== 2/5 scripts et SHA du moteur =="
 [[ -f $MDL/mdl-paper-tick.cron-backup.sh ]] || install -o $U -g $U -m 0644 "$MDL/mdl-paper-tick.sh" "$MDL/mdl-paper-tick.cron-backup.sh"
 install -o $U -g $U -m 0644 ./mdl-paper-tick.sh "$MDL/mdl-paper-tick.sh"
 install -o $U -g $U -m 0644 ./mdl-archive-states.sh "$MDL/mdl-archive-states.sh"
+[[ -f $MDL/mdl-factory.sh && ! -f $MDL/mdl-factory.avant-git.sh ]] && install -o $U -g $U -m 0644 "$MDL/mdl-factory.sh" "$MDL/mdl-factory.avant-git.sh"
+install -o $U -g $U -m 0644 ./mdl-factory.sh "$MDL/mdl-factory.sh"
 printf 'TICK_SHA=%s\nTICK_EPOCH=%s\n' "$TICK" "$EPOCH" > "$MDL/tick.env"; chown $U:$U "$MDL/tick.env"; chmod 0644 "$MDL/tick.env"
 
 echo "== 3/5 unités systemd =="
@@ -48,7 +51,7 @@ crontab -u $U -l > "$MDL/crontab.avant-timers-$STAMP" 2>/dev/null || true
 chown $U:$U "$MDL/crontab.avant-timers-$STAMP"
 { grep -v -e 'mdl-paper-tick.sh' -e 'mdl_collect.py archive-states' "$MDL/crontab.avant-timers-$STAMP" || true; } | crontab -u $U -  # grep sans ligne restante = code 1
 echo "crontab restante :"; crontab -u $U -l || true
-systemctl enable --now cat-mdl-paper-tick.timer cat-mdl-archive-states.timer
+systemctl enable --now $TIMERS
 
 echo "== 5/5 contrôle =="
 if [[ $RUN_NOW == --run-now ]]; then

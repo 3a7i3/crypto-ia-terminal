@@ -1160,3 +1160,136 @@ def test_cli_picks_roster_from_epoch_root(tmp_path, monkeypatch, capsys):
     assert (
         st["roster"]["benched"] == [["BTC/USDT", "T-LONG"]] and not st["pending_orders"]
     )
+
+
+# --- Audit sécurité des données 2026-12-10 ---------------------------------------------------------------
+
+
+def _tick_until(tmp_path, monkeypatch, until):
+    """Ticks horaires jusqu'à ce que until(state) soit vrai ; renvoie (racine, dernier résultat, upto)."""
+    import dataclasses
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import paper
+
+    monkeypatch.setattr(
+        bench_mod,
+        "_strategies",
+        lambda ids: [_Always("T-LONG", "ENTER_LONG"), _Always("T-SHORT", "ENTER_SHORT")],
+    )
+    full = inputs.load_candles(_candles(tmp_path, n_1h=200))
+    root = tmp_path / "paper"
+
+    def upto(n):
+        tfs = {
+            tf: [r for r in rows if r["ts_ms"] < T0 + n * H]
+            for tf, rows in full.timeframes.items()
+        }
+        return dataclasses.replace(full, timeframes=tfs)
+
+    for n in range(120, 190):
+        r = paper.PaperEngine(root, code_sha="c" * 40).tick(upto(n))
+        if until(r["state"]):
+            return root, r, upto
+    raise AssertionError("condition jamais atteinte")
+
+
+def test_decisions_carry_code_and_roster_provenance_and_orders_carry_risk(
+    tmp_path, monkeypatch
+):
+    from research.decision_lab import paper
+
+    root, _, _ = _tick_until(
+        tmp_path, monkeypatch, lambda st: bool(st["closed_trades"])
+    )
+    lines = [json.loads(x) for x in (root / "decisions.jsonl").read_text().splitlines()]
+    assert all(
+        x["provenance"] == {"code_sha": "c" * 40, "roster_sha256": None}
+        for x in lines[1:]
+    )
+    assert paper.verify(root) == []
+    orders = _read_orders(root)
+    place = [o for o in orders if o["intent"] == "PLACE"]
+    assert place
+    for o in place:
+        side = 1 if o["position_side"] == "LONG" else -1
+        assert (o["stop"] - o["price"]) * side < 0 < (o["target"] - o["price"]) * side
+        assert o["estimated_loss_usd"] > 0 and o["risk_usd"] > 0
+    # ouverture remplie à la limite (mode LIMIT) : même étiquette que la ligne FILL
+    assert {o["fill"] for o in orders if o["intent"] == "OPEN"} == {"SIMULATED_LIMIT"}
+
+
+def test_estimated_loss_matches_a_real_stop_exit():
+    from research.decision_lab.capital import CapitalConfig, Portfolio
+
+    cfg = CapitalConfig(entry_mode="LIMIT")
+    book = Portfolio("T", cfg, "x", epoch="E")
+    for d in (1, -1):
+        o = {"dir": d, "limit": 100.0, "sl": 100.0 - d * 2.0, "principal": 1000.0,
+             "fee_rate": cfg.maker_fee_rate}
+        est = book.estimated_loss(o)
+        tid = f"T{d}"
+        book.open[tid] = {"dir": d, "entry": 100.0, "principal": 1000.0,
+                          "entry_fee": 1000.0 * cfg.maker_fee_rate, "decision_id": "x",
+                          "opened_ms": 0, "strategy": "S", "symbol": "X", "sl": o["sl"], "tp": 110.0,
+                          "case_id": "c", "risk_pct": 0.01, "risk_factors": {}, "risk_usd": 10.0}
+        before = book.realized
+        book._close(tid, o["sl"], "STOP", H)
+        assert abs((before - book.realized) - est) < 1e-9
+
+
+def test_close_note_freezes_superseded_epoch_without_touching_its_ledger(
+    tmp_path, monkeypatch
+):
+    import hashlib
+
+    from research.decision_lab import paper
+
+    root, r, _ = _tick_until(tmp_path, monkeypatch, lambda st: bool(st["positions"]))
+    files = ("decisions.jsonl", "ledger.jsonl", "orders.jsonl", "book.json")
+    before = {n: hashlib.sha256((root / n).read_bytes()).hexdigest() for n in files}
+    assert paper.main(["close-note", "--root", str(root), "--superseded-by", "MDL-PAPER-99"]) == 0
+    note = json.loads((root / "epoch-close.json").read_text())
+    assert note["schema"] == "paper-epoch-close/1" and note["superseded_by"] == "MDL-PAPER-99"
+    assert note["result_status"] == "UNRESOLVED"
+    assert len(note["open_positions"]) == len(r["state"]["positions"])
+    assert {p["status"] for p in note["open_positions"]} == {"UNRESOLVED"}
+    assert note["files_sha256"] == before and note["verify_problems"] == []
+    body = {k: v for k, v in note.items() if k != "close_sha256"}
+    from research.decision_lab.canonical import encode, sha256
+
+    assert sha256(encode(body)) == note["close_sha256"]
+    # write-once, registres intacts
+    raw = (root / "epoch-close.json").read_bytes()
+    assert paper.close_note(root, "AUTRE") == note
+    assert (root / "epoch-close.json").read_bytes() == raw
+    assert {n: hashlib.sha256((root / n).read_bytes()).hexdigest() for n in files} == before
+
+
+def test_tick_archives_each_roster_it_reads(tmp_path, monkeypatch):
+    import json as _json
+
+    from research.decision_lab import bench as bench_mod
+    from research.decision_lab import factory, paper
+
+    monkeypatch.setattr(
+        bench_mod, "_strategies", lambda ids: [_Always("T-LONG", "ENTER_LONG")]
+    )
+    roster = factory.build_roster(
+        {"schema": "walkforward-report/1",
+         "pairs": [{"symbol": "BTC/USDT", "strategies": {"T-LONG": {"stability": {
+             "n_windows": 5, "trades": 12, "positive_share": 0.9, "median_roi_pct": 1.0,
+             "worst_drawdown_pct": 1.0}}}}]}
+    )
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / "roster.json").write_text(_json.dumps(roster))
+    monkeypatch.setattr(paper, "_now_ms", lambda: T0 + 150 * H + 60_000)
+    path = _candles(tmp_path, n_1h=150)
+    assert paper.main(["tick", "--multi", "--root", str(root), "--candles", str(path),
+                       "--code-sha", "d" * 40]) == 0
+    sha = roster["roster_sha256"]
+    archived = root / "rosters" / f"{sha}.json"
+    assert archived.read_bytes() == (root / "roster.json").read_bytes()
+    last = _json.loads((root / "decisions.jsonl").read_text().splitlines()[-1])
+    assert last["provenance"] == {"code_sha": "d" * 40, "roster_sha256": sha}

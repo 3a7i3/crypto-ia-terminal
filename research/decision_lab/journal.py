@@ -39,8 +39,10 @@ def case_inputs(case) -> dict:
     }
 
 
-def entry(seq: int, run_id: str, strategy, case, decision) -> dict:
-    return {
+def entry(seq: int, run_id: str, strategy, case, decision, provenance=None) -> dict:
+    """provenance (facultatif) : {"code_sha", "roster_sha256"} du tick qui a pris la décision, pour qu'une
+    décision reste rattachée à son code et à son tableau de stratégies même quand ils changent dans l'epoch."""
+    line = {
         "schema": JOURNAL_SCHEMA,
         "seq": seq,
         "run_id": run_id,
@@ -54,6 +56,9 @@ def entry(seq: int, run_id: str, strategy, case, decision) -> dict:
         "decision": decision.as_dict(),
         "execution_authority": False,
     }
+    if provenance is not None:
+        line["provenance"] = dict(provenance)
+    return line
 
 
 def write(path, lines) -> str:

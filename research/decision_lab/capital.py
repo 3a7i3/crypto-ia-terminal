@@ -465,12 +465,32 @@ class Portfolio:
         e = self._edge(o)
         return e <= 0 or e < self.cfg.min_edge_keep * o.get("edge0", e)
 
+    def estimated_loss(self, o) -> float:
+        """Perte si l'ordre est rempli à sa limite puis sort au stop : écart, glissement de sortie, frais d'entrée
+        et de sortie (mêmes règles que _close). Un écart de prix au-delà du stop peut la dépasser."""
+        qty = o["principal"] / o["limit"]
+        exit_px = o["sl"] * (1 - o["dir"] * self.cfg.slippage_bp / 10_000)
+        return (
+            qty * (o["limit"] - exit_px) * o["dir"]
+            + o["principal"] * o["fee_rate"]
+            + qty * exit_px * self.cfg.fee_rate
+        )
+
     def reserved(self) -> float:
         return sum(o["principal"] * (1 + o["fee_rate"]) for o in self.pending.values())
 
     def _log(self, intent, o, ts_ms, price, reason=None):
+        extra = {}
+        if intent == "PLACE":
+            extra = {
+                "stop": o["sl"],
+                "target": o["tp"],
+                "risk_usd": o["risk_usd"],
+                "estimated_loss_usd": self.estimated_loss(o),
+            }
         self.order_log.append(
             {
+                **extra,
                 "order_id": o["order_id"],
                 "symbol": o.get("symbol"),
                 "intent": intent,
