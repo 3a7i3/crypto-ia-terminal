@@ -72,8 +72,8 @@ describe("Module workspace routing", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/spot-overview"]));
-    expect(urls.length).toBeLessThanOrEqual(6);
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state"]));
+    expect(urls.length).toBeLessThanOrEqual(4);
   });
 
   // M1-C1 reconciliation (EO-022). Was: a "Décisions" card of the Direction home.

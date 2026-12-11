@@ -67,9 +67,10 @@ describe("Accueil · la machine en un coup d'œil", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Une étape est en retard."));
     expect(screen.queryByTestId("home-stage-observe")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Une étape est en retard.");
-    expect(screen.getByRole("status")).toHaveTextContent("23 tick(s) réussi(s) sur 24 h · 1 en échec");
+    // 2026-12-11 (doublons D8) : le compte des ticks 24 h vit dans Système, plus dans le titre.
+    expect(screen.getByRole("status")).not.toHaveTextContent("tick(s) réussi(s)");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
-      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/spot-overview": 1 })));
+      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1 })));
   });
 
   it("puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
@@ -84,7 +85,9 @@ describe("Accueil · la machine en un coup d'œil", () => {
     await waitFor(() => expect(timeline.querySelectorAll(".home-mark-fail")).toHaveLength(1));
     expect(within(screen.getByTestId("home-capital")).getAllByText(/10\s120,50 USDT/)[0]).toBeInTheDocument();
     expect(screen.getByTestId("home-events").textContent).toContain("Position fermée");
-    expect(await screen.findByText("Kraken et MEXC alignés sur 30 paires.")).toBeInTheDocument();
+    // 2026-12-11 (doublons D9/D10) : ni tableaux « en chiffres » ni phrase MEO sur l'Accueil.
+    expect(screen.queryByText("Kraken et MEXC alignés sur 30 paires.")).toBeNull();
+    expect(screen.queryByText(/en chiffres/)).toBeNull();
   });
 
   it("shows a blocked guard and a stopped tick as stopped, never as running", async () => {
