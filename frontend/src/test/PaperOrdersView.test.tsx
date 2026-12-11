@@ -50,14 +50,17 @@ describe("PaperOrdersView", () => {
       { ...event, intent: "PLACE", principal: 2004.12, estimated_loss_usd: 8 },
       { ...event, intent: "PLACE", order_id: "étranger", paper_epoch_id: "ancienne" },
     ];
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      ...state, recent_orders, closed_trades: [trade], cancelled_orders: [],
-    }))));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.endsWith("/MDL-PAPER-02/trade/PILOTE-3")
+        ? { epoch: state.paper_epoch_id, id: trade.trade_id, kind: "trade", origin: "legacy_unique",
+            events: recent_orders.slice(0, 4).reverse() }
+        : { ...state, recent_orders: [], closed_trades: [trade], cancelled_orders: [] }
+    ))));
     render(<PaperOrdersView />);
     fireEvent.click(await screen.findByRole("button", { name: "Historique" }));
     const row = screen.getByTestId("orders-closed").querySelector("details")!;
     fireEvent.click(row.querySelector("summary")!);
-    const entries = within(row).getAllByRole("listitem");
+    const entries = await within(row).findAllByRole("listitem");
     expect(entries.map(x => x.querySelector("strong")?.textContent)).toEqual(["PLACE", "FILL", "OPEN", "CLOSE"]);
     expect(entries[0]).toHaveTextContent(/2.004,12 USDT/);
     expect(entries[1]).toHaveTextContent("149,69 USDT");

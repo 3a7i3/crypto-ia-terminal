@@ -1217,6 +1217,10 @@ def test_decisions_carry_code_and_roster_provenance_and_orders_carry_risk(
         assert o["estimated_loss_usd"] > 0 and o["risk_usd"] > 0
     # ouverture remplie à la limite (mode LIMIT) : même étiquette que la ligne FILL
     assert {o["fill"] for o in orders if o["intent"] == "OPEN"} == {"SIMULATED_LIMIT"}
+    for opening in (o for o in orders if o["intent"] == "OPEN"):
+        assert any(o["intent"] == "FILL" and o["order_id"] == opening["source_order_id"]
+                   and o["decision_id"] == opening["decision_id"] for o in orders)
+
 
 
 def test_estimated_loss_matches_a_real_stop_exit():

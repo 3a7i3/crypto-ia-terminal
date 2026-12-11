@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import "./pilote.css";
 import { usePilote, type PiloteOrder, type PiloteCancelled, type PilotePosition, type PiloteState, type PiloteTrade } from "../lib/piloteClient";
 
@@ -21,12 +21,13 @@ function OrderRow({ symbol, side, status, value, fields, children }: {
   symbol: string; side: string; status: string; value: string;
   fields?: Record<string, string>; children?: React.ReactNode;
 }) {
-  return <details className="activity-row" data-side={side}>
+  const [expanded, setExpanded] = useState(false);
+  return <details onToggle={e => setExpanded(e.currentTarget.open)} className="activity-row" data-side={side}>
     <summary><span><strong>{symbol}</strong> · <span className="pilote-side">{sideFr(side)}</span></span>
       <span>{status}</span><b>{value}</b></summary>
     {fields && <dl className="activity-fields">{Object.entries(fields).map(([key,val]) =>
       <div key={key}><dt>{key}</dt><dd>{val}</dd></div>)}</dl>}
-    {children}
+    {expanded && children}
   </details>;
 }
 
@@ -106,14 +107,33 @@ function toPast(trades: PiloteTrade[], cancelled: PiloteCancelled[], symbol: str
   ].sort((a, b) => b.ms - a.ms);
 }
 
-function OrderHistory({ row, events, epoch }: { row: Past; events: PiloteOrder[]; epoch: string }) {
-  const candidates = events.filter(e => (!e.paper_epoch_id || e.paper_epoch_id === epoch) &&
-    (row.cancelled ? e.order_id === row.id : !!row.sha && e.decision_id === row.sha));
-  const limitIds = new Set(candidates.filter(e => !e.trade_id).map(e => e.order_id));
-  const linked = events.filter(e => (!e.paper_epoch_id || e.paper_epoch_id === epoch) &&
-    (row.cancelled ? e.order_id === row.id : e.trade_id === row.id ||
-      (!!row.sha && e.decision_id === row.sha && limitIds.size === 1 && limitIds.has(e.order_id))))
-    .slice().reverse().sort((a, b) => a.ts_ms - b.ts_ms);
+function OrderHistory({ row, epoch }: { row: Past; epoch: string }) {
+  const kind = row.cancelled ? "order" : "trade";
+  const [history, setHistory] = useState<{ origin: string; events: PiloteOrder[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const timer = setTimeout(() => controller.abort(), 5000);
+    setHistory(null);
+    setFailed(false);
+    async function load() {
+      const path = [epoch, kind, row.id].map(encodeURIComponent).join("/");
+      const response = await fetch("/api/operator/v1/pilote/history/" + path,
+        { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) throw new Error("history unavailable");
+      const result = await response.json();
+      if (result.id !== row.id || result.epoch !== epoch || result.kind !== kind ||
+          !Array.isArray(result.events) || !["direct", "legacy_unique", "unknown"].includes(result.origin))
+        throw new Error("invalid history");
+      if (active) setHistory(result);
+    }
+    load().catch(() => { if (active) setFailed(true); }).finally(() => clearTimeout(timer));
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [epoch, kind, row.id]);
+  if (failed) return <p role="status">Historique détaillé indisponible.</p>;
+  if (!history) return <p role="status">Lecture du journal…</p>;
+  const linked = history.events;
   const place = linked.find(e => e.intent === "PLACE");
   return <>
     <dl className="activity-fields">
@@ -122,6 +142,7 @@ function OrderHistory({ row, events, epoch }: { row: Past; events: PiloteOrder[]
       <div><dt>Perte estimée au placement (USDT)</dt><dd>{num(place?.estimated_loss_usd)}</dd></div>
       <div><dt>Exécution sur carnet</dt><dd>Indéterminée · aucun reçu associé</dd></div>
     </dl>
+    {history.origin === "unknown" && <p>Ordre d’origine indéterminé.</p>}
     <ol aria-label="Événements PAPER">{linked.map((e, i) => <li key={i}>
       <strong>{e.intent}</strong> · {when(e.ts_ms)} UTC · {e.order_id}
       {e.price != null && <> · prix {px(e.price)}</>}
@@ -129,11 +150,11 @@ function OrderHistory({ row, events, epoch }: { row: Past; events: PiloteOrder[]
       {e.fee != null && <> · frais {num(e.fee, 6)} USDT</>}
       {e.reason && <> · {REASONS[e.reason] ?? e.reason}</>}
     </li>)}</ol>
-    {!place && <p className="pilote-muted">Placement absent des événements récents identifiables.</p>}
+    {!place && <p className="pilote-muted">Placement absent des événements identifiables du journal.</p>}
   </>;
 }
 
-function PastOrders({ trades: raw, events, epoch }: { trades: Past[]; events: PiloteOrder[]; epoch: string }) {
+function PastOrders({ trades: raw, epoch }: { trades: Past[]; epoch: string }) {
   const trades = raw;
   const [strategy, setStrategy] = useState("");
   const [side, setSide] = useState("");
@@ -158,7 +179,7 @@ function PastOrders({ trades: raw, events, epoch }: { trades: Past[]; events: Pi
     <div data-testid="orders-closed">{shown.map(t => <OrderRow key={t.id} symbol={t.symbol} side={t.side}
       status={t.cancelled ? "Annulé" : "Clôturée"} value={t.cancelled ? REASONS[t.reason] ?? t.reason : `PnL ${signed(t.pnl)} USDT`}
       fields={{ Identifiant: t.id, Stratégie: t.strategy, Ordre: t.order, Prix: t.prices, Motif: REASONS[t.reason] ?? t.reason,
-        Taille: t.size == null ? "—" : num(t.size) + " USDT", "Fin (UTC)": when(t.ms), Décision: t.sha ?? "—" }}><OrderHistory row={t} events={events} epoch={epoch}/></OrderRow>)}</div>
+        Taille: t.size == null ? "—" : num(t.size) + " USDT", "Fin (UTC)": when(t.ms), Décision: t.sha ?? "—" }}><OrderHistory row={t} epoch={epoch}/></OrderRow>)}</div>
     {pages > 1 && <nav className="orders-pager" aria-label="Pages des ordres passés">
       <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Précédent</button>
       <span>{page + 1} / {pages}</span>
@@ -181,7 +202,7 @@ export const PaperOrdersView: React.FC = () => {
           <button type="button" aria-pressed={!history} onClick={() => setHistory(false)}>En cours</button>
           <button type="button" aria-pressed={history} onClick={() => setHistory(true)}>Historique</button>
         </div>
-        {history ? <PastOrders key={read.state.paper_epoch_id} events={read.state.recent_orders ?? []} epoch={read.state.paper_epoch_id} trades={toPast(read.state.closed_trades, read.state.cancelled_orders ?? [], read.state.symbol)}/> : <>
+        {history ? <PastOrders key={read.state.paper_epoch_id} epoch={read.state.paper_epoch_id} trades={toPast(read.state.closed_trades, read.state.cancelled_orders ?? [], read.state.symbol)}/> : <>
           <OpenOrders s={read.state}/>
         </>}
       </div>
