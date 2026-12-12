@@ -934,6 +934,20 @@ def get_paper_order_history(epoch: str, kind: str, identifier: str):
     return JSONResponse(result, headers=headers)
 
 
+@app.get("/api/operator/v1/meo/perp-depth")
+def get_perp_depth():
+    path = Path(os.environ.get("MEO_PERP_DEPTH_PATH", "/var/lib/cat-meo-overview/perp-depth.json"))
+    headers = {"Cache-Control": "no-store"}
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(128001)
+        if len(data) > 128000:
+            raise ValueError("oversize snapshot")
+    except (OSError, ValueError):
+        return JSONResponse({"error_code": "DEPTH_UNAVAILABLE"}, status_code=503, headers=headers)
+    return Response(data, media_type="application/json", headers=headers)
+
+
 @app.get("/api/operator/v1/pilote/state")
 def get_pilote_state():
     """PILOTE-01 : état PAPER MDL-PAPER-01 (capital, positions, stratégies, ordres) écrit par le tick horaire.

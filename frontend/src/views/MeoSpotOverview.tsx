@@ -1,3 +1,4 @@
+import { PerpDepth } from "./PerpDepth";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ageLabel, baseOf, comparable, fetchSealedStates, formatSignedBp, quoteOf, type MarketState, type SealedState, type SealedStates, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp, peekSpotOverview,
@@ -50,6 +51,7 @@ export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchS
   const data = state.kind === "ready" ? state.data : undefined;
   const row = data?.rows.find(r => r.pair === selected);
   return <section className="meo-card meo-mx" aria-labelledby="meo-mx-title" data-testid="meo-spot">
+    <PerpDepth now={now}/>
     <header className="meo-mx-head">
       <h2 id="meo-mx-title">Marchés spot · Kraken et MEXC</h2>
       <span className="meo-mx-tag">OBSERVATION · AUCUNE ACTION</span>
