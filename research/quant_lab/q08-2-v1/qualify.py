@@ -27,6 +27,7 @@ from observability.radar_composite import kraken_book_replay as kbr
 SCHEMA = "cat.research.q08-2.slice/0.1"
 S = 1_000_000_000
 MS = 1_000_000
+MINUTE = 60 * S
 STALE_NATIVE_NS = 2 * S          # Q08 : un pré-état plus vieux que 2 s natives est marqué, pas rejeté
 RESOLUTIONS_S = (1, 5, 60, 300)
 ZERO = Decimal(0)
@@ -169,6 +170,7 @@ def book_pass(book_events, executed, *, on_group=None):
     c6n = Counter()
     unknown_groups = Counter()
     kept = {}
+    per_minute = {}
     cur = None
     prev_valid, last_rx, valid_ns, unknown_spans = None, None, 0, []
     first_t = last_t = None
@@ -177,7 +179,15 @@ def book_pass(book_events, executed, *, on_group=None):
         nonlocal groups_n
         groups_n += 1
         exe = executed.get(g.t, {})
-        _diff(g, exe, c6, c6n, unknown_groups)
+        local = {k: ZERO for k in C6_KEYS}
+        known = _diff(g, exe, local, c6n, unknown_groups)
+        mk = str(g.t // MINUTE * MINUTE)
+        mm = per_minute.setdefault(mk, {"groups": 0, "groups_unknown": 0, **{k: ZERO for k in C6_KEYS}})
+        mm["groups"] += 1
+        mm["groups_unknown"] += 0 if known else 1
+        for k, v in local.items():
+            c6[k] += v
+            mm[k] += v
         if exe:
             kept[g.t] = g
         if on_group:
@@ -261,6 +271,8 @@ def book_pass(book_events, executed, *, on_group=None):
         "wall_minus_mono_excursion_ns": {"over_1ms": sum(1 for x in exc if x > MS), "max": max(exc, default=0)},
         "c6_qty": {k: _text(v) for k, v in c6.items()}, "c6_levels": dict(sorted(c6n.items())),
         "groups_without_valid_pre_or_post": dict(sorted(unknown_groups.items())),
+        "per_minute": {k: {kk: (_text(v) if isinstance(v, Decimal) else v) for kk, v in m.items()}
+                       for k, m in sorted(per_minute.items(), key=lambda kv: int(kv[0]))},
     }, kept
 
 
@@ -272,7 +284,7 @@ def _diff(g, exe, c6, c6n, unknown_groups):
         reason = (g.pre or {}).get("reason") if not (g.pre and g.pre["state"] == "VALID") else \
             (g.post or {}).get("reason")
         unknown_groups[str(reason)] += 1
-        return
+        return False
     for side, pre, post in (("bids", pre_b, post_b), ("asks", pre_a, post_a)):
         worst = min(post) if side == "bids" else max(post)
         for p in set(pre) | set(post):
@@ -317,6 +329,7 @@ def _diff(g, exe, c6, c6n, unknown_groups):
         for (s, p), x in exe.items():
             if s == side and p not in pre and p not in post:
                 c6["executed_not_visible"] += x
+    return True
 
 
 # ------------------------------------------------------------------------------------ C5 & C3
@@ -406,6 +419,7 @@ def windows(rows, coverage_spans, rest, *, live_from_ns):
         segments = 0
         last_w = None
         mism = []
+        covered = []
         for a, b in spans:
             w0 = max(a, live_from_ns)
             w = -(-w0 // step) * step
@@ -427,6 +441,8 @@ def windows(rows, coverage_spans, rest, *, live_from_ns):
                 checks = {"ids": ws_ids == rest_ids, "buy": vol["ws"][0] == vol["rest"][0],
                           "sell": vol["ws"][1] == vol["rest"][1],
                           "delta": vol["ws"][0] - vol["ws"][1] == vol["rest"][0] - vol["rest"][1]}
+                if res >= 60:
+                    covered.append([w, "MATCH" if all(checks.values()) else "MISMATCH", len(ws_ids)])
                 if all(checks.values()):
                     stats["MATCH"] += 1
                 else:
@@ -445,7 +461,8 @@ def windows(rows, coverage_spans, rest, *, live_from_ns):
         out[str(res)] = {"covered_windows": stats["MATCH"] + stats["MISMATCH"], "match": stats["MATCH"],
                          "mismatch": stats["MISMATCH"], "rest_not_enclosing": stats["REST_NOT_ENCLOSING"],
                          "trades_in_covered_windows": stats["trades_ws"], "cvd_segments": segments,
-                         "cvd_max_abs_diff": _text(cvd_max_abs_diff), "mismatches": mism}
+                         "cvd_max_abs_diff": _text(cvd_max_abs_diff), "mismatches": mism,
+                         "covered": covered}
     return out
 
 
@@ -470,8 +487,9 @@ def minute_features(book_events):
         f = m.setdefault(k, {"book_messages": 0, "level_changes": 0, "best_changes": 0, "spread_changes": 0,
                              "mid_first": None, "mid_last": None, "mid_min": None, "mid_max": None,
                              "spread_bp_max": None, "span10_bp_min": None, "imbalance_last": None,
-                             "unknown_messages": 0})
+                             "unknown_messages": 0, "lat_hist_ms": Counter()})
         f["book_messages"] += 1
+        f["lat_hist_ms"][str((ev["recv_wall_ns"] - t) // MS)] += 1
         f["level_changes"] += sum(len(it.get("bids") or []) + len(it.get("asks") or []) for it in doc["data"])
         if st["state"] != "VALID":
             f["unknown_messages"] += 1
@@ -495,8 +513,9 @@ def minute_features(book_events):
         f["spread_bp_max"] = spread if f["spread_bp_max"] is None else max(f["spread_bp_max"], spread)
         f["span10_bp_min"] = span if f["span10_bp_min"] is None else min(f["span10_bp_min"], span)
         f["imbalance_last"] = (qb - qa) / (qb + qa)
-    return {str(k * 60 * S): {kk: (format(v.quantize(Decimal("1e-6")), "f") if isinstance(v, Decimal) else v)
-                              for kk, v in f.items()} for k, f in sorted(m.items())}
+    return {str(k * 60 * S): {kk: (format(v.quantize(Decimal("1e-6")), "f") if isinstance(v, Decimal)
+                                   else dict(sorted(v.items(), key=lambda kv: int(kv[0]))) if isinstance(v, Counter)
+                                   else v) for kk, v in f.items()} for k, f in sorted(m.items())}
 
 
 # -------------------------------------------------------------------------------------- slice
@@ -541,7 +560,7 @@ def qualify_slice(book_manifest, book_events, trade_manifest, trade_events, *, e
         "c4_delta": c4,
         "c5_groups": {"status": dict(sorted(status.items())), "groups": groups,
                       "trades": sum(g["n"] for g in groups)},
-        "c6_liquidity": {"qty": book["c6_qty"], "levels": book["c6_levels"],
+        "c6_liquidity": {"qty": book["c6_qty"], "levels": book["c6_levels"], "per_minute": book["per_minute"],
                          "note": "Quantités affichées dans le top 10 uniquement ; aucune cause attribuée."},
         "minutes": minute_features(book_events),
     }

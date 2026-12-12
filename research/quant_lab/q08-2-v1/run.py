@@ -4,7 +4,7 @@ Depuis la racine du dépôt (Python 3.10, sans sudo) :
 
     python3 -B research/quant_lab/q08-2-v1/run.py slice --book DIR|TGZ --trades DIR|TGZ [--rest-pages DIR]
     python3 -B research/quant_lab/q08-2-v1/run.py suite --book DIR|TGZ --trades DIR|TGZ [--per-class 50] [--seed 82]
-    python3 -B research/quant_lab/q08-2-v1/run.py archive --copy ~/q08-2-data/copie-… --out NOUVEAU_DOSSIER
+    python3 -B research/quant_lab/q08-2-v1/run.py archive --copy ~/q08-2-data/copie-… --out NOUVEAU_DOSSIER [--rest-pages DIR]
 
 ``--rest-pages`` lit des pages ``/0/public/Trades`` déjà téléchargées (``page-*.json`` de Q08) ; aucun réseau.
 Une capture refusée (sceau, empreinte) n'est jamais rejouée : elle est listée avec sa raison.
@@ -81,13 +81,14 @@ def cmd_archive(a):
     out.mkdir(parents=True, exist_ok=False)
     copy = Path(a.copy)
     books = sorted(copy.glob("slices/*-book.tar.gz"))
+    extra = rest_pages(a.rest_pages) if a.rest_pages else None
     index = []
     for book in books:
         trades = book.with_name(book.name.replace("-book.tar.gz", ".tar.gz"))
         entry = {"book": book.name, "trades": trades.name}
         try:
             bm, bev, tm, tev, digests = load(book, trades)
-            rep = q.qualify_slice(bm, bev, tm, tev)
+            rep = q.qualify_slice(bm, bev, tm, tev, extra_rest=extra)
             rep["inputs_sha256"] = digests
             raw = q.dumps(rep).encode()
             name = book.name.replace("-book.tar.gz", ".q082.json")
@@ -117,6 +118,7 @@ def main(argv=None):
     r = sub.add_parser("archive")
     r.add_argument("--copy", required=True)
     r.add_argument("--out", required=True)
+    r.add_argument("--rest-pages")
     r.set_defaults(fn=cmd_archive)
     a = ap.parse_args(argv)
     a.fn(a)
