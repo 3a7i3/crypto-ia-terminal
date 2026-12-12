@@ -5,6 +5,11 @@ Il n'y a ni collecteur, ni route API, ni installation VPS dans ce lot. Le jeu v1
 (`SIGNALS_INDICATORS_V1.md`, `build.py`) reste inchangé : son golden test passe
 toujours, octet pour octet.
 Décision : Mathieu, 2026-12-12 22:25Z (« CAT-SIGNALS-01 du dépôt, élargi »).
+**Règle (Mathieu, 2026-12-12 22:35Z)** : tout instrument est calculé sur chaque
+plateforme observée ; l'opérateur voit une seule valeur par instrument (par
+exemple un seul MACD) qui consolide toutes les plateformes. Le détail par
+plateforme reste consultable.
+
 Le besoin : chaque indicateur (« instrument ») est défini une fois, rangé dans une
 catégorie, puis calculé sur les bougies de chaque exchange observé, en plusieurs
 unités de temps, pour montrer les différences entre exchanges côte à côte.
@@ -38,7 +43,7 @@ barre non close, barres périmées, carnet de plus de 10 s, carnet croisé, etc.
 | Catégorie | Indicateurs | Portée |
 |---|---|---|
 | Force | `rsi_14`, `adx_14`, `di_plus_14`, `di_minus_14` | par unité de temps |
-| Momentum | `roc_10_pct` (nouveau), `ema20_slope_pct`, `ema50_slope_pct` | par unité de temps |
+| Momentum | `macd_pct`, `macd_signal_pct`, `macd_hist_pct` (nouveaux), `roc_10_pct` (nouveau), `ema20_slope_pct`, `ema50_slope_pct` | par unité de temps |
 | Tendance | `ema20_dist_pct`, `ema50_dist_pct`, `vwap_session_dist_pct` (5m/15m/1h seulement) | par unité de temps |
 | Volatilité | `atr14_pct` | par unité de temps |
 | Volume et flux | `volume_rel_20`, `delta_pct_volume`, `cvd_session` (jamais comparé) | par unité de temps |
@@ -48,6 +53,11 @@ barre non close, barres périmées, carnet de plus de 10 s, carnet croisé, etc.
 
 Les formules v1 ne changent pas. Nouveautés :
 
+- **MACD** (12, 26, 9) : MACD = EMA 12 − EMA 26 (EMA amorcées par SMA), signal =
+  EMA 9 du MACD, histogramme = MACD − signal. Les trois sont publiés en % de la
+  dernière clôture, pour rester comparables d'une plateforme à l'autre. Il faut
+  au moins 34 barres. (Le MACD avait été retiré du jeu v1 ; le v2 le réintroduit
+  à la demande de l'opérateur.)
 - `roc_10_pct` = (clôture − clôture d'il y a 10 barres) / celle-ci × 100.
 - **Fibonacci v0** (définition à valider par l'opérateur) : le swing va du plus
   haut des `h` au plus bas des `l` des 50 dernières barres closes.
@@ -71,15 +81,17 @@ Les formules v1 ne changent pas. Nouveautés :
  venues{<id>{exchange, kind, instrument, quote, inputs_sha256, check, book{check, at|reason}, values{<instantané>}}},
  venues_listed,
  timeframes{<tf>{coherence{spot, perp}, venues{<id>{check, reason?, bars{…}, last_close, values{<ind>{closed, provisional}}}},
-                 gaps{spot|perp{<ind>{state, venues_used, median, dispersion, vs_median{<id>: cellule}}}}}},
- snapshot_gaps{spot|perp{<ind>{…}}}, failures[{venue, timeframe, component, check, reason}]}
+                 consensus{all|spot|perp{<ind>{state, value, method, venues_used, dispersion, vs_median{<id>: cellule}}}}}},
+ snapshot_consensus{all|spot|perp{<ind>{…}}}, failures[{venue, timeframe, component, check, reason}]}
 ```
 
-- **Écarts** : ils sont calculés par le producteur, jamais par l'écran, séparément
-  pour les spots et pour les perps, et seulement sur les séries `VERIFIED`. On
-  publie la médiane, l'écart de chaque plateforme à la médiane et la dispersion
-  (max − min), à condition d'avoir au moins 2 plateformes ; sinon
-  `FEWER_THAN_TWO_VENUES`. Une plateforme sans valeur reçoit `SIDE_MISSING`.
+- **Consensus** : c'est la valeur unique montrée à l'opérateur. Elle est calculée
+  par le producteur, jamais par l'écran, sur les seules séries `VERIFIED` :
+  `value` est la médiane (`MEDIAN_OF_VERIFIED_VENUES`). Il y a un consensus pour
+  toutes les plateformes (`all`), un pour les spots et un pour les perps. Funding
+  et OI n'apparaissent jamais dans `all`. Avec chaque consensus on publie
+  `venues_used`, l'écart de chaque plateforme (`vs_median`) et la dispersion
+  (max − min). Il faut au moins 2 plateformes ; sinon `FEWER_THAN_TWO_VENUES`. Une plateforme sans valeur reçoit `SIDE_MISSING`.
 - **Cohérence** : il faut au moins 3 plateformes du même type. Une plateforme dont
   la dernière clôture s'écarte de plus de 200 pb de la médiane est `REJECTED`
   (`PRICE_INCOHERENT`), pour cette unité de temps seulement.

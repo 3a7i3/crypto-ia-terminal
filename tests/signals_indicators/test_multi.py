@@ -18,6 +18,7 @@ from observability.signals_indicators.multi import (
     InputError,
     build_publication_v2,
     fibonacci,
+    macd,
     roc_pct,
 )
 from observability.signals_indicators.publish import dumps
@@ -25,7 +26,7 @@ from observability.signals_indicators.synthetic_v2 import reference_input_v2
 
 # Empreinte des octets publiés pour la fixture SYNTHÉTIQUE (code_sha="TEST").
 # Toute modification d'une formule change cette empreinte : c'est une nouvelle version du jeu.
-GOLDEN_SHA256 = "525d1af95ca132f7927f1dd3ff77c2aabc2dd615f669faa2e88918d9db4eb1fe"
+GOLDEN_SHA256 = "5bed64b5ee41232ce021478bf48d9b8367d3796bd5545a60b0837ca0d913bbff"
 
 
 def _b(c, h=None, lo=None, i=0):
@@ -60,6 +61,19 @@ def test_roc():
     bars = [_b("100")] + [_b("101")] * 9 + [_b("110")]
     assert roc_pct(bars) == D(10)
     assert roc_pct(bars[:5])["reason"] == "INSUFFICIENT_BARS"
+
+
+def test_macd_matches_ema_definition():
+    from observability.signals_indicators.indicators import ema_series
+    closes = [D(100 + (i * 7) % 11) for i in range(60)]
+    bars = [_b(str(c)) for c in closes]
+    f, s = ema_series(closes, 12), ema_series(closes, 26)
+    line = [a - b for a, b in zip(f[14:], s)]
+    sig = ema_series(line, 9)
+    m = macd(bars)
+    assert m["macd_pct"] == line[-1] / closes[-1] * 100
+    assert m["macd_hist_pct"] == (line[-1] - sig[-1]) / closes[-1] * 100
+    assert macd(bars[:33])["macd_pct"] == {"state": "NOT_AVAILABLE", "reason": "INSUFFICIENT_BARS", "missing": 1}
 
 
 def test_fibonacci_by_hand():
@@ -113,7 +127,7 @@ def _walk(o):
 def test_unknown_is_never_zero(pub):
     for cell in _walk(pub):
         if cell.get("state") == "NOT_AVAILABLE":
-            assert "value" not in cell and "median" not in cell
+            assert "value" not in cell
 
 
 def test_incoherent_venue_rejected_on_that_timeframe_only():
@@ -124,15 +138,17 @@ def test_incoherent_venue_rejected_on_that_timeframe_only():
     pub = build_publication_v2(doc)
     assert pub["timeframes"]["1h"]["venues"]["gate_perp"]["reason"] == "PRICE_INCOHERENT"
     assert pub["timeframes"]["15m"]["venues"]["gate_perp"]["check"] == "VERIFIED"
-    assert "gate_perp" in pub["timeframes"]["1h"]["gaps"]["perp"]["rsi_14"]["vs_median"]
-    assert pub["timeframes"]["1h"]["gaps"]["perp"]["rsi_14"]["vs_median"]["gate_perp"]["reason"] == "SIDE_MISSING"
+    assert "gate_perp" in pub["timeframes"]["1h"]["consensus"]["perp"]["rsi_14"]["vs_median"]
+    assert pub["timeframes"]["1h"]["consensus"]["perp"]["rsi_14"]["vs_median"]["gate_perp"]["reason"] == "SIDE_MISSING"
 
 
 # ── Écarts ─────────────────────────────────────────────────────────────────
 
-def test_gaps_are_median_based_and_by_kind(pub):
-    g = pub["timeframes"]["1h"]["gaps"]
-    assert set(g) == {"spot", "perp"}
+def test_consensus_is_median_of_verified_venues(pub):
+    g = pub["timeframes"]["1h"]["consensus"]
+    assert set(g) == {"all", "spot", "perp"}
+    assert g["all"]["rsi_14"]["venues_used"] == g["perp"]["rsi_14"]["venues_used"] + 1
+    assert g["all"]["macd_pct"]["method"] == "MEDIAN_OF_VERIFIED_VENUES"
     assert g["spot"]["rsi_14"]["reason"] == "FEWER_THAN_TWO_VENUES"  # une seule plateforme spot
     perp = g["perp"]["rsi_14"]
     vals = {v: D(p["values"]["rsi_14"]["closed"]["value"])
@@ -140,12 +156,13 @@ def test_gaps_are_median_based_and_by_kind(pub):
             if p["check"] == "VERIFIED" and pub["venues"][v]["kind"] == "perp"}
     s = sorted(vals.values())
     med = s[len(s) // 2] if len(s) % 2 else (s[len(s) // 2 - 1] + s[len(s) // 2]) / 2
-    assert perp["venues_used"] == len(vals) and D(perp["median"]) == med.quantize(D("1e-8"))
+    assert perp["venues_used"] == len(vals) and D(perp["value"]) == med.quantize(D("1e-8"))
     for v, x in vals.items():
         assert D(perp["vs_median"][v]["value"]) == (x - med).quantize(D("1e-8"))
     for name in NOT_COMPARED_V2:
         assert name not in g["perp"]
-    assert "funding_rate" not in pub["snapshot_gaps"]["spot"]
+    assert "funding_rate" not in pub["snapshot_consensus"]["spot"]
+    assert "funding_rate" not in pub["snapshot_consensus"]["all"]
 
 
 # ── Enveloppe, déterminisme, CLI ───────────────────────────────────────────

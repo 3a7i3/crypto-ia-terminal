@@ -6,9 +6,11 @@ ses formules et n'en change aucune.
 
 Chaque indicateur est défini une seule fois (CATEGORIES), puis calculé
 séparément sur les bougies de chaque plateforme. Les écarts entre plateformes
-sont calculés ici, jamais par l'écran : médiane des plateformes vérifiées du
-même type (spot ou perp), écart de chaque plateforme à cette médiane, et
-dispersion (max − min).
+sont calculés ici, jamais par l'écran. Règle (Mathieu, 2026-12-12 22:35Z) :
+chaque indicateur est calculé sur chaque plateforme, et l'opérateur voit une
+seule valeur par indicateur, le consensus = médiane des plateformes vérifiées
+(toutes plateformes, puis par type spot / perp), avec l'écart de chaque
+plateforme à ce consensus et la dispersion (max − min).
 
 Fonction pure : même entrée -> mêmes octets. Aucune E/S, aucun réseau, aucune
 horloge. Ne produit ni score, ni seuil de décision, ni verdict (ADR-0007).
@@ -52,11 +54,15 @@ TIMEFRAMES_V2_MS = {
     "1d": 86_400_000,
 }
 KINDS = ("spot", "perp")
+# Groupes de consensus : toutes plateformes (valeur unique montrée à l'opérateur), puis par type.
+GROUPS = ("all", "spot", "perp")
+CONSENSUS_METHOD = "MEDIAN_OF_VERIFIED_VENUES"
 MAX_VENUES = 16
 _VENUE_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 
 # Périodes ajoutées par le jeu v2 (les autres viennent de contract.py).
 ROC_PERIOD = 10
+MACD_FAST, MACD_SLOW, MACD_SIGNAL = 12, 26, 9
 FIB_WINDOW = 50
 FIB_LEVELS = (
     Decimal("0"), Decimal("23.6"), Decimal("38.2"), Decimal("50"),
@@ -71,7 +77,8 @@ CATEGORIES = (
     {"id": "force", "label": "Force",
      "indicators": ("rsi_14", "adx_14", "di_plus_14", "di_minus_14")},
     {"id": "momentum", "label": "Momentum",
-     "indicators": ("roc_10_pct", "ema20_slope_pct", "ema50_slope_pct")},
+     "indicators": ("macd_pct", "macd_signal_pct", "macd_hist_pct",
+                    "roc_10_pct", "ema20_slope_pct", "ema50_slope_pct")},
     {"id": "tendance", "label": "Tendance",
      "indicators": ("ema20_dist_pct", "ema50_dist_pct", "vwap_session_dist_pct")},
     {"id": "volatilite", "label": "Volatilité",
@@ -107,6 +114,27 @@ def roc_pct(bars: Sequence[dict], period: int = ROC_PERIOD):
     if ref == 0:
         return unavailable("ZERO_REFERENCE")
     return (bars[-1]["c"] - ref) / ref * ind.HUNDRED
+
+
+def macd(bars: Sequence[dict], fast: int = MACD_FAST, slow: int = MACD_SLOW, signal: int = MACD_SIGNAL) -> dict:
+    """MACD classique (EMA 12 − EMA 26, signal = EMA 9 du MACD, EMA amorcées par SMA),
+    publié en % de la dernière clôture pour rester comparable d'une plateforme à l'autre."""
+    names = ("macd_pct", "macd_signal_pct", "macd_hist_pct")
+    closes = [b["c"] for b in bars]
+    need = slow + signal - 1
+    if len(closes) < need:
+        miss = ind._short(need, len(closes))
+        return {n: miss for n in names}
+    ef, es = ind.ema_series(closes, fast), ind.ema_series(closes, slow)
+    line = [f - s for f, s in zip(ef[slow - fast:], es)]
+    sig = ind.ema_series(line, signal)
+    close = closes[-1]
+    if close == 0:
+        zero = unavailable("ZERO_REFERENCE")
+        return {n: zero for n in names}
+    m, sg = line[-1], sig[-1]
+    return {"macd_pct": m / close * ind.HUNDRED, "macd_signal_pct": sg / close * ind.HUNDRED,
+            "macd_hist_pct": (m - sg) / close * ind.HUNDRED}
 
 
 def fibonacci(bars: Sequence[dict], window: int = FIB_WINDOW) -> dict:
@@ -149,6 +177,7 @@ def bar_indicators_v2(bars: Sequence[dict], tf: str) -> dict:
     v1 = ind.bar_indicators(bars)
     out = {n: v1[n] for n in v1}
     out["roc_10_pct"] = roc_pct(bars)
+    out.update(macd(bars))
     if tf not in VWAP_SESSION_TIMEFRAMES:
         out["vwap_session_dist_pct"] = unavailable("NOT_DEFINED_FOR_TIMEFRAME")
     out.update(fibonacci(bars))
@@ -256,15 +285,16 @@ def _compare(values: dict[str, Optional[Decimal]]) -> dict:
     med = _median(list(present.values()))
     return {
         "state": "OK",
+        "value": fmt(med),
+        "method": CONSENSUS_METHOD,
         "venues_used": len(present),
-        "median": fmt(med),
         "dispersion": fmt(max(present.values()) - min(present.values())),
         "vs_median": {v: (ok(present[v] - med) if v in present else unavailable("SIDE_MISSING"))
                       for v in values},
     }
 
 
-def _gaps(cells: dict[str, dict], names: Sequence[str], key: str) -> dict:
+def _consensus(cells: dict[str, dict], names: Sequence[str], key: str) -> dict:
     out = {}
     for n in names:
         if n in NOT_COMPARED_V2:
@@ -312,26 +342,29 @@ def build_publication_v2(doc: object, *, code_sha: str = "UNKNOWN") -> dict:
                     if reason:
                         series[tf][v] = {"check": REJECTED, "reason": reason,
                                          "detail": "écart > seuil à la médiane des plateformes vérifiées"}
-            gaps = {}
-            for kind in KINDS:
-                members = [v for v in order if venues[v]["kind"] == kind and v in series[tf]]
+            consensus = {}
+            for group in GROUPS:
+                members = [v for v in order if group in ("all", venues[v]["kind"]) and v in series[tf]]
                 if not members:
                     continue
                 cells = {v: series[tf][v]["values"] if series[tf][v]["check"] == VERIFIED else None
                          for v in members}
-                gaps[kind] = _gaps(cells, BAR_INDICATORS_V2, "closed")
-            timeframes[tf] = {"coherence": coh_out, "venues": series[tf], "gaps": gaps}
+                consensus[group] = _consensus(cells, BAR_INDICATORS_V2, "closed")
+            timeframes[tf] = {"coherence": coh_out, "venues": series[tf], "consensus": consensus}
             failures += [{"venue": v, "timeframe": tf, "component": "bars", "check": p["check"],
                           "reason": p.get("reason")}
                          for v, p in series[tf].items() if p["check"] != VERIFIED]
 
-        snapshot_gaps = {}
-        for kind in KINDS:
-            members = [v for v in order if venues[v]["kind"] == kind and venues[v]["check"] == VERIFIED]
-            if members:
+        snapshot_consensus = {}
+        for group in GROUPS:
+            members = [v for v in order if group in ("all", venues[v]["kind"]) and venues[v]["check"] == VERIFIED]
+            if group == "all":  # funding et OI n'existent que sur les perps : jamais mêlés aux spots
+                names = ["spread_bps", "imb_top10"]
+            else:
                 names = [n for n in SNAPSHOT_INDICATORS
-                         if kind == "perp" or n not in ("oi_change_pct", "funding_rate")]
-                snapshot_gaps[kind] = _gaps({v: venues[v]["values"] for v in members}, names, "snapshot")
+                         if group == "perp" or n not in ("oi_change_pct", "funding_rate")]
+            if members:
+                snapshot_consensus[group] = _consensus({v: venues[v]["values"] for v in members}, names, "snapshot")
         failures += [{"venue": v, "timeframe": None, "component": "book", "check": venues[v]["book"]["check"],
                       "reason": venues[v]["book"].get("reason")}
                      for v in order if venues[v]["check"] == VERIFIED and venues[v]["book"]["check"] != VERIFIED]
@@ -354,6 +387,6 @@ def build_publication_v2(doc: object, *, code_sha: str = "UNKNOWN") -> dict:
         "venues": venues,
         "venues_listed": len(listed),
         "timeframes": timeframes,
-        "snapshot_gaps": snapshot_gaps,
+        "snapshot_consensus": snapshot_consensus,
         "failures": failures,
     }
