@@ -42,7 +42,7 @@ def test_synthetic_slice_end_to_end(base):
     check_feed(feed)
     assert feed["evidence_kind"] == "SYNTHETIC" and feed["retention_days"] == 7
     pubs = {json.loads(o)["report_id"]: json.loads(o) for o in feed["originals"]}
-    assert sorted(pubs) == ["MEO-BTC-" + entry["slice_id"] + "-" + a for a in ("A01", "A02", "A03", "A04", "A05", "A06")]
+    assert sorted(pubs) == ["MEO-BTC-" + entry["slice_id"] + "-" + a for a in ("A01", "A02", "A03", "A04", "A05", "A06", "A07")]
     for raw in feed["originals"]:
         pub = json.loads(raw)
         assert pub["schema_version"] == "cat.meo.expert-publication/0.2" and pub["slice_id"] == entry["slice_id"]
@@ -50,7 +50,7 @@ def test_synthetic_slice_end_to_end(base):
         assert pub["nature"] == "FICTIVE" and pub["content"]["body"].startswith("Rapport fictif.")
         assert any("HISTORICAL, jamais LIVE" in x for x in pub["limitations"])
         assert rp.canonical(pub).decode() == raw
-    assert ledger(base)[-1]["publications"] == entry["publications"] and len(entry["publications"]) == 6
+    assert ledger(base)[-1]["publications"] == entry["publications"] and len(entry["publications"]) == 7
     assert entry["book"]["status"] == "COMPLETED" and entry["book"]["replay_counters"]["checksum_ok"] > 0
 
 
@@ -115,7 +115,7 @@ def test_two_slices_same_day_and_retention(base):
     assert sl.purge(base, now_ns=T0) == ["captures/20200101", "memory/20200101"]
     assert not old.exists() and (base / "captures" / second["slice_id"][:8]).exists()
     assert ledger(base)[-1]["type"] == "PURGE" and ledger(base)[-1]["reason"] == "RETENTION_7_DAYS"
-    assert len(list((base / "publications" / "items").iterdir())) == 12  # report texts are kept
+    assert len(list((base / "publications" / "items").iterdir())) == 14  # report texts are kept
 
 
 def test_backoff_and_lock(base):
@@ -232,7 +232,7 @@ def test_publications_carry_facts_without_market_values(base):
     entry = sl.run_slice(base, synthetic=True, now_ns=clock(T0, T0 + 2_000_000_000))
     feed = json.loads((base / "publications" / "feed.json").read_text())
     pubs = {json.loads(o)["producer"]["id"][:3]: json.loads(o) for o in feed["originals"]}
-    assert set(pubs) == {"A01", "A02", "A03", "A04", "A05", "A06"}
+    assert set(pubs) == {"A01", "A02", "A03", "A04", "A05", "A06", "A07"}
     for code, pub in pubs.items():
         facts = pub["facts"]
         assert facts["observer"] == code and facts["method"] == pub["producer"]["method"]

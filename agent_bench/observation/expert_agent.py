@@ -52,7 +52,7 @@ MEO_FEED_SCHEMA = "cat.meo.publication-feed/0.1"
 MEO_PUBLICATION_SCHEMA = "cat.meo.expert-publication/0.2"
 MEO_MARKET = {"venue": "Kraken", "market_type": "Spot", "instrument_id": "BTC/USDT"}
 MEO_FEED_MAX_BYTES = 8 * 1024 * 1024
-MEO_OBSERVERS = ("A01", "A02", "A03", "A04", "A05", "A06")
+MEO_OBSERVERS = ("A01", "A02", "A03", "A04", "A05", "A06", "A07")
 MISSION_KEYS = {"contract", "agent_id", "mission_id", "domain", "profile", "targets", "budget"}
 TARGET_KEYS = {"agent_id", "runner_id", "profile_blob_sha1", "reports", "rhythm_s"}
 MAX_TARGETS = 8
@@ -535,6 +535,10 @@ def review_meo_slice(sid: str, sl: dict, prev_sid: str | None, prev: dict | None
     """Avis déterministe sur une tranche MEO. Jamais de valeur de marché, jamais de comparaison de prix."""
     rules, lecture = [], []
     expected = set(target["expected_observers"])
+    # A known observer that the sealed mission does not list (A07 FLOW-RANK-1, 2026-12-12) is outside this review:
+    # the expert reviews what its mission names, nothing else (an unknown producer stays an M1 defect).
+    sl = {**sl, "pubs": {c: p for c, p in sl["pubs"].items() if c in expected},
+          "sha": {c: h for c, h in (sl.get("sha") or {}).items() if c in expected}}
     present = set(sl["pubs"])
 
     # M1 — intégrité des publications

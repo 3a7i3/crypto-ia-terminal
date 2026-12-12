@@ -64,6 +64,16 @@ A03_LIMITS = (
     "Déséquilibre sur la somme des 10 niveaux ; mid pondéré sur les meilleures tailles. Valeurs exactes arrondies "
     "une seule fois à 12 décimales. Aucun seuil, aucun signal, aucune comparaison avec d'autres tranches.",
 )
+A07_LIMITS = (
+    "Flux comparé : rang de chaque valeur parmi les fenêtres gardées des 24 h et 7 jours précédents enregistrées par "
+    "ce collecteur (même paire, même plateforme). Rang = part des fenêtres en dessous, plus la moitié des égales.",
+    "Aucun seuil, aucun signal, aucune étiquette « inhabituel » : un rang élevé ou bas n'énonce aucune cause.",
+    "Moins de 36 fenêtres comparables : rang inconnu (HISTORY_TOO_SHORT), jamais un rang partiel.",
+    "Les trous entre tranches et les fenêtres non gardées ne sont pas dans la population ; la population est "
+    "donnée à côté de chaque rang. Heures sur l'axe natif Kraken (non attesté UTC).",
+)
+RANK_LABELS = {"volume_base": "volume", "trade_count": "trades", "mean_trade_size": "taille moyenne",
+               "delta": "delta", "close_depth_imbalance": "déséquilibre carnet", "spread_bps_median": "spread médian"}
 ALIGNMENT = {"ALIGNED": "prix et flux dans le même sens", "DIVERGENT": "prix et flux en sens opposés"}
 
 
@@ -161,6 +171,25 @@ def _liquidity_line(row) -> str:
     return line + (f" (inconnus : {unknown})." if unknown else ".")
 
 
+def _rank_line(row) -> str:
+    if row["reason"] is not None:
+        return f"{_span(row)} : aucun rang ({row['reason']})."
+    parts = []
+    for metric, label in RANK_LABELS.items():
+        r = row["ranks"][metric]
+        a, b = r["24h"], r["7d"]
+        if r["value"] is None:
+            parts.append(f"{label} inconnu")
+            continue
+        txt = f"{label} {r['value']} : "
+        txt += f"{a['rank_pct']} % sur 24 h (n={a['population']})" if a["rank_pct"] is not None \
+            else f"24 h inconnu ({a['reason']}, n={a['population']})"
+        txt += f", {b['rank_pct']} % sur 7 j (n={b['population']})" if b["rank_pct"] is not None \
+            else f", 7 j inconnu ({b['reason']}, n={b['population']})"
+        parts.append(txt)
+    return f"{_span(row)} : " + " ; ".join(parts) + "."
+
+
 def _facts(observer: str, rows: list, value_key: str | None) -> dict:
     """Coverage and unknowns of one observer, as its text says them. No market value."""
     reasons: dict = {}
@@ -225,12 +254,13 @@ def _pub(observer, slice_id, published_ns, nature, refs, limits, body, period=No
 
 def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, reading: dict | None,
           memory: dict | None, failure: str | None, report: dict | None = None,
-          book: dict | None = None) -> list[dict]:
-    """Publications of one slice: A06 always; A02, A01, A03, A04 and A05 when the slice was read.
+          book: dict | None = None, history: list | None = None) -> list[dict]:
+    """Publications of one slice: A06 always; A02, A01, A03, A04, A05 and A07 when the slice was read.
 
     ``capture`` = sealed manifest facts; ``report`` = verified replay report; ``failure`` = reason when
     nothing was read; ``book`` = {"capture": ledger facts, "samples": {t_ns: sample} | None,
-    "reason": why no sample} (None: no book capture for this slice)."""
+    "reason": why no sample} (None: no book capture for this slice); ``history`` = the
+    ``observers.flow_rows`` of earlier slices (A07; None or empty: every rank says HISTORY_TOO_SHORT)."""
     nature = "FICTIVE" if synthetic else "REAL"
     head = "Rapport fictif. " if synthetic else ""
     refs = [(f"Tranche {slice_id} · capture {capture.get('status')} · arrêt {capture.get('stop_code') or 'aucun'}"
@@ -275,8 +305,7 @@ def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, r
                      f"{head}Prix et structure · tranche {slice_id} : aucune fenêtre après abonnement.", period,
                      facts=_facts("A01", st["windows"], "close")))
     bk = book or {}
-    liq = ob.liquidity(report, reading, bk.get("samples"), bk.get("reason") or ("BOOK_NOT_CAPTURED" if book is None
-                                                                                else None))
+    liq = ob.liquidity_of(report, reading, book)
     bcap = bk.get("capture") or {}
     book_refs = list(refs) + ([f"Carnet · capture {bcap.get('status')} · arrêt {bcap.get('stop_code') or 'aucun'}"
                                f" · {bcap.get('frames')} trames · resynchronisations {bcap.get('resyncs')}"]
@@ -303,6 +332,13 @@ def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, r
                      if vol["windows"] else
                      f"{head}Volatilité · tranche {slice_id} : aucune fenêtre après abonnement.", period,
                      facts=_facts("A05", vol["windows"], "realized_variance")))
+    rank = ob.flow_rank(ob.flow_rows(reading, liq), history or [])
+    pubs.append(_pub("A07", slice_id, published_ns, nature, book_refs, limits + list(A07_LIMITS),
+                     f"{head}Flux comparé · tranche {slice_id} (méthode FLOW-RANK-1 v1, PROBATION), "
+                     "rang parmi les fenêtres des 24 h et 7 jours précédents.\n"
+                     + "\n".join(_rank_line(r) for r in rank["windows"]) if rank["windows"] else
+                     f"{head}Flux comparé · tranche {slice_id} : aucune fenêtre gardée.", period,
+                     facts=_facts("A07", rank["windows"], "known")))
     qual = ob.quality(report, reading, capture, None)
     pubs.append(_pub("A06", slice_id, published_ns, nature, refs, limits, _quality_body(qual, slice_id, head), period,
                      facts=_quality_facts(qual)))

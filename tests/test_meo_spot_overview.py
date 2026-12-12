@@ -175,3 +175,67 @@ def test_market_states_route_get_only():
     client = TestClient(api_app.app)
     assert client.get("/api/operator/v1/meo/market-states").status_code in (200, 503)
     assert client.post("/api/operator/v1/meo/market-states").status_code == 405
+
+
+# --- F2 SPOT-FLOW-RANK-1 (GO 2026-12-12 00:34Z) ----------------------------------------------------------------
+
+def _flow_doc(i, volume, *, kq=("2", "3"), method="BASE_VOLUME_X_VWAP_24H", base_ms=1_796_714_100_000):
+    from observability.meo_spot_overview import market_state
+
+    row = _row("A/USDT", ("99", "100"), ("101", "102"), kq=kq)
+    row["observations"]["Kraken"].update(volume_quote_24h=volume, volume_quote_method=method)
+    row["observations"]["MEXC"].update(volume_quote_24h=None, volume_quote_method=None)
+    return {"received_ms": base_ms + i * 300_000, "catalogue": "c", "aligned": True, "source_errors": {},
+            "coverage": {}, "receipt_skew_ms": 1, "rows": [row], "state": market_state([row])}
+
+
+def _sealed(root, entry):
+    import json
+
+    return json.loads((root / entry["file"]).read_bytes())
+
+
+def test_flow_change_needs_the_previous_bucket_and_never_fills(tmp_path):
+    from observability.meo_spot_overview import seal_state
+
+    first = _sealed(tmp_path, seal_state(tmp_path, _flow_doc(0, "1000")))
+    k = first["rows"][0]["flow"]["Kraken"]
+    assert k["top_notional_quote"] == str(99 * 2 + 100 * 3) and k["volume_change_5m"] is None
+    assert k["volume_change_reason"] == "NO_PREVIOUS_BUCKET"
+    assert k["top_notional_rank_24h"] == {"rank_pct": None, "population": 0, "reason": "HISTORY_TOO_SHORT"}
+    assert first["rows"][0]["flow"]["MEXC"]["volume_change_reason"] == "VOLUME_UNKNOWN"
+    assert first["flow_summary"]["pair_venues_ranked"] == 0 and "pas encore de rang" in first["flow_summary"]["sentence"]
+    second = _sealed(tmp_path, seal_state(tmp_path, _flow_doc(1, "1012.5")))
+    assert second["rows"][0]["flow"]["Kraken"]["volume_change_5m"] == "12.5"
+    gap = _sealed(tmp_path, seal_state(tmp_path, _flow_doc(3, "1100")))           # bucket 2 missing
+    assert gap["rows"][0]["flow"]["Kraken"]["volume_change_reason"] == "NO_PREVIOUS_BUCKET"
+    changed = _sealed(tmp_path, seal_state(tmp_path, _flow_doc(4, "1100", method="OTHER")))
+    assert changed["rows"][0]["flow"]["Kraken"]["volume_change_reason"] == "VOLUME_METHOD_CHANGED"
+
+
+def test_flow_ranks_after_enough_sealed_buckets_and_ignores_a_tampered_one(tmp_path):
+    from observability.meo_spot_overview import FLOW_MIN_HISTORY, seal_state
+
+    entries = [seal_state(tmp_path, _flow_doc(i, str(1000 + i * i))) for i in range(FLOW_MIN_HISTORY + 2)]
+    last = _sealed(tmp_path, entries[-1])
+    k = last["rows"][0]["flow"]["Kraken"]
+    # changes are 1, 3, 5, …: strictly increasing, so the newest change is above all earlier ones
+    assert k["volume_change_rank_24h"]["rank_pct"] == 100.0
+    assert k["volume_change_rank_24h"]["population"] == FLOW_MIN_HISTORY
+    assert k["top_notional_rank_24h"] == {"rank_pct": 50.0, "population": FLOW_MIN_HISTORY + 1, "reason": None}
+    s = last["flow_summary"]
+    assert s["highest_volume_change_rank"] == [{"pair": "A/USDT", "venue": "Kraken", "volume_change_rank_24h": 100.0}]
+    assert s["aggressor_flow"] == "UNAVAILABLE_FROM_TICKERS" and "pas le volume échangé en 5 min" in s["sentence"]
+    (tmp_path / entries[5]["file"]).write_text("{}")                                  # sha no longer matches
+    nxt = _sealed(tmp_path, seal_state(tmp_path, _flow_doc(FLOW_MIN_HISTORY + 2, "99999")))
+    assert nxt["rows"][0]["flow"]["Kraken"]["top_notional_rank_24h"]["population"] == FLOW_MIN_HISTORY + 1
+
+
+def test_sealed_state_with_flow_is_still_read_by_the_decision_lab(tmp_path):
+    from observability.meo_spot_overview import seal_state
+    from research.decision_lab.inputs import load_meo_states
+
+    seal_state(tmp_path, _flow_doc(0, "1000"))
+    seal_state(tmp_path, _flow_doc(1, "1001"))
+    load = load_meo_states(tmp_path)
+    assert len(load.states) == 2 and not load.rejected
