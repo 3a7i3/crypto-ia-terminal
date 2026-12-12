@@ -15,6 +15,7 @@ absorption, ni une manipulation.
 from __future__ import annotations
 
 import json
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from decimal import Decimal
 
@@ -387,6 +388,13 @@ def windows(rows, coverage_spans, rest, *, live_from_ns):
     spans = [(int(a), int(b)) for a, b in coverage_spans]
     rest_t = {int(k): v["time_ns"] for k, v in rest.items()}
     rest_lo, rest_hi = (min(rest_t.values()), max(rest_t.values())) if rest_t else (None, None)
+    ws_sorted = sorted((r["t"], i) for i, r in rows.items())
+    rest_sorted = sorted((rows[k]["t"] if k in rows else rt, k) for k, rt in rest_t.items())
+    ws_times = [t for t, _ in ws_sorted]
+    rest_times = [t for t, _ in rest_sorted]
+
+    def between(times, items, lo, hi):
+        return {k for _, k in items[bisect_left(times, lo):bisect_left(times, hi)]}
     out = {}
     for res in RESOLUTIONS_S:
         step = res * S
@@ -400,17 +408,13 @@ def windows(rows, coverage_spans, rest, *, live_from_ns):
             w0 = max(a, live_from_ns)
             w = -(-w0 // step) * step
             while w + step <= b:
-                ws_ids = {i for i, r in rows.items() if w <= r["t"] < w + step}
+                ws_ids = between(ws_times, ws_sorted, w, w + step)
                 if rest_lo is None or not (rest_lo < w and rest_hi >= w + step):
                     stats["REST_NOT_ENCLOSING"] += 1
                     w += step
                     last_w = None
                     continue
-                rest_ids = set()
-                for k, rt in rest_t.items():
-                    tt = rows[k]["t"] if k in rows else rt
-                    if w <= tt < w + step:
-                        rest_ids.add(k)
+                rest_ids = between(rest_times, rest_sorted, w, w + step)
                 vol = {}
                 for name, ids, get in (("ws", ws_ids, lambda i: (rows[i]["side"], rows[i]["qty"])),
                                        ("rest", rest_ids, lambda i: (rest[str(i)]["side"],
