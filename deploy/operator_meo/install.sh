@@ -4,7 +4,7 @@
 #   sudo bash install.sh <sha40> --one-slice        en plus : UNE tranche réelle de 15 min (étape 3)
 #   sudo bash install.sh <sha40> --enable-loop      en plus : collecte continue (étape 4) + ruban live (MEO-LIVE-01)
 #   sudo bash install.sh --uninstall                arrête, retire unité et câblage API (garde /srv/cat-meo)
-# Le câblage API (variables OPERATOR_MEO_PUBLICATIONS_PATH et OPERATOR_MEO_LIVE_PATH) n'a d'effet qu'avec une API
+# Le câblage API (variables OPERATOR_MEO_PUBLICATIONS_PATH, OPERATOR_MEO_LIVE_PATH et MEO_PERP_DEPTH_PATH) n'a d'effet qu'avec une API
 # qui contient les routes /api/operator/v1/meo/publications et /meo/live (release CAT-MAIN de ce même sha).
 # Aucun redémarrage d'API ici. Le ruban live (cat-meo-live) ne fait que lire la tranche en cours : sans collecte,
 # il affiche « INTERROMPU ».
@@ -16,6 +16,11 @@ REPO=https://github.com/3a7i3/crypto-ia-terminal.git
 EXPECTED_CAPTURE_DIGEST=194fcaeaeb096c0c99c3d2a63115f4b7be9dda88f858e7309346595fba279004  # code qualifié MEO-01 (L2 réelle 2026-11-28)
 UNIT=cat-meo-btc.service; LIVE=cat-meo-live.service; BASE=/srv/cat-meo; OPT=/opt/cat-meo; ENVF=/etc/cat-meo/meo-btc.env
 API_DROP=/etc/systemd/system/crypto-operator-api.service.d/40-meo-publications.conf
+# Profondeur perp (#681) : le collecteur cat-meo-perp-depth.service (hors de ce script, jamais touché ici) écrit
+# DEPTH_FILE ; l'API le lit via MEO_PERP_DEPTH_PATH. Réglage gardé dans son propre drop-in, jamais dans
+# « …-main.conf » que chaque bascule CAT-MAIN (02b-upgrade.sh) réécrit : c'est ainsi qu'il a été perdu le 2026-12-12.
+DEPTH_DROP=/etc/systemd/system/crypto-operator-api.service.d/41-meo-perp-depth.conf
+DEPTH_FILE=/var/lib/cat-meo-depth/books.json
 
 if [[ ${1:-} == --uninstall ]]; then
   systemctl disable --now "$LIVE" "$UNIT" 2>/dev/null || true
@@ -50,7 +55,9 @@ install -d -m 0755 -o cat-meo -g cat-meo "$BASE/live"
 install -m 0644 "$rel/deploy/operator_meo/cat-meo-btc.service" "/etc/systemd/system/$UNIT"
 if [[ -f $rel/deploy/operator_meo/$LIVE ]]; then install -m 0644 "$rel/deploy/operator_meo/$LIVE" "/etc/systemd/system/$LIVE"; fi
 printf '# CAT MEO-BTC-01 + MEO-LIVE-01 : flux des rapports et ruban live (lecture seule)\n[Service]\nEnvironment=OPERATOR_MEO_PUBLICATIONS_PATH=%s/publications/feed.json\nEnvironment=OPERATOR_MEO_LIVE_PATH=%s/live/trades.json\n' "$BASE" "$BASE" > "$API_DROP"
-chmod 0644 "$API_DROP"; systemctl daemon-reload
+chmod 0644 "$API_DROP"
+printf '# CAT MEO profondeur perp (#681) : chemin lu par GET /api/operator/v1/meo/perp-depth (lecture seule)\n[Service]\nEnvironment=MEO_PERP_DEPTH_PATH=%s\n' "$DEPTH_FILE" > "$DEPTH_DROP"
+chmod 0644 "$DEPTH_DROP"; systemctl daemon-reload
 echo "Installé : code ${sha:0:12} (capture $digest, carnet $book_digest), unités $UNIT et $LIVE (non démarrées), câblage API posé (actif au prochain redémarrage de l'API)."
 
 case $mode in
