@@ -205,6 +205,16 @@ def _facts(observer: str, rows: list, value_key: str | None) -> dict:
             "windows_with_values": with_values, "unknown_reasons": dict(sorted(reasons.items()))}
 
 
+def _a07_facts(rows: list) -> dict:
+    """A07 facts + ``latest``: ranks of the last kept window as the text says them, no market value (F3 card)."""
+    facts = _facts("A07", rows, "known")
+    last = rows[-1] if rows else None
+    facts["latest"] = None if last is None else {
+        "start_ns": str(last["start_ns"]), "end_ns": str(last["end_ns"]), "reason": last["reason"],
+        "ranks": {m: {"24h": dict(r["24h"]), "7d": dict(r["7d"])} for m, r in last["ranks"].items()}}
+    return facts
+
+
 def _quality_facts(q) -> dict:
     cap = q["capture"]
     m = ob.METHODS["A06"]
@@ -338,7 +348,7 @@ def build(*, slice_id: str, published_ns: int, synthetic: bool, capture: dict, r
                      "rang parmi les fenêtres des 24 h et 7 jours précédents.\n"
                      + "\n".join(_rank_line(r) for r in rank["windows"]) if rank["windows"] else
                      f"{head}Flux comparé · tranche {slice_id} : aucune fenêtre gardée.", period,
-                     facts=_facts("A07", rank["windows"], "known")))
+                     facts=_a07_facts(rank["windows"])))
     qual = ob.quality(report, reading, capture, None)
     pubs.append(_pub("A06", slice_id, published_ns, nature, refs, limits, _quality_body(qual, slice_id, head), period,
                      facts=_quality_facts(qual)))

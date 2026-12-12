@@ -1,4 +1,5 @@
 import { PerpDepth } from "./PerpDepth";
+import { MeoFlowCard } from "./MeoFlowCard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ageLabel, baseOf, comparable, fetchSealedStates, formatSignedBp, quoteOf, type MarketState, type SealedState, type SealedStates, coverageOf, DETAILED_OBSERVATION, fetchSpotHistory, fetchSpotOverview, formatBp, peekSpotOverview,
@@ -15,7 +16,9 @@ type State = { kind: "loading" } | { kind: "ready"; data: SpotOverview } | { kin
 /** MEO multi-exchange. N1 univers, N2 à approfondir, N3 détail d'un marché. Lecture seule, GET uniquement :
  * aucune action, aucun ordre, aucun verdict. Les écarts sont ceux du producteur, bruts et hors frais. */
 export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchSpotHistory, refreshMs = MEO_SPOT_REFRESH_MS,
-  onOpenDetailed, loadSealed = fetchSealedStates }: {
+  onOpenDetailed, loadSealed = fetchSealedStates, loadFeed, showFlow = true }: {
+  loadFeed?: (signal?: AbortSignal) => Promise<import("../lib/meoPublication").MeoCollection>;
+  showFlow?: boolean;
   load?: (signal?: AbortSignal) => Promise<SpotOverview>;
   loadSealed?: (signal?: AbortSignal) => Promise<SealedStates>;
   loadHistory?: (pair: string, signal?: AbortSignal) => Promise<SpotHistory>;
@@ -60,6 +63,7 @@ export function MeoSpotOverview({ load = fetchSpotOverview, loadHistory = fetchS
     {state.kind === "unavailable" && <p role="alert" className="meo-mx-alert">Cotations indisponibles ou périmées (plus de 90 s). Ce n’est pas un univers vide.</p>}
     {data && <>
       {data.state && <MarketStatePanel state={data.state} loadSealed={loadSealed} refreshMs={refreshMs} />}
+      {!selected && showFlow && <MeoFlowCard loadSealed={loadSealed} loadFeed={loadFeed} />}
       <StatusBand data={data} now={now} />
       {selected && row ? <MarketDetail row={row} data={data} loadHistory={loadHistory}
         back={() => { setSelected(undefined); window.requestAnimationFrame(() => document.getElementById("meo-mx-n1")?.focus()); }} onOpenDetailed={onOpenDetailed} />

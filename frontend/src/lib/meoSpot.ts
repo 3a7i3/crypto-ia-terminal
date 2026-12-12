@@ -19,7 +19,9 @@ export type MarketState = {
   overall: StateSummary; sentence: string; persistent_streak: number; identity_check_bp: number;
   by_quote: Record<string, StateSummary>;
 };
-export type SealedState = { bucket_start_ms: number; file: string; sha256: string; verified: boolean; state: MarketState | null; comparable?: number | null };
+export type FlowSummary = { method: string; min_history: number; pair_venues_ranked: number; sentence: string;
+  highest_volume_change_rank: { pair: string; venue: string; volume_change_rank_24h: number | string }[] };
+export type SealedState = { bucket_start_ms: number; file: string; sha256: string; verified: boolean; state: MarketState | null; comparable?: number | null; flow_summary?: FlowSummary | null };
 export type SealedStates = { schema: "meo-market-states/1"; states: SealedState[] };
 export type SpotRow = {
   pair: string;

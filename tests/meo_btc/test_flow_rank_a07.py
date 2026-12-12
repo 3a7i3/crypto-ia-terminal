@@ -107,7 +107,10 @@ def test_slices_record_their_windows_write_once_and_the_next_slice_reads_them(ba
     assert a07["producer"]["method"] == "FLOW-RANK-1 v1" and a07["producer"]["family"] == "FLOW_CONTEXT"
     assert "HISTORY_TOO_SHORT" in a07["content"]["body"]  # two slices are far below three hours
     assert any("Aucun seuil, aucun signal" in x for x in a07["limitations"])
-    assert set(a07["facts"]) == {"observer", "method", "windows", "windows_with_values", "unknown_reasons"}
+    assert set(a07["facts"]) == {"observer", "method", "windows", "windows_with_values", "unknown_reasons", "latest"}
+    latest = a07["facts"]["latest"]
+    assert latest["reason"] == "HISTORY_TOO_SHORT" and set(latest["ranks"]) == set(ob.RANK_METRICS)
+    assert all(r["24h"]["rank_pct"] is None and "value" not in r for r in latest["ranks"].values())
 
 
 def test_a_bad_history_file_is_refused_not_read_and_old_days_are_purged(base):
