@@ -237,6 +237,8 @@ def book_pass(book_events, executed, *, on_group=None):
         if st_valid != prev_valid:
             if not st_valid:
                 why = (src.lost_reason or "NOT_SYNCED") if prev_valid else "STARTUP_BEFORE_SNAPSHOT"
+                if ev.get("kind") == "closed_by_pilot":
+                    why = "CAPTURE_END"
                 unknown_spans.append([rx, None, why])
             elif unknown_spans and unknown_spans[-1][1] is None:
                 unknown_spans[-1][1] = rx
