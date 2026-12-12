@@ -1,0 +1,19 @@
+[Unit]
+Description=MEO-INST-01 indicators by category on every observed platform (one public REST pass)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# User= et le Python ccxt du laboratoire sont posés par install.sh (drop-in 10-lab-python.conf),
+# recopiés de cat-meo-perp-depth.service, qui n'est jamais modifié.
+StateDirectory=cat-meo-indicators
+StateDirectoryMode=0755
+WorkingDirectory=/opt/cat-meo-indicators/current
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+CPUQuota=40%
+MemoryMax=512M
+TimeoutStartSec=55
