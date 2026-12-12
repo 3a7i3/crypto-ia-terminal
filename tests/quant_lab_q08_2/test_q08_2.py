@@ -389,3 +389,49 @@ def test_a_lost_message_overwritten_by_the_next_one_is_invisible_to_the_crc():
     base = fx._trace(stream)
     faulty = fx.drop(stream, i)
     assert fx.evaluate_book(base, faulty) == fx.SILENT_CHANGE
+
+
+# --- Phases B/C/F : matrice ------------------------------------------------------------------------
+
+mx = importlib.import_module("research.quant_lab.q08-2-v1.matrix")
+
+
+def test_clopper_pearson_rule_of_three():
+    # 0 échec sur 59 minutes : borne basse >= 95 % ; sur 30 : environ 90 % seulement (cas Q08)
+    assert mx.cp_lower(59, 59) >= 0.95 > mx.cp_lower(58, 58)
+    assert abs(mx.cp_lower(30, 30) - 0.05 ** (1 / 30)) < 1e-9
+    assert mx.cp_upper(0, 10) == pytest.approx(1 - 0.05 ** (1 / 10), abs=1e-9)
+
+
+def test_small_samples_are_unknown_never_verified():
+    v = mx._rate_verdict(40, 40, 10)
+    assert v["verdict"] == "UNKNOWN"
+    assert mx._rate_verdict(200, 200, 3)["verdict"] == "UNKNOWN"   # trop peu de tranches
+    assert mx._rate_verdict(200, 200, 10)["verdict"] == "VERIFIED"
+    assert mx._rate_verdict(100, 200, 10)["verdict"] == "INVALID"
+
+
+def test_regime_labels_overlap_and_use_frozen_thresholds():
+    th = {f: {"n": 100, "p50": 1.0, "p90": 10.0, "p99": 100.0} for f in mx.FEATURES}
+    base = {f: 0.5 for f in mx.FEATURES}
+    base.update(unknown_messages=0)
+    assert mx.labels(base, th) == ["1_calme"]
+    busy = dict(base, trades=50.0, range_bp=20.0)
+    assert mx.labels(busy, th) == ["3_forte_activite_trades", "6_forte_volatilite"]
+    wild = dict(base, book_messages=500.0)
+    assert "8_extreme" in mx.labels(wild, th) and "4_carnet_agite_sans_deplacement" in mx.labels(wild, th)
+    assert "0_etat_inconnu" in mx.labels(dict(base, unknown_messages=3), th)
+
+
+def test_matrix_end_to_end_on_synthetic_reports(tmp_path):
+    reps = tmp_path / "r"
+    reps.mkdir()
+    for k in range(3):
+        s, bm, tm = build(seed=k, steps=1500)
+        (reps / f"s{k}.q082.json").write_text(q.dumps(q.qualify_slice(bm, s.bev, tm, s.tev)))
+    mx.main(["--reports", str(reps), "--calib-end", "2026-12-10T02:00:00Z", "--out", str(tmp_path / "m")])
+    m = json.loads((tmp_path / "m" / "matrix.json").read_text())
+    assert m["minutes_J1_calibration"] == 0 and m["minutes_J2_evaluation"] > 0
+    allm = m["regimes"]["toutes_minutes_J2"]
+    assert allm["C5_pre_etat_groupe"]["verdict"] == "UNKNOWN"     # 3 tranches synthétiques : jamais certifié
+    assert allm["C4_delta"]["mismatch"] == 0

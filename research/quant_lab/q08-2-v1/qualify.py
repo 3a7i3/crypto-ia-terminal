@@ -347,6 +347,7 @@ def trade_groups(rows, kept, book_first_ns, book_last_ns):
         for r in trs:
             exe[(SIDE[r["side"]], r["price"])] += r["qty"]
         rec = {"t_ns": t, "ids": [r["id"] for r in trs], "n": len(trs),
+               "qty_total": _text(sum((r["qty"] for r in trs), ZERO)),
                "trade_rx_first_ns": min(r["rx"] for r in trs), "trade_rx_last_ns": max(r["rx"] for r in trs),
                "levels": []}
         g = kept.get(t)
