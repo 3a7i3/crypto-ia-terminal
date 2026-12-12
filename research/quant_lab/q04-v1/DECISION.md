@@ -1,0 +1,5 @@
+# Q04 — 12 décembre 2026
+Analyse exploratoire de 30 paires MEXC spot. Voir protocole.txt et analyse.py. Les colonnes horaires de resultats.txt donnent horizon, effectif, blocs, actifs, puis moyennes zone et témoin, différence, bornes bootstrap, moyenne équipondérée par actif (pb), puis nombre d’actifs positifs. Les lignes par groupe donnent effectif, moyenne orientée à 4 h (pb), ruptures à la clôture du contact (%).
+Sur 6679 premiers contacts admissibles, 5348 appariés. Écart à 4 h +2,416 pb, intervalle descriptif [-4,55 ; +8,994]. Aucun avantage établi. Volume du contact et rupture sont contemporains. Les observations secondaires se recouvrent et les contacts suivants supposent une zone encore intacte.
+Réserve Q04 à partir du 13 octobre 2026 03 h UTC. Déjà incluse dans les travaux Q02/Q03, donc validation temporelle interne seulement. Prévoir une confirmation prospective indépendante. Aucune règle d’entrée.
+Reproduction depuis un dossier vide avec python3 -B ../analyse.py > resultats.txt puis comparaison de pairs.jsonl et resultats.txt avec les originaux. Contrôle dans le dossier principal avec python3 -B controle.py et sha256sum -c checksums.
