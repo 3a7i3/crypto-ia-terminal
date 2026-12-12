@@ -313,3 +313,18 @@
   .meo-mx-quotes { font-size: .78rem; }
   .meo-mx-quotes :is(th, td):nth-child(5) { display: none; }
 }
+
+/* F3 · Flux inhabituel (2026-12-12) : barres fines 0–100 %, repère du rang, mise en avant hors 10–90 %. */
+.meo-flow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: .7rem; }
+.meo-flow-panel { border: 1px solid var(--meo-line); border-radius: .55rem; padding: .7rem .85rem; background: var(--meo-panel); }
+.meo-flow-panel h4 { margin: 0 0 .25rem; font-size: .9rem; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+.meo-flow-panel h4 small, .meo-flow-list small { font-weight: 400; font-size: .74rem; color: var(--meo-muted); }
+.meo-flow-when { margin: 0 0 .5rem; font-size: .74rem; color: var(--meo-muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.meo-flow-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.meo-flow-list li { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(5rem, 1.3fr) 3.6rem; align-items: center; gap: .6rem; font-size: .84rem; color: var(--meo-muted); }
+.meo-flow-list li[data-unusual] { color: var(--text-pri); }
+.meo-flow-list b { text-align: right; font: 600 .84rem ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.meo-flow-list li[data-unusual] b { color: var(--meo-warn); }
+.meo-flow-bar { position: relative; block-size: 2px; background: var(--meo-line); border-radius: 1px; }
+.meo-flow-bar i { position: absolute; inset-block-start: -3px; inline-size: 8px; block-size: 8px; margin-inline-start: -4px; border-radius: 50%; background: var(--meo-accent); }
+.meo-flow-bar[data-unusual] i { background: var(--meo-warn); }

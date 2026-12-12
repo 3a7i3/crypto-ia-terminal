@@ -237,7 +237,8 @@ def test_publications_carry_facts_without_market_values(base):
         facts = pub["facts"]
         assert facts["observer"] == code and facts["method"] == pub["producer"]["method"]
         if code != "A06":
-            assert set(facts) == {"observer", "method", "windows", "windows_with_values", "unknown_reasons"}
+            extra = {"latest"} if code == "A07" else set()
+            assert set(facts) == {"observer", "method", "windows", "windows_with_values", "unknown_reasons"} | extra
             assert 0 <= facts["windows_with_values"] <= facts["windows"]
     a06 = pubs["A06"]["facts"]
     assert a06["capture_status"] == "COMPLETED" and a06["quality_state"] == "DEGRADED"

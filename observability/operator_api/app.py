@@ -1004,7 +1004,8 @@ def get_meo_market_states():
             verified = hashlib.sha256(data).hexdigest() == entry["sha256"]
             body = json.loads(data) if verified else {}
             states.append({**entry, "verified": verified, "state": body.get("state"),
-                           "comparable": len(body.get("rows", [])) if verified else None})
+                           "comparable": len(body.get("rows", [])) if verified else None,
+                           "flow_summary": body.get("flow_summary") if verified else None})
     except (OSError, ValueError, KeyError, TypeError):
         return JSONResponse(status_code=503, content={"error_code": "MARKET_STATES_UNAVAILABLE"}, headers=headers)
     return JSONResponse(content={"schema": "meo-market-states/1", "nature": "HISTORICAL", "states": states}, headers=headers)
