@@ -4,7 +4,7 @@
 # ni à cat-meo-perp-depth (on lit seulement son ExecStart pour retrouver le Python ccxt du laboratoire).
 # Usage (sur cat-operators) : bash ~/meo-candles-essai.sh [ACTIFS]   (défaut DOGE,BTC,ETH,SOL,SUI)
 set -euo pipefail
-SHA=971dab7b93167056a66a40bee7a0009a7fa11ecc
+SHA=bb40a665c8ce1b6909c18507b6a889ae1dd626d2
 RAW=https://raw.githubusercontent.com/3a7i3/crypto-ia-terminal/$SHA
 ASSETS=${1:-DOGE,BTC,ETH,SOL,SUI}
 CODE=$HOME/meo-candles/code-${SHA:0:12}
@@ -17,7 +17,7 @@ while read -r sum path; do
 done <<'LIST'
 950348d73ffd5796ffbdef123cd8cf32a392c9e604dfa712b2f44b8ccb356ac5 observability/__init__.py
 eddd219bfbe09bba85ccac316e5737b22bda75092f057f2477ae3bb68da638cd observability/perp_depth.py
-53baa529eb3f9fcedf1fcd71969594342b52fd5e79585b3f30ea737113dc5b99 observability/meo_candles.py
+5aab7fb72ba3717fabe5a92a662182bbd8b605a003b1803e178269dca7acca4e observability/meo_candles.py
 329f86758db077581c11a307147350b26a81a5a89a8e8d8eb6ab38c3addbe99d observability/signals_indicators/__init__.py
 89a5868ec86950b5161b8e79edd0aa16a27184627a6cadf2ba3edf1c6d229513 observability/signals_indicators/contract.py
 c1a2fe5ea17d3c12652e748a4bbdf7ede8524486f04290314c838b5a573b345f observability/signals_indicators/indicators.py
