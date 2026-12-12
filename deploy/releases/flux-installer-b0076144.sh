@@ -21,6 +21,22 @@ elif [[ $P12 == e9f125889db8 ]]; then ALREADY=0
   WEBD=/etc/systemd/system/crypto-operator-web.service.d; APID=/etc/systemd/system/crypto-operator-api.service.d
   Z=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-main.conf
   [[ -f $WEBD/$Z && -f $APID/$Z ]] || { echo "ARRÊT : drop-ins -main.conf absents"; exit 1; }
+  # L'installation de #681 a posé des drop-ins « …-depth.conf » qui passent APRÈS -main.conf et portent la vraie
+  # version servie (e9f125889db8). On reporte leur contenu dans -main.conf (même effet), puis on les sort du
+  # dossier (copies dans /root) : ainsi la bascule et son retour arrière ne gèrent qu'un seul fichier.
+  for D in "$APID" "$WEBD"; do
+    for f in "$D"/*-depth.conf; do
+      [[ -f $f ]] || continue
+      grep -q "CAT-MAIN-e9f125889db8" "$f" || { echo "ARRÊT : $f ne désigne pas e9f125889db8"; exit 1; }
+      B=/root/$(basename "$D")-$(basename "$f").avant-flux
+      cp -a "$f" "$B"; cp -a "$D/$Z" "/root/$(basename "$D")-main.conf.avant-flux-depth"
+      { echo "# CAT MAIN e9f125889db8"; grep -v '^# CAT MAIN ' "$f"; } > "$D/$Z.tmp"; chmod 0644 "$D/$Z.tmp"; mv -f "$D/$Z.tmp" "$D/$Z"
+      rm -f -- "$f"
+      echo "reporté dans -main.conf puis retiré : $f (copie $B)"
+    done
+  done
+  systemctl daemon-reload
+  [[ $(systemctl show crypto-operator-api.service -p WorkingDirectory --value) == "$WD" ]] || { echo "ARRÊT : report des drop-ins incohérent"; exit 1; }
   PW=$(sed -n 's|^BindReadOnlyPaths=\(/opt/cat-app/releases/[^:]*/dist\):.*|\1|p' "$WEBD/$Z" | head -1)
   [[ -n $PW && -d $PW ]] || { echo "ARRÊT : dist servi introuvable ($PW)"; exit 1; }
   PI=$(curl -s --unix-socket /run/cat-operator-web.sock http://localhost/paper-live/market/radar | sha256sum | cut -d' ' -f1)
