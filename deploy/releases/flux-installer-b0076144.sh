@@ -1,5 +1,5 @@
 #!/bin/bash
-# FLUX F1+F2 (#680) + #681 + #682 — main b0076144b5f41705defd001d595c70c17552ea26 (depuis CAT-MAIN 445c80705aeb servi).
+# FLUX F1+F2 (#680) + #681 + #682 — main b0076144b5f41705defd001d595c70c17552ea26 (depuis CAT-MAIN 445c80705aeb ou e9f125889db8 servi).
 #   sudo bash ~/flux-installer.sh
 # 1) kit  2) préparation (lecanada26)  3) web + API (retour arrière auto si échec)
 # 4) collecte MEO BTC sur le nouveau code (A07) : /opt/cat-meo/current + redémarrage cat-meo-btc et cat-meo-live
@@ -14,8 +14,26 @@ if [[ ! -d $KIT ]]; then T=$(mktemp -d); echo 'H4sIAAAAAAAAA+xbW3fbVnbOM3/FGVqJp
 ( cd "$KIT" && sha256sum --quiet -c SHA256SUMS ) || { echo "ARRÊT : kit modifié"; exit 1; }
 WD=$(systemctl show crypto-operator-api.service -p WorkingDirectory --value)
 P12=$(sed -n 's|.*/CAT-MAIN-\([0-9a-f]\{12\}\)-api$|\1|p' <<<"$WD")
+# Version servie acceptée : 445c80705aeb (dernier kit) ou e9f125889db8 (#681, installée à part). Rien d'autre.
 if [[ $P12 == "$S12" ]]; then echo "web + API déjà en $S12"; ALREADY=1
 elif [[ $P12 == 445c80705aeb ]]; then echo "servie : $P12"; ALREADY=0
+elif [[ $P12 == e9f125889db8 ]]; then ALREADY=0
+  WEBD=/etc/systemd/system/crypto-operator-web.service.d; APID=/etc/systemd/system/crypto-operator-api.service.d
+  Z=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-main.conf
+  [[ -f $WEBD/$Z && -f $APID/$Z ]] || { echo "ARRÊT : drop-ins -main.conf absents"; exit 1; }
+  PW=$(sed -n 's|^BindReadOnlyPaths=\(/opt/cat-app/releases/[^:]*/dist\):.*|\1|p' "$WEBD/$Z" | head -1)
+  [[ -n $PW && -d $PW ]] || { echo "ARRÊT : dist servi introuvable ($PW)"; exit 1; }
+  PI=$(curl -s --unix-socket /run/cat-operator-web.sock http://localhost/paper-live/market/radar | sha256sum | cut -d' ' -f1)
+  # Build recetté de e9f125889db8 (identique côté web à b0076144) : index bd28b155…
+  [[ $PI == bd28b155f759645ecd01cc0993458bcb4a7de241a0be7697f0a2624e6e3907d3 ]] || { echo "ARRÊT : index servi inattendu ($PI)"; exit 1; }
+  sed -i -e "s|^PREV_SHA12=.*|PREV_SHA12=$P12|" -e "s|^PREV_API_DIR=.*|PREV_API_DIR=$WD|" -e "s|^PREV_WEB_DIST=.*|PREV_WEB_DIST=$PW|" -e "s|^PREV_INDEX_SHA256=.*|PREV_INDEX_SHA256=$PI|" "$KIT/release.env"
+  for f in "$APID/$Z" "$WEBD/$Z"; do
+    if ! grep -q "CAT MAIN $P12" "$f"; then
+      head -1 "$f" | grep -Eq '^# CAT MAIN [0-9a-f]{12}$' || { echo "ARRÊT : $f sans étiquette CAT MAIN"; exit 1; }
+      cp -a "$f" "/root/$(basename "$(dirname "$f")")-main.conf.avant-flux"; sed -i "1s|^# CAT MAIN [0-9a-f]\{12\}$|# CAT MAIN $P12|" "$f"
+    fi
+  done
+  echo "servie : $P12 (dist $PW ; référence de retour arrière adaptée)"
 else echo "ARRÊT : version servie inattendue ($WD). Rien n'a changé."; exit 1; fi
 echo "== 2/5 préparation (lecanada26) =="
 if [[ -f $H/cat-release/$S12/SHA ]]; then echo "déjà préparé"; else sudo -u $U -H bash "$KIT/01-stage.sh" "$SHA"; fi
