@@ -21,6 +21,9 @@ STATE_RETENTION_DAYS = 7
 PERSISTENT_STREAK = 5          # descriptive count only ("depuis au moins 5 relevés"), not a selection rule
 IDENTITY_CHECK_BP = 100        # a gross gap of 1 % or more is first an identity question
 HISTORY_WINDOW_MS = 24 * 3600 * 1000
+FLOW_METHOD = {"id": "SPOT-FLOW-RANK-1", "version": "1"}
+FLOW_MIN_HISTORY = 36          # three hours of sealed buckets before a rank (declared parameter, not a threshold)
+FLOW_TOP = 5                   # how many pairs the summary lists, highest ranks first (description, not a selection)
 DIRECTIONS = {"Kraken → MEXC": "K>M", "MEXC → Kraken": "M>K"}
 URLS = {
     "Kraken": "https://api.kraken.com/0/public/Ticker",
@@ -303,11 +306,14 @@ def seal_state(root, doc):
     if path.exists():
         return None
     keep = ("pair", "gap_bp", "direction", "streak", "mid_diff_bp", "top_qty_base", "top_notional_quote")
+    rows = [{k: r[k] for k in keep if k in r} for r in doc["rows"] if "mid_diff_bp" in r]
+    flows = {r["pair"]: flow_now(r) for r in doc["rows"] if "mid_diff_bp" in r}
+    summary = flow_context(rows, flows, previous_flows(root, bucket), bucket)
     body = {"schema": STATE_SCHEMA, "nature": "HISTORICAL", "execution_authority": False,
             "bucket_start_ms": bucket, "received_ms": doc["received_ms"], "catalogue": doc["catalogue"],
             "aligned": doc["aligned"], "source_errors": doc["source_errors"], "coverage": doc["coverage"],
-            "receipt_skew_ms": doc["receipt_skew_ms"], "state": doc["state"],
-            "rows": [{k: r[k] for k in keep if k in r} for r in doc["rows"] if "mid_diff_bp" in r]}
+            "receipt_skew_ms": doc["receipt_skew_ms"], "state": doc["state"], "flow_summary": summary,
+            "rows": rows}
     data = encode(body)
     _atomic_write(path, data)
     entry = {"bucket_start_ms": bucket, "file": f"{stamp[:8]}/{path.name}", "sha256": hashlib.sha256(data).hexdigest()}
@@ -323,6 +329,106 @@ def seal_state(root, doc):
         if day.is_dir() and re.fullmatch(r"\d{8}", day.name) and day.name < cutoff:
             shutil.rmtree(day)
     return entry
+
+
+# ---------------------------------------------------------------- F2 SPOT-FLOW-RANK-1 (GO 2026-12-12 00:34Z)
+# Tickers carry no aggressor side ("aggressor_flow": UNAVAILABLE_FROM_TICKERS): what moves here is the liquidity
+# shown at the best prices and the venue's rolling 24 h quote volume. Per sealed bucket, pair and venue:
+#   top_notional_quote = bid × bid qty + ask × ask qty (best level only, quote currency);
+#   volume_change_5m   = rolling 24 h quote volume now − the same value in the sealed bucket 5 min earlier.
+#                        It is a DIFFERENCE OF ROLLING WINDOWS (volume that entered minus volume that left the
+#                        24 h window), never the volume traded in 5 min; no previous bucket → unknown, no fill.
+# Each value is ranked among the same pair and venue in the sealed buckets of the previous 24 h:
+#   (below + ½ equal) / population in %, one decimal; fewer than FLOW_MIN_HISTORY buckets → unknown.
+# No threshold, no signal, no cause; nothing here is read by a decision.
+
+def flow_now(row):
+    out = {}
+    for venue in URLS:
+        obs = (row.get("observations") or {}).get(venue) or {}
+        book = (row.get("books") or {}).get(venue)
+        qty = obs.get("bbo_qty") or [None, None]
+        top = None
+        if book and qty[0] is not None and qty[1] is not None:
+            top = str(Decimal(book[0]) * Decimal(qty[0]) + Decimal(book[1]) * Decimal(qty[1]))
+        out[venue] = {"top_notional_quote": top, "volume_quote_24h": obs.get("volume_quote_24h"),
+                      "volume_quote_method": obs.get("volume_quote_method")}
+    return out
+
+
+def previous_flows(root, bucket):
+    """{bucket_start_ms: {pair: flow}} of the verified sealed states of the previous 24 h (sha256 from the ledger)."""
+    ledger = root / "ledger.jsonl"
+    out = {}
+    if not ledger.exists():
+        return out
+    for line in ledger.read_text().splitlines():
+        try:
+            e = json.loads(line)
+            if not bucket - HISTORY_WINDOW_MS <= e["bucket_start_ms"] < bucket or ".." in e["file"]:
+                continue
+            data = (root / e["file"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != e["sha256"]:
+                continue
+            body = json.loads(data)
+            if body.get("schema") != STATE_SCHEMA or body.get("bucket_start_ms") != e["bucket_start_ms"]:
+                continue
+            out[e["bucket_start_ms"]] = {r["pair"]: r["flow"] for r in body.get("rows", []) if "flow" in r}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def _rank(value, population):
+    if value is None:
+        return {"rank_pct": None, "population": None, "reason": "VALUE_UNKNOWN"}
+    if len(population) < FLOW_MIN_HISTORY:
+        return {"rank_pct": None, "population": len(population), "reason": "HISTORY_TOO_SHORT"}
+    v = Decimal(value)
+    below = sum(1 for x in population if x < v)
+    equal = sum(1 for x in population if x == v)
+    return {"rank_pct": float(round(Decimal(100 * (2 * below + equal)) / (2 * len(population)), 1)),
+            "population": len(population), "reason": None}
+
+
+def flow_context(rows, flows, previous, bucket):
+    """Adds ``flow`` to each sealed row (in place) and returns the bucket's descriptive flow summary."""
+    before = previous.get(bucket - STATE_EVERY_MS, {})
+    ranked = []
+    for row in rows:
+        pair, flow = row["pair"], {}
+        for venue, now in flows[pair].items():
+            prev = (before.get(pair) or {}).get(venue) or {}
+            change, why = None, None
+            if now["volume_quote_24h"] is None:
+                why = "VOLUME_UNKNOWN"
+            elif prev.get("volume_quote_24h") is None:
+                why = "NO_PREVIOUS_BUCKET"
+            elif prev.get("volume_quote_method") != now["volume_quote_method"]:
+                why = "VOLUME_METHOD_CHANGED"
+            else:
+                change = str(Decimal(now["volume_quote_24h"]) - Decimal(prev["volume_quote_24h"]))
+            hist = [((states.get(pair) or {}).get(venue) or {}) for b, states in sorted(previous.items())]
+            tops = [Decimal(h["top_notional_quote"]) for h in hist if h.get("top_notional_quote") is not None]
+            changes = [Decimal(h["volume_change_5m"]) for h in hist if h.get("volume_change_5m") is not None]
+            entry = dict(now, volume_change_5m=change, volume_change_reason=why,
+                         top_notional_rank_24h=_rank(now["top_notional_quote"], tops),
+                         volume_change_rank_24h=_rank(change, changes))
+            flow[venue] = entry
+            if entry["volume_change_rank_24h"]["rank_pct"] is not None:
+                ranked.append((entry["volume_change_rank_24h"]["rank_pct"], pair, venue))
+        row["flow"] = flow
+    ranked.sort(key=lambda t: (-t[0], t[1], t[2]))
+    top = [{"pair": p, "venue": v, "volume_change_rank_24h": r} for r, p, v in ranked[:FLOW_TOP]]
+    if not ranked:
+        sentence = (f"Flux : pas encore de rang (moins de {FLOW_MIN_HISTORY} relevés scellés comparables "
+                    "sur 24 h, ou relevé précédent absent).")
+    else:
+        sentence = ("Flux : rangs les plus hauts de la variation du volume 24 h glissant, chacun face à ses propres 24 h : "
+                    + ", ".join(f"{t['pair']} {t['venue']} ({str(t['volume_change_rank_24h']).replace('.', ',')} %)"
+                                for t in top) + ". Différence de fenêtres glissantes, pas le volume échangé en 5 min.")
+    return {"method": FLOW_METHOD, "min_history": FLOW_MIN_HISTORY, "pair_venues_ranked": len(ranked),
+            "highest_volume_change_rank": top, "aggressor_flow": "UNAVAILABLE_FROM_TICKERS", "sentence": sentence}
 
 
 def append_history(history, doc):
