@@ -40,6 +40,8 @@ SPOT_VENUES = ("kraken", "mexc", "okx", "gate", "bitget")
 CLOSED_BARS = 60            # EMA 50 + pente, Fibonacci 50, MACD 34, ADX 28
 FETCH_LIMIT = CLOSED_BARS + 2
 BOOK_LIMIT = 20
+# Profondeurs acceptées par certaines API (Bitfinex : 1, 25 ou 100) ; on ne garde ensuite que BOOK_LIMIT niveaux.
+BOOK_FETCH_LIMIT = {"bitfinex": 25}
 REPORT_SCHEMA = "meo-candles-report/1"
 _MAX_DECIMALS = Decimal("1e-18")
 
@@ -109,27 +111,36 @@ async def collect_venue(ex, exchange: str, kind: str, assets, clock):
                                          "last_open_ms": closed[-1]["open_ms"] if closed else None}
             except Exception as err:
                 rep["timeframes"][tf] = {"status": type(err).__name__}
-        try:
-            book = await ex.fetch_order_book(sym, limit=BOOK_LIMIT)
-            at = book.get("timestamp") or clock()  # sans horodatage exchange : heure de réception
-            entry["book"] = {"at_ms": int(at),
-                             "bids": [[dec(p), dec(q)] for p, q, *_ in book["bids"][:BOOK_LIMIT]],
-                             "asks": [[dec(p), dec(q)] for p, q, *_ in book["asks"][:BOOK_LIMIT]]}
-            rep["book"] = {"status": "ok", "exchange_ms": book.get("timestamp")}
-        except Exception as err:
-            rep["book"] = {"status": type(err).__name__}
         if kind == "perp":
             try:
                 if not ex.has.get("fetchFundingRate"):
                     raise NotImplementedError
                 fr = await ex.fetch_funding_rate(sym)
-                entry["funding"] = [{"at_ms": int(fr.get("timestamp") or clock()), "value": dec(fr["fundingRate"])}]
-                rep["funding"] = {"status": "ok"}
+                # Heure de lecture : certaines plateformes datent le taux de la PROCHAINE échéance (futur).
+                entry["funding"] = [{"at_ms": clock(), "value": dec(fr["fundingRate"])}]
+                rep["funding"] = {"status": "ok", "exchange_ms": fr.get("timestamp")}
             except Exception as err:
                 rep["funding"] = {"status": type(err).__name__}
         entries[a] = entry
         report[a] = rep
     return entries, report
+
+
+async def snapshot_venue(ex, exchange: str, entries: dict, report: dict, clock) -> None:
+    """Deuxième phase : les carnets, lus en dernier pour qu'ils aient moins de 10 s à la fin de la passe."""
+    limit = BOOK_FETCH_LIMIT.get(exchange, BOOK_LIMIT)
+    for a, entry in entries.items():
+        if not entry.get("listed") or report[a].get("status") != "ok":
+            continue
+        try:
+            book = await ex.fetch_order_book(symbol(a, entry["kind"]), limit=limit)
+            at = book.get("timestamp") or clock()  # sans horodatage exchange : heure de réception
+            entry["book"] = {"at_ms": int(at),
+                             "bids": [[dec(p), dec(q)] for p, q, *_ in book["bids"][:BOOK_LIMIT]],
+                             "asks": [[dec(p), dec(q)] for p, q, *_ in book["asks"][:BOOK_LIMIT]]}
+            report[a]["book"] = {"status": "ok", "exchange_ms": book.get("timestamp"), "received_ms": clock()}
+        except Exception as err:
+            report[a]["book"] = {"status": type(err).__name__}
 
 
 def venue_plan():
@@ -140,22 +151,25 @@ def venue_plan():
 async def collect(assets, factory, clock):
     """factory(exchange_id, kind) -> objet ccxt asynchrone (ou faux objet en test).
 
-    as_of = fin de la passe : une barre déjà close à la lecture le reste ; un carnet lu plus de
-    10 s avant la fin est publié STALE_BOOK, jamais rajeuni."""
+    as_of = fin de la passe. Les carnets sont lus en dernière phase ; un carnet qui a plus de
+    10 s à as_of est publié STALE_BOOK, jamais rajeuni."""
     plan = venue_plan()
-
-    async def one(vid, exchange, kind):
-        ex = factory(exchange, kind)
-        try:
-            return vid, await collect_venue(ex, exchange, kind, assets, clock)
-        finally:
+    exs = {vid: factory(exchange, kind) for vid, exchange, kind in plan}
+    started_ms = clock()
+    try:
+        # Phase 1 : marchés, bougies et funding de toutes les plateformes.
+        bars = await asyncio.gather(*(collect_venue(exs[vid], exchange, kind, assets, clock)
+                                      for vid, exchange, kind in plan))
+        # Phase 2 : tous les carnets ensuite, puis as_of.
+        await asyncio.gather(*(snapshot_venue(exs[vid], exchange, *bars[i], clock)
+                               for i, (vid, exchange, _kind) in enumerate(plan)))
+        as_of_ms = clock()
+    finally:
+        for ex in exs.values():
             close = getattr(ex, "close", None)
             if close:
                 await close()
-
-    started_ms = clock()
-    results = await asyncio.gather(*(one(*p) for p in plan))
-    as_of_ms = clock()
+    results = [(vid, bars[i]) for i, (vid, _e, _k) in enumerate(plan)]
     inputs = {a: {"schema": INPUT_SCHEMA_V2, "base": a, "as_of_ms": as_of_ms, "venues": {}} for a in assets}
     report = {"schema": REPORT_SCHEMA, "nature": "REAL_PUBLIC_REST", "execution_authority": False,
               "started_ms": started_ms, "as_of_ms": as_of_ms, "venues": {}}

@@ -107,3 +107,11 @@ Les formules v1 ne changent pas. Nouveautés :
 
 I2 : collecter les bougies réelles (REST public, timer existant). I3 : route GET
 et écran MEO avec un tableau par catégorie.
+
+## 6. Premier essai réel (I2, cat-operators, 2026-12-12 22:40Z)
+
+L'essai a porté sur 5 actifs, 8 perps et 5 spots. Résultat : 12 plateformes sur 13 ont fourni les 5 unités de temps.
+- Binance USDM : `ExchangeNotAvailable` sur tout. Blocage géographique probable de la région de la VM, non prouvé.
+- Kraken spot : SUI n'y est pas listé.
+- HTX 1d : `BAR_MISALIGNED`. HTX ouvre sa bougie quotidienne à 00:00 UTC+8, pas à 00:00 UTC. Elle reste refusée et visible ; aucune conversion n'est faite.
+- Les carnets ont été refusés en `STALE_BOOK`, parce qu'ils avaient été lus au début d'une passe de 40 s. Correctif : ils sont désormais lus en dernière phase. Bitfinex refusait la profondeur 20 (`BadRequest`) ; il est maintenant interrogé en 25. Le funding est daté de l'heure de lecture, parce que certaines plateformes publient l'heure de la prochaine échéance.

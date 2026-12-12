@@ -10,6 +10,7 @@ from observability import meo_candles as mc
 from observability.signals_indicators.multi import TIMEFRAMES_V2_MS
 
 NOW = 1_797_120_005_000  # 2026-12-12T23:20:05Z
+CALLS: list = []
 
 
 class FakeEx:
@@ -21,6 +22,7 @@ class FakeEx:
         self.markets = {}
         self.listed = listed
         self.closed = False
+        self.calls = []
 
     async def load_markets(self):
         if self.fail_markets:
@@ -32,6 +34,7 @@ class FakeEx:
                                      "linear": self.kind == "perp", "contractSize": 100.0 if self.kind == "perp" else None}
 
     async def fetch_ohlcv(self, sym, tf, limit):
+        CALLS.append("ohlcv")
         ms = TIMEFRAMES_V2_MS[tf]
         last = NOW - NOW % ms  # barre en cours
         rows = []
@@ -44,6 +47,8 @@ class FakeEx:
         return rows
 
     async def fetch_order_book(self, sym, limit):
+        CALLS.append("book")
+        self.calls.append(limit)
         if self.no_book:
             raise TimeoutError
         return {"timestamp": NOW - 1_000, "bids": [[0.04769, 1000.0]], "asks": [[0.04771, 2000.0]]}
@@ -127,3 +132,30 @@ def test_module_imports_no_ccxt_at_import_time():
     src = open(mc.__file__, encoding="utf-8").read()
     top = src.split("def ccxt_factory")[0]
     assert "import ccxt" not in top
+
+
+def test_books_read_after_every_candle_and_bitfinex_depth():
+    CALLS.clear()
+    made = {}
+
+    def factory(exchange, kind):
+        made[(exchange, kind)] = FakeEx(exchange, kind)
+        return made[(exchange, kind)]
+
+    run(factory, assets=("DOGE", "BTC"))
+    first_book = CALLS.index("book")
+    assert "ohlcv" not in CALLS[first_book:]  # carnets en dernière phase : ils ont < 10 s à as_of
+    assert made[("bitfinex", "perp")].calls == [25, 25]
+    assert made[("okx", "perp")].calls == [20, 20]
+
+
+def test_funding_dated_at_reading_not_next_settlement(tmp_path):
+    class Future(FakeEx):
+        async def fetch_funding_rate(self, sym):
+            return {"fundingRate": 1e-4, "timestamp": NOW + 3_600_000}
+
+    inputs, report = run(lambda e, k: Future(e, k))
+    assert inputs["DOGE"]["venues"]["okx_perp"]["funding"] == [{"at_ms": NOW, "value": "0.0001"}]
+    mc.write_run(tmp_path, inputs, report, "TEST")
+    pub = json.loads((tmp_path / "indicators-DOGE.json").read_text())
+    assert pub["venues"]["okx_perp"]["values"]["funding_rate"]["snapshot"]["state"] == "OK"
