@@ -1,0 +1,9 @@
+[Unit]
+Description=MEO-INST-01 indicators: one pass every minute (a pass never overlaps the next)
+
+[Timer]
+OnCalendar=*-*-* *:*:20
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
