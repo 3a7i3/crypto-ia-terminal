@@ -59,7 +59,8 @@ async def collect(path, seconds):
                 json.dump({"published_ms":time.time_ns()//1000000,"assets":rows},f,allow_nan=False)
             os.replace(f.name,path)
     finally:
-        for task in tasks: task.cancel()
+        for task in tasks:
+            task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
 
 
