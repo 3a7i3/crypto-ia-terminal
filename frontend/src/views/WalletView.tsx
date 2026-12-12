@@ -139,7 +139,7 @@ function Wallet({ s }: { s: PiloteState }) {
         <p className="pilote-muted">Valeur du portefeuille · PAPER {s.paper_epoch_id}</p>
         <h2 className="wallet-amount">{money(c.equity)}</h2>
         <p className="wallet-delta" data-sign={delta == null ? "0" : delta >= 0 ? "+" : "-"}>
-          {delta == null ? "Inconnu" : `${delta >= 0 ? "+" : ""}${money(delta)}`} · {pct(c.roi_pct)}</p>
+          {delta == null ? "Inconnu" : `${delta >= 0 ? "+" : ""}${money(delta)}`}</p>
       </div>
       <div className="wallet-split" aria-label="Répartition du capital">
         <div className="wallet-split-bar">

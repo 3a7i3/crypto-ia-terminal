@@ -58,30 +58,6 @@ function Tile({ label, value, sub, t }: { label: string; value: string; sub?: st
   return <div className="pilote-tile" data-tone={t}><dt>{label}</dt><dd>{value}{sub && <small>{sub}</small>}</dd></div>;
 }
 
-/** E — répartition cash libre / capital engagé par stratégie (vraie « part d'un tout »). */
-function Allocation({ s }: { s: PiloteState }) {
-  const parts = Object.entries(s.strategies).filter(([, v]) => v.engaged > 0).map(([k, v]) => ({ k, v: v.engaged }));
-  const total = s.capital.cash + parts.reduce((a, p) => a + p.v, 0);
-  const r = 15.9155, circ = 2 * Math.PI * r;
-  let offset = 0;
-  const segs = [...parts, { k: "Cash total", v: s.capital.cash }].filter(p => p.v > 0);
-  return <figure className="pilote-ring" data-testid="pilote-allocation">
-    <svg viewBox="0 0 42 42" role="img" aria-label={segs.map(p => `${STRATEGY_LABELS[p.k] ?? p.k} ${pct((p.v / total) * 100, 1)}`).join(", ")}>
-      <circle cx="21" cy="21" r={r} className="pilote-ring-track" />
-      {segs.map((p, i) => {
-        const len = total > 0 ? (p.v / total) * circ : 0;
-        const el = <circle key={p.k} cx="21" cy="21" r={r} data-seg={p.k === "Cash total" ? "cash" : i % 5}
-          strokeDasharray={`${len} ${circ - len}`} strokeDashoffset={-offset} />;
-        offset += len;
-        return el;
-      })}
-    </svg>
-    <figcaption>
-      <strong>{pct(total > 0 ? (s.capital.engaged / total) * 100 : 0, 1)}</strong><small>engagé</small>
-      <ul>{segs.map((p, i) => <li key={p.k} data-seg={p.k === "Cash total" ? "cash" : i % 5}>{STRATEGY_LABELS[p.k] ?? p.k} · {usd(p.v, 0)}</li>)}</ul>
-    </figcaption>
-  </figure>;
-}
 
 
 /** 2026-12-09 (lot 5b) : ce que fait chaque stratégie, d'après research/decision_lab/strategies (code installé). */
@@ -199,23 +175,14 @@ function Body({ s }: { s: PiloteState }) {
     <section className="pilote-card pilote-band" aria-label="Capital">
       <h3>Capital PAPER</h3>
       <dl className="pilote-tiles">
-        <Tile label="Capital" value={`${usd(c.equity)} USDT`} sub={`départ ${usd(c.initial, 0)}`} />
-        <Tile label="ROI" value={pct(c.roi_pct)} t={tone(c.roi_pct)} />
         <Tile label="Drawdown" value={pct(c.drawdown_pct)} sub={`max ${pct(c.max_drawdown_pct)}`} t={c.drawdown_pct ? "down" : undefined} />
         <Tile label="Risque / trade" value={s.risk.last_used_pct !== null ? pct(s.risk.last_used_pct * 100) : "—"}
           sub={`${s.risk.mode === "ADAPTIVE" ? "adaptatif" : "fixe"} · ${pct(s.risk.floor_pct * 100, 1)}–${pct(s.risk.ceiling_pct * 100, 1)}`} />
-        <Tile label="PnL réalisé" value={signed(c.realized_pnl)} sub={`frais ${usd(c.fees_paid)}`} t={tone(c.realized_pnl)} />
       </dl>
       <EquityLine s={s} />
     </section>
 
-    <div className="pilote-grid">
-      <RiskPanel s={s} />
-      <section className="pilote-card" aria-label="Répartition du capital">
-        <h3>Répartition</h3>
-        <Allocation s={s} />
-      </section>
-    </div>
+    <RiskPanel s={s} />
 
     <section className="pilote-card" aria-label="Stratégies" data-testid="pilote-strategies">
       <h3>Stratégies <small>le Pilote choisit parmi {strategies.length}{s.roster ? ` · roster ${s.roster.roster_sha256.slice(0, 8)}` : ""}</small></h3>

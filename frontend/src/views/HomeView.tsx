@@ -6,7 +6,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useChainHealth, type ChainLink, type LinkStatus } from "../lib/chainHealth";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
-import { fetchSpotOverview, type SpotOverview } from "../lib/meoSpot";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -131,10 +130,6 @@ function EventTable({ rows, ticks }: { rows: Ev[]; ticks: number }) {
   </table>;
 }
 
-function KeyTable({ rows, label }: { rows: [string, string][]; label: string }) {
-  return <table className="home-table home-keys"><caption>{label}</caption>
-    <tbody>{rows.map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td>{v}</td></tr>)}</tbody></table>;
-}
 
 function Spark({ values, label }: { values: number[]; label: string }) {
   if (values.length < 2) return <p className="home-muted">Pas assez de points publiés.</p>;
@@ -158,49 +153,31 @@ function CapitalCard({ s }: { s: PiloteState }) {
     <p className="home-hero">{s.capital.equity === null ? "Inconnu" : `${num(s.capital.equity)} USDT`}
       <small data-tone={roi === null || roi === 0 ? "flat" : roi > 0 ? "up" : "down"}>{roi === null ? "ROI inconnu" : `${roi > 0 ? "+" : ""}${num(roi)} %`}</small></p>
     <Spark values={values} label={`Capital PAPER, ${values.length} valorisations`} />
-    {values.length > 1 && <KeyTable label="Capital PAPER en chiffres" rows={[
-      ["Départ de la courbe", `${num(values[0])} USDT`], ["Plus bas", `${num(Math.min(...values))} USDT`],
-      ["Plus haut", `${num(Math.max(...values))} USDT`], ["Valorisations", String(values.length)]]} />}
     <Link className="home-more" to="/paper-live/pilote">Voir le Pilote →</Link>
   </section>;
 }
 
-function MarketCard({ s, spot }: { s: PiloteState | null; spot: SpotOverview | null }) {
+function MarketCard({ s }: { s: PiloteState | null }) {
   const candles = s?.candles_1h ?? [];
   const sym = s?.candles_symbol ?? s?.symbol ?? "BTC/USDT";
   return <section className="home-card" data-testid="home-market">
     <h2>Marché <small>{sym} · 48 h</small></h2>
     <p className="home-hero">{candles.length ? num(candles[candles.length - 1].close) : "Inconnu"}<small>dernier cours 1 h</small></p>
     <Spark values={candles.map(c => c.close)} label={`Clôtures horaires ${sym}, ${candles.length} heures`} />
-    {candles.length > 1 && <KeyTable label={`${sym} en chiffres`} rows={[
-      ["Il y a 48 h", num(candles[0].close)], ["Plus bas", num(Math.min(...candles.map(c => c.close)))],
-      ["Plus haut", num(Math.max(...candles.map(c => c.close)))], ["Heures publiées", String(candles.length)]]} />}
-    {spot?.state?.sentence && <p className="home-sentence">{spot.state.sentence}</p>}
     <Link className="home-more" to="/paper-live/market">Voir le marché →</Link>
   </section>;
 }
 
-function useSpot(): SpotOverview | null {
-  const [spot, setSpot] = useState<SpotOverview | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchSpotOverview(controller.signal).then(setSpot, () => setSpot(null));
-    return () => controller.abort();
-  }, []);
-  return spot;
-}
 
 export const HomeView: React.FC = () => {
   const chain = useChainHealth();
   const pilote = usePilote();
-  const spot = useSpot();
   const now = Date.now();
   const links = chain.status === "success" ? chain.snapshot.links : null;
   const s = pilote.kind === "connected" ? pilote.state : null;
   const items = stages(links, s, now);
   const overall = items.reduce<LinkStatus>((w, st) => (RANK[st.status] > RANK[w] ? st.status : w), "OK");
   const failure = chain.status === "success" ? chain.snapshot.stability.last_failure : null;
-  const ticks24 = chain.status === "success" ? chain.snapshot.stability.ticks_24h : null;
   const headline = chain.status === "loading" && pilote.kind === "loading" ? "Lecture de l'état de la machine…"
     : overall === "OK" ? "La machine tourne normalement."
     : overall === "DOWN" ? "Une étape est arrêtée ou bloquée."
@@ -209,13 +186,12 @@ export const HomeView: React.FC = () => {
   return <section className="home" data-testid="home-view" aria-label="La machine en un coup d'œil">
     <p className="home-headline" data-status={overall} role="status">
       <span aria-hidden="true" className="home-dot" />{headline}
-      {ticks24 && <small>{ticks24.ok} tick(s) réussi(s) sur 24 h{ticks24.failed ? ` · ${ticks24.failed} en échec` : ""}</small>}
     </p>
     {s ? <Timeline s={s} now={now} failureAt={failure ? Date.parse(failure.at) : null} />
       : <p className="home-muted">{pilote.kind === "unavailable" ? `État du Pilote indisponible (${pilote.code}) : la frise ne peut pas être tracée.` : "Lecture du Pilote…"}</p>}
     <div className="home-grid">
       {s && <CapitalCard s={s} />}
-      <MarketCard s={s} spot={spot} />
+      <MarketCard s={s} />
     </div>
   </section>;
 };
