@@ -105,7 +105,9 @@ class Synth:
     def _book_msg(self, typ, bids, asks, t):
         self.book.truncate(10)
         ck = bb.kraken_checksum(self.levels("ask"), self.levels("bid"))
-        lv = lambda rows: "[" + ",".join('{"price":%s,"qty":%s}' % r for r in rows) + "]"
+
+        def lv(rows):
+            return "[" + ",".join('{"price":%s,"qty":%s}' % r for r in rows) + "]"
         payload = ('{"channel":"book","type":"%s","data":[{"symbol":"BTC/USDT","bids":%s,"asks":%s,'
                    '"checksum":%d,"timestamp":"%s"}]}' % (typ, lv(bids), lv(asks), ck, rfc(t))).encode()
         self.rx_b = max(self.rx_b + 1000, t + 60 * MS + self.rng.randint(0, 30 * MS))
