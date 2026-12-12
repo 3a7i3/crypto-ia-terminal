@@ -328,3 +328,8 @@
 .meo-flow-bar { position: relative; block-size: 2px; background: var(--meo-line); border-radius: 1px; }
 .meo-flow-bar i { position: absolute; inset-block-start: -3px; inline-size: 8px; block-size: 8px; margin-inline-start: -4px; border-radius: 50%; background: var(--meo-accent); }
 .meo-flow-bar[data-unusual] i { background: var(--meo-warn); }
+.meo-ind-controls { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .6rem 0; }
+.meo-ind-cat table { min-width: 100%; border-collapse: collapse; }
+.meo-ind-cat caption { text-align: left; font-weight: 600; padding: .6rem 0 .3rem; }
+.meo-ind-cat th, .meo-ind-cat td { padding: .25rem .5rem; border-bottom: 1px solid var(--meo-line); text-align: right; white-space: nowrap; }
+.meo-ind-cat th[scope="row"], .meo-ind-cat thead th:first-child { text-align: left; position: sticky; left: 0; background: var(--meo-surface, inherit); }

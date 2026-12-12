@@ -948,6 +948,19 @@ def get_perp_depth():
     return Response(data, media_type="application/json", headers=headers)
 
 
+@app.get("/api/operator/v1/meo/indicators")
+def get_meo_indicators(asset: str = "BTC", timeframe: str = "1h", group: str = "all"):
+    """MEO-INST-01 : indicateurs par catégorie, un consensus par indicateur (médiane des plateformes vérifiées)
+    et la valeur de chaque plateforme. Recopie de la publication cat.signals.indicators.v2, GET seul."""
+    from observability.operator_api.meo_indicators_reader import IndicatorsUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(asset.upper(), timeframe, group), headers=headers)
+    except IndicatorsUnavailable as exc:
+        return JSONResponse({"error_code": exc.code}, status_code=exc.status, headers=headers)
+
+
 @app.get("/api/operator/v1/pilote/state")
 def get_pilote_state():
     """PILOTE-01 : état PAPER MDL-PAPER-01 (capital, positions, stratégies, ordres) écrit par le tick horaire.
