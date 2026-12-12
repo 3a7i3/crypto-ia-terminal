@@ -6,6 +6,7 @@ Layout under the operator base directory (created by the install script, owned b
     memory/<YYYYMMDD>/                one MEO-04 memory root per UTC day (256-session bound)           0700
     publications/items/<id>.json      one immutable publication per observer and slice (7 days)       0755/0644
     publications/feed.json            the last FEED_MAX publications, the only file the API reads      0644
+    flow-history/<YYYYMMDD>/<slice_id>.json  A07 window values of each read slice, write-once (7 days)  0700
     ledger.jsonl                      append-only digests of every slice and every purge (kept)
 Captures, memory days and published reports older than ``retention_days`` are deleted; their digests stay
 in the ledger (B02 §5.2: a hash check does not replace expired bytes, so a purged slice can no longer be
@@ -50,7 +51,7 @@ from . import observers as ob
 from . import report as rp
 
 FEED_SCHEMA = "cat.meo.publication-feed/0.1"
-FEED_MAX = 480                     # 80 slices ≈ 20 h × 6 observers (A01–A06); reader caps 500 (API, web, agents pull)
+FEED_MAX = 480                     # ≈ 68 slices ≈ 17 h × 7 observers (A01–A07); reader caps 500 (API, web, agents pull)
 RETENTION_DAYS = 7                 # decision Mathieu 2026-12-06 (D4)
 BOOK_RETENTION_DAYS = 2            # raw book only (≈ 41 MB per slice measured 2026-12-08); trades keep 7 days
 MEMORY_BUDGET_BYTES = 2048 * 1024 * 1024
@@ -103,7 +104,7 @@ def check_base(base) -> Path:
         raise SliceRefused("BASE_MISSING") from None
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
         raise SliceRefused("BASE_NOT_OWNED_DIRECTORY")
-    for name, mode in (("captures", 0o700), ("memory", 0o700), ("publications", 0o755)):
+    for name, mode in (("captures", 0o700), ("memory", 0o700), ("publications", 0o755), ("flow-history", 0o700)):
         _private_dir(b / name, mode)
     _private_dir(b / "publications" / "items", 0o755)
     return b
@@ -230,6 +231,48 @@ def _read_members(out: Path) -> dict:
     return members
 
 
+def load_flow_history(base: Path, *, synthetic: bool, now_ns: int, retention_days: int = RETENTION_DAYS):
+    """A07 history: the window rows of the slices already read (same nature), newest days within the retention.
+    A file that is not a valid ``meo-flow-windows/1`` document is counted as refused, never read."""
+    cutoff = (datetime.fromtimestamp(now_ns // 1_000_000_000, timezone.utc).date()
+              - timedelta(days=retention_days)).strftime("%Y%m%d")
+    rows, refused = [], 0
+    nature = "FICTIVE" if synthetic else "REAL"
+    root = base / "flow-history"
+    for d in sorted(root.iterdir()):
+        if not (len(d.name) == 8 and d.name.isdigit() and d.name >= cutoff) or d.is_symlink() or not d.is_dir():
+            continue
+        for p in sorted(d.iterdir()):
+            if p.suffix != ".json" or p.name.startswith(".") or p.is_symlink() or not p.is_file():
+                continue
+            try:
+                if p.stat().st_size > ITEM_MAX_BYTES:
+                    raise ValueError("TOO_LARGE")
+                doc = json.loads(p.read_bytes())
+                if doc.get("schema") != ob.FLOW_SCHEMA or doc.get("nature") != nature:
+                    raise ValueError("SCHEMA")
+                got = [r for r in doc["rows"] if all(k in r for k in ("start_ns", "end_ns", *ob.RANK_METRICS))]
+                if len(got) != len(doc["rows"]):
+                    raise ValueError("ROW")
+            except (OSError, ValueError, KeyError, TypeError):
+                refused += 1
+                continue
+            rows.extend(got)
+    return rows, refused
+
+
+def _write_flow_history(base: Path, sid: str, day: str, *, synthetic: bool, rows: list) -> str:
+    d = _private_dir(base / "flow-history" / day, 0o700)
+    data = rp.canonical({"schema": ob.FLOW_SCHEMA, "nature": "FICTIVE" if synthetic else "REAL",
+                         "slice_id": sid, "method": ob.METHODS["A07"], "rows": rows})
+    fd = os.open(d / f"{sid}.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    return _sha(data)
+
+
 def run_slice(base, *, synthetic: bool = False, code_sha256: str | None = None, now_ns=_now_ns) -> dict:
     """Capture one sealed slice, store it in the day's memory, publish its report. Returns the ledger entry."""
     b = check_base(base)
@@ -280,8 +323,9 @@ def run_slice(base, *, synthetic: bool = False, code_sha256: str | None = None, 
     if book_facts is not None and reading is not None and report is not None:
         book = _read_book(book_out, book_facts, report, reading)
     published = now_ns()
+    history, history_refused = load_flow_history(b, synthetic=synthetic, now_ns=published)
     pubs = rp.build(slice_id=sid, published_ns=published, synthetic=synthetic, capture=capture,
-                    reading=reading, memory=memory, failure=failure, report=report, book=book)
+                    reading=reading, memory=memory, failure=failure, report=report, book=book, history=history)
     digests = {}
     for pub in pubs:
         data = rp.canonical(pub)
@@ -293,7 +337,12 @@ def run_slice(base, *, synthetic: bool = False, code_sha256: str | None = None, 
             os.fsync(fh.fileno())
         digests[pub["report_id"]] = _sha(data)
     write_feed(b, synthetic=synthetic, now_ns=published)
+    flow_sha = None
+    if failure is None and reading is not None and report is not None:
+        flow_sha = _write_flow_history(b, sid, day, synthetic=synthetic,
+                                       rows=ob.flow_rows(reading, ob.liquidity_of(report, reading, book)))
     entry.update(capture=capture, failure=failure, publications=digests,
+                 flow_history={"sha256": flow_sha, "rows_read": len(history), "files_refused": history_refused},
                  book=(book or {}).get("capture", book_facts) if book_facts is not None else {"status": "DISABLED"},
                  reading_sha256=(memory or {}).get("reading_sha256"),
                  memory={k: (memory or {}).get(k) for k in ("result", "knowledge_seq", "import_sha256")},
@@ -340,7 +389,9 @@ def purge(base: Path, *, now_ns: int, retention_days: int = RETENTION_DAYS,
     cutoff = (datetime.fromtimestamp(now_ns // 1_000_000_000, timezone.utc).date()
               - timedelta(days=retention_days)).strftime("%Y%m%d")
     done = []
-    for kind in ("captures", "memory"):
+    for kind in ("captures", "memory", "flow-history"):
+        if not (base / kind).is_dir():
+            continue
         for d in sorted((base / kind).iterdir()):
             if len(d.name) == 8 and d.name.isdigit() and d.name < cutoff and not d.is_symlink() and d.is_dir():
                 _rmtree(d)

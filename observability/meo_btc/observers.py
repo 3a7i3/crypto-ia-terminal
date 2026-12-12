@@ -26,6 +26,12 @@ Methods (PROBATION, operator GO 2026-12-06 13:30Z on plan MEO-OBS-01 v0.1):
   (level 1). Exact fractions, one rounding at 12 decimals. A sample that is not proven stays UNKNOWN with
   its reason (no fill, no zero). Per window: valid samples / 30, spread min / median / max over the valid
   samples, and the values of the closing sample (k = 30, the window end). No threshold, no score.
+- A07 FLOW-RANK-1 (operator GO 2026-12-12 00:34Z, plan F1): for each kept 5-minute window (the A02
+  population), the place of six values among the kept windows of the previous 24 h and 7 days already
+  recorded by this collector: volume, trades, mean trade size, Delta (EXACT only), closing depth imbalance and
+  median spread (A03). Rank = (windows below + ½ windows equal) / population, in percent, rounded once to one
+  decimal. Fewer than ``RANK_MIN_HISTORY`` comparable windows → UNKNOWN (HISTORY_TOO_SHORT), never a rank.
+  Descriptive only: no threshold, no "unusual" label, no signal; it states no cause.
 - A06 QUAL-SLICE-1: capture status, transport and trade-id coverage, window statuses and exclusions,
   side coverage, time basis and admission, as recorded by the capture and the replay.
 """
@@ -57,6 +63,7 @@ METHODS = {
     "A04": {"id": "ACT-GRID-1M-1", "version": "1", "family": "ACTIVITY", "name": "Activité"},
     "A05": {"id": "VOL-RV-1M-1", "version": "1", "family": "VOLATILITY", "name": "Volatilité"},
     "A06": {"id": "QUAL-SLICE-1", "version": "1", "family": "QUALITY", "name": "Qualité des données"},
+    "A07": {"id": "FLOW-RANK-1", "version": "1", "family": "FLOW_CONTEXT", "name": "Flux comparé"},
 }
 WINDOW_MINUTES = 5
 
@@ -239,6 +246,13 @@ def book_values(bids: list, asks: list) -> dict:
                                      / (Fraction(qb1) + Fraction(qa1)))}
 
 
+def liquidity_of(report: dict, reading: dict, book: dict | None) -> dict:
+    """A03 from the slice's book facts (None: no book capture), as the reporter and A07 both read it."""
+    bk = book or {}
+    return liquidity(report, reading, bk.get("samples"),
+                     bk.get("reason") or ("BOOK_NOT_CAPTURED" if book is None else None))
+
+
 def _median(values: list[Fraction]) -> Fraction:
     v = sorted(values)
     n = len(v)
@@ -323,3 +337,77 @@ def quality(report: dict | None, reading: dict | None, capture: dict, failure: s
         side_coverage=side,
     )
     return out
+
+
+# ---------------------------------------------------------------- A07 FLOW-RANK-1
+
+FLOW_SCHEMA = "meo-flow-windows/1"
+RANK_METRICS = ("volume_base", "trade_count", "mean_trade_size", "delta", "close_depth_imbalance",
+                "spread_bps_median")
+RANK_HORIZONS = (("24h", 86_400 * 10**9), ("7d", 7 * 86_400 * 10**9))
+RANK_MIN_HISTORY = 36  # three hours of kept windows (declared method parameter, not a market threshold)
+
+
+def flow_rows(reading: dict, liq: dict | None) -> list[dict]:
+    """Values of each kept window (the A02 population), as exact decimal texts; unknown stays None."""
+    book = {r["start_ns"]: r for r in (liq or {}).get("windows") or []}
+    rows = []
+    for w in reading.get("windows") or []:
+        if w.get("exclusion_reason") is not None:
+            continue
+        row = {"start_ns": w["start_ns"], "end_ns": w["end_ns"], **{k: None for k in RANK_METRICS}}
+        if w["status"] == "COVERED":
+            n = w.get("trade_count")
+            row["volume_base"] = w.get("volume_base")
+            row["trade_count"] = str(n) if n is not None else None
+            if n and w.get("volume_base") is not None:
+                row["mean_trade_size"] = _rounded(Fraction(_dec(w["volume_base"])) / n)
+            if w.get("delta_status") == "EXACT":
+                row["delta"] = w.get("delta")
+        b = book.get(w["start_ns"]) or {}
+        row["close_depth_imbalance"] = b.get("close_depth_imbalance")
+        row["spread_bps_median"] = b.get("spread_bps_median")
+        rows.append(row)
+    return rows
+
+
+def _percent(q: Fraction) -> str:
+    n = round(q * 10)  # ``q`` is already in percent: one decimal, ties to even
+    with localcontext(_EXACT):
+        return _text(Decimal(n).scaleb(-1).normalize())
+
+
+def flow_rank(rows: list[dict], history: list[dict]) -> dict:
+    """A07: rank of each row's values among the history rows that ended before it started."""
+    out = []
+    for row in rows:
+        start = int(row["start_ns"])
+        ranks = {}
+        for metric in RANK_METRICS:
+            value = row[metric]
+            per = {}
+            for name, span in RANK_HORIZONS:
+                if value is None:
+                    per[name] = {"rank_pct": None, "population": None, "reason": "VALUE_UNKNOWN"}
+                    continue
+                v = Fraction(_dec(value))
+                pop = [Fraction(_dec(h[metric])) for h in history
+                       if h.get(metric) is not None and int(h["end_ns"]) <= start
+                       and int(h["start_ns"]) >= start - span]
+                if len(pop) < RANK_MIN_HISTORY:
+                    per[name] = {"rank_pct": None, "population": len(pop), "reason": "HISTORY_TOO_SHORT"}
+                    continue
+                below = sum(1 for x in pop if x < v)
+                equal = sum(1 for x in pop if x == v)
+                per[name] = {"rank_pct": _percent(Fraction(100 * (2 * below + equal), 2 * len(pop))),
+                             "population": len(pop), "reason": None}
+            ranks[metric] = {"value": value, **per}
+        known = any(r[h]["rank_pct"] is not None for r in ranks.values() for h, _s in RANK_HORIZONS)
+        out.append({"start_ns": row["start_ns"], "end_ns": row["end_ns"], "ranks": ranks,
+                    "known": True if known else None, "reason": None if known else _rank_reason(ranks)})
+    return {"method": METHODS["A07"], "windows": out, "min_history": RANK_MIN_HISTORY}
+
+
+def _rank_reason(ranks: dict) -> str:
+    reasons = sorted({r[h]["reason"] for r in ranks.values() for h, _s in RANK_HORIZONS})
+    return "HISTORY_TOO_SHORT" if "HISTORY_TOO_SHORT" in reasons else (reasons[0] if reasons else "NO_VALUE")
