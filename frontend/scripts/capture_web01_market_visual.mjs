@@ -131,7 +131,7 @@ try {
   await assertNoPageOverflow(page, "phone");
   await page.screenshot({ path: mobilePath, fullPage: true });
 
-  // Application shell on the actual Market route (Radar Spot by default): the
+  // Application shell on the actual Market route (perpetuals by asset): the
   // Market module tab keeps usable spacing and the phone navigation fits.
   const app = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const appResponse = await app.goto(`${baseUrl}/paper-live/market`, { waitUntil: "domcontentloaded" });
@@ -139,7 +139,16 @@ try {
   await app.waitForURL(/\/paper-live\/market$/);
   await app.getByTestId("market-workspace").waitFor();
   assert(await app.getByTestId("market-view").count() === 0, "CryptoRadar historique mounted in the application");
+  const market = app.getByRole("region", {name: "Marché par actif"});
+  await market.waitFor();
+  for (const name of ["Vue globale", "Profondeur", "Flux", "Historique"]) {
+    assert(await market.getByRole("button", {name, exact:true}).isVisible(), "Missing Market tab "+name);
+  }
+  const archive = app.locator(".market-archive > summary");
+  await archive.click();
   await app.getByRole("heading", {name: "Marchés spot · Kraken et MEXC"}).waitFor();
+  await assertNoPageOverflow(app, "spot expanded");
+  await archive.click();
   const activeMarketTab = await app.getByTestId("tab-market").boundingBox();
   assert(activeMarketTab !== null && activeMarketTab.width >= 65, "MARKET nav tab lacks usable spacing");
   await assertNoPageOverflow(app, "app desktop");
