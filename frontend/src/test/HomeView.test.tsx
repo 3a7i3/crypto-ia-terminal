@@ -71,10 +71,10 @@ describe("Accueil · la machine en un coup d'œil", () => {
     // 2026-12-11 (doublons D8) : le compte des ticks 24 h vit dans Système, plus dans le titre.
     expect(screen.getByRole("status")).not.toHaveTextContent("tick(s) réussi(s)");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
-      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1 })));
+      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth": 1 })));
   });
 
-  it("puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
+  it("without boot time puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
     serve();
     show();
     const timeline = await screen.findByTestId("home-timeline");
@@ -119,9 +119,25 @@ it("borne les événements au démarrage et revient au direct", async () => {
   serve({"/api/operator/v1/chain-health":[200,{...chain(),boot_ms:now-36*H}]});
   show();
   await screen.findByText(/Démarrage VPS/);
-  fireEvent.click(screen.getByRole("button",{name:"Session"}));
+  expect(screen.getByRole("button",{name:"Session"})).toHaveAttribute("aria-pressed","true");
+  expect(document.querySelector(".home-axis")?.textContent).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+  fireEvent.click(document.querySelector(".home-mark-order")!);
+  expect(document.querySelector(".event-detail")).toHaveTextContent("UTC");
   expect(document.querySelectorAll(".home-mark-order")).toHaveLength(2);
   expect(document.querySelectorAll(".home-mark-tick")).toHaveLength(3);
   fireEvent.click(screen.getByRole("button",{name:"Direct"}));
+  expect(document.querySelectorAll(".home-mark-order")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button",{name:"24 h"}));
   expect(document.querySelectorAll(".home-mark-order")).toHaveLength(1);
+});
+
+it("sépare absence de publication et carnets périmés", async () => {
+  const row = {status:"ok",bid:1,ask:2,received_ms:now};
+  serve({"/api/operator/v1/meo/perp-depth":[200,{published_ms:now,assets:{
+    DOGE:{gate:row,okx:{...row,received_ms:now-2001}},SOL:{htx:{...row,ask:0}}
+  }}]});
+  show();
+  expect(await screen.findByText("1/8")).toBeTruthy();
+  expect(screen.getByText("0/8")).toBeTruthy();
+  expect(screen.getAllByText("Non publié")).toHaveLength(3);
 });

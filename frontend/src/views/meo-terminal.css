@@ -51,8 +51,8 @@
   border-radius: .9rem;
 }
 :root[data-theme="dark"] .meo-terminal {
-  --meo-surface: #15202b;
-  --meo-panel: #101922;
+  --meo-surface: var(--ui-surface);
+  --meo-panel: var(--ui-surface);
   background: var(--meo-panel);
 }
 .meo-header { display: block; margin: 0; padding: .25rem 0 1.25rem; border-bottom: 1px solid var(--meo-line); }
@@ -94,23 +94,23 @@
    seulement, pour que tout le contenu du terminal (ruban de démo compris) suive. */
 .meo-terminal, :root[data-theme="dark"] .meo-terminal {
   color-scheme: dark;
-  --text-pri: #e6edf3;
-  --text-muted: #9fb0c3;
-  --bg-border: #263646;
-  --bg-card: #111b26;
-  --focus-ring: #5fd4a8;
-  --meo-line: #263646;
-  --meo-surface: #111b26;
-  --meo-panel: #0a1119;
-  --meo-muted: #9fb0c3;
-  --meo-accent: #5fd4a8;
-  --meo-ok: #5fd4a8;
-  --meo-warn: #f2c46d;
+  --text-pri: var(--ui-ink);
+  --text-muted: var(--ui-muted);
+  --bg-border: var(--ui-line);
+  --bg-card: var(--ui-surface);
+  --focus-ring: var(--ui-up);
+  --meo-line: var(--ui-line);
+  --meo-surface: var(--ui-surface);
+  --meo-panel: var(--ui-surface);
+  --meo-muted: var(--ui-muted);
+  --meo-accent: var(--ui-up);
+  --meo-ok: var(--ui-up);
+  --meo-warn: var(--ui-gold);
   color: var(--text-pri);
   background: var(--meo-panel);
   border-color: var(--meo-line);
 }
-.meo-terminal .meo-ribbon { --meo-track: #26384a; --meo-running: #318f78; --meo-expert: #ac97e9; --meo-publication: #ff89bb; --meo-error: #cd5c69; }
+.meo-terminal .meo-ribbon { --meo-track: #26384a; --meo-running: #318f78; --meo-expert: #ac97e9; --meo-publication: var(--ui-purple); --meo-error: #cd5c69; }
 .meo-terminal .meo-fiction[data-nature="REAL"] { color: var(--meo-ok); border-color: color-mix(in srgb, var(--meo-ok) 45%, transparent); }
 .meo-terminal .meo-entry-source { color: var(--meo-accent); font: .78rem ui-monospace, SFMono-Regular, Consolas, monospace; }
 .meo-terminal .meo-reports button { background: var(--meo-surface); }
@@ -148,7 +148,7 @@
   .meo-board-published { display: none; }
 }
 /* MEO-LIVE-01: raw live tape (display only). */
-.meo-terminal { --meo-buy: #5fd4a8; --meo-sell: #f07c86; }
+.meo-terminal { --meo-buy: var(--ui-up); --meo-sell: var(--ui-down); }
 .meo-live { margin: .25rem 0 1rem; padding: .85rem 1rem; border: 1px solid var(--meo-line); border-radius: .6rem; background: var(--meo-surface); min-inline-size: 0; }
 .meo-live header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; margin-bottom: .7rem; }
 .meo-live h2 { margin: 0; font-size: .95rem; letter-spacing: .02em; }

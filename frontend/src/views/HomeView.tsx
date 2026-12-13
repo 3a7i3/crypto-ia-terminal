@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 import { useChainHealth, type ChainLink, type LinkStatus } from "../lib/chainHealth";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
 
+const dateUTC = (ms:number) => new Date(ms).toISOString().slice(0,10).split("-").reverse().join("/");
 const DAY = 86_400_000;
 
 const RANK: Record<LinkStatus, number> = { OK: 0, UNKNOWN: 1, LATE: 2, DOWN: 3 };
@@ -66,51 +67,71 @@ function useWidth(fallback: number): [React.RefObject<HTMLDivElement>, number] {
 
 /** Frise des Activité UTC : valorisations horaires, ordres, annulations et clôtures. */
 function Timeline({ s, now: live, boot, failureAt }: { boot: number | null; s: PiloteState; now: number; failureAt: number | null }) {
-  const [box, w] = useWidth(600);
+  const [box, width] = useWidth(600);
+  const [detail, inspect] = useState("");
+  const follow = useRef(true);
   const [cursor, seek] = useState<number | null>(null);
-  const [all, overview] = useState(false);
+  const [all, overview] = useState(boot !== null);
   const first = boot ?? s.equity_curve.reduce((t, p) => Math.min(t, p[0]), live - DAY);
   const last = Math.max(first, live - DAY);
   const t0 = all ? first : Math.min(last, Math.max(first, cursor ?? last));
   const now = all ? live : Math.min(live, t0 + DAY);
   const span = Math.max(1, now - t0);
-  const stamp = (t: number) => new Date(t).toISOString().slice(5,16).replace("T"," ");
+  const stamp = (t: number) => dateUTC(t)+" "+hhmm(t);
   const move = (t: number) => { overview(false); seek(t >= last ? null : Math.max(first,t)); };
-  const lane = 40, top = 6, left = w < 480 ? 104 : 130;
-  const x = (ms: number) => left + ((ms - t0) / span) * (w - left - 10);
+  const lane = 44, top = 8, left = width < 480 ? 103 : 135;
+  const w = Math.max(width, left + 64 + Math.min(32000, Math.ceil(span / DAY * 158)));
+  useEffect(() => {
+    const el=box.current;
+    if (el && follow.current) el.scrollLeft=el.scrollWidth;
+  },[all, w, width, box]);
+  const direct=()=>{
+    follow.current=true;
+    seek(null);
+    if(box.current) box.current.scrollLeft=box.current.scrollWidth;
+  };
+  const x = (ms: number) => left + ((ms - t0) / span) * (w - left - 52);
   const inside = (ms: number) => ms >= t0 && ms <= now;
   const ticks = [...new Set(s.equity_curve.map(p => p[0]).filter(t => typeof t === "number" && inside(t)))];
   const orders = (s.recent_orders ?? []).filter(o => (o.intent === "OPEN" || o.intent === "PLACE") && inside(o.ts_ms));
   const cancelled = (s.cancelled_orders ?? []).filter(o => inside(o.cancelled_ms));
   const closed = s.closed_trades.filter(t => inside(t.closed_ms));
-  const lanes = ["Tick horaire", "Entrées PAPER", "Ordres annulés", "Positions fermées"];
+  const lanes = ["Capital", "Entrées", "Annulations", "Clôtures"];
   const yOf = (i: number) => top + lane * i + lane / 2;
   const h = top * 2 + lane * lanes.length + 16;
-  const hours = Array.from({ length: 5 }, (_, i) => t0 + i * span / 4);
-  const anchor = (i: number) => (i === 0 ? "start" : i === hours.length - 1 ? "end" : "middle");
+  const midnight = Math.ceil(t0/DAY)*DAY;
+  const days = Array.from({length:Math.max(0,Math.floor((now-midnight)/DAY)+1)},(_,i)=>midnight+i*DAY);
+  const stride=Math.max(1, Math.ceil(days.length*96/(w-left-52)));
+  const hours = days.length ? days : [t0,now];
   return <figure className="home-card home-timeline" data-testid="home-timeline">
-    <figcaption><h2>{all ? "Session" : cursor === null ? "Les dernières 24 h" : "Activité passée"}</h2>
-      <span>{ticks.length} tick(s) · {orders.length} ordre(s) · {cancelled.length} annulation(s) · {closed.length} clôture(s)</span></figcaption>
+    <figcaption><h2>Activité de la machine</h2>
+      <span>{ticks.length} valorisations · {orders.length} ordre(s) · {cancelled.length} annulation(s) · {closed.length} clôture(s)</span></figcaption>
     <div className="session-nav">
-      <button onClick={() => move(t0-DAY)} disabled={t0<=first} aria-label="Jour précédent">‹</button>
-      <button aria-pressed={all} onClick={() => overview(true)}>Session</button>
-      <button aria-pressed={!all && cursor===null} onClick={() => move(last)}>Direct</button>
+      <button onClick={() => move(all?last-DAY:t0-DAY)} disabled={all?last<=first:t0<=first} aria-label="Jour précédent">‹</button>
+      <button aria-pressed={all} onClick={() => {overview(true);direct()}}>Session</button>
+      <button aria-pressed={!all} onClick={() => move(last)}>24 h</button>
+      <button onClick={direct}>Direct</button>
       <button onClick={() => move(t0+DAY)} disabled={all || t0>=last} aria-label="Jour suivant">›</button>
     </div>
     <p className="home-muted">{stamp(t0)} → {stamp(now)} UTC</p>
-    {last>first && <input className="session-range" aria-label="Début de la fenêtre de 24 h" type="range" min={first} max={last} step="any" value={t0} aria-valuetext={stamp(t0)} onChange={e => move(Number(e.target.value))}/>}
-    <div ref={box} className="home-timeline-box"><svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} role="img"
+    {!all && last>first && <input className="session-range" aria-label="Début de la fenêtre de 24 h" type="range" min={first} max={last} step="any" value={t0} aria-valuetext={stamp(t0)} onChange={e => move(Number(e.target.value))}/>}
+    <div ref={box} className="home-timeline-box" onScroll={e=>{
+      const el=e.currentTarget;
+      follow.current=el.scrollWidth-el.clientWidth-el.scrollLeft<4;
+    }}>
+      <div className="track-labels" style={{width:left-8}}>{lanes.map(name=><div key={name}>{name}</div>)}</div>
+      <svg onClick={e=>{const title=(e.target as Element).querySelector(":scope > title"); if(title) inspect(title.textContent??"")}} viewBox={`0 0 ${w} ${h}`} width={w} height={h} role="img"
       aria-label={`Activité UTC : ${ticks.length} ticks, ${orders.length} ordres, ${cancelled.length} annulations, ${closed.length} clôtures`}>
       {lanes.map((name, i) => <g key={name}>
-        <line className="home-lane" x1={left} x2={w - 8} y1={yOf(i)} y2={yOf(i)} />
-        <text className="home-lane-label" x="0" y={yOf(i) + 4}>{name}</text>
+        <line className="home-lane" x1={left} x2={w - 52} y1={yOf(i)} y2={yOf(i)} />
+
       </g>)}
       {hours.map((t, i) => <g key={t}>
         <line className="home-hour" x1={x(t)} x2={x(t)} y1={top} y2={top + lane * lanes.length} />
-        <text className="home-axis" x={x(t)} y={h - 2} textAnchor={anchor(i)}>{span>DAY ? stamp(t).slice(0,5) : hhmm(t)}</text>
+        {i%stride===0 && <text className="home-axis" x={x(t)} y={h - 2} textAnchor="middle">{days.length ? dateUTC(t) : hhmm(t)}</text>}
       </g>)}
       {ticks.map(t => <circle key={`t${t}`} className="home-mark-tick" cx={x(t)} cy={yOf(0)} r="4">
-        <title>Tick {stamp(t)} UTC · valorisation publiée</title></circle>)}
+        <title>Capital · {stamp(t)} UTC · valorisation publiée</title></circle>)}
       {failureAt !== null && inside(failureAt) && <circle className="home-mark-fail" cx={x(failureAt)} cy={yOf(0)} r="5">
         <title>Échec du tick à {stamp(failureAt)} UTC</title></circle>}
       {orders.map(o => {
@@ -126,15 +147,17 @@ function Timeline({ s, now: live, boot, failureAt }: { boot: number | null; s: P
         cx={x(t.closed_ms)} cy={yOf(3)} r="5">
         <title>Clôture {t.symbol ?? ""} · {t.pnl > 0 ? "+" : ""}{num(t.pnl)} USDT · {t.exit_reason} · {stamp(t.closed_ms)} UTC</title></circle>)}
     </svg></div>
-    <p className="home-legend">● tick réussi (rouge = échec) · ▲ achat ▼ vente · ✕ ordre annulé · ● position fermée (vert gain, rouge perte) · heures UTC</p>
+    {detail && <button className="event-detail" onClick={()=>inspect("")}>{detail} ×</button>}
+    <p className="home-legend">● valorisation · rouge sur Capital = échec · ▲ achat ▼ vente · ✕ ordre annulé · ● position fermée (vert gain, rouge perte) · heures UTC</p>
     <p className="home-muted">{boot ? "Démarrage VPS · "+stamp(boot)+" UTC" : "Démarrage inconnu · données disponibles"} · {s.paper_epoch_id}</p>
+    <small>Historique PAPER publié · les périodes sans données restent inconnues.</small>
     {((s.recent_orders?.length ?? 0)>=50 || s.equity_curve.length>=720 || s.closed_trades.length>=500) && <p>Historique limité par les données publiées.</p>}
-    <EventTable date={all} rows={[
+    <div className="event-list"><EventTable date={true} rows={[
       ...orders.map(o => ({ t: o.ts_ms, kind: o.side === "BUY" ? "Achat" : "Vente", detail: `${o.symbol ?? s.symbol} à ${num(o.price)}` })),
       ...cancelled.map(o => ({ t: o.cancelled_ms, kind: "Ordre annulé", detail: `${o.symbol ?? ""} · ${o.reason}` })),
       ...closed.map(c => ({ t: c.closed_ms, kind: "Position fermée", detail: `${c.symbol ?? ""} · ${c.pnl > 0 ? "+" : ""}${num(c.pnl)} USDT · ${c.exit_reason}`, tone: c.pnl > 0 ? "up" : c.pnl < 0 ? "down" : undefined })),
       ...(failureAt !== null && inside(failureAt) ? [{ t: failureAt, kind: "Tick en échec", detail: "valorisation non publiée", tone: "down" }] : []),
-    ]} ticks={ticks.length} />
+    ]} ticks={ticks.length} /></div>
   </figure>;
 }
 
@@ -142,10 +165,10 @@ type Ev = { t: number; kind: string; detail: string; tone?: string };
 function EventTable({ rows, ticks, date }: { date: boolean; rows: Ev[]; ticks: number }) {
   const list = [...rows].sort((a, b) => b.t - a.t);
   return <table className="home-table" data-testid="home-events">
-    <caption>Événements affichés · {ticks} tick(s) horaire(s) réussi(s), le plus récent d'abord</caption>
-    <thead><tr><th scope="col">Heure UTC</th><th scope="col">Événement</th><th scope="col">Détail</th></tr></thead>
+    <caption>Événements affichés · {ticks} valorisations · ordre décroissant</caption>
+    <thead><tr><th scope="col">Date UTC</th><th scope="col">Événement</th><th scope="col">Détail</th></tr></thead>
     <tbody>{list.length ? list.map((r, i) => <tr key={`${r.t}-${i}`} data-tone={r.tone}>
-      <td>{date && new Date(r.t).toISOString().slice(5,10)+" "}{hhmm(r.t)}</td><td>{r.kind}</td><td>{r.detail}</td></tr>)
+      <td>{date && dateUTC(r.t)+" "}{hhmm(r.t)}</td><td>{r.kind}</td><td>{r.detail}</td></tr>)
       : <tr><td colSpan={3}>Aucun ordre ni clôture publié sur cette période.</td></tr>}</tbody>
   </table>;
 }
@@ -177,17 +200,50 @@ function CapitalCard({ s }: { s: PiloteState }) {
   </section>;
 }
 
-function MarketCard({ s }: { s: PiloteState | null }) {
-  const candles = s?.candles_1h ?? [];
-  const sym = s?.candles_symbol ?? s?.symbol ?? "BTC/USDT";
+const assets = ["BTC","ETH","SOL","DOGE","SUI"];
+const venues = ["okx","bitget","gate","kucoinfutures","htx","bitfinex","mexc","binanceusdm"];
+function MarketCard() {
+  const [sample,setSample]=useState<{time:number; counts:(number|null)[]}>();
+  useEffect(()=>{
+    const controller=new AbortController();
+    let timer:number;
+    async function read(){
+      try {
+        const res=await fetch("/api/operator/v1/meo/perp-depth",{
+          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(4000)]),cache:"no-store"
+        });
+        if(!res.ok) throw Error();
+        const data=await res.json();
+        const time=data.published_ms;
+        if(!Number.isSafeInteger(time)||time>Date.now()+2000||Date.now()-time>10000||!data.assets) throw Error();
+        const counts=assets.map(asset=>{
+          const rows=data.assets[asset];
+          if(!rows)return null;
+          return venues.filter(id=>{
+            const row=rows[id];
+            return row?.status==="ok" && Number.isFinite(row.bid) && row.bid>0 &&
+              Number.isFinite(row.ask) && row.ask>row.bid && Number.isSafeInteger(row.received_ms) &&
+              row.received_ms<=time && time-row.received_ms<=2000;
+          }).length;
+        });
+        if(!controller.signal.aborted)setSample({time,counts});
+      } catch {if(!controller.signal.aborted)setSample(undefined);}
+      if(!controller.signal.aborted)timer=window.setTimeout(read,5000);
+    }
+    void read();
+    return ()=>{controller.abort();clearTimeout(timer)};
+  },[]);
   return <section className="home-card" data-testid="home-market">
-    <h2>Marché <small>{sym} · 48 h</small></h2>
-    <p className="home-hero">{candles.length ? num(candles[candles.length - 1].close) : "Inconnu"}<small>dernier cours 1 h</small></p>
-    <Spark values={candles.map(c => c.close)} label={`Clôtures horaires ${sym}, ${candles.length} heures`} />
+    <h2>Couverture du marché</h2>
+    {sample ? <>
+      <small>Carnets reçus depuis 2 s ou moins au relevé de {new Date(sample.time).toISOString().slice(11,19)} UTC</small>
+      {assets.map((asset,i)=><div key={asset} className="coverage-row"><b>{asset}</b>
+        {sample.counts[i]===null ? "Non publié" : <><meter aria-label={asset} max={venues.length} value={sample.counts[i]!}/>{sample.counts[i]}/{venues.length}</>}
+      </div>)}
+    </> : <p className="home-muted">Aucun relevé récent disponible.</p>}
     <Link className="home-more" to="/paper-live/market">Voir le marché →</Link>
   </section>;
 }
-
 
 export const HomeView: React.FC = () => {
   const chain = useChainHealth();
@@ -196,12 +252,12 @@ export const HomeView: React.FC = () => {
   const links = chain.status === "success" ? chain.snapshot.links : null;
   const s = pilote.kind === "connected" ? pilote.state : null;
   const items = stages(links, s, now);
-  const overall = items.reduce<LinkStatus>((w, st) => (RANK[st.status] > RANK[w] ? st.status : w), "OK");
+  const overall = items.reduce<LinkStatus>((w, st) => (RANK[st.status] > RANK[w] ? st.status : w), links?.length ? worst(links) : "UNKNOWN");
   const failure = chain.status === "success" ? chain.snapshot.stability.last_failure : null;
   const start = chain.status === "success" ? chain.snapshot.boot_ms : null;
   const boot = typeof start==="number" && start>0 && start<=now ? start : null;
   const headline = chain.status === "loading" && pilote.kind === "loading" ? "Lecture de l'état de la machine…"
-    : overall === "OK" ? "La machine tourne normalement."
+    : overall === "OK" ? "Opérationnel"
     : overall === "DOWN" ? "Une étape est arrêtée ou bloquée."
     : overall === "LATE" ? "Une étape est en retard."
     : "Une partie de l'état est inconnue.";
@@ -209,11 +265,16 @@ export const HomeView: React.FC = () => {
     <p className="home-headline" data-status={overall} role="status">
       <span aria-hidden="true" className="home-dot" />{headline}
     </p>
+    <div className="health-summary">
+      <Link to="/paper-live/system">{links?.length ? links.filter(l=>l.status==="OK").length+"/"+links.length+" contrôles OK" : "Contrôles indisponibles"}</Link>
+      {boot && <span>Depuis {Math.floor((now-boot)/DAY)} j {Math.floor((now-boot)/3600000)%24} h</span>}
+      {s?.as_of_ms ? <span>Décision PAPER · {dateUTC(s.as_of_ms)} {hhmm(s.as_of_ms)} UTC</span> : null}
+    </div>
     {s ? <Timeline key={s.paper_epoch_id+"-"+boot} boot={boot} s={s} now={now} failureAt={failure ? Date.parse(failure.at) : null} />
       : <p className="home-muted">{pilote.kind === "unavailable" ? `État du Pilote indisponible (${pilote.code}) : la frise ne peut pas être tracée.` : "Lecture du Pilote…"}</p>}
     <div className="home-grid">
       {s && <CapitalCard s={s} />}
-      <MarketCard s={s} />
+      <MarketCard />
     </div>
   </section>;
 };
