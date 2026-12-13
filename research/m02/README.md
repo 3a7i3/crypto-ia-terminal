@@ -1,0 +1,1 @@
+Laboratoire isolé B4/B5. Définir LAB_HEALTH_URL pour le contrôle de santé. Les lanceurs et données de mesure restent hors dépôt. B5 utilise ccxt 4.5.97 et protobuf 5.29.5. Aucun branchement au Pilote.
