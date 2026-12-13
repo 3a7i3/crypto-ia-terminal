@@ -1,3 +1,4 @@
+import { AssetMarket } from "./AssetMarket";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DISCONNECTED, producerLabel, readMeoCollection, reportFilename, type MeoCollection, type MeoPublication, type MeoReport } from "../lib/meoPublication";
 import { fetchMeoFeed } from "../lib/meoFeedClient";
@@ -126,6 +127,9 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
         publication={selected?.publication.published_at} reportId={selectedId} />
     </header>
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
+    {spotOverview && <AssetMarket />}
+    <details open={!spotOverview || undefined} className="market-archive">
+    <summary>Univers spot · Kraken et MEXC & rapports BTC</summary>
     {spotOverview && <MeoSpotOverview onOpenDetailed={() => document.getElementById("meo-detailed-btc")?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
     {spotOverview && <h2 id="meo-detailed-btc" className="meo-mx-divider" tabIndex={-1}>Observation détaillée · Kraken spot BTC/USDT</h2>}
     {connected && <p className="meo-freshness" data-late={feedLate(collection.generatedAt) ? "true" : undefined}>
@@ -202,6 +206,7 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
         window.requestAnimationFrame(() => (button ?? searchInput.current)?.focus());
       }} />}
     </div></details>}
+    </details>
   </section>;
 }
 

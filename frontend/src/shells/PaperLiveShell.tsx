@@ -50,7 +50,7 @@ export const PaperLiveShell: React.FC = () => {
         : (pathname.split("/").at(-1) ?? "");
   const headings: Record<string, [string, string]> = {
     overview: ["Accueil", "Ce que fait la machine, en un coup d'œil"],
-    market: ["Marché", "Ce que la machine observe · Kraken et MEXC spot"],
+    market: ["Marché", "Observation multi-exchange par actif"],
     pilote: ["Pilote", "Ce que la machine décide · PAPER"],
     decisions: [
       "Archive Advisor · décisions",

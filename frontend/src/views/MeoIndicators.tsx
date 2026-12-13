@@ -11,8 +11,8 @@ function Value({ cell }: { cell: Cell }) {
 
 /** MEO-INST-01 : un tableau par catégorie. Chaque indicateur est calculé sur chaque plateforme ;
  * la colonne Consensus est la médiane des plateformes vérifiées (producteur). Lecture seule. */
-export function MeoIndicators({ load = fetchIndicators, initialAsset = "BTC" }: {
-  load?: typeof fetchIndicators; initialAsset?: string;
+export function MeoIndicators({ load = fetchIndicators, initialAsset = "BTC", locked = false }: {
+  load?: typeof fetchIndicators; initialAsset?: string; locked?: boolean;
 }) {
   const [opened, setOpened] = useState(false);
   const [asset, setAsset] = useState(initialAsset);
@@ -26,17 +26,17 @@ export function MeoIndicators({ load = fetchIndicators, initialAsset = "BTC" }: 
     const ctl = new AbortController();
     setState({ kind: "loading" });
     load(asset, tf, group, ctl.signal)
-      .then(data => { if (!ctl.signal.aborted) setState({ kind: "ready", data }); })
+      .then(data => { if (locked && (data.base !== asset || data.timeframe !== tf || data.group !== group)) throw new Error("Source incompatible"); if (!ctl.signal.aborted) setState({ kind: "ready", data }); })
       .catch((e: Error) => { if (!ctl.signal.aborted) setState({ kind: "unavailable", code: e.message }); });
     return () => ctl.abort();
-  }, [opened, asset, tf, group, load]);
+  }, [opened, asset, tf, group, load, locked]);
 
   const data = state.kind === "ready" ? state.data : undefined;
   return <details className="meo-mx-section" data-testid="meo-indicators" onToggle={e => setOpened(e.currentTarget.open)}>
     <summary>Indicateurs par catégorie · toutes plateformes</summary>
     <div className="meo-ind-controls">
-      <label>Actif <select value={asset} onChange={e => setAsset(e.target.value)}>
-        {(data?.assets.length ? data.assets : [asset]).map(a => <option key={a}>{a}</option>)}</select></label>
+      {!locked && <label>Actif <select value={asset} onChange={e => setAsset(e.target.value)}>
+        {(data?.assets.length ? data.assets : [asset]).map(a => <option key={a}>{a}</option>)}</select></label>}
       <label>Unité <select value={tf} onChange={e => setTf(e.target.value)}>
         {TIMEFRAMES.map(t => <option key={t}>{t}</option>)}</select></label>
       <label>Marchés <select value={group} onChange={e => setGroup(e.target.value)}>
