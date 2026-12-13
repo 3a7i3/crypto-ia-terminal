@@ -2,13 +2,14 @@
 // Présentation seule, en GET : santé de la chaîne (chain-health), état PAPER du Pilote (pilote/state)
 // et phrase d'état du marché MEO (spot-overview). Aucune valeur financière recalculée : capital, ROI
 // et drawdown viennent du Pilote ; un statut inconnu reste « inconnu », jamais « à l'heure ».
+import "./session.css";
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useChainHealth, type ChainLink, type LinkStatus } from "../lib/chainHealth";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
 
 const DAY = 86_400_000;
-const HOUR = 3_600_000;
+
 const RANK: Record<LinkStatus, number> = { OK: 0, UNKNOWN: 1, LATE: 2, DOWN: 3 };
 const num = (v: number, d = 2) => v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
@@ -25,7 +26,7 @@ function stages(links: ChainLink[] | null, s: PiloteState | null, now: number): 
   const blocked = guards ? guards.daily_loss.blocked : null;
   const staleCount = guards ? Object.keys(guards.stale_data.stale_symbols).length : 0;
   const refused = s ? Object.values(s.refused_entries ?? {}).reduce((a, b) => a + b, 0) : null;
-  const orders24 = s ? (s.recent_orders ?? []).filter(o => o.ts_ms >= now - DAY).length : null;
+  const orders24 = s ? (s.recent_orders ?? []).filter(o => (o.intent === "OPEN" || o.intent === "PLACE") && o.ts_ms >= now - DAY).length : null;
   const pending = s?.pending_orders?.length ?? 0;
   return [
     { key: "observe", title: "Observer", verb: "MEO lit le marché", to: "/paper-live/market",
@@ -63,53 +64,72 @@ function useWidth(fallback: number): [React.RefObject<HTMLDivElement>, number] {
   return [ref, w];
 }
 
-/** Frise des 24 dernières heures : valorisations horaires, ordres, annulations et clôtures. */
-function Timeline({ s, now, failureAt }: { s: PiloteState; now: number; failureAt: number | null }) {
+/** Frise des Activité UTC : valorisations horaires, ordres, annulations et clôtures. */
+function Timeline({ s, now: live, boot, failureAt }: { boot: number | null; s: PiloteState; now: number; failureAt: number | null }) {
   const [box, w] = useWidth(600);
-  const t0 = now - DAY, lane = 40, top = 6, left = w < 480 ? 104 : 130;
-  const x = (ms: number) => left + ((ms - t0) / DAY) * (w - left - 10);
+  const [cursor, seek] = useState<number | null>(null);
+  const [all, overview] = useState(false);
+  const first = boot ?? s.equity_curve.reduce((t, p) => Math.min(t, p[0]), live - DAY);
+  const last = Math.max(first, live - DAY);
+  const t0 = all ? first : Math.min(last, Math.max(first, cursor ?? last));
+  const now = all ? live : Math.min(live, t0 + DAY);
+  const span = Math.max(1, now - t0);
+  const stamp = (t: number) => new Date(t).toISOString().slice(5,16).replace("T"," ");
+  const move = (t: number) => { overview(false); seek(t >= last ? null : Math.max(first,t)); };
+  const lane = 40, top = 6, left = w < 480 ? 104 : 130;
+  const x = (ms: number) => left + ((ms - t0) / span) * (w - left - 10);
   const inside = (ms: number) => ms >= t0 && ms <= now;
   const ticks = [...new Set(s.equity_curve.map(p => p[0]).filter(t => typeof t === "number" && inside(t)))];
-  const orders = (s.recent_orders ?? []).filter(o => inside(o.ts_ms));
+  const orders = (s.recent_orders ?? []).filter(o => (o.intent === "OPEN" || o.intent === "PLACE") && inside(o.ts_ms));
   const cancelled = (s.cancelled_orders ?? []).filter(o => inside(o.cancelled_ms));
   const closed = s.closed_trades.filter(t => inside(t.closed_ms));
-  const lanes = ["Tick horaire", "Ordres passés", "Ordres annulés", "Positions fermées"];
+  const lanes = ["Tick horaire", "Entrées PAPER", "Ordres annulés", "Positions fermées"];
   const yOf = (i: number) => top + lane * i + lane / 2;
   const h = top * 2 + lane * lanes.length + 16;
-  const hours = Array.from({ length: 5 }, (_, i) => t0 + i * 6 * HOUR);
+  const hours = Array.from({ length: 5 }, (_, i) => t0 + i * span / 4);
   const anchor = (i: number) => (i === 0 ? "start" : i === hours.length - 1 ? "end" : "middle");
   return <figure className="home-card home-timeline" data-testid="home-timeline">
-    <figcaption><h2>Les dernières 24 h</h2>
+    <figcaption><h2>{all ? "Session" : cursor === null ? "Les dernières 24 h" : "Activité passée"}</h2>
       <span>{ticks.length} tick(s) · {orders.length} ordre(s) · {cancelled.length} annulation(s) · {closed.length} clôture(s)</span></figcaption>
+    <div className="session-nav">
+      <button onClick={() => move(t0-DAY)} disabled={t0<=first} aria-label="Jour précédent">‹</button>
+      <button aria-pressed={all} onClick={() => overview(true)}>Session</button>
+      <button aria-pressed={!all && cursor===null} onClick={() => move(last)}>Direct</button>
+      <button onClick={() => move(t0+DAY)} disabled={all || t0>=last} aria-label="Jour suivant">›</button>
+    </div>
+    <p className="home-muted">{stamp(t0)} → {stamp(now)} UTC</p>
+    {last>first && <input className="session-range" aria-label="Début de la fenêtre de 24 h" type="range" min={first} max={last} step="any" value={t0} aria-valuetext={stamp(t0)} onChange={e => move(Number(e.target.value))}/>}
     <div ref={box} className="home-timeline-box"><svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} role="img"
-      aria-label={`24 dernières heures : ${ticks.length} ticks, ${orders.length} ordres, ${cancelled.length} annulations, ${closed.length} clôtures`}>
+      aria-label={`Activité UTC : ${ticks.length} ticks, ${orders.length} ordres, ${cancelled.length} annulations, ${closed.length} clôtures`}>
       {lanes.map((name, i) => <g key={name}>
         <line className="home-lane" x1={left} x2={w - 8} y1={yOf(i)} y2={yOf(i)} />
         <text className="home-lane-label" x="0" y={yOf(i) + 4}>{name}</text>
       </g>)}
       {hours.map((t, i) => <g key={t}>
         <line className="home-hour" x1={x(t)} x2={x(t)} y1={top} y2={top + lane * lanes.length} />
-        <text className="home-axis" x={x(t)} y={h - 2} textAnchor={anchor(i)}>{hhmm(t)}</text>
+        <text className="home-axis" x={x(t)} y={h - 2} textAnchor={anchor(i)}>{span>DAY ? stamp(t).slice(0,5) : hhmm(t)}</text>
       </g>)}
       {ticks.map(t => <circle key={`t${t}`} className="home-mark-tick" cx={x(t)} cy={yOf(0)} r="4">
-        <title>Tick {hhmm(t)} UTC · valorisation publiée</title></circle>)}
+        <title>Tick {stamp(t)} UTC · valorisation publiée</title></circle>)}
       {failureAt !== null && inside(failureAt) && <circle className="home-mark-fail" cx={x(failureAt)} cy={yOf(0)} r="5">
-        <title>Échec du tick à {hhmm(failureAt)} UTC</title></circle>}
+        <title>Échec du tick à {stamp(failureAt)} UTC</title></circle>}
       {orders.map(o => {
         const cx = x(o.ts_ms), cy = yOf(1);
-        return <path key={o.order_id} className="home-mark-order" data-side={o.side}
+        return <path key={o.order_id+"-"+o.intent+"-"+o.ts_ms} className="home-mark-order" data-side={o.side}
           d={o.side === "BUY" ? `M${cx} ${cy - 6} l-6 11 h12 Z` : `M${cx} ${cy + 6} l-6 -11 h12 Z`}>
-          <title>{o.side === "BUY" ? "Achat" : "Vente"} {o.symbol ?? s.symbol} à {num(o.price)} · {hhmm(o.ts_ms)} UTC</title></path>;
+          <title>{o.side === "BUY" ? "Achat" : "Vente"} {o.symbol ?? s.symbol} à {num(o.price)} · {stamp(o.ts_ms)} UTC</title></path>;
       })}
-      {cancelled.map(o => <path key={o.order_id} className="home-mark-cancel"
+      {cancelled.map(o => <path key={o.order_id+"-"+o.cancelled_ms} className="home-mark-cancel"
         d={`M${x(o.cancelled_ms) - 4} ${yOf(2) - 4} l8 8 m0 -8 l-8 8`}>
-        <title>Ordre annulé {o.symbol ?? ""} · {o.reason} · {hhmm(o.cancelled_ms)} UTC</title></path>)}
+        <title>Ordre annulé {o.symbol ?? ""} · {o.reason} · {stamp(o.cancelled_ms)} UTC</title></path>)}
       {closed.map(t => <circle key={t.trade_id} className="home-mark-close" data-tone={t.pnl > 0 ? "up" : t.pnl < 0 ? "down" : "flat"}
         cx={x(t.closed_ms)} cy={yOf(3)} r="5">
-        <title>Clôture {t.symbol ?? ""} · {t.pnl > 0 ? "+" : ""}{num(t.pnl)} USDT · {t.exit_reason} · {hhmm(t.closed_ms)} UTC</title></circle>)}
+        <title>Clôture {t.symbol ?? ""} · {t.pnl > 0 ? "+" : ""}{num(t.pnl)} USDT · {t.exit_reason} · {stamp(t.closed_ms)} UTC</title></circle>)}
     </svg></div>
     <p className="home-legend">● tick réussi (rouge = échec) · ▲ achat ▼ vente · ✕ ordre annulé · ● position fermée (vert gain, rouge perte) · heures UTC</p>
-    <EventTable rows={[
+    <p className="home-muted">{boot ? "Démarrage VPS · "+stamp(boot)+" UTC" : "Démarrage inconnu · données disponibles"} · {s.paper_epoch_id}</p>
+    {((s.recent_orders?.length ?? 0)>=50 || s.equity_curve.length>=720 || s.closed_trades.length>=500) && <p>Historique limité par les données publiées.</p>}
+    <EventTable date={all} rows={[
       ...orders.map(o => ({ t: o.ts_ms, kind: o.side === "BUY" ? "Achat" : "Vente", detail: `${o.symbol ?? s.symbol} à ${num(o.price)}` })),
       ...cancelled.map(o => ({ t: o.cancelled_ms, kind: "Ordre annulé", detail: `${o.symbol ?? ""} · ${o.reason}` })),
       ...closed.map(c => ({ t: c.closed_ms, kind: "Position fermée", detail: `${c.symbol ?? ""} · ${c.pnl > 0 ? "+" : ""}${num(c.pnl)} USDT · ${c.exit_reason}`, tone: c.pnl > 0 ? "up" : c.pnl < 0 ? "down" : undefined })),
@@ -119,14 +139,14 @@ function Timeline({ s, now, failureAt }: { s: PiloteState; now: number; failureA
 }
 
 type Ev = { t: number; kind: string; detail: string; tone?: string };
-function EventTable({ rows, ticks }: { rows: Ev[]; ticks: number }) {
-  const list = [...rows].sort((a, b) => b.t - a.t).slice(0, 12);
+function EventTable({ rows, ticks, date }: { date: boolean; rows: Ev[]; ticks: number }) {
+  const list = [...rows].sort((a, b) => b.t - a.t);
   return <table className="home-table" data-testid="home-events">
-    <caption>Événements des 24 h · {ticks} tick(s) horaire(s) réussi(s), le plus récent d'abord</caption>
+    <caption>Événements affichés · {ticks} tick(s) horaire(s) réussi(s), le plus récent d'abord</caption>
     <thead><tr><th scope="col">Heure UTC</th><th scope="col">Événement</th><th scope="col">Détail</th></tr></thead>
     <tbody>{list.length ? list.map((r, i) => <tr key={`${r.t}-${i}`} data-tone={r.tone}>
-      <td>{hhmm(r.t)}</td><td>{r.kind}</td><td>{r.detail}</td></tr>)
-      : <tr><td colSpan={3}>Aucun ordre ni clôture sur 24 h.</td></tr>}</tbody>
+      <td>{date && new Date(r.t).toISOString().slice(5,10)+" "}{hhmm(r.t)}</td><td>{r.kind}</td><td>{r.detail}</td></tr>)
+      : <tr><td colSpan={3}>Aucun ordre ni clôture publié sur cette période.</td></tr>}</tbody>
   </table>;
 }
 
@@ -178,6 +198,8 @@ export const HomeView: React.FC = () => {
   const items = stages(links, s, now);
   const overall = items.reduce<LinkStatus>((w, st) => (RANK[st.status] > RANK[w] ? st.status : w), "OK");
   const failure = chain.status === "success" ? chain.snapshot.stability.last_failure : null;
+  const start = chain.status === "success" ? chain.snapshot.boot_ms : null;
+  const boot = typeof start==="number" && start>0 && start<=now ? start : null;
   const headline = chain.status === "loading" && pilote.kind === "loading" ? "Lecture de l'état de la machine…"
     : overall === "OK" ? "La machine tourne normalement."
     : overall === "DOWN" ? "Une étape est arrêtée ou bloquée."
@@ -187,7 +209,7 @@ export const HomeView: React.FC = () => {
     <p className="home-headline" data-status={overall} role="status">
       <span aria-hidden="true" className="home-dot" />{headline}
     </p>
-    {s ? <Timeline s={s} now={now} failureAt={failure ? Date.parse(failure.at) : null} />
+    {s ? <Timeline key={s.paper_epoch_id+"-"+boot} boot={boot} s={s} now={now} failureAt={failure ? Date.parse(failure.at) : null} />
       : <p className="home-muted">{pilote.kind === "unavailable" ? `État du Pilote indisponible (${pilote.code}) : la frise ne peut pas être tracée.` : "Lecture du Pilote…"}</p>}
     <div className="home-grid">
       {s && <CapitalCard s={s} />}

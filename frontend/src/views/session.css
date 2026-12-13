@@ -1,0 +1,32 @@
+.session-nav{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.session-nav button,.orders summary{cursor:pointer;color:#9edcec}
+.session-nav button{background:#152331;border:1px solid #35495c;border-radius:7px;min-height:42px;padding:0 12px}
+.session-nav button[aria-pressed=true]{color:#75efd1;border-color:#358c82;background:#103733}
+.session-nav button:disabled{opacity:.4}
+.session-range{width:100%;accent-color:#42d8b1;height:32px}
+.home-timeline,.orders,.orders .pilote-card{min-width:0;max-width:100%}
+.home-timeline-box{overflow:hidden}
+.orders .pilote-table-wrap{overflow:auto;max-height:65vh}
+.orders .orders-table :is(td,th){border:1px solid #304354;padding:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.orders .orders-table th{position:sticky;top:0;background:#1b3040;z-index:2}
+.orders .orders-table :is(th,td):first-child{position:sticky;left:0;background:#142130}
+.orders .orders-table th:first-child{z-index:3}
+.orders .orders-table td:first-child{z-index:1}
+.orders .orders-table tr:hover td{background:#1b3040}
+.orders .orders-table [data-sign="+"]{color:#58ddb6}
+.orders .orders-table [data-sign="-"]{color:#ff9096}
+.paper-detail{white-space:normal;width:min(460px,58vw);overflow-wrap:anywhere}
+.paper-detail .activity-fields{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}
+.orders summary{padding:6px 0}
+.home .session-nav button:not([aria-pressed=true]),.orders .activity-switch button[aria-pressed=false]{background:#172737!important;color:#c0d5e8!important}
+.home .session-nav button[aria-pressed=true]{background:#133832!important;color:#75efd1!important}
+.orders .orders-group td:first-child small{display:block;max-width:85px;white-space:normal}
+.orders .orders-table td[colspan="15"],.orders .orders-table td[colspan="11"]{position:static}
+.home .home-table{display:block;max-height:310px;overflow:auto}
+.home .home-table thead th{position:sticky;top:0;background:#172737}
+.home .home-table td:last-child{width:100%}
+@media(max-width:480px){
+ .orders .orders-table :is(th,td){padding:10px 7px;font-size:12px}
+ .home .home-table td:first-child{white-space:normal}
+ .home .home-table :is(th,td){padding:6px;font-size:12px}
+}

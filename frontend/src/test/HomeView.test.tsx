@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HomeView } from "../views/HomeView";
 
@@ -23,6 +23,7 @@ const pilote = {
     entry: 90_000, exit: 91_000, pnl: 120.5, exit_reason: "TARGET" }],
   candles_1h: Array.from({ length: 48 }, (_, i) => ({ ts_ms: now - (48 - i) * H, open: 90_000, high: 90_200, low: 89_900, close: 90_000 + i * 10 })),
   recent_orders: [
+    { order_id: "close", trade_id: "P-1", ts_ms: now - 5 * H, side: "SELL", intent: "CLOSE", price: 91_000 },
     { order_id: "o1", trade_id: "P-3", ts_ms: now - 2 * H, side: "SELL", intent: "OPEN", price: 91_500, fee: 8, position_side: "SHORT" },
     { order_id: "o0", trade_id: "P-0", ts_ms: now - 30 * H, side: "BUY", intent: "OPEN", price: 90_000, fee: 8, position_side: "LONG" },
   ],
@@ -113,4 +114,14 @@ describe("Accueil · la machine en un coup d'œil", () => {
     expect(screen.queryByTestId("home-capital")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Une partie de l'état est inconnue.");
   });
+});
+it("borne les événements au démarrage et revient au direct", async () => {
+  serve({"/api/operator/v1/chain-health":[200,{...chain(),boot_ms:now-36*H}]});
+  show();
+  await screen.findByText(/Démarrage VPS/);
+  fireEvent.click(screen.getByRole("button",{name:"Session"}));
+  expect(document.querySelectorAll(".home-mark-order")).toHaveLength(2);
+  expect(document.querySelectorAll(".home-mark-tick")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button",{name:"Direct"}));
+  expect(document.querySelectorAll(".home-mark-order")).toHaveLength(1);
 });

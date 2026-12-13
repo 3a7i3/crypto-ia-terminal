@@ -989,7 +989,14 @@ def get_chain_health():
     from observability.operator_api.chain_health_reader import read_chain
     from observability.operator_api.host_capacity_reader import read_hosts
 
-    return JSONResponse(content=read_chain(_meo_publications_reader, _meo_live_reader, read_hosts),
+    snapshot = read_chain(_meo_publications_reader, _meo_live_reader, read_hosts)
+    try:
+        with Path("/proc/stat").open() as stream:
+            boot = next(line for line in stream if line.startswith("btime "))
+        snapshot["boot_ms"] = int(boot.split()[1]) * 1000
+    except (OSError, StopIteration, ValueError, IndexError):
+        snapshot["boot_ms"] = None
+    return JSONResponse(content=snapshot,
                         headers={"Cache-Control": "no-store"})
 
 

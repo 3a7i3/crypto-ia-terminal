@@ -11,7 +11,7 @@ export interface ChainStability {
   ticks_24h: TickCount | null; ticks_7d: TickCount | null; consecutive_failures: number | null;
   last_failure: { at: string; step: string; exit_code: number } | null;
 }
-export interface ChainHealth { schema: "cat.operator.chain-health/1"; observed_at: string; links: ChainLink[]; stability: ChainStability }
+export interface ChainHealth { boot_ms?: number | null; schema: "cat.operator.chain-health/1"; observed_at: string; links: ChainLink[]; stability: ChainStability }
 
 const has = (x: unknown, keys: readonly string[]): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x) &&
@@ -37,7 +37,9 @@ function validStability(s: unknown): s is ChainStability {
 }
 
 export function validateChainHealth(x: unknown): x is ChainHealth {
-  if (!has(x, ["schema", "observed_at", "links", "stability"])) return false;
+  const keys = ["schema", "observed_at", "links", "stability"];
+  if (!has(x, keys) && !has(x, [...keys, "boot_ms"])) return false;
+  if ("boot_ms" in x && x.boot_ms !== null && !Number.isSafeInteger(x.boot_ms)) return false;
   if (x.schema !== "cat.operator.chain-health/1" || !iso(x.observed_at)) return false;
   if (!Array.isArray(x.links) || x.links.length === 0 || x.links.length > 16 || !x.links.every(validLink)) return false;
   return new Set(x.links.map(l => l.key)).size === x.links.length && validStability(x.stability);

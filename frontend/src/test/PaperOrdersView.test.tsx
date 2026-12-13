@@ -74,3 +74,9 @@ describe("PaperOrdersView", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 });
+it("garde la grille sans ordre",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({...state,positions:[],pending_orders:[]}))));
+ render(<PaperOrdersView/>);
+ expect(await screen.findByText("Aucun ordre en cours.")).toBeInTheDocument();
+ expect(screen.getByRole("columnheader",{name:"Exchange"})).toBeInTheDocument();
+});
