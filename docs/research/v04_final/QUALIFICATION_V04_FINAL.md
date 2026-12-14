@@ -1,8 +1,8 @@
 # V04-FINAL · rapport de qualification hors ligne
 
 **14 décembre 2026.** Mandat V04-FINAL, roadmap [#690](https://github.com/3a7i3/crypto-ia-terminal/issues/690).
-Base `main@d5049bd210c4deccfd39f0885bbb31de25bb2a59`. Révision testée : `9e0373514280feffe584db81bedb75526eb6fa0b`.
-Cette PR n'ajoute que de la documentation et des preuves après ce commit.
+Base `main@d5049bd210c4deccfd39f0885bbb31de25bb2a59`. Révision testée : `261e418` (correctif d'arrêt, §7 bis) ; mesures F08 du banc et suite complète à `9e03735`.
+Après `261e418`, la PR n'ajoute que de la documentation et des preuves.
 
 **Nature : SOURCE et LABORATOIRE.**
 - Aucune plateforme réelle n'a été jointe.
@@ -131,7 +131,7 @@ correction et passe avec.
 **C8 — L'ordre de bascule impose un 503.** Le lecteur strict ne peut pas servir le producteur
 historique, qui ne verrouille pas. L'API et le collecteur doivent donc basculer ensemble. L'ordre
 d'INDEX.md (vue, puis lecteur, puis producteur) est juste. En bac à sable, il produit **un 503
-`UNLOCKED` explicite de 3,3 à 3,5 s** à l'aller et de 0,8 à 1,0 s au retour, et aucun 200 sur un
+`UNLOCKED` explicite de 3,3 à 3,6 s** à l'aller et de 0,8 à 1,0 s au retour, et aucun 200 sur un
 instantané orphelin (116 sondes).
 
 **C9 — Points non démontrés par l'architecture, laissés ouverts :**
@@ -275,16 +275,16 @@ Lecture des dénominateurs :
 [I] Avec 0,10 cœur ici contre environ 0,72 cœur mesuré en R5.1C, l'essentiel du coût réel est hors de
 `measure()` et de la publication. Le gain de ce rejeu ne s'extrapole pas au service complet.
 
-**Répétition installation et restauration** (`results/f08_rehearsal.json`, 2 cycles, 116 sondes à
-250 ms). Fenêtres observées, cycle 1 puis cycle 2 :
+**Répétition installation et restauration** (`results/f08_rehearsal.json`, refaite à `261e418`, 2 cycles, 117 sondes à
+250 ms ; à `9e03735` : 116 sondes, 3,3/3,5 s puis 1,0/0,8 s). Fenêtres observées, cycle 1 puis cycle 2 :
 
 | Fenêtre | Durée |
 |---|---|
 | 200 raw (ancien) | — |
 | Arrêt de l'ancienne API (connexion refusée) | 0,25 s |
-| 503 UNLOCKED | 3,3 s, puis 3,5 s |
+| 503 UNLOCKED | 3,5 s, puis 3,6 s |
 | 200 perp-depth/2 | — |
-| 503 UNLOCKED (retour) | 1,0 s, puis 0,8 s |
+| 503 UNLOCKED (retour) | 0,8 s, puis 0,8 s |
 | Arrêt de la nouvelle API (connexion refusée) | 0,25 s |
 | 200 raw (ancien, restauré) | — |
 
@@ -309,6 +309,43 @@ Commande CI (`-m "not performance and not slow" tests/`), Python 3.11, révision
 `tests/agent_bench/test_schedule_gov02_installer.py` est exclu localement (installeurs réels en root,
 voir F01). Résultat et analyse des échecs : voir [`results/pytest_full_summary.md`](results/pytest_full_summary.md).
 
+## 7 bis. Échec CI après livraison : arrêt bloqué (C11)
+
+**Constat [M].** Sur `9f08f85`, 25 contrôles CI étaient verts. Trois jobs pytest ont été annulés
+au bout de 6 h : TEST REGRESSION GATE, codecov et coveralls. Les trois étaient bloqués dans
+`test_f04_scenarios.py`, pendant l'arrêt de `collect()`. Le job `test` était passé, le blocage est
+donc intermittent. Mes exécutions locales étaient toutes passées.
+
+**Cause [M].** Sous Python 3.11, `asyncio.wait_for` renvoie le résultat interne au lieu de propager
+l'annulation quand celle-ci arrive dans la même itération que la complétion du `watch_order_book`
+(CPython gh-86296, corrigé en 3.12). La boucle d'observation repartait alors, et `gather` ne se
+terminait jamais. Reproduction : 3 arrêts bloqués sur 16 arrêts à instant aléatoire. En
+production, `systemctl stop` aurait attendu `TimeoutStopSec`, puis SIGKILL, sans nettoyage.
+
+Second défaut trouvé en écrivant le test : `gather` propage la première annulation d'un
+observateur sans attendre les autres. Un observateur qui consomme une annulation restait orphelin
+et continuait d'utiliser un client déjà fermé.
+
+**Correction (`261e418`).**
+- `_bounded` utilise `asyncio.timeout`, qui s'exécute dans la tâche appelante et conserve
+  l'annulation.
+- `_stop` annule puis rejoint les tâches, et ré-annule celles qui ont consommé une annulation.
+- `_venue` rejoint chaque observateur avant de fermer le client.
+
+**Preuves [M].**
+- 0 blocage sur 150 arrêts à instant aléatoire (contre 3 sur 16 avant).
+- `test_stop_never_hangs_whatever_the_cancel_instant` échoue sans le correctif.
+- `test_stop_is_bounded_when_a_venue_consumes_the_cancellation` échoue sans la jointure des
+  observateurs.
+- Les deux tests tournent dans un thread borné : une régression fait échouer le test au lieu de
+  bloquer la CI pendant 6 h.
+- 121 tests V04 verts. Gate ruff (0.15.8) : 0 nouvelle violation.
+- Répétition d'installation et de restauration refaite : `unsafe_200_from_unlocked` = 0, les
+  7 maillons conservés, sortie du nouveau collecteur en 16 ms.
+
+Le banc F08 n'a pas été refait. La boucle de publication est inchangée ; seul le chemin d'arrêt a
+changé.
+
 ## 8. Trois verdicts distincts
 
 | Question | Verdict |
@@ -329,7 +366,7 @@ voir F01). Résultat et analyse des échecs : voir [`results/pytest_full_summary
 
 ```bash
 KIT=/chemin/du/kit/extrait          # sha256sum -c SHA256SUMS doit passer
-git checkout 9e0373514280feffe584db81bedb75526eb6fa0b
+git checkout 261e418
 python3.11 -m venv .venv && . .venv/bin/activate && pip install -r requirements-ci.txt ruff==0.15.8
 V04_KIT=$KIT pytest -q tests/perp_depth_v04                               # F02–F06, F08 modèle, F03
 python -I research/v04_final/replay_okx.py --kit $KIT --out /tmp/f03       # F03, empreinte 06cae9f8…
