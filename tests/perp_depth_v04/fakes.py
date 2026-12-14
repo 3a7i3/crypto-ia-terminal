@@ -27,7 +27,7 @@ class Script:
     def __init__(self, *, load_failures=0, load_exc=ccxt.ExchangeNotAvailable, load_hang=False,
                  period=0.05, lag_ms=0, timestamp=True, absent=(), contract=1.0, break_after=None,
                  break_exc=ccxt.NetworkError, break_count=1, watch_hang=False, close_delay=0.0,
-                 close_exc=None, book_factory=None, levels=20, pool=0):
+                 close_exc=None, book_factory=None, levels=20, pool=0, swallow_cancels=0):
         self.load_failures, self.load_exc, self.load_hang = load_failures, load_exc, load_hang
         self.period, self.lag_ms, self.timestamp = period, lag_ms, timestamp
         self.absent, self.contract = set(absent), contract
@@ -35,6 +35,9 @@ class Script:
         self.watch_hang, self.close_delay, self.close_exc = watch_hang, close_delay, close_exc
         self.book_factory = book_factory
         self.levels = levels
+        # swallow_cancels > 0: like third-party code that consumes a cancellation and returns a book.
+        self.swallow_cancels = swallow_cancels
+        self.swallowed = 0
         # pool > 0: precomputed books cycled per asset, so that the bench measures the collector and not
         # the fake. Each book is re-stamped with the current time minus lag_ms on delivery.
         self.pool = {a: [book(a, levels=levels, shift=i * 1e-5) for i in range(pool)] for a in PRICES} if pool else None
@@ -72,7 +75,12 @@ def venue_class(name, script):
             script.watches += 1
             if script.watch_hang:
                 await asyncio.Event().wait()
-            await asyncio.sleep(script.period)
+            try:
+                await asyncio.sleep(script.period)
+            except asyncio.CancelledError:
+                if script.swallowed >= script.swallow_cancels:
+                    raise
+                script.swallowed += 1
             asset = symbol.split("/")[0]
             n = self.updates[symbol] = self.updates.get(symbol, 0) + 1
             if script.break_after and n % (script.break_after + 1) == 0 and script.breaks < script.break_count:

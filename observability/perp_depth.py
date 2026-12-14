@@ -252,6 +252,17 @@ class Board:
         return {"published_ms": published, "assets": self.rows, "stats": self.stats}
 
 
+async def _bounded(awaitable, seconds):
+    """Timeout that never swallows a cancellation.
+
+    Python 3.11's ``asyncio.wait_for`` returns the inner result when the cancellation arrives in the
+    same loop iteration as the completion (CPython gh-86296), which left a stopping collector looping
+    forever. ``asyncio.timeout`` runs in the caller's task and keeps the cancellation.
+    """
+    async with asyncio.timeout(seconds):
+        return await awaitable
+
+
 async def _shutdown(client):
     """Join bounded cleanup even if cancellation arrives during close. Close errors propagate."""
     closing = asyncio.create_task(asyncio.wait_for(client.close(), timeout=CLOSE_TIMEOUT))
@@ -274,7 +285,7 @@ async def _connect(factory, assets, board, venue):
         try:
             board.stats[venue]["connects"] += 1
             client = factory()
-            await asyncio.wait_for(client.load_markets(), timeout=CONNECT_TIMEOUT)
+            await _bounded(client.load_markets(), CONNECT_TIMEOUT)
             return client
         except (Exception, asyncio.CancelledError) as exc:
             if not isinstance(exc, asyncio.CancelledError):
@@ -309,7 +320,7 @@ async def _venue(feeds, venue, assets, board, clock):
                 if not (m["active"] and m["linear"] and m["swap"]):
                     board.absent(asset, venue)
                     return
-                book = await asyncio.wait_for(ex.watch_order_book(sym), WATCH_TIMEOUT)
+                book = await _bounded(ex.watch_order_book(sym), WATCH_TIMEOUT)
                 stats["arrivals"] += 1
                 try:
                     values = measure(book, m["contractSize"], clock=clock)
@@ -329,13 +340,36 @@ async def _venue(feeds, venue, assets, board, clock):
                 board.fail(asset, venue, err, "watch")
                 await asyncio.sleep(RETRY_DELAY)
 
+    observers = [asyncio.create_task(observe(a)) for a in assets]
     try:
-        await asyncio.gather(*(observe(a) for a in assets))
+        await asyncio.gather(*observers)
     except Exception as err:
         for a in assets:
             board.fail(a, venue, err, "watch")
     finally:
-        await _shutdown(ex)
+        # gather propagates the first cancelled child at once: join every observer before closing the
+        # client, so that none keeps using it (or runs on, orphaned) after the stop.
+        try:
+            await _stop(observers)
+        finally:
+            await _shutdown(ex)
+
+
+async def _stop(tasks, nudge=1.0):
+    """Cancel the venue tasks and join them. A task that consumed a cancellation (third-party code)
+    is cancelled again, so the stop cannot hang; each venue's close stays bounded by CLOSE_TIMEOUT.
+    A cancellation of the caller during the join is kept and re-raised once every task has ended."""
+    pending, cancelled = set(tasks), False
+    while pending:
+        for task in pending:
+            task.cancel()
+        try:
+            _, pending = await asyncio.wait(pending, timeout=nudge)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError()
+    return [asyncio.CancelledError() if task.cancelled() else task.exception() for task in tasks]
 
 
 def acquire_writer(path):
@@ -400,9 +434,7 @@ async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, cl
         finally:
             if held is not None:
                 held.close()
-            for task in tasks:
-                task.cancel()
-            results = await asyncio.gather(*tasks, return_exceptions=True)
+            results = await _stop(tasks)
             failures = [r for r in results
                         if isinstance(r, BaseException) and not isinstance(r, asyncio.CancelledError)]
             for failure in failures:

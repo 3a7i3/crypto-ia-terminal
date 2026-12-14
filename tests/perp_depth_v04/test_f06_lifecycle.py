@@ -270,3 +270,61 @@ def test_sigterm_still_works_when_the_parent_blocked_it(tmp_path):
     wait_publication(path)
     elapsed, _, err = stop(proc)
     assert proc.returncode == 0 and "arrêt demandé" in err and elapsed < 5
+
+
+
+def _plan(**special):
+    out = {v: Script(period=0.0005) for v in pd.VENUES}
+    out.update(special)
+    return out
+
+
+def _isolated(scenario, limit=60):
+    """Run ``scenario`` on its own loop in a daemon thread: a regression fails the test instead of
+    hanging the whole suite (on CI the hang lasted until the 6 h job timeout)."""
+    box = {}
+
+    def target():
+        try:
+            box["result"] = asyncio.run(scenario())
+        except BaseException as exc:  # noqa: BLE001 — surfaced below, in the test thread
+            box["error"] = exc
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(limit)
+    assert not thread.is_alive(), "the collector stop hung"
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
+
+
+async def _cancel_after(path, plan, delay):
+    task = asyncio.create_task(pd.collect(path, 0, feeds=Feeds(plan), foreign_wait=0.0, period=0.01))
+    await asyncio.sleep(delay)
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=5)
+    orphans = asyncio.all_tasks() - {asyncio.current_task()}
+    return bool(done) and task.cancelled() and not orphans
+
+
+def test_stop_is_bounded_when_a_venue_consumes_the_cancellation(tmp_path):
+    """A client that swallows one cancellation (seen on CI: Python 3.11 wait_for) must not hang the stop."""
+    plan = _plan(okx=Script(period=0.0005, swallow_cancels=1))
+    assert _isolated(lambda: _cancel_after(tmp_path / "books.json", plan, 0.1))
+    assert plan["okx"].swallowed == 1
+    assert all(s.open_sessions == 0 for s in plan.values())
+
+
+def test_stop_never_hangs_whatever_the_cancel_instant(tmp_path):
+    """Before the fix 3 stops out of 16 hung (cancel landing in the iteration where a watch completed)."""
+    import random
+    rng = random.Random(1)
+
+    async def scenario():
+        for i in range(60):
+            plan = _plan()
+            stopped = await _cancel_after(tmp_path / f"books{i}.json", plan, 0.02 + rng.random() * 0.03)
+            assert stopped, f"stop {i} hung"
+            assert all(s.open_sessions == 0 for s in plan.values())
+        return True
+    assert _isolated(scenario)
