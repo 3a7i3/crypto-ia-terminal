@@ -18,7 +18,7 @@ export function applyTheme(theme: Theme): void {
   document.documentElement.style.colorScheme = theme;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", theme === "dark" ? "#101820" : "#f4f6f8");
+    ?.setAttribute("content", theme === "dark" ? "#000000" : "#edf1f5");
 }
 
 export function saveTheme(theme: Theme): boolean {

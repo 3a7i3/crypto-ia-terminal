@@ -86,9 +86,9 @@ describe("Appearance is local and accessible", () => {
     meta.name = "theme-color";
     document.head.append(meta);
     applyTheme("dark");
-    expect(meta.content).toBe("#101820");
+    expect(meta.content).toBe("#000000");
     applyTheme("light");
-    expect(meta.content).toBe("#f4f6f8");
+    expect(meta.content).toBe("#edf1f5");
     meta.remove();
   });
 });

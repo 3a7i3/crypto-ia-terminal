@@ -44,18 +44,14 @@ describe("Module workspace routing", () => {
       method: "GET",
     });
   });
-  // M1-C1 reconciliation (EO-022). Was: the Direction home read five sources
-  // (snapshot, market, finance, research-lab, runtime-service). Decision D-C5: the
-  // home is Market Radar, which owns one source (Spot Radar). Preserved: the home
-  // reads only the sources it owns, never Advisor, finance or capital, never burn-in.
-  it("home reads five sources, shares canonical metadata and never requests burn-in", async () => {
+  it("home reads three sources, shares canonical metadata and never requests burn-in", async () => {
     render(<App />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
     // 2026-12-09: the home reads the chain health, the Pilote state and the MEO market state only.
-    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/spot-overview"].includes(url))).toBe(true);
+    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth"].includes(url))).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
@@ -63,17 +59,14 @@ describe("Module workspace routing", () => {
       "Capital disponible",
     );
   });
-  // M1-C1 reconciliation (EO-022). Was: ten requests for five owners under StrictMode.
-  // Decision D-C5: one owner (Spot Radar) on the Market home. Preserved: StrictMode's
-  // repeated mount effects add no new source and at most one repeat per request.
-  it("keeps five source owners when StrictMode repeats development mount effects", async () => {
+  it("keeps three source owners when StrictMode repeats development mount effects", async () => {
     const { StrictMode } = await import("react");
     render(<StrictMode><App /></StrictMode>);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state"]));
-    expect(urls.length).toBeLessThanOrEqual(4);
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth"]));
+    for (const url of new Set(urls)) expect(urls.filter(u=>u===url).length).toBeLessThanOrEqual(2);
   });
 
   // M1-C1 reconciliation (EO-022). Was: a "Décisions" card of the Direction home.

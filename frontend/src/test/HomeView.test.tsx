@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HomeView } from "../views/HomeView";
 
@@ -23,6 +23,7 @@ const pilote = {
     entry: 90_000, exit: 91_000, pnl: 120.5, exit_reason: "TARGET" }],
   candles_1h: Array.from({ length: 48 }, (_, i) => ({ ts_ms: now - (48 - i) * H, open: 90_000, high: 90_200, low: 89_900, close: 90_000 + i * 10 })),
   recent_orders: [
+    { order_id: "close", trade_id: "P-1", ts_ms: now - 5 * H, side: "SELL", intent: "CLOSE", price: 91_000 },
     { order_id: "o1", trade_id: "P-3", ts_ms: now - 2 * H, side: "SELL", intent: "OPEN", price: 91_500, fee: 8, position_side: "SHORT" },
     { order_id: "o0", trade_id: "P-0", ts_ms: now - 30 * H, side: "BUY", intent: "OPEN", price: 90_000, fee: 8, position_side: "LONG" },
   ],
@@ -70,10 +71,10 @@ describe("Accueil · la machine en un coup d'œil", () => {
     // 2026-12-11 (doublons D8) : le compte des ticks 24 h vit dans Système, plus dans le titre.
     expect(screen.getByRole("status")).not.toHaveTextContent("tick(s) réussi(s)");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
-      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1 })));
+      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth": 1 })));
   });
 
-  it("puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
+  it("without boot time puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
     serve();
     show();
     const timeline = await screen.findByTestId("home-timeline");
@@ -113,4 +114,30 @@ describe("Accueil · la machine en un coup d'œil", () => {
     expect(screen.queryByTestId("home-capital")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Une partie de l'état est inconnue.");
   });
+});
+it("borne les événements au démarrage et revient au direct", async () => {
+  serve({"/api/operator/v1/chain-health":[200,{...chain(),boot_ms:now-36*H}]});
+  show();
+  await screen.findByText(/Démarrage VPS/);
+  expect(screen.getByRole("button",{name:"Session"})).toHaveAttribute("aria-pressed","true");
+  expect(document.querySelector(".home-axis")?.textContent).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+  fireEvent.click(document.querySelector(".home-mark-order")!);
+  expect(document.querySelector(".event-detail")).toHaveTextContent("UTC");
+  expect(document.querySelectorAll(".home-mark-order")).toHaveLength(2);
+  expect(document.querySelectorAll(".home-mark-tick")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button",{name:"Direct"}));
+  expect(document.querySelectorAll(".home-mark-order")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button",{name:"24 h"}));
+  expect(document.querySelectorAll(".home-mark-order")).toHaveLength(1);
+});
+
+it("sépare absence de publication et carnets périmés", async () => {
+  const row = {status:"ok",bid:1,ask:2,received_ms:now};
+  serve({"/api/operator/v1/meo/perp-depth":[200,{published_ms:now,assets:{
+    DOGE:{gate:row,okx:{...row,received_ms:now-2001}},SOL:{htx:{...row,ask:0}}
+  }}]});
+  show();
+  expect(await screen.findByText("1/8")).toBeTruthy();
+  expect(screen.getByText("0/8")).toBeTruthy();
+  expect(screen.getAllByText("Non publié")).toHaveLength(3);
 });

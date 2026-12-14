@@ -88,7 +88,7 @@ export const AppFrame: React.FC = () => {
       <main className="app-content" id="app-content" tabIndex={-1}>
         <Outlet />
       </main>
-      {import.meta.env.MODE !== "test" && <GapTickerBar />}
+      {import.meta.env.MODE !== "test" && pathname !== HOME_PATH && <GapTickerBar />}
     </div>
   );
 };

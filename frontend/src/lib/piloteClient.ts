@@ -13,7 +13,7 @@ export type PiloteOrder = {
   decision_id?: string; paper_epoch_id?: string; principal?: number; stop?: number; target?: number; estimated_loss_usd?: number;
   price: number; fee?: number; position_side: "LONG" | "SHORT" | null; strategy?: string; reason?: string; symbol?: string | null;
 };
-export type PilotePosition = {
+export type PilotePosition = { exchange?: string;
   trade_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; entry: number; stop: number; target: number;
   principal: number; unrealized: number | null; opened_ms: number; expires_ms: number; risk_pct: number;
   group?: string; add_no?: number;
@@ -22,16 +22,16 @@ export type PiloteStrategy = {
   closed_trades: number; win_rate: number | null; avg_r: number | null; pnl: number; open: number; engaged: number;
   last_decision: { as_of_ms: number; action: string; refused: string | null; entry_sha256: string } | null;
 };
-export type PiloteTrade = {
+export type PiloteTrade = { exchange?: string;
   trade_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; opened_ms: number; closed_ms: number;
   entry: number; exit: number; principal?: number; pnl: number; exit_reason: string;
   group?: string; add_no?: number; decision_entry_sha256?: string;
 };
-export type PilotePending = {
+export type PilotePending = { exchange?: string;
   order_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; limit: number; stop: number; target: number;
   principal: number; placed_ms: number; expires_ms: number; reprices: number; max_reprices: number; add_no: number;
 };
-export type PiloteCancelled = {
+export type PiloteCancelled = { exchange?: string;
   order_id: string; symbol?: string | null; strategy: string; side: "LONG" | "SHORT"; placed_ms: number; cancelled_ms: number;
   limit: number; mark: number; reprices: number; reason: string; add_no: number; decision_entry_sha256?: string;
 };

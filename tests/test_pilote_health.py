@@ -313,6 +313,7 @@ def test_route_is_get_only_and_never_writes(chain_files):
     res = client.get("/api/operator/v1/chain-health")
     assert res.status_code == 200 and res.headers["cache-control"] == "no-store"
     assert res.json()["schema"] == "cat.operator.chain-health/1"
+    assert res.json()["boot_ms"] is None or res.json()["boot_ms"] > 0
     assert {p: p.stat().st_mtime_ns for p in chain_files.values() if p.exists()} == before
 
 

@@ -2,7 +2,7 @@
   --meo-track: #26384a;
   --meo-running: #318f78;
   --meo-expert: #ac97e9;
-  --meo-publication: #ff89bb;
+  --meo-publication: var(--ui-purple);
   --meo-error: #cd5c69;
   --meo-lane-label: clamp(4.8rem, 24cqw, 7rem);
   margin-top: 1.25rem;

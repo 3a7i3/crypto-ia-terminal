@@ -1,0 +1,26 @@
+import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {afterEach,expect,it,vi} from "vitest";
+import {AssetMarket} from "../views/AssetMarket";
+vi.mock("../views/MeoIndicators",()=>({MeoIndicators:()=>null}));
+afterEach(()=>{cleanup();vi.unstubAllGlobals()});
+const click=(t:string)=>fireEvent.click(screen.getByText(t));
+async function mount(){
+ const t=Date.now();
+ const b={bid:2,ask:3,status:"ok",received_ms:t};
+ const assets={BTC:{okx:b},DOGE:{mexc:{...b,bid:4,ask:5,bands:{1000:[null,[20,5,20]]},flow:{buy:20,sell:5,end:t,count:2}},gate:{...b,received_ms:t-3000},htx:{...b,ask:1}}};
+ vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({published_ms:t,assets})}));
+ render(<AssetMarket/>);
+ await screen.findByText(/1 \/ 8 sources/);
+}
+it("preserves tab and range across asset changes, excludes invalid and stale books",async()=>{
+ await mount();click("Profondeur");click("±10 %");click("DOGE");
+ for(const t of ["Périmé","Invalide","Partiel","20"])expect(screen.getByText(t)).toBeTruthy();
+ click("Flux");expect(screen.getByText("15")).toBeTruthy();
+ click("BTC");expect(screen.queryByText("15")).toBeNull();
+ expect(screen.getAllByText("Flux non reçu")).toHaveLength(8);
+});
+it("isolates historical frames by asset",async()=>{
+ await mount();click("Historique");click("DOGE");
+ expect(screen.getByText(/4,5 USDT/)).toBeTruthy();
+ click("SOL");expect(screen.getByText(/Aucun relevé valide/)).toBeTruthy();
+});

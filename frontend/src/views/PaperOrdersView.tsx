@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import "./pilote.css";
+import "./session.css";
 import { usePilote, type PiloteOrder, type PiloteCancelled, type PilotePosition, type PiloteState, type PiloteTrade } from "../lib/piloteClient";
 
 const PAGE = 20;
@@ -17,18 +18,32 @@ const REASONS: Record<string, string> = {
   SIGNAL_INVALID: "Retiré · signal invalide", LOW_EDGE: "Retiré · rentabilité trop faible",
   MEO_ANOMALY: "Retiré · anomalie marché", NO_LIQUIDITY: "Retiré · volume insuffisant", EXPIRED: "Retiré · expiré (3 h)",
 };
-function OrderRow({ symbol, side, status, value, fields, children }: {
-  symbol: string; side: string; status: string; value: string;
-  fields?: Record<string, string>; children?: React.ReactNode;
+function Change({ entry, price }: { entry?: number; price?: number | null }) {
+  if (!entry || !price || entry <= 0 || price <= 0) return <>—</>;
+  const v = (price / entry - 1) * 100;
+  return <span className="price-change" data-sign={v > 0 ? "+" : v < 0 ? "-" : "0"}>
+    {v > 0 ? "↑" : v < 0 ? "↓" : "→"} {signed(v)} %
+  </span>;
+}
+function OrderRow({ row, fields, children }: {
+  row: Past; fields: Record<string, string>; children: React.ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
-  return <details onToggle={e => setExpanded(e.currentTarget.open)} className="activity-row" data-side={side}>
-    <summary><span><strong>{symbol}</strong> · <span className="pilote-side">{sideFr(side)}</span></span>
-      <span>{status}</span><b>{value}</b></summary>
-    {fields && <dl className="activity-fields">{Object.entries(fields).map(([key,val]) =>
-      <div key={key}><dt>{key}</dt><dd>{val}</dd></div>)}</dl>}
-    {expanded && children}
-  </details>;
+  return <tr data-side={row.side}>
+    <td><details onToggle={e => setExpanded(e.currentTarget.open)}>
+      <summary><strong>{row.symbol}</strong> · {row.id}</summary>
+      {expanded && <div className="paper-detail">
+        <dl className="activity-fields">{Object.entries(fields).map(([key,val]) =>
+          <div key={key}><dt>{key}</dt><dd>{val}</dd></div>)}</dl>
+        {children}
+      </div>}
+    </details></td>
+
+    <td data-sign={row.pnl == null || !row.pnl ? "0" : row.pnl>0 ? "+" : "-"}>{row.pnl==null ? "—" : signed(row.pnl)}</td>
+    <td><Change entry={row.entry} price={row.exit}/></td><td>{sideFr(row.side)}</td><td>{row.cancelled ? "Annulé" : "Clôturée"}</td><td>{when(row.ms)}</td>
+    <td>{row.prices}</td><td>{row.exchange || "Non renseigné"}</td>
+    <td>{num(row.size)}</td><td>{row.strategy}</td><td>{REASONS[row.reason] ?? row.reason}</td>
+  </tr>;
 }
 
 /** Où en est le prix entre le stop (0 %) et l'objectif (100 %) ; repère = entrée. Pas de prix publié → « — ». */
@@ -51,7 +66,7 @@ function OpenOrders({ s }: { s: PiloteState }) {
     return [...m.entries()];
   }, [s.positions]);
   const pending = s.pending_orders ?? [];
-  if (!groups.length && !pending.length) return <p className="pilote-muted">Aucun ordre en cours.</p>;
+
   const symbol = (v?: string | null) => asset(v ?? (s.symbol === "MULTI" ? null : s.symbol));
   const marks = s.marks ?? {};
   const total = s.positions.every(r => r.unrealized != null) ? s.positions.reduce((t, r) => t + (r.unrealized ?? 0), 0) : null;
@@ -64,44 +79,45 @@ function OpenOrders({ s }: { s: PiloteState }) {
       <div><dt>Montant engagé</dt><dd>{num(engaged)} USDT</dd></div>
       <div><dt>PnL latent</dt><dd data-sign={sign(total)}>{signed(total)} USDT</dd></div>
     </dl>
-    {groups.length > 0 && <div className="pilote-table-wrap"><table className="pilote-table orders-table" aria-label="Positions ouvertes">
-      <thead><tr><th>Actif</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Entrée</th><th>Prix actuel</th><th>Stop</th><th>Objectif</th><th>Stop → objectif</th><th>Taille</th><th>PnL latent</th><th>Échéance (UTC)</th></tr></thead>
-      <tbody>{groups.flatMap(([group, rows]) => {
+    <div className="pilote-table-wrap"><table className="pilote-table orders-table" aria-label="Positions ouvertes">
+      <thead><tr><th>Actif</th><th>Δ prix</th><th>PnL USDT</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Entrée</th><th>Prix actuel</th><th>Exchange</th><th>Ouverture UTC</th><th>Stop</th><th>Objectif</th><th>Stop → objectif</th><th>Taille</th><th>Échéance (UTC)</th></tr></thead>
+      <tbody>{!groups.length && <tr><td colSpan={15}>{pending.length ? "Aucune position ouverte." : "Aucun ordre en cours."}</td></tr>}{groups.flatMap(([group, rows]) => {
         const pnl = rows.every(r => r.unrealized != null) ? rows.reduce((t, r) => t + (r.unrealized ?? 0), 0) : null;
         const sym = rows[0].symbol ?? s.symbol;
         const head = <tr key={group} className="orders-group" data-side={rows[0].side}>
           <td><strong>{symbol(rows[0].symbol)}</strong>{rows.length > 1 && <small> · Position · {rows.length} ordres</small>}</td>
-          <td><span className="pilote-side">{sideFr(rows[0].side)}</span></td><td>{rows[0].strategy}</td>
+          <td><Change entry={rows[0].entry} price={marks[sym]}/></td><td data-sign={sign(pnl)}>{signed(pnl)}</td><td><span className="pilote-side">{sideFr(rows[0].side)}</span></td><td>{rows[0].strategy}</td>
           <td>{rows.length > 1 ? "Groupe" : "Initial"}</td><td>{px(rows[0].entry)}</td><td>{px(marks[sym] ?? null)}</td>
+          <td>{rows[0].exchange || "Non renseigné"}</td><td>{when(rows[0].opened_ms)}</td>
           <td>{px(rows[0].stop)}</td><td>{px(rows[0].target)}</td>
           <td><Progress stop={rows[0].stop} target={rows[0].target} entry={rows[0].entry} mark={marks[sym] ?? null}/></td>
           <td>{num(rows.reduce((t, r) => t + r.principal, 0))}</td>
-          <td data-sign={sign(pnl)}>{signed(pnl)}</td><td>{when(rows[0].expires_ms)}</td></tr>;
+          <td>{when(rows[0].expires_ms)}</td></tr>;
         return rows.length < 2 ? [head] : [head, ...rows.map(r => <tr key={r.trade_id} className="orders-leg">
-          <td colSpan={3}>{r.trade_id}</td><td>{r.add_no ? `Ajout #${r.add_no}` : "Initial"}</td><td>{px(r.entry)}</td><td></td>
-          <td>{px(r.stop)}</td><td>{px(r.target)}</td><td></td><td>{num(r.principal)}</td>
-          <td data-sign={sign(r.unrealized)}>{signed(r.unrealized)}</td><td>{when(r.expires_ms)}</td></tr>)];
-      })}</tbody></table></div>}
+          <td>{r.trade_id}</td><td><Change entry={r.entry} price={marks[sym]}/></td><td data-sign={sign(r.unrealized)}>{signed(r.unrealized)}</td><td></td><td></td><td>{r.add_no ? `Ajout #${r.add_no}` : "Initial"}</td><td>{px(r.entry)}</td><td></td>
+          <td>{r.exchange || "Non renseigné"}</td><td>{when(r.opened_ms)}</td><td>{px(r.stop)}</td><td>{px(r.target)}</td><td></td><td>{num(r.principal)}</td>
+          <td>{when(r.expires_ms)}</td></tr>)];
+      })}</tbody></table></div>
     {pending.length > 0 && <>
       <h3 className="orders-sub">Ordres limites en attente</h3>
       <div className="pilote-table-wrap"><table className="pilote-table orders-table" aria-label="Ordres en attente">
-        <thead><tr><th>Actif</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Limite</th><th>Stop</th><th>Objectif</th><th>Taille</th><th>Ajustements</th><th>Échéance (UTC)</th></tr></thead>
+        <thead><tr><th>Actif</th><th>Sens</th><th>Stratégie</th><th>Ordre</th><th>Limite</th><th>Exchange</th><th>Placement UTC</th><th>Stop</th><th>Objectif</th><th>Taille</th><th>Ajustements</th><th>Échéance (UTC)</th></tr></thead>
         <tbody>{pending.map(o => <tr key={o.order_id} data-side={o.side}>
           <td><strong>{symbol(o.symbol)}</strong></td><td><span className="pilote-side">{sideFr(o.side)}</span></td><td>{o.strategy}</td>
-          <td>{o.add_no ? `Ajout #${o.add_no}` : "Initial"}</td><td>{px(o.limit)}</td><td>{px(o.stop)}</td><td>{px(o.target)}</td>
+          <td>{o.add_no ? `Ajout #${o.add_no}` : "Initial"}</td><td>{px(o.limit)}</td><td>{o.exchange || "Non renseigné"}</td><td>{when(o.placed_ms)}</td><td>{px(o.stop)}</td><td>{px(o.target)}</td>
           <td>{num(o.principal)}</td><td>{`Déplacé ${o.reprices}/${o.max_reprices}`}</td><td>{when(o.expires_ms)}</td></tr>)}</tbody>
       </table></div></>}
   </div>;
 }
 
-type Past = { id: string; ms: number; symbol: string; side: "LONG" | "SHORT"; strategy: string; order: string; prices: string;
+type Past = { entry?: number; exit?: number; exchange?: string; id: string; ms: number; symbol: string; side: "LONG" | "SHORT"; strategy: string; order: string; prices: string;
   reason: string; size: number | undefined; pnl: number | null; sha?: string; cancelled: boolean };
 function toPast(trades: PiloteTrade[], cancelled: PiloteCancelled[], symbol: string): Past[] {
   return [
-    ...trades.map(t => ({ id: t.trade_id, ms: t.closed_ms, symbol: asset(t.symbol ?? (symbol === "MULTI" ? null : symbol)), side: t.side, strategy: t.strategy,
+    ...trades.map(t => ({ entry:t.entry, exit:t.exit, exchange:t.exchange, id: t.trade_id, ms: t.closed_ms, symbol: asset(t.symbol ?? (symbol === "MULTI" ? null : symbol)), side: t.side, strategy: t.strategy,
       order: t.add_no ? `Ajout #${t.add_no}` : "Initial", prices: `${px(t.entry)} → ${px(t.exit)}`,
       reason: t.exit_reason, size: t.principal, pnl: t.pnl, sha: t.decision_entry_sha256, cancelled: false })),
-    ...cancelled.map(c => ({ id: c.order_id, ms: c.cancelled_ms, symbol: asset(c.symbol ?? (symbol === "MULTI" ? null : symbol)), side: c.side, strategy: c.strategy,
+    ...cancelled.map(c => ({ exchange:c.exchange, id: c.order_id, ms: c.cancelled_ms, symbol: asset(c.symbol ?? (symbol === "MULTI" ? null : symbol)), side: c.side, strategy: c.strategy,
       order: `Limite${c.reprices ? ` · déplacé ${c.reprices}×` : ""}`, prices: `limite ${px(c.limit)} · prix ${px(c.mark)}`,
       reason: c.reason, size: undefined, pnl: null, sha: c.decision_entry_sha256, cancelled: true })),
   ].sort((a, b) => b.ms - a.ms);
@@ -165,7 +181,6 @@ function PastOrders({ trades: raw, epoch }: { trades: Past[]; epoch: string }) {
   const rows = trades.filter(t => (!strategy || t.strategy === strategy) && (!side || t.side === side) && (!sym || t.symbol === sym));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const shown = rows.slice(page * PAGE, page * PAGE + PAGE);
-  if (!trades.length) return <p className="pilote-muted">Aucun ordre clôturé pour l'instant.</p>;
   return <>
     <div className="orders-filters">
       {assets.length > 1 && <label>Actif <select value={sym} onChange={e => { setSym(e.target.value); setPage(0); }}>
@@ -176,10 +191,13 @@ function PastOrders({ trades: raw, epoch }: { trades: Past[]; epoch: string }) {
         <option value="">Tous</option><option value="LONG">Achat</option><option value="SHORT">Vente</option></select></label>
       <span className="pilote-muted">{rows.length} ordre(s)</span>
     </div>
-    <div data-testid="orders-closed">{shown.map(t => <OrderRow key={t.id} symbol={t.symbol} side={t.side}
-      status={t.cancelled ? "Annulé" : "Clôturée"} value={t.cancelled ? REASONS[t.reason] ?? t.reason : `PnL ${signed(t.pnl)} USDT`}
+    <div className="pilote-table-wrap" data-testid="orders-closed">
+      <table className="pilote-table orders-table" aria-label="Historique PAPER">
+      <thead><tr>{["Actif · Fiche","PnL USDT","Δ prix","Sens","État","Fin UTC","Prix","Exchange","Taille USDT","Stratégie","Motif"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{!shown.length && <tr><td colSpan={11}>Aucun ordre pour cette sélection.</td></tr>}
+      {shown.map(t => <OrderRow key={t.id} row={t}
       fields={{ Identifiant: t.id, Stratégie: t.strategy, Ordre: t.order, Prix: t.prices, Motif: REASONS[t.reason] ?? t.reason,
-        Taille: t.size == null ? "—" : num(t.size) + " USDT", "Fin (UTC)": when(t.ms), Décision: t.sha ?? "—" }}><OrderHistory row={t} epoch={epoch}/></OrderRow>)}</div>
+        Taille: t.size == null ? "—" : num(t.size) + " USDT", "Fin (UTC)": when(t.ms), Décision: t.sha ?? "—" }}><OrderHistory row={t} epoch={epoch}/></OrderRow>)}</tbody></table></div>
     {pages > 1 && <nav className="orders-pager" aria-label="Pages des ordres passés">
       <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Précédent</button>
       <span>{page + 1} / {pages}</span>
@@ -202,6 +220,7 @@ export const PaperOrdersView: React.FC = () => {
           <button type="button" aria-pressed={!history} onClick={() => setHistory(false)}>En cours</button>
           <button type="button" aria-pressed={history} onClick={() => setHistory(true)}>Historique</button>
         </div>
+        <p className="pilote-muted">Δ prix · cours depuis l’entrée initiale. Faites glisser pour voir la suite.</p>
         {history ? <PastOrders key={read.state.paper_epoch_id} epoch={read.state.paper_epoch_id} trades={toPast(read.state.closed_trades, read.state.cancelled_orders ?? [], read.state.symbol)}/> : <>
           <OpenOrders s={read.state}/>
         </>}

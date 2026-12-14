@@ -60,7 +60,7 @@ describe("Market = one block, the Terminal MEO", () => {
       expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
       await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(MARKET));
       expect(window.history.length).toBe(before);
-      expect(screen.getByText("Ce que la machine observe · Kraken et MEXC spot")).toBeInTheDocument();
+      expect(screen.getByText("Observation multi-exchange par actif")).toBeInTheDocument();
       expect(families()).toEqual(MEO_FAMILIES);
     });
 
@@ -74,7 +74,7 @@ describe("Market = one block, the Terminal MEO", () => {
       expect(window.history.length).toBe(before);
       await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
       expect(families()).toEqual(MEO_FAMILIES);
-      expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
+      expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
     });
 
   it("shows no Market tabs: no Scanner, no Microstructure", async () => {
