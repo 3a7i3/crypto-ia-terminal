@@ -417,6 +417,9 @@ async def _main(path, seconds, **options):
     """SIGTERM/SIGINT cancel the collection; cleanup runs and the exit is bounded by CLOSE_TIMEOUT."""
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
+    # A blocked mask is inherited across fork/exec: a parent that blocked SIGTERM would otherwise make
+    # `systemctl stop` wait for TimeoutStopSec then SIGKILL, skipping every cleanup.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, task.cancel)
     try:

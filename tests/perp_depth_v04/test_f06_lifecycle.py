@@ -20,10 +20,16 @@ from tests.perp_depth_v04.fakes import Feeds, Script
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def spawn(path, **cfg):
+def spawn(path, *, blocked=False, **cfg):
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"}
-    return subprocess.Popen([sys.executable, "-m", "tests.perp_depth_v04.fake_collector", str(path), json.dumps(cfg)],
-                            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM}) if blocked else None
+    try:      # the child inherits the parent's signal mask, whatever it is
+        return subprocess.Popen([sys.executable, "-m", "tests.perp_depth_v04.fake_collector", str(path),
+                                 json.dumps(cfg)], cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+    finally:
+        if blocked:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
 def wait_publication(path, timeout=10.0):
@@ -228,7 +234,7 @@ async def test_cancel_at_each_phase_releases_the_real_ccxt_client(venue, phase, 
 def test_read_racing_a_replacement_is_retried_not_reported_as_no_producer(tmp_path, monkeypatch):
     """Injected interleaving: the reader opened inode A; before it tests the lock, the producer publishes
     B and releases A (its normal sequence). R4 would report "no collector"; V04 re-reads once."""
-    from observability.operator_api import depth_health as dh
+    scope = assess.__globals__        # the module that `assess` really uses, even after a reload elsewhere
     path = tmp_path / "books.json"
     t = time.time_ns() // 1_000_000
 
@@ -241,7 +247,7 @@ def test_read_racing_a_replacement_is_retried_not_reported_as_no_producer(tmp_pa
         os.replace(tmp, path)
         return f
     held = publish("a")
-    real, calls = dh._locked, []
+    real, calls = scope["_locked"], []
 
     def racing(stream):
         calls.append(1)
@@ -251,7 +257,16 @@ def test_read_racing_a_replacement_is_retried_not_reported_as_no_producer(tmp_pa
             held.close()                      # A released only after B is visible
             held = successor
         return real(stream)
-    monkeypatch.setattr(dh, "_locked", racing)
+    monkeypatch.setitem(scope, "_locked", racing)
     assert assess(path)["published_ms"] == t
     assert len(calls) == 2                    # first look saw A unlocked, second read B locked
     held.close()
+
+
+def test_sigterm_still_works_when_the_parent_blocked_it(tmp_path):
+    """Found in the full suite: a parent with SIGTERM blocked made the child deaf to SIGTERM."""
+    path = tmp_path / "books.json"
+    proc = spawn(path, blocked=True, period=0.05)
+    wait_publication(path)
+    elapsed, _, err = stop(proc)
+    assert proc.returncode == 0 and "arrêt demandé" in err and elapsed < 5
