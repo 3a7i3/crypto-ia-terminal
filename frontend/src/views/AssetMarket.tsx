@@ -1,13 +1,11 @@
-import {useEffect,useState} from "react";
+import {reason,useDepth,type Book} from "./useDepth";
+import {useState} from "react";
 import {MeoIndicators} from "./MeoIndicators";
 import "./asset-market.css";
 
 const names:Record<string,string>={okx:"OKX",bitget:"Bitget",gate:"Gate",kucoinfutures:"KuCoin",htx:"HTX",bitfinex:"Bitfinex",mexc:"MEXC",binanceusdm:"Binance"};
 const tabs=["Vue globale","Profondeur","Flux","Historique"];
 type Band=[number,number,number]|null;
-type Book={status:string;bid:number;ask:number;received_ms:number;buy:number|null;sell:number|null;
-  bands?:Record<string,[Band,Band]>;flow?:{buy:number;sell:number;count:number;end:number}};
-type Frame={published_ms:number;assets:Record<string,Record<string,Book>>};
 const fmt=(x:number,d=6)=>Number.isFinite(x)?x.toLocaleString("fr-FR",{maximumFractionDigits:d}):"—";
 const qty=(x:number)=>new Intl.NumberFormat("fr-FR",{notation:"compact",maximumFractionDigits:2}).format(x);
 const utc=(t:number)=>new Date(t).toISOString().slice(11,19);
@@ -15,12 +13,6 @@ const median=(xs:number[])=>{
  const v=[...xs].sort((a,b)=>a-b),m=Math.floor(v.length/2);
  return (v[m]+v[Math.floor((v.length-1)/2)])/2;
 };
-function status(b:Book|undefined,now:number){
- if(!b||b.status!=="ok")return b?.status==="pending"?"En attente":"Indisponible";
- if(!Number.isFinite(b.received_ms)||!(b.bid>0 && b.ask>b.bid && Number.isFinite(b.ask)))return "Invalide";
- if(b.received_ms>now)return "Horloge";
- return now-b.received_ms>2000?"Périmé":"";
-}
 function side(b:Book,bp:number,i:0|1):Band{
  const x=b.bands?.[String(bp)]?.[i];
  if(x!==undefined)return x;
@@ -29,35 +21,15 @@ function side(b:Book,bp:number,i:0|1):Band{
 }
 export function AssetMarket(){
  const [asset,select]=useState("BTC"),[tab,show]=useState(0),[bp,range]=useState(5);
- const [frames,set]=useState<Frame[]>([]);
- const [now,tick]=useState(Date.now);
- const [failed,fail]=useState(false);
- useEffect(()=>{
-  const ctl=new AbortController();
-  let timer:number;
-  const beat=window.setInterval(()=>tick(Date.now()),500);
-  async function refresh(){
-   try{
-    const r=await fetch("/api/operator/v1/meo/perp-depth",{cache:"no-store",signal:AbortSignal.any([ctl.signal,AbortSignal.timeout(4000)])});
-    if(!r.ok)throw Error();
-    const f:Frame=await r.json();
-    if(!f.assets||!Number.isSafeInteger(f.published_ms)||f.published_ms<=0||f.published_ms>Date.now()+2000)throw Error();
-    if(ctl.signal.aborted)return;
-    set(prev=>prev.length && prev[0].published_ms>=f.published_ms?prev:[f,...prev.slice(0,299)]);
-    tick(Date.now());fail(false);
-   }catch{if(!ctl.signal.aborted)fail(true);}
-   if(!ctl.signal.aborted)timer=window.setTimeout(refresh,1000);
-  }
-  void refresh();
-  return ()=>{ctl.abort();clearTimeout(timer);clearInterval(beat);};
- },[]);
+ const {frames,frame,elapsed,failed}=useDepth(true,300);
+ const now=frame?frame.assessed_ms+elapsed:0;
  const books=frames[0]?.assets[asset]??{};
  const ids=Object.keys(names);
- const good=ids.filter(k=>!failed&&!status(books[k],now));
+ const good=ids.filter(k=>!failed&&!reason(books[k],elapsed));
  const mids=good.map(k=>(books[k].ask+books[k].bid)/2);
  const history=frames.flatMap(f=>{
   const all=f.assets[asset]??{};
-  const keys=ids.filter(k=>!status(all[k],f.published_ms));
+  const keys=ids.filter(k=>!reason(all[k],f.arrived-f.started));
   return keys.length?[{t:f.published_ms,n:keys.length,mid:median(keys.map(k=>(all[k].bid+all[k].ask)/2)),all,keys}]:[];
  });
  const latest=history[0];
@@ -73,7 +45,7 @@ export function AssetMarket(){
   <div className="am-hero">
    <small>{asset}/USDT · PERPÉTUELS</small>
    <strong>{mids.length?fmt(median(mids)):"—"} <small>USDT</small></strong>
-   {variation!==null&&mids.length>0&&<div><span className={variation<0?"am-down":"am-up"}>{variation>0?"+":""}{fmt(variation,3)} %</span> depuis {utc(start.t)} UTC</div>}
+   {variation!==null&&latest.t===frame.published_ms&&latest.keys.join()===good.join()&&mids.length>0&&<div><span className={variation<0?"am-down":"am-up"}>{variation>0?"+":""}{fmt(variation,3)} %</span> depuis {utc(start.t)} UTC</div>}
    <div>{failed?"Lecture interrompue":!frames.length?"Lecture…":good.length+" / 8 sources fraîches"} · seuil 2 s</div>
    {mids.length>1&&<div>Dispersion {fmt((Math.max(...mids)-Math.min(...mids))/median(mids)*10000,1)} pb · médiane des milieux</div>}
   </div>
@@ -93,9 +65,9 @@ export function AssetMarket(){
   {tab!==3?<div className="am-list">
    <div className="am-line"><small>Source</small><small>{label}</small><small>{tab===0?"Écart pb":"Ventes"}</small><small>{tab===2?"Delta":"Âge"}</small></div>
    {ids.map(k=>{
-    const b=books[k],reason=failed?"Interrompu":status(b,now);
+    const b=books[k],issue=failed?"Interrompu":reason(b,elapsed);
     const flow=b?.flow,age=flow?now-flow.end:Infinity;
-    const err=tab===2?failed?"Interrompu":!flow?"Flux non reçu":!Number.isFinite(age)||age>10000||age<0?"Flux hors délai":"":reason;
+    const err=tab===2?failed?"Interrompu":!flow?"Flux non reçu":!Number.isFinite(age)||age>10000||age<0?"Flux hors délai":"":issue;
     if(err)return <div className="am-line" key={k}><b>{names[k]}</b><span className="am-off">{err}</span></div>;
     const buy=side(b,bp,0),sell=side(b,bp,1);
     const amount=(v:Band)=>v?qty(v[0]):b.bands?.[bp]||bp===5?"Partiel":"—";

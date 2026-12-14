@@ -132,9 +132,9 @@ it("borne les événements au démarrage et revient au direct", async () => {
 });
 
 it("sépare absence de publication et carnets périmés", async () => {
-  const row = {status:"ok",bid:1,ask:2,received_ms:now};
-  serve({"/api/operator/v1/meo/perp-depth":[200,{published_ms:now,assets:{
-    DOGE:{gate:row,okx:{...row,received_ms:now-2001}},SOL:{htx:{...row,ask:0}}
+  const row = {status:"ok",freshness:"FRESH",remaining_ms:2000,bid:1,ask:2,received_ms:now};
+  serve({"/api/operator/v1/meo/perp-depth":[200,{assessed_ms:now,published_ms:now,assets:{
+    DOGE:{gate:row,okx:{...row,freshness:"STALE",received_ms:now-2001}},SOL:{htx:{...row,freshness:"INVALID",ask:0}}
   }}]});
   show();
   expect(await screen.findByText("1/8")).toBeTruthy();
