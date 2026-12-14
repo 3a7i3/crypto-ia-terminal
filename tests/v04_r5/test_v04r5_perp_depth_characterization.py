@@ -4,15 +4,16 @@ Portée (révision A-R1) : ces tests décrivent main SEULEMENT. Ils ne disent ri
 trois tentatives de chargement puis abandon, validation InvalidBook, lecteur R4 à 2 s) ni du service installé,
 dont la version n'est pas établie. Ils ne démontrent pas la cause de l'indisponibilité Binance.
 """
-import asyncio
 import json
+import subprocess
 import sys
-import types
-from typing import ClassVar
+from pathlib import Path
 
 import pytest
 
 from observability import perp_depth
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _book(depth=50, mid=100.0, tick=0.01):
@@ -20,68 +21,81 @@ def _book(depth=50, mid=100.0, tick=0.01):
             "asks": [[mid + tick * (i + 1), 1.0] for i in range(depth)], "timestamp": None}
 
 
+# Les scénarios A1/A2 lancent collect() dans un SOUS-PROCESSUS borné : en CI, après ~14 000 tests, ces deux
+# tests sont restés bloqués 6 h (jobs annulés sur 41cb4511) sans que le blocage se reproduise isolément.
+# Le sous-processus les isole de l'état laissé par la session et transforme tout blocage en échec lisible.
+RUNNER = r"""
+import asyncio, json, sys, types
+sys.path.insert(0, sys.argv[1])
+behaviour = json.loads(sys.argv[3])
+calls = {}
+
+def _book(depth=50, mid=100.0, tick=0.01):
+    return {"bids": [[mid - tick * (i + 1), 1.0] for i in range(depth)],
+            "asks": [[mid + tick * (i + 1), 1.0] for i in range(depth)], "timestamp": None}
+
 class FakeExchange:
-    calls: ClassVar[dict] = {}
-
-    def __init__(self, name, *, fail_load=False, stall_after=None, contract_size=1.0):
-        self.name, self.fail_load, self.stall_after, self.contract_size = name, fail_load, stall_after, contract_size
-        self.watched = 0
-        FakeExchange.calls.setdefault(name, {"load_markets": 0, "watch": 0})
-
+    def __init__(self, name, fail_load=False, stall_after=None):
+        self.name, self.fail_load, self.stall_after, self.watched = name, fail_load, stall_after, 0
+        calls.setdefault(name, {"load_markets": 0, "watch": 0})
     async def load_markets(self):
-        FakeExchange.calls[self.name]["load_markets"] += 1
+        calls[self.name]["load_markets"] += 1
         if self.fail_load:
             raise ConnectionError("restricted location")
-
     def market(self, sym):
-        return {"active": True, "linear": True, "swap": True, "contractSize": self.contract_size}
-
+        return {"active": True, "linear": True, "swap": True, "contractSize": 1.0}
     async def watch_order_book(self, sym):
-        FakeExchange.calls[self.name]["watch"] += 1
+        calls[self.name]["watch"] += 1
         self.watched += 1
         if self.stall_after is not None and self.watched > self.stall_after:
-            await asyncio.Event().wait()           # flux muet : plus aucune mise à jour
+            await asyncio.Event().wait()
         await asyncio.sleep(0.05)
         return _book()
-
     async def close(self):
         pass
 
-
-def _install_fake(monkeypatch, behaviour):
-    FakeExchange.calls = {}
-    pro = types.ModuleType("ccxt.pro")
-    for venue in perp_depth.VENUES:
-        setattr(pro, venue, lambda venue=venue: FakeExchange(venue, **behaviour.get(venue, {})))
-    root = types.ModuleType("ccxt")
-    root.pro = pro
-    monkeypatch.setitem(sys.modules, "ccxt", root)
-    monkeypatch.setitem(sys.modules, "ccxt.pro", pro)
-
-
-def _run(tmp_path, seconds):
-    out = tmp_path / "books.json"
-    asyncio.run(perp_depth.collect(out, seconds))
-    return json.loads(out.read_text())
+pro = types.ModuleType("ccxt.pro")
+root = types.ModuleType("ccxt")
+root.pro = pro
+sys.modules["ccxt"], sys.modules["ccxt.pro"] = root, pro
+from observability import perp_depth
+for venue in perp_depth.VENUES:
+    setattr(pro, venue, lambda venue=venue: FakeExchange(venue, **behaviour.get(venue, {})))
+from pathlib import Path
+out = Path(sys.argv[2])
+asyncio.run(perp_depth.collect(out, 3))
+print(json.dumps({"calls": calls, "doc": json.loads(out.read_text())}))
+"""
 
 
-def test_anomaly_a1_failed_load_markets_is_never_retried(monkeypatch, tmp_path):
+def _run(tmp_path, behaviour):
+    script = tmp_path / "runner.py"
+    script.write_text(RUNNER)
+    try:
+        done = subprocess.run([sys.executable, str(script), str(ROOT), str(tmp_path / "books.json"),
+                               json.dumps(behaviour)], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("collect() n'a pas rendu la main en 60 s (bloqué)")
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout)
+
+
+def test_anomaly_a1_failed_load_markets_is_never_retried(tmp_path):
     """A1 (main) : un échec unique de load_markets laisse la plateforme en erreur jusqu'au redémarrage.
     Le témoin R5 tente trois fois puis abandonne ; aucun des deux ne retente ensuite."""
-    _install_fake(monkeypatch, {"binanceusdm": {"fail_load": True}})
-    doc = _run(tmp_path, 3)
-    assert FakeExchange.calls["binanceusdm"]["load_markets"] == 1
-    assert FakeExchange.calls["binanceusdm"]["watch"] == 0
+    out = _run(tmp_path, {"binanceusdm": {"fail_load": True}})
+    calls, doc = out["calls"], out["doc"]
+    assert calls["binanceusdm"]["load_markets"] == 1
+    assert calls["binanceusdm"]["watch"] == 0
     assert {doc["assets"][a]["binanceusdm"]["status"] for a in perp_depth.ASSETS} == {"ConnectionError"}
     assert all(doc["assets"][a]["okx"]["status"] == "ok" for a in perp_depth.ASSETS)
 
 
-def test_anomaly_a2_silent_stream_stays_ok_until_watch_timeout(monkeypatch, tmp_path):
+def test_anomaly_a2_silent_stream_stays_ok_until_watch_timeout(tmp_path):
     """A2 (main) : un flux muet garde status « ok » côté producteur ; seul received_ms vieillit. Ce test
     montre un âge > 1,5 s, pas l'affichage d'un carnet de 29 s : sur main, l'écran masque achats/ventes
     au-delà de 2 s mais affiche encore bid/ask/spread (voir snapshot_audit main_ui)."""
-    _install_fake(monkeypatch, {"mexc": {"stall_after": 1}})
-    doc = _run(tmp_path, 3)
+    doc = _run(tmp_path, {"mexc": {"stall_after": 1}})["doc"]
     cell = doc["assets"]["BTC"]["mexc"]
     assert cell["status"] == "ok"
     age_ms = doc["published_ms"] - cell["received_ms"]
