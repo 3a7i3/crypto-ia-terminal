@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from research.v04_r5 import cpu_bench, guard, proc_probe, snapshot_audit
+from research.v04_r5 import cpu_bench, events_audit, guard, proc_probe, snapshot_audit
 
 STAT_A = "cpu  1000 0 500 8000 400 0 100 0 0 0\ncpu0 1 1 1 1\n"
 STAT_B = "cpu  1600 0 700 8300 500 0 100 0 0 0\n"      # +800 occupé, +1200 total
@@ -97,12 +97,16 @@ def _row(load1, cand, other=0.5, cpu=4, prod_ok=True):
             "other_cores": other, "production_ok": prod_ok}
 
 
-def test_r5_like_sequence_stops_with_named_cause():
-    """Séquence SYNTHÉTIQUE inspirée de #690 (charge 3,1→4,64, candidat ≈0,88 cœur) ; sur 4 cœurs, l'arrêt
-    nomme « other » comme plus gros consommateur au lieu de « origine non attribuée »."""
+def _hist(rows):
+    return events_audit.historic_counter([{"load": r["load1"], "links": {"l": "OK"}} for r in rows])
+
+
+def test_proposed_policy_names_top_measured_consumer_not_a_cause():
+    """Séquence SYNTHÉTIQUE. La politique proposée nomme le plus gros consommateur mesuré ; ce n'est pas
+    une attribution causale (contre-revue, point 3)."""
     loads = [3.1, 3.3, 3.6, 3.8, 4.0, 4.2, 4.4, 4.64]
     rows = [_row(load, 0.88, other=2.5) for load in loads]
-    assert guard.legacy_r5_rule(rows) == 7
+    assert _hist(rows)["stopped_at"] == 7
     r = guard.evaluate(rows, BUDGET)
     assert r["action"] == "STOP_CANDIDATE" and r["stopped_at_index"] == 7
     assert r["stop_reasons"] == ["HOST_PRESSURE"] and r["stop_top_consumers"] == ["other"]
@@ -111,7 +115,7 @@ def test_r5_like_sequence_stops_with_named_cause():
 
 def test_same_raw_load_means_different_things_on_different_core_counts():
     rows8 = [_row(4.64, 0.88, cpu=8)] * 8
-    assert guard.legacy_r5_rule(rows8) == 7                     # l'ancienne règle s'arrête
+    assert _hist(rows8)["stopped_at"] == 7                       # la règle historique s'arrête
     assert guard.evaluate(rows8, BUDGET)["action"] == "CONTINUE"  # 0,58 par cœur < 0,75
 
 
@@ -134,39 +138,64 @@ def test_there_is_no_restart_action():
     assert {guard.evaluate([_row(9, 2)] * 8, BUDGET)["action"]} <= {"STOP_CANDIDATE", "CONTINUE"}
 
 
-# --- snapshot_audit -----------------------------------------------------------------------------
+# --- snapshot_audit (politiques nommées, révision A-R1) ----------------------------------------
 
-def _doc(t, mexc_age=100, binance="ExchangeNotAvailable", http=200):
-    def ok(age):
-        return {"status": "ok", "received_ms": t - age, "buy": 1.0, "sell": 1.0}
-    body = {"published_ms": t, "assets": {"BTC": {"okx": ok(50), "mexc": ok(mexc_age),
-                                                  "binanceusdm": {"status": binance}}}}
-    return json.dumps({"captured_ms": t, "http_status": http, "body": body if http == 200 else None}) + "\n"
+REF = '["book/1","okx","BTC/USDT:USDT","' + "a" * 32 + '",1,1,null]'
 
 
-def test_audit_separates_http_availability_from_data_validity_and_counts_episodes():
-    lines = [_doc(t) for t in range(0, 60_000, 1000)]                      # préchauffage exclu
-    lines += [_doc(60_000 + i * 1000, mexc_age=30_000 if 10 <= i < 20 or 40 <= i < 45 else 100)
-              for i in range(60)]
-    lines += [_doc(120_000, http=503)]
+def _ok(received, exchange=None, ref=REF):
+    return {"status": "ok", "received_ms": received, "exchange_ms": exchange, "bid": 1.0, "ask": 1.1,
+            "spread_bp": 5.0, "buy": 1.0, "sell": 1.0, "book_ref": ref}
+
+
+def test_r4_policy_matches_reviewer_counterexamples():
+    """Contre-revue point 2 : reçu 7 000 ou 10 001, référence 10 000 → plus jamais OK tous les deux."""
+    d = snapshot_audit.derive_r4
+    assert d(_ok(7000), "BTC", "okx", 10_000, 10_000) == "stale"
+    assert d(_ok(10_001), "BTC", "okx", 10_000, 10_001) == "future"
+    assert d(_ok(9000, exchange=7999), "BTC", "okx", 10_000, 10_000) == "stale"      # horloge source
+    assert d(_ok(9000, exchange=9001), "BTC", "okx", 10_000, 10_000) == "future"
+    assert d(_ok(9000), "BTC", "okx", 10_000, 10_000) == "ok"
+    assert d(_ok(9000, ref=None), "BTC", "okx", 10_000, 10_000) == "unverified"
+    assert d(_ok(9000), "BTC", "okx", 10_000, None) == "AGE_UNKNOWN"                # âge non recalculable
+
+
+def test_main_ui_policy_shows_prices_of_a_stale_book():
+    d = snapshot_audit.derive_main_ui
+    assert d(_ok(1000), "BTC", "okx", 0, 30_000) == "depth_masked_prices_shown"
+    assert d(_ok(50_000), "BTC", "okx", 0, 30_000) == "shown"                        # futur ramené à 0 s
+
+
+def test_audit_never_crashes_on_event_lines_and_keeps_unknown_age():
+    lines = ['[0,1,"start"]\n', json.dumps({"published_ms": 5, "assets": {"BTC": {"okx": _ok(4)}}}) + "\n",
+             json.dumps({"captured_ms": 10_000, "http_status": 200,
+                         "body": {"published_ms": 9_999, "assets": {"BTC": {"okx": _ok(9_500)}}}}) + "\n",
+             json.dumps({"captured_ms": 10_000, "http_status": 503, "body": None}) + "\n"]
     r = snapshot_audit.audit(lines)
-    assert r["http_status"] == {"200": 120, "503": 1}
-    assert r["records_after_warmup"] == 61
-    assert r["never_ok_pairs"] == ["BTC/binanceusdm"]
-    assert r["global_full_universe"] == {"NOT_OK": 61}                    # inatteignable avec Binance
-    assert r["global_without_never_ok_pairs"] == {"OK": 45, "NOT_OK": 16}
-    mexc = r["pairs"]["BTC/mexc"]
-    assert mexc["samples"]["STALE"] == 15                                   # 15 répétitions…
-    assert mexc["episodes"]["STALE"]["count"] == 2                          # …en 2 épisodes
-    assert mexc["episodes"]["STALE"]["longest_ms"] == 9000
-    assert r["pairs"]["BTC/okx"]["samples"]["UNREADABLE"] == 1
-    assert r["universe_size"] == 3
+    assert r["malformed_lines"] == 1
+    assert r["pairs"]["BTC/okx"] == {"AGE_UNKNOWN": 1, "ok": 1}
+    assert r["http_status"] == {"200": 1, "503": 1, "raw": 1}
 
 
-def test_ok_without_parseable_age_is_never_fresh():
-    assert snapshot_audit.derive({"status": "ok", "buy": 1, "sell": 1}, 1000, 10_000) == "STALE"
-    assert snapshot_audit.derive({"status": "ok", "received_ms": 999, "buy": None, "sell": 1}, 1000, 10_000) == "NO_DEPTH"
-    assert snapshot_audit.derive(None, 1000, 10_000) == "MISSING"
+def test_r4_mirror_matches_candidate_health_when_available():
+    """Test différentiel contre health.py du candidat, s'il est fourni localement (V04_HEALTH_DIR).
+    Ignoré en CI : le code du laboratoire n'est pas versionné dans le dépôt."""
+    import os
+    import sys
+    folder = os.environ.get("V04_HEALTH_DIR")
+    if not folder:
+        pytest.skip("V04_HEALTH_DIR non défini")
+    sys.path.insert(0, folder)
+    try:
+        import health
+    finally:
+        sys.path.remove(folder)
+    rows = [None, {"status": "TimeoutError"}, {"status": "bad name"}, _ok(7000), _ok(10_001), _ok(9000),
+            _ok(9000, 7999), _ok(9000, 9001), _ok(9000, 0), _ok(9000, ref=None), _ok(True),
+            dict(_ok(9000), bid=2.0), dict(_ok(9000), buy=-1.0), dict(_ok(9000), sell=None)]
+    for row in rows:
+        expected = health._row(row, "BTC", "okx", 10_000, 10_000)["status"]
+        assert snapshot_audit.derive_r4(row, "BTC", "okx", 10_000, 10_000) == expected, row
 
 
 # --- cpu_bench ----------------------------------------------------------------------------------

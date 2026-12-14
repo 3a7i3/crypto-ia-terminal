@@ -1,4 +1,9 @@
-"""Arrêt de protection attribué (#690 §3 : « budgets explicites et arrêt de protection conservé,
+"""PROPOSITION de politique future — ce n'est PAS la reproduction de la garde historique.
+La reproduction exacte du compteur commun R5 est `events_audit.historic_counter` (révision A-R1).
+Un seuil franchi ne prouve aucune causalité : cette politique nomme le plus gros consommateur MESURÉ,
+elle n'attribue pas une cause.
+
+Arrêt de protection attribué (#690 §3 : « budgets explicites et arrêt de protection conservé,
 aucun redémarrage automatique de l'essai »).
 
 La règle R5 observée (#690) arrêtait l'essai après huit contrôles successifs de loadavg > 3,0. Cette règle
@@ -78,14 +83,3 @@ def evaluate(rows: list[dict], budget: Budget) -> dict:
                         for c in window)}
     return {"action": "CONTINUE", "stopped_at_index": None, "checks": checks,
             "stop_reasons": [], "stop_top_consumers": [], "attributed": None}
-
-
-def legacy_r5_rule(rows: list[dict], threshold: float = 3.0, consecutive: int = 8) -> int | None:
-    """Règle R5 telle que décrite dans #690 : loadavg brut > seuil sur `consecutive` contrôles successifs.
-    Renvoie l'indice d'arrêt ou None. Ne nomme aucune cause."""
-    streak = 0
-    for index, row in enumerate(rows):
-        streak = streak + 1 if (row.get("load1") or 0) > threshold else 0
-        if streak >= consecutive:
-            return index
-    return None

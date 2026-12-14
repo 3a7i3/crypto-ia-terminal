@@ -1,16 +1,17 @@
 """Banc CPU hors ligne du traitement d'une mise à jour de carnet par `observability/perp_depth.py`.
 
-Question : le coût par mise à jour peut-il, à lui seul, expliquer ~0,88 cœur et des carnets périmés ?
-Le collecteur est UN processus asyncio : il ne peut dépasser ~1 cœur, et à l'approche de cette limite les
-messages attendent (file) — un carnet devient « périmé » par retard local, pas par la plateforme.
+DESCRIPTIF UNIQUEMENT (révision A-R1) : ce banc ne mesure pas la chaîne réelle (transport, décodage, TLS,
+ordonnancement) et n'exclut aucune cause historique. Une moyenne CPU ne borne ni les pointes ni les attentes
+d'E/S. R5.1C a mesuré sur le VPS un temps mural de measure() p95 1 578 µs / p99 3 071 µs, 50 à 100 fois
+au-dessus de ce banc synthétique : utiliser ces mesures réelles, pas ce banc, pour tout budget.
 
 Deux mesures, sur carnets synthétiques (aucun réseau) :
   1. `measure()` du collecteur de main (importé tel quel) : il parcourt TOUS les niveaux des deux côtés à
      chaque mise à jour, alors que la bande ±5 pb n'en concerne que quelques-uns.
   2. si ccxt est importable : application d'un delta par `OrderBook` de ccxt.pro (le coût réel dominant).
 Puis un modèle de file d'attente (récurrence de Lindley, arrivées de Poisson) donne la part de messages
-traités avec un retard > seuil pour un débit donné. Le débit réel de R5 n'est PAS connu : la sortie est une
-courbe, pas une estimation de R5.
+traités avec un retard > seuil pour un débit donné. Le modèle de file est une illustration, pas une
+estimation de R5.
 """
 from __future__ import annotations
 

@@ -1,8 +1,8 @@
-"""V04-R5 · caractérisation du collecteur de main (`observability/perp_depth.py`), sans réseau.
+"""V04-R5 · caractérisation du collecteur de MAIN (`observability/perp_depth.py`, blob 8d1d6f83), sans réseau.
 
-Ces tests DÉCRIVENT le comportement actuel du code de main (celui que lit la production selon #690) ;
-ils ne le corrigent pas. Le candidat R4 n'est pas dans le dépôt : ses corrections éventuelles (R2 reprise,
-R4 fraîcheur) ne sont pas couvertes ici. Chaque test nomme l'anomalie qu'il établit.
+Portée (révision A-R1) : ces tests décrivent main SEULEMENT. Ils ne disent rien du témoin R5 (blob ebcc46cc :
+trois tentatives de chargement puis abandon, validation InvalidBook, lecteur R4 à 2 s) ni du service installé,
+dont la version n'est pas établie. Ils ne démontrent pas la cause de l'indisponibilité Binance.
 """
 import asyncio
 import json
@@ -66,8 +66,8 @@ def _run(tmp_path, seconds):
 
 
 def test_anomaly_a1_failed_load_markets_is_never_retried(monkeypatch, tmp_path):
-    """A1 : si load_markets échoue une fois (ex. blocage géographique, panne réseau au démarrage), la
-    plateforme reste en erreur jusqu'au redémarrage du processus : aucune nouvelle tentative."""
+    """A1 (main) : un échec unique de load_markets laisse la plateforme en erreur jusqu'au redémarrage.
+    Le témoin R5 tente trois fois puis abandonne ; aucun des deux ne retente ensuite."""
     _install_fake(monkeypatch, {"binanceusdm": {"fail_load": True}})
     doc = _run(tmp_path, 3)
     assert FakeExchange.calls["binanceusdm"]["load_markets"] == 1
@@ -77,8 +77,9 @@ def test_anomaly_a1_failed_load_markets_is_never_retried(monkeypatch, tmp_path):
 
 
 def test_anomaly_a2_silent_stream_stays_ok_until_watch_timeout(monkeypatch, tmp_path):
-    """A2 : un flux qui se tait garde status « ok » ; seule l'horodatage received_ms vieillit. Le producteur
-    ne périme rien avant le délai de 30 s de wait_for : la fraîcheur dépend entièrement du lecteur."""
+    """A2 (main) : un flux muet garde status « ok » côté producteur ; seul received_ms vieillit. Ce test
+    montre un âge > 1,5 s, pas l'affichage d'un carnet de 29 s : sur main, l'écran masque achats/ventes
+    au-delà de 2 s mais affiche encore bid/ask/spread (voir snapshot_audit main_ui)."""
     _install_fake(monkeypatch, {"mexc": {"stall_after": 1}})
     doc = _run(tmp_path, 3)
     cell = doc["assets"]["BTC"]["mexc"]
@@ -103,7 +104,8 @@ def test_band_truncated_side_is_unknown_not_zero():
 
 
 def test_measure_scans_whole_book_each_update():
-    """A4 (coût) : measure() parcourt tous les niveaux, y compris hors bande. Mesuré par cpu_bench."""
+    """A4 (main et témoin R5) : la somme parcourt tous les niveaux. Le témoin R5.1 et R5.1B arrêtent la
+    somme à la bande mais valident toujours tous les niveaux (_validate_side)."""
     seen = []
 
     class Spy(list):
