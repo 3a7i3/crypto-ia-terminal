@@ -936,6 +936,10 @@ def get_paper_order_history(epoch: str, kind: str, identifier: str):
 
 @app.get("/api/operator/v1/meo/perp-depth")
 def get_perp_depth():
+    import json
+    import time
+    from observability.operator_api.depth_freshness import annotate
+
     path = Path(os.environ.get("MEO_PERP_DEPTH_PATH", "/var/lib/cat-meo-overview/perp-depth.json"))
     headers = {"Cache-Control": "no-store"}
     try:
@@ -943,9 +947,10 @@ def get_perp_depth():
             data = stream.read(128001)
         if len(data) > 128000:
             raise ValueError("oversize snapshot")
-    except (OSError, ValueError):
+        doc = json.loads(data)
+        return JSONResponse(annotate(doc, time.time_ns() // 1_000_000), headers=headers)
+    except (OSError, ValueError, RecursionError, OverflowError):
         return JSONResponse({"error_code": "DEPTH_UNAVAILABLE"}, status_code=503, headers=headers)
-    return Response(data, media_type="application/json", headers=headers)
 
 
 @app.get("/api/operator/v1/meo/indicators")
