@@ -1,13 +1,15 @@
 import {useEffect,useState} from "react";
 import {MeoIndicators} from "./MeoIndicators";
 import "./asset-market.css";
+import {MAX_AGE_MS,currentAge,reasonLabel,requestStart,sinceLabel,type Served} from "../lib/depthAge";
 
 const names:Record<string,string>={okx:"OKX",bitget:"Bitget",gate:"Gate",kucoinfutures:"KuCoin",htx:"HTX",bitfinex:"Bitfinex",mexc:"MEXC",binanceusdm:"Binance"};
 const tabs=["Vue globale","Profondeur","Flux","Historique"];
 type Band=[number,number,number]|null;
 type Book={status:string;bid:number;ask:number;received_ms:number;buy:number|null;sell:number|null;
+  age_ms?:number;since_ms?:number;attempt?:number;exhausted?:boolean;
   bands?:Record<string,[Band,Band]>;flow?:{buy:number;sell:number;count:number;end:number}};
-type Frame={published_ms:number;assets:Record<string,Record<string,Book>>};
+type Frame={published_ms:number;assets:Record<string,Record<string,Book>>;served?:Served};
 const fmt=(x:number,d=6)=>Number.isFinite(x)?x.toLocaleString("fr-FR",{maximumFractionDigits:d}):"—";
 const qty=(x:number)=>new Intl.NumberFormat("fr-FR",{notation:"compact",maximumFractionDigits:2}).format(x);
 const utc=(t:number)=>new Date(t).toISOString().slice(11,19);
@@ -15,12 +17,14 @@ const median=(xs:number[])=>{
  const v=[...xs].sort((a,b)=>a-b),m=Math.floor(v.length/2);
  return (v[m]+v[Math.floor((v.length-1)/2)])/2;
 };
-function status(b:Book|undefined,now:number){
- if(!b||b.status!=="ok")return b?.status==="pending"?"En attente":"Indisponible";
- if(!Number.isFinite(b.received_ms)||!(b.bid>0 && b.ask>b.bid && Number.isFinite(b.ask)))return "Invalide";
- if(b.received_ms>now)return "Horloge";
- return now-b.received_ms>2000?"Périmé":"";
+// age : âge prudent (contrat perp-depth/2) ou écart d'horloges historique (ancien contrat).
+function status(b:Book|undefined,age:number|null){
+ if(!b||b.status!=="ok")return reasonLabel(b);
+ if(!Number.isFinite(b.received_ms)||!(b.bid>0 && b.ask>b.bid && Number.isFinite(b.ask))||age===null)return "Invalide";
+ if(age<0)return "Horloge";
+ return age>MAX_AGE_MS?"Périmé":"";
 }
+const servedAge=(b:Book|undefined,f:Frame)=>b&&typeof b.age_ms==="number"?b.age_ms:b?f.published_ms-b.received_ms:null;
 function side(b:Book,bp:number,i:0|1):Band{
  const x=b.bands?.[String(bp)]?.[i];
  if(x!==undefined)return x;
@@ -37,27 +41,34 @@ export function AssetMarket(){
   let timer:number;
   const beat=window.setInterval(()=>tick(Date.now()),500);
   async function refresh(){
+   const served=requestStart();
    try{
     const r=await fetch("/api/operator/v1/meo/perp-depth",{cache:"no-store",signal:AbortSignal.any([ctl.signal,AbortSignal.timeout(4000)])});
     if(!r.ok)throw Error();
     const f:Frame=await r.json();
-    if(!f.assets||!Number.isSafeInteger(f.published_ms)||f.published_ms<=0||f.published_ms>Date.now()+2000)throw Error();
+    // perp-depth/2 : le serveur a déjà refusé le futur et le périmé ; ne pas juger sa date avec l'horloge du téléphone.
+    const v2=(f as {schema?:unknown}).schema==="perp-depth/2";
+    if(!f.assets||!Number.isSafeInteger(f.published_ms)||f.published_ms<=0||(!v2&&f.published_ms>Date.now()+2000))throw Error();
     if(ctl.signal.aborted)return;
-    set(prev=>prev.length && prev[0].published_ms>=f.published_ms?prev:[f,...prev.slice(0,299)]);
+    set(prev=>prev.length && prev[0].published_ms>=f.published_ms?prev:[{...f,served},...prev.slice(0,299)]);
     tick(Date.now());fail(false);
    }catch{if(!ctl.signal.aborted)fail(true);}
    if(!ctl.signal.aborted)timer=window.setTimeout(refresh,1000);
   }
+  // Retour au premier plan : réévaluer tout de suite l'âge et relire sans attendre le minuteur.
+  const wake=()=>{if(document.visibilityState==="visible"&&!ctl.signal.aborted){tick(Date.now());clearTimeout(timer);void refresh();}};
+  document.addEventListener("visibilitychange",wake);
   void refresh();
-  return ()=>{ctl.abort();clearTimeout(timer);clearInterval(beat);};
+  return ()=>{ctl.abort();clearTimeout(timer);clearInterval(beat);document.removeEventListener("visibilitychange",wake);};
  },[]);
  const books=frames[0]?.assets[asset]??{};
  const ids=Object.keys(names);
- const good=ids.filter(k=>!failed&&!status(books[k],now));
+ const ageOf=(k:string)=>books[k]?currentAge(books[k],frames[0]?.served,now):null;
+ const good=ids.filter(k=>!failed&&!status(books[k],ageOf(k)));
  const mids=good.map(k=>(books[k].ask+books[k].bid)/2);
  const history=frames.flatMap(f=>{
   const all=f.assets[asset]??{};
-  const keys=ids.filter(k=>!status(all[k],f.published_ms));
+  const keys=ids.filter(k=>!status(all[k],servedAge(all[k],f)));
   return keys.length?[{t:f.published_ms,n:keys.length,mid:median(keys.map(k=>(all[k].bid+all[k].ask)/2)),all,keys}]:[];
  });
  const latest=history[0];
@@ -93,19 +104,19 @@ export function AssetMarket(){
   {tab!==3?<div className="am-list">
    <div className="am-line"><small>Source</small><small>{label}</small><small>{tab===0?"Écart pb":"Ventes"}</small><small>{tab===2?"Delta":"Âge"}</small></div>
    {ids.map(k=>{
-    const b=books[k],reason=failed?"Interrompu":status(b,now);
+    const b=books[k],reason=failed?"Interrompu":status(b,ageOf(k));
     const flow=b?.flow,age=flow?now-flow.end:Infinity;
     const err=tab===2?failed?"Interrompu":!flow?"Flux non reçu":!Number.isFinite(age)||age>10000||age<0?"Flux hors délai":"":reason;
-    if(err)return <div className="am-line" key={k}><b>{names[k]}</b><span className="am-off">{err}</span></div>;
+    if(err)return <div className="am-line" key={k}><b>{names[k]}</b><span className="am-off">{err}{!failed&&tab!==2&&b&&b.status!=="ok"?sinceLabel(b.since_ms):""}</span></div>;
     const buy=side(b,bp,0),sell=side(b,bp,1);
     const amount=(v:Band)=>v?qty(v[0]):b.bands?.[bp]||bp===5?"Partiel":"—";
     return <details key={asset+tab+k}><summary className="am-line"><b>{names[k]}</b>
      {tab===0?<><span>{fmt((b.bid+b.ask)/2)}</span><span>{fmt((b.ask-b.bid)*20000/(b.ask+b.bid),2)}</span></>:<>
       <span className="am-up">{tab===2?qty(flow!.buy):amount(buy)}</span>
       <span className="am-down">{tab===2?qty(flow!.sell):amount(sell)}</span></>}
-     <span>{tab===2?qty(flow!.buy-flow!.sell):fmt((now-b.received_ms)/1000,1)+" s"}</span></summary>
+     <span>{tab===2?qty(flow!.buy-flow!.sell):fmt((ageOf(k)??0)/1000,1)+" s"}</span></summary>
      {tab===2?<p>{flow!.count} transactions · fin {utc(flow!.end)} UTC · couverture non certifiée</p>:<>
-      <p>Bid {fmt(b.bid)} · Ask {fmt(b.ask)} · {utc(b.received_ms)} UTC</p>
+      <p>Bid {fmt(b.bid)} · Ask {fmt(b.ask)} · {utc(b.received_ms)} UTC{b.since_ms?" · utilisable"+sinceLabel(b.since_ms):""}</p>
       {tab===1&&[buy,sell].map((x,i)=><p key={i}>{i?"Vente":"Achat"} · {x?.[1]?fmt(x[2])+" "+asset+" à "+fmt(x[1])+" USDT":"niveau non disponible"}</p>)}</>}
     </details>;
    })}

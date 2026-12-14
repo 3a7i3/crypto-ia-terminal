@@ -1,0 +1,29 @@
+# CAT V04-FINAL — modèle versionné de l'unité du collecteur de profondeur perp (observability/perp_depth.py).
+# MODÈLE, PAS UNE UNITÉ INSTALLABLE : les champs @@…@@ sont inconnus du dépôt et DOIVENT être relevés sur
+# cat-operators (systemctl cat cat-meo-perp-depth.service) avant toute substitution. Rien ici n'est déployé.
+# Valeurs observées sur l'hôte et consignées dans le kit V04-FINAL (INDEX.md, 14/12/2026), à recontrôler :
+#   CPUQuota 75 %, MemoryMax 1 200 Mio, RuntimeMaxSec 6 h, Restart always, délai 20 s, SIGTERM, TimeoutStopSec 90 s.
+# Le compte doit être celui de crypto-operator-api.service (fichier 0600 lu par l'API, kit INDEX.md).
+[Unit]
+Description=CAT MEO profondeur perp publique (5 actifs x 8 plateformes, lecture seule)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@@USER_IDENTIQUE_A_L_API@@
+Group=@@GROUPE_IDENTIQUE_A_L_API@@
+WorkingDirectory=@@RELEASE_DIR@@
+# Python du laboratoire ccxt (version ccxt à relever). Mêmes options que deploy/operator_meo/install.sh.
+ExecStart=@@PYTHON_CCXT_PRO@@ -B -s -E -m observability.perp_depth /var/lib/cat-meo-depth/books.json
+Restart=always
+RestartSec=20s
+RuntimeMaxSec=6h
+KillSignal=SIGTERM
+TimeoutStopSec=90s
+CPUQuota=75%
+MemoryMax=1200M
+# Aucun durcissement supplémentaire ici : les options non observées sur l'hôte ne sont pas inventées.
+
+[Install]
+WantedBy=multi-user.target
