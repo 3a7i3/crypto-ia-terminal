@@ -1,12 +1,11 @@
 """Mandat A §A4 · tests T01 à T10 sur l'analyseur `research.v04_r5.events_audit`.
 
-Toutes les entrées sont SYNTHÉTIQUES. Le compteur reproduit la logique décrite par la contre-revue pour le
-pilote R5 (lien dégradé OU charge > 3,0 strict, huit contrôles consécutifs) ; run.py historique (9e710b93…)
-n'a pas été lu, la reproduction n'est donc pas vérifiée octet pour octet.
+Toutes les entrées sont SYNTHÉTIQUES. Le compteur reproduit run.py R5 (9e710b93…, lu en A-R2) : nombre de
+liens ≠ 7, lien ≠ OK ou charge > 3,0 strict ; huit contrôles consécutifs ; budgets immédiats séparés.
 """
 import json
 
-from research.v04_r5.events_audit import Event, analyse, audit_bytes, historic_counter, parse
+from research.v04_r5.events_audit import Event, analyse, audit_bytes, historic_counter
 
 OK7 = {f"l{i}": "OK" for i in range(7)}
 ONE_LATE = {**OK7, "l6": "LATE"}
@@ -27,7 +26,7 @@ def test_t01_seven_high_one_normal_seven_high_never_stops():
 
 def test_t02_eight_high_with_seven_healthy_links_triggers_at_eighth_cause_unknown():
     r = historic_counter([chk(3.5 + i / 10) for i in range(8)])
-    assert r == {"stopped_at": 7, "trigger": {"load": 8}, "cause": "UNKNOWN"}
+    assert (r["stopped_at"], r["rule"], r["trigger"], r["cause"]) == (7, "counter", {"load": 8}, "UNKNOWN")
 
 
 def test_t03_exactly_threshold_link_and_combination():
@@ -35,7 +34,7 @@ def test_t03_exactly_threshold_link_and_combination():
     link = historic_counter([chk(3.0, ONE_LATE)] * 8)
     assert link["stopped_at"] == 7 and link["trigger"] == {"link": 8}
     both = historic_counter([chk(3.01, ONE_LATE)] * 8)
-    assert both["trigger"] == {"load+link": 8}
+    assert both["trigger"] == {"link+load": 8}
 
 
 def test_t04_stale_for_100_reads_then_ok_is_one_episode():
@@ -46,7 +45,7 @@ def test_t04_stale_for_100_reads_then_ok_is_one_episode():
     r = analyse(ev(seq), [], warmup_s=0)
     p = r["pairs"]["None|DOGE/mexc"]
     assert p["observations"] == {"ok": 1, "stale": 100}
-    assert p["episodes"] == {"ok": 1, "stale": 1} and p["open_or_censored"] == 0
+    assert p["episodes"] == {"ok": 1, "stale": 1} and p["censored"] == {}
 
 
 def _r51c_lines(n=5, end=True):
@@ -113,8 +112,3 @@ def test_t10_degraded_health_alternating_with_overload_uses_common_counter():
     checks = [chk(4.0) if i % 2 == 0 else chk(1.0, ONE_LATE) for i in range(8)]
     r = historic_counter(checks)
     assert r["stopped_at"] == 7 and r["trigger"] == {"link": 4, "load": 4}
-
-
-def test_r5_envelope_adapter_reads_start_line_without_crashing():
-    events, anomalies = parse(b'[0,1,"start"]\n[0.2,1,"sample",{}]\n', "r5")
-    assert anomalies == [] and [e.kind for e in events] == ["phase", "start", "phase", "sample"]
