@@ -1,0 +1,102 @@
+[
+ {
+  "ok": true,
+  "msg": "360px : huit lignes de plateformes"
+ },
+ {
+  "ok": true,
+  "msg": "360px : Binance indisponible avec motif court et « depuis »"
+ },
+ {
+  "ok": true,
+  "msg": "360px : aucune ligne non OK n'affiche d'âge ni de prix"
+ },
+ {
+  "ok": true,
+  "msg": "360px direct: pas de débordement horizontal (360 ≤ 360)"
+ },
+ {
+  "ok": true,
+  "msg": "360px : carnet OKX utilisable « depuis »"
+ },
+ {
+  "ok": true,
+  "msg": "360px : requête suspendue → aucun prix affiché (1 requête(s) bloquée(s))"
+ },
+ {
+  "ok": true,
+  "msg": "360px : lignes fraîches devenues « Périmé »"
+ },
+ {
+  "ok": true,
+  "msg": "360px : hors ligne → 8 lignes « Interrompu »"
+ },
+ {
+  "ok": true,
+  "msg": "360px : retour au premier plan → relecture (4 → 5)"
+ },
+ {
+  "ok": true,
+  "msg": "360px : horloge téléphone +1 h → sources fraîches toujours affichées"
+ },
+ {
+  "ok": true,
+  "msg": "360px : horloge téléphone −1 h → sources fraîches toujours affichées"
+ },
+ {
+  "ok": true,
+  "msg": "412px : huit lignes de plateformes"
+ },
+ {
+  "ok": true,
+  "msg": "412px : Binance indisponible avec motif court et « depuis »"
+ },
+ {
+  "ok": true,
+  "msg": "412px : aucune ligne non OK n'affiche d'âge ni de prix"
+ },
+ {
+  "ok": true,
+  "msg": "412px direct: pas de débordement horizontal (412 ≤ 412)"
+ },
+ {
+  "ok": true,
+  "msg": "412px : carnet OKX utilisable « depuis »"
+ },
+ {
+  "ok": true,
+  "msg": "412px : requête suspendue → aucun prix affiché (1 requête(s) bloquée(s))"
+ },
+ {
+  "ok": true,
+  "msg": "412px : lignes fraîches devenues « Périmé »"
+ },
+ {
+  "ok": true,
+  "msg": "412px : hors ligne → 8 lignes « Interrompu »"
+ },
+ {
+  "ok": true,
+  "msg": "412px : retour au premier plan → relecture (4 → 5)"
+ },
+ {
+  "ok": true,
+  "msg": "412px : horloge téléphone +1 h → sources fraîches toujours affichées"
+ },
+ {
+  "ok": true,
+  "msg": "412px : horloge téléphone −1 h → sources fraîches toujours affichées"
+ },
+ {
+  "ok": true,
+  "msg": "collecteur arrêté → 503 DEPTH_UNAVAILABLE / UNLOCKED"
+ },
+ {
+  "ok": true,
+  "msg": "collecteur arrêté → aucun prix affiché"
+ },
+ {
+  "ok": true,
+  "msg": "chain-health : sept liens inchangés"
+ }
+]

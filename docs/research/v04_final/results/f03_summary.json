@@ -1,0 +1,41 @@
+{
+ "candidate": {
+  "accepted": 81,
+  "rejected": {}
+ },
+ "canonical_sha256": "06cae9f8d11e5d430e095aa69493568ad4c943738a0eb9bf693b078168f4110f",
+ "clock": {
+  "basis": "capture monotonic seconds",
+  "origin_ms": 1797260000000
+ },
+ "different_rows": [],
+ "entries": 81,
+ "equal_rows": 81,
+ "inputs_sha256": {
+  "preuves/OKX.jsonl": "e3a7480517f2ac7b8d5ba1b6777df3dbbd83274bc583623e4d7b75a9ca94a9fe",
+  "preuves/reference-R5.py": "0a6aa441c25813d8d55852a69cd308ff30203aa61217f672b6a56c6468298459"
+ },
+ "pipeline": {
+  "generations": [
+   1
+  ],
+  "identical_across_runs": true,
+  "partial_bands": 0,
+  "rows": 81,
+  "stats": {
+   "accepted": 81,
+   "arrivals": 81,
+   "connects": 1,
+   "errors": 0,
+   "rejected": 0
+  }
+ },
+ "reference": {
+  "accepted": 81,
+  "rejected": {}
+ },
+ "second_pass_identical": true,
+ "volatile_fields_excluded": [
+  "pipeline[].book_ref.session (uuid4 drawn per run)"
+ ]
+}

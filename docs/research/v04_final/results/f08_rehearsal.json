@@ -1,0 +1,374 @@
+{
+ "timeline": [
+  {
+   "t_s": 0.093,
+   "step": "freeze",
+   "old": "d5049bd210c4",
+   "new": "worktree",
+   "old_perp_depth_sha256": "eddd219bfbe09bba85ccac316e5737b22bda75092f057f2477ae3bb68da638cd",
+   "new_perp_depth_sha256": "6df8ad235feb72c3f215565485701484ac3f6d59c977347c5b31ca71173ba879",
+   "old_app_sha256": "8be49254534fc10ab2ebfef13359a1a45ba030aca14d6560b98cce098c795a22",
+   "new_app_sha256": "e3b757828c2a7571cfadffd82e146fadf16af5202c96403a2c2167a2bcd77fcf"
+  },
+  {
+   "t_s": 1.783,
+   "step": "baseline old collector + old API",
+   "first_publication_s": 1.105,
+   "links": [
+    200,
+    [
+     "meo_btc",
+     "meo_live",
+     "meo_overview",
+     "meo_states",
+     "pilote_tick",
+     "pilote_state",
+     "disks"
+    ]
+   ]
+  },
+  {
+   "t_s": 3.784,
+   "step": "cycle 1: try new collector while old still writes"
+  },
+  {
+   "t_s": 6.371,
+   "step": "intruder refused",
+   "returncode": 1,
+   "stderr_tail": [
+    "ARRÊT : /tmp/ev2/sandbox/var/lib/cat-meo-depth/books.json est encore remplacé par un autre processus"
+   ]
+  },
+  {
+   "t_s": 6.546,
+   "step": "stop old API",
+   "exit_s": 0.175,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  },
+  {
+   "t_s": 7.028,
+   "step": "new API up on legacy producer",
+   "links": [
+    200,
+    [
+     "meo_btc",
+     "meo_live",
+     "meo_overview",
+     "meo_states",
+     "pilote_tick",
+     "pilote_state",
+     "disks"
+    ]
+   ],
+   "code": 503,
+   "cause": "UNLOCKED"
+  },
+  {
+   "t_s": 7.029,
+   "step": "stop old collector",
+   "exit_s": 0.001,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  },
+  {
+   "t_s": 10.648,
+   "step": "new collector first publication",
+   "first_publication_s": 3.615,
+   "within_90s": true,
+   "perp_depth": 200
+  },
+  {
+   "t_s": 13.648,
+   "step": "cycle 1: rollback"
+  },
+  {
+   "t_s": 13.681,
+   "step": "stop new collector",
+   "exit_s": 0.033,
+   "returncode": 0,
+   "confirmed_exit": true,
+   "stderr_tail": [
+    "arrêt demandé : ressources libérées"
+   ]
+  },
+  {
+   "t_s": 13.684,
+   "step": "no writer left; new reader refuses the last snapshot",
+   "code": 503,
+   "cause": "UNLOCKED"
+  },
+  {
+   "t_s": 14.789,
+   "step": "old collector fresh publication",
+   "first_publication_s": 1.105
+  },
+  {
+   "t_s": 14.896,
+   "step": "stop new API",
+   "exit_s": 0.107,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  },
+  {
+   "t_s": 15.373,
+   "step": "old API restored",
+   "links": [
+    200,
+    [
+     "meo_btc",
+     "meo_live",
+     "meo_overview",
+     "meo_states",
+     "pilote_tick",
+     "pilote_state",
+     "disks"
+    ]
+   ],
+   "perp_depth": 200
+  },
+  {
+   "t_s": 17.373,
+   "step": "cycle 2: try new collector while old still writes"
+  },
+  {
+   "t_s": 19.964,
+   "step": "intruder refused",
+   "returncode": 1,
+   "stderr_tail": [
+    "ARRÊT : /tmp/ev2/sandbox/var/lib/cat-meo-depth/books.json est encore remplacé par un autre processus"
+   ]
+  },
+  {
+   "t_s": 20.171,
+   "step": "stop old API",
+   "exit_s": 0.207,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  },
+  {
+   "t_s": 20.708,
+   "step": "new API up on legacy producer",
+   "links": [
+    200,
+    [
+     "meo_btc",
+     "meo_live",
+     "meo_overview",
+     "meo_states",
+     "pilote_tick",
+     "pilote_state",
+     "disks"
+    ]
+   ],
+   "code": 503,
+   "cause": "UNLOCKED"
+  },
+  {
+   "t_s": 20.711,
+   "step": "stop old collector",
+   "exit_s": 0.002,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  },
+  {
+   "t_s": 24.334,
+   "step": "new collector first publication",
+   "first_publication_s": 3.619,
+   "within_90s": true,
+   "perp_depth": 200
+  },
+  {
+   "t_s": 27.334,
+   "step": "cycle 2: rollback"
+  },
+  {
+   "t_s": 27.348,
+   "step": "stop new collector",
+   "exit_s": 0.014,
+   "returncode": 0,
+   "confirmed_exit": true,
+   "stderr_tail": [
+    "arrêt demandé : ressources libérées"
+   ]
+  },
+  {
+   "t_s": 27.35,
+   "step": "no writer left; new reader refuses the last snapshot",
+   "code": 503,
+   "cause": "UNLOCKED"
+  },
+  {
+   "t_s": 28.405,
+   "step": "old collector fresh publication",
+   "first_publication_s": 1.054
+  },
+  {
+   "t_s": 28.584,
+   "step": "stop new API",
+   "exit_s": 0.179,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  },
+  {
+   "t_s": 29.012,
+   "step": "old API restored",
+   "links": [
+    200,
+    [
+     "meo_btc",
+     "meo_live",
+     "meo_overview",
+     "meo_states",
+     "pilote_tick",
+     "pilote_state",
+     "disks"
+    ]
+   ],
+   "perp_depth": 200
+  },
+  {
+   "t_s": 31.106,
+   "step": "stop old collector (end)",
+   "exit_s": 0.001,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  },
+  {
+   "t_s": 31.273,
+   "step": "stop old API (end)",
+   "exit_s": 0.167,
+   "returncode": -15,
+   "confirmed_exit": true,
+   "stderr_tail": []
+  }
+ ],
+ "windows": [
+  {
+   "code": 200,
+   "schema": "raw/1",
+   "cause": null,
+   "error": null,
+   "from_s": 1.783,
+   "until_s": 6.337,
+   "probes": 19
+  },
+  {
+   "code": null,
+   "schema": null,
+   "cause": null,
+   "error": "URLError",
+   "from_s": 6.589,
+   "until_s": 6.84,
+   "probes": 2
+  },
+  {
+   "code": 503,
+   "schema": null,
+   "cause": "UNLOCKED",
+   "error": null,
+   "from_s": 7.09,
+   "until_s": 10.372,
+   "probes": 14
+  },
+  {
+   "code": 200,
+   "schema": "perp-depth/2",
+   "cause": null,
+   "error": null,
+   "from_s": 10.625,
+   "until_s": 13.416,
+   "probes": 12
+  },
+  {
+   "code": 503,
+   "schema": null,
+   "cause": "UNLOCKED",
+   "error": null,
+   "from_s": 13.669,
+   "until_s": 14.68,
+   "probes": 5
+  },
+  {
+   "code": null,
+   "schema": null,
+   "cause": null,
+   "error": "URLError",
+   "from_s": 14.932,
+   "until_s": 15.183,
+   "probes": 2
+  },
+  {
+   "code": 200,
+   "schema": "raw/1",
+   "cause": null,
+   "error": null,
+   "from_s": 15.433,
+   "until_s": 19.984,
+   "probes": 19
+  },
+  {
+   "code": null,
+   "schema": null,
+   "cause": null,
+   "error": "URLError",
+   "from_s": 20.237,
+   "until_s": 20.487,
+   "probes": 2
+  },
+  {
+   "code": 503,
+   "schema": null,
+   "cause": "UNLOCKED",
+   "error": null,
+   "from_s": 20.738,
+   "until_s": 24.277,
+   "probes": 15
+  },
+  {
+   "code": 200,
+   "schema": "perp-depth/2",
+   "cause": null,
+   "error": null,
+   "from_s": 24.53,
+   "until_s": 27.317,
+   "probes": 12
+  },
+  {
+   "code": 503,
+   "schema": null,
+   "cause": "UNLOCKED",
+   "error": null,
+   "from_s": 27.571,
+   "until_s": 28.328,
+   "probes": 4
+  },
+  {
+   "code": null,
+   "schema": null,
+   "cause": null,
+   "error": "URLError",
+   "from_s": 28.58,
+   "until_s": 28.831,
+   "probes": 2
+  },
+  {
+   "code": 200,
+   "schema": "raw/1",
+   "cause": null,
+   "error": null,
+   "from_s": 29.082,
+   "until_s": 30.851,
+   "probes": 8
+  }
+ ],
+ "probes": 116,
+ "unsafe_200_from_unlocked": 0
+}

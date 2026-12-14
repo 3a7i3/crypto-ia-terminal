@@ -1,0 +1,227 @@
+{
+ "bench": {
+  "config": {
+   "cpus_visible": 4,
+   "levels_per_side": 400,
+   "python": "3.11.18",
+   "quota_cores": 0.75,
+   "quota_reproduced": true,
+   "seconds": 60.0
+  },
+  "cost": {
+   "cores": 0.095,
+   "cpu_s": 5.51,
+   "rss_peak_kib": 104676,
+   "throttled": {
+    "nr_periods": 602,
+    "nr_throttled": 7,
+    "throttled_time": 162653428
+   },
+   "wall_s": 57.995
+  },
+  "flow": {
+   "accepted": 24752,
+   "arrivals": 24752,
+   "by_venue": {
+    "binanceusdm": {
+     "accepted": 0,
+     "arrivals": 0,
+     "connects": 3,
+     "errors": 0,
+     "rejected": 0
+    },
+    "bitfinex": {
+     "accepted": 900,
+     "arrivals": 900,
+     "connects": 1,
+     "errors": 0,
+     "rejected": 0
+    },
+    "bitget": {
+     "accepted": 2495,
+     "arrivals": 2495,
+     "connects": 1,
+     "errors": 0,
+     "rejected": 0
+    },
+    "gate": {
+     "accepted": 1885,
+     "arrivals": 1885,
+     "connects": 1,
+     "errors": 0,
+     "rejected": 0
+    },
+    "htx": {
+     "accepted": 3876,
+     "arrivals": 3876,
+     "connects": 1,
+     "errors": 0,
+     "rejected": 0
+    },
+    "kucoinfutures": {
+     "accepted": 13111,
+     "arrivals": 13111,
+     "connects": 1,
+     "errors": 0,
+     "rejected": 0
+    },
+    "mexc": {
+     "accepted": 360,
+     "arrivals": 360,
+     "connects": 1,
+     "errors": 0,
+     "rejected": 0
+    },
+    "okx": {
+     "accepted": 2125,
+     "arrivals": 2125,
+     "connects": 1,
+     "errors": 0,
+     "rejected": 0
+    }
+   },
+   "errors": 0,
+   "note": "arrivals counted since process start; publication keeps only the last state",
+   "rejected": 0
+  },
+  "freshness": {
+   "ok_age_ms_p50_p95_p99": [
+    229,
+    1733,
+    1919
+   ],
+   "ok_by_venue": {
+    "binanceusdm": {
+     "of": 290,
+     "ok": 0
+    },
+    "bitfinex": {
+     "of": 290,
+     "ok": 290
+    },
+    "bitget": {
+     "of": 290,
+     "ok": 290
+    },
+    "gate": {
+     "of": 290,
+     "ok": 290
+    },
+    "htx": {
+     "of": 290,
+     "ok": 290
+    },
+    "kucoinfutures": {
+     "of": 290,
+     "ok": 290
+    },
+    "mexc": {
+     "of": 290,
+     "ok": 145
+    },
+    "okx": {
+     "of": 290,
+     "ok": 290
+    }
+   },
+   "pair_observations": 2320,
+   "reads": 60,
+   "states": {
+    "ExchangeNotAvailable": 290,
+    "ok": 1885,
+    "stale": 145
+   },
+   "unavailable": 2
+  },
+  "publication": {
+   "count": 60,
+   "interval_ms_p50_p95_p99": [
+    1002.6,
+    1009.9,
+    1775.3
+   ],
+   "max_ms": 1775.3
+  },
+  "shutdown": {
+   "counters": {
+    "binanceusdm": {
+     "closes_done": 3,
+     "closes_started": 3,
+     "created": 3,
+     "loads": 3,
+     "open_sessions": 0,
+     "watches": 0
+    },
+    "bitfinex": {
+     "closes_done": 1,
+     "closes_started": 1,
+     "created": 1,
+     "loads": 1,
+     "open_sessions": 0,
+     "watches": 910
+    },
+    "bitget": {
+     "closes_done": 1,
+     "closes_started": 1,
+     "created": 1,
+     "loads": 1,
+     "open_sessions": 0,
+     "watches": 2505
+    },
+    "gate": {
+     "closes_done": 1,
+     "closes_started": 1,
+     "created": 1,
+     "loads": 1,
+     "open_sessions": 0,
+     "watches": 1895
+    },
+    "htx": {
+     "closes_done": 1,
+     "closes_started": 1,
+     "created": 1,
+     "loads": 1,
+     "open_sessions": 0,
+     "watches": 3891
+    },
+    "kucoinfutures": {
+     "closes_done": 1,
+     "closes_started": 1,
+     "created": 1,
+     "loads": 1,
+     "open_sessions": 0,
+     "watches": 13136
+    },
+    "mexc": {
+     "closes_done": 1,
+     "closes_started": 1,
+     "created": 1,
+     "loads": 1,
+     "open_sessions": 0,
+     "watches": 365
+    },
+    "okx": {
+     "closes_done": 1,
+     "closes_started": 1,
+     "created": 1,
+     "loads": 1,
+     "open_sessions": 0,
+     "watches": 2135
+    }
+   },
+   "returncode": 0,
+   "sigterm_exit_s": 0.231,
+   "stderr_tail": [
+    "arr\u00eat demand\u00e9 : ressources lib\u00e9r\u00e9es"
+   ]
+  },
+  "startup": {
+   "first_valid_publication_s": 2.009
+  }
+ },
+ "race": {
+  "r4_no_collector": 4,
+  "reads": 3432,
+  "v04_unlocked": 0
+ }
+}
