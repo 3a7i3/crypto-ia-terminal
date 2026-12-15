@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../App";
 import { StorageCard, StorageView } from "../views/StorageView";
 import { validateStorageSnapshot } from "../lib/storage";
@@ -32,6 +32,8 @@ describe.skipIf(!available)("APP-STORAGE-01 real metadata producer/API/React", (
     window.history.replaceState({}, "", "/paper-live/system");
     vi.stubGlobal("fetch", vi.fn().mockImplementation(url => Promise.resolve(String(url).endsWith("/storage") ? response(fixture()) : response({ error_code: "SNAPSHOT_MISSING" }, false))));
     render(<App />);
+    // SYS-04: the tools placard mounts its views only once opened.
+    { const placard = await screen.findByTestId("fold-services"); placard.setAttribute("open", ""); fireEvent(placard, new Event("toggle")); }
     await waitFor(() => expect(screen.getByTestId("storage-view")).toHaveTextContent("Capture disponible"));
     expect(screen.queryByTestId("no-snapshot")).toBeNull();
     expect(fetch).not.toHaveBeenCalledWith("/api/operator/v1/snapshot", expect.anything());
