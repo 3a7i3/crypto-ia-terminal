@@ -88,7 +88,10 @@ try {
     });
     await page.goto(`${base}/paper-live/system`, { waitUntil: "networkidle" });
     // 2026-12-09 (simplification) : le stockage détaillé vit dans le pli « Archives » de Système.
+    // SYS-04 (2026-12-15) : le placard ne monte (et ne lit) ses vues qu'à l'ouverture ; attendre la réponse.
+    const read = page.waitForResponse(r => new URL(r.url()).pathname === "/api/operator/v1/storage").catch(() => null);
     await page.locator('[data-testid="fold-services"] > summary').click();
+    await read; await page.waitForLoadState("networkidle");
     const view = page.getByTestId("storage-view");
     await view.locator("summary").evaluateAll(nodes => nodes.forEach(n => n.click()));
     assert((await view.innerText()).includes(scenario.text), `storage/${scenario.name}/${width}: missing state`);
