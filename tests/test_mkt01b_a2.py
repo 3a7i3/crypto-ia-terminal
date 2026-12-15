@@ -12,7 +12,6 @@ import time
 from hashlib import sha256
 from pathlib import Path
 
-import pytest
 
 from research.decision_lab import inputs
 from research.decision_lab.collect import mdl_collect
@@ -65,7 +64,10 @@ def test_a01_statuses_are_distinct(tmp_path):
 def test_a01_cli_strict_exit_codes_and_compatible_line(tmp_path):
     cli = [sys.executable, "-I", str(ROOT / "research/decision_lab/collect/mdl_collect.py"), "archive-states"]
     src, dst = tmp_path / "src", tmp_path / "dst"
-    run = lambda *a: subprocess.run([*cli, "--src", str(src), "--dst", str(dst), *a], capture_output=True, text=True)
+
+    def run(*a):
+        return subprocess.run([*cli, "--src", str(src), "--dst", str(dst), *a], capture_output=True, text=True)
+
     r = run()  # sans --strict (minuterie HH:07 installée) : code 0 inchangé, mais le statut est écrit
     assert r.returncode == 0 and r.stdout.startswith("MDL-ARCHIVE-DEGRADED status=SOURCE_ABSENT")
     r = run("--strict")
