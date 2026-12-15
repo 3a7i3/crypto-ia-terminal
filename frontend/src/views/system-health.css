@@ -84,3 +84,6 @@
 .sh-home-text{flex:1;min-inline-size:0;overflow-wrap:anywhere}
 .sh-home .sh-stamp{margin:0}
 .sys .sys-placard{margin-top:12px}
+.sh-host{display:grid;gap:10px}
+.sh-host+.sh-host{border-top:1px dashed var(--ui-line);padding-top:10px}
+.sh-host h3 small{display:block;font-weight:400;font-size:13px;color:var(--ui-muted)}

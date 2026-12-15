@@ -174,7 +174,7 @@ export const V1_THRESHOLDS: Record<string, { id: string; ok: number; late: numbe
 };
 /** Tolérance d'horloge pour un horodatage postérieur au relevé (même règle que /hosts). */
 export const FUTURE_TOLERANCE_S = 60;
-export const V1_LIMIT = "API actuelle : chain-health/1 et indicateurs seulement ; ni état des unités ni redémarrages (SYS-06)";
+export const V1_LIMIT = "API actuelle : chain-health/1, indicateurs, carnets et scanner ; ni état des unités ni redémarrages (SYS-06)";
 
 const isoSeconds = (iso: string | null): number | null => {
   if (!iso) return null;
@@ -263,12 +263,74 @@ export function indicatorsObservation(ind: PassiveSnapshotState<IndicatorsHead>,
 
 /** Composants que l'API actuelle ne publie pas : visibles, jamais présumés sains. */
 export const V1_UNCOVERED: Observation[] = [
-  { id: "meo.depth", s: "UNCOVERED", why: "hors chain-health v1 · règle du contrat perp-depth non recopiée", facts: [["Couverture", "Accueil › Couverture du marché"], ["Cible", "system-health/2 (SYS-06)"]] },
   { id: "mdl.archive", s: "UNCOVERED", why: "aucune publication de santé (SYS-06)", facts: [["Criticité", "Entrée --meo-states du tick : intégrité scientifique"], ["Cible", "relevé passif des unités (SYS-06)"]] },
   { id: "mdl.factory", s: "UNCOVERED", why: "aucune publication de santé (SYS-06)", facts: [["Limite", "Journal privé non lisible par l'écran (et ne doit pas l'être)"]] },
-  { id: "tim.scanner", s: "UNCOVERED", why: "aucune publication de santé (SYS-06)", facts: [] },
   { id: "or.live", why: "inventorié, hors synthèse (D4) · criticité à déterminer", facts: [["Classement", "Hors synthèse (D4)"]] },
 ];
+
+// --- Carnets perpétuels : publication perp-depth/3, lue toutes les 2 min (en-tête seulement). ---------
+// Aucune règle n'est recopiée : chaque carnet publie sa propre fraîcheur (freshness, remaining_ms).
+export const DEPTH_ENDPOINT = "/api/operator/v1/meo/perp-depth?contract=3";
+export interface DepthHead { schema: "perp-depth/3"; published_ms: number; served_ms: number; assets: Record<string, Record<string, { freshness?: unknown; remaining_ms?: unknown }>> }
+export const validateDepthHead = (x: unknown): x is DepthHead => {
+  if (typeof x !== "object" || x === null || Array.isArray(x)) return false;
+  const d = x as Record<string, unknown>;
+  return d.schema === "perp-depth/3" && Number.isSafeInteger(d.published_ms) && Number.isSafeInteger(d.served_ms) &&
+    (d.published_ms as number) > 0 && (d.published_ms as number) <= (d.served_ms as number) &&
+    typeof d.assets === "object" && d.assets !== null && !Array.isArray(d.assets) &&
+    Object.values(d.assets).every(g => typeof g === "object" && g !== null && !Array.isArray(g));
+};
+const depthErrors: readonly string[] = ["DEPTH_UNAVAILABLE"];
+export function depthObservation(st: PassiveSnapshotState<DepthHead>): Observation {
+  const facts: [string, string][] = [["Source", "GET /meo/perp-depth?contract=3"], ["Validité", "Propre à chaque carnet (fraîcheur publiée par la source, non recopiée)"]];
+  if (st.status === "loading") return { id: "meo.depth", s: "UNKNOWN", why: "lecture en cours", facts };
+  if (st.status === "error") {
+    if (st.kind === "CONTRACT") return { id: "meo.depth", s: "UNCOVERED", why: "contrat perp-depth/3 non servi par l'API déployée", facts };
+    // 503 DEPTH_UNAVAILABLE : absente, illisible, future ou périmée selon le lecteur strict (cause non relayée ici).
+    if (st.kind === "SOURCE" || st.kind === "HTTP") return { id: "meo.depth", s: "UNAVAILABLE", why: `Aucune publication fraîche (${st.code})`, facts };
+    return { id: "meo.depth", s: "UNKNOWN", why: `Lecture impossible (${st.code})`, facts };
+  }
+  const rows = Object.values(st.snapshot.assets).flatMap(g => Object.values(g));
+  const fresh = rows.filter(r => r && r.freshness === "FRESH" && typeof r.remaining_ms === "number" && r.remaining_ms > 0);
+  const why = `${fresh.length}/${rows.length} carnets frais au relevé`;
+  facts.push(["Au relevé", why], ["Publication", `${Math.round((st.snapshot.served_ms - st.snapshot.published_ms) / 1000)} s avant le service`]);
+  if (!rows.length || !fresh.length) return { id: "meo.depth", s: "DEGRADED", why: rows.length ? "aucun carnet frais au relevé" : "publication vide", facts };
+  const remaining = Math.max(...fresh.map(r => r.remaining_ms as number)) / 1000;
+  return { id: "meo.depth", t: { age0: 0, ok: remaining, late: remaining }, why: fresh.length < rows.length ? why + " · couverture partielle" : why, facts };
+}
+
+// --- Univers scanner : le producteur publie sa propre borne de fraîcheur (freshness_max_age_ms). ------
+export const SCANNER_ENDPOINT = "/api/operator/v1/scanner-universe";
+export interface ScannerHead { product: "ScannerCommonUniverse"; status: string; computed_ms: number; served_ms?: number; freshness_max_age_ms: number;
+  sources: { market: string; collected_ms: number | null; current: boolean }[] }
+export const validateScannerHead = (x: unknown): x is ScannerHead => {
+  if (typeof x !== "object" || x === null || Array.isArray(x)) return false;
+  const d = x as Record<string, unknown>;
+  return d.product === "ScannerCommonUniverse" && typeof d.status === "string" && Number.isSafeInteger(d.computed_ms) &&
+    Number.isSafeInteger(d.freshness_max_age_ms) && (d.freshness_max_age_ms as number) > 0 &&
+    (d.served_ms === undefined || Number.isSafeInteger(d.served_ms)) && Array.isArray(d.sources) &&
+    d.sources.every(s => typeof s === "object" && s !== null && typeof (s as Record<string, unknown>).market === "string" &&
+      ((s as Record<string, unknown>).collected_ms === null || Number.isSafeInteger((s as Record<string, unknown>).collected_ms)));
+};
+const scannerErrors: readonly string[] = ["NOT_CONFIGURED", "MISSING", "INVALID_PATH", "INVALID_SCHEMA", "MALFORMED_JSON", "TOO_LARGE", "UNREADABLE", "CHANGED_DURING_READ"];
+export function scannerObservation(st: PassiveSnapshotState<ScannerHead>): Observation {
+  const facts: [string, string][] = [["Source", "GET /scanner-universe"]];
+  if (st.status === "loading") return { id: "tim.scanner", s: "UNKNOWN", why: "lecture en cours", facts };
+  if (st.status === "error") {
+    if (st.code === "NOT_CONFIGURED") return { id: "tim.scanner", s: "UNCOVERED", why: "publication non configurée sur l'API", facts };
+    if (st.kind === "CONTRACT" || ["INVALID_SCHEMA", "MALFORMED_JSON", "TOO_LARGE"].includes(st.code)) return { id: "tim.scanner", s: "INVALID", why: `Publication refusée (${st.code})`, facts };
+    if (st.kind === "SOURCE" || st.kind === "HTTP") return { id: "tim.scanner", s: "UNAVAILABLE", why: `Aucune publication (${st.code})`, facts };
+    return { id: "tim.scanner", s: "UNKNOWN", why: `Lecture impossible (${st.code})`, facts };
+  }
+  const d = st.snapshot, serverNow = d.served_ms ?? d.computed_ms, bound = d.freshness_max_age_ms / 1000;
+  facts.push(["Validité", `Borne publiée par le producteur : ${fmtAge(bound)}`], ["Statut publié", d.status]);
+  const ages = d.sources.map(s => s.collected_ms === null ? null : (serverNow - s.collected_ms) / 1000);
+  if (!ages.length || ages.some(a => a === null)) return { id: "tim.scanner", s: "UNKNOWN", why: "catalogue sans date de collecte", facts };
+  if ((ages as number[]).some(a => a < -FUTURE_TOLERANCE_S)) return { id: "tim.scanner", s: "INVALID", why: "date de collecte postérieure au service", facts };
+  if (d.status === "UNVERIFIABLE") return { id: "tim.scanner", s: "DEGRADED", why: "univers non vérifiable (source bloquante)", facts };
+  const oldest = Math.max(0, ...(ages as number[]));
+  return { id: "tim.scanner", t: { age0: oldest, ok: bound, late: bound }, why: `${d.sources.length} catalogues · plus ancien collecté`, facts };
+}
 
 /** Supervision : l'API a-t-elle répondu valablement, et quand. */
 export function apiObservation(chain: PassiveSnapshotState<ChainHealth>): Observation {
@@ -291,10 +353,11 @@ export interface SystemHealth {
 }
 
 /** Assemble la synthèse à l'instant `now` (monotone, ms). Pure : testable sans React. */
-export function buildSystemHealth(chain: PassiveSnapshotState<ChainHealth>, ind: PassiveSnapshotState<IndicatorsHead>, now: number): SystemHealth {
+export function buildSystemHealth(chain: PassiveSnapshotState<ChainHealth>, ind: PassiveSnapshotState<IndicatorsHead>, now: number,
+  depth: PassiveSnapshotState<DepthHead> = { status: "loading" }, scanner: PassiveSnapshotState<ScannerHead> = { status: "loading" }): SystemHealth {
   const lastValid = chain.status === "success" ? chain.receivedAt ?? now : chain.status === "error" ? chain.lastValidAt ?? null : null;
   const sinceValid = lastValid === null ? Infinity : Math.max(0, (now - lastValid) / 1000);
-  const observed: Observation[] = [apiObservation(chain), ...V1_UNCOVERED, indicatorsObservation(ind, chain)];
+  const observed: Observation[] = [apiObservation(chain), ...V1_UNCOVERED, indicatorsObservation(ind, chain), depthObservation(depth), scannerObservation(scanner)];
   let elapsed = 0;
   if (chain.status === "success") {
     observed.push(...chainObservations(chain.snapshot));
@@ -303,6 +366,11 @@ export function buildSystemHealth(chain: PassiveSnapshotState<ChainHealth>, ind:
   // Les indicateurs expirent depuis leur propre réception, pas depuis celle de la chaîne.
   const indObs = observed.find(o => o.id === "meo.ind");
   if (indObs?.t && ind.status === "success" && ind.receivedAt !== undefined) indObs.since = Math.max(0, (now - ind.receivedAt) / 1000);
+  // Carnets et scanner : expiration depuis leur propre réception.
+  for (const [id, st] of [["meo.depth", depth], ["tim.scanner", scanner]] as const) {
+    const o = observed.find(x => x.id === id);
+    if (o?.t && st.status === "success" && st.receivedAt !== undefined) o.since = Math.max(0, (now - st.receivedAt) / 1000);
+  }
   // La perte de supervision se juge sur la seule lecture de l'API ; l'expiration des autres mesures sur `elapsed`.
   const result = synthesize(observed, sinceValid - elapsed, elapsed);
   return { ready: chain.status !== "loading", result, sinceValid, chain };
@@ -320,14 +388,18 @@ export function useMonotonicNow(stepMs = 1000): number {
   return now;
 }
 
+export const useDepthHead = () => usePassiveSnapshot(DEPTH_ENDPOINT, validateDepthHead, depthErrors, "PERP_DEPTH", 120_000);
+export const useScannerHead = () => usePassiveSnapshot(SCANNER_ENDPOINT, validateScannerHead, scannerErrors, "SCANNER_UNIVERSE", 300_000);
 export const useIndicatorsHead = () => usePassiveSnapshot(INDICATORS_ENDPOINT, validateIndicatorsHead, indicatorErrors, "INDICATORS", 120_000);
 
 /** Point d'entrée unique d'Accueil et de Système : mêmes lectures, même synthèse. */
 export function useSystemHealth(): SystemHealth {
   const chain = useChainHealth();
   const ind = useIndicatorsHead();
+  const depth = useDepthHead();
+  const scanner = useScannerHead();
   const now = useMonotonicNow();
-  return buildSystemHealth(chain, ind, now);
+  return buildSystemHealth(chain, ind, now, depth, scanner);
 }
 
 // --- Libellés partagés (A02 : compteurs, ancres, familles, incidents et Accueil lisent la même chose). ---

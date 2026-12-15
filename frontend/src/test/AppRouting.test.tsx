@@ -51,9 +51,10 @@ describe("Module workspace routing", () => {
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
     // 2026-12-09: the home reads the chain health, the Pilote state and the MEO market state only.
-    // SYS-04 (2026-12-15): plus the BTC 1 h indicators head, read every 2 min for the shared System synthesis.
+    // SYS-04 (2026-12-15): plus, for the shared System synthesis, the BTC 1 h indicators head (2 min),
+    // the perp-depth publication (2 min, same URL as the coverage card) and the scanner universe (5 min).
     expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3",
-      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all"].includes(url))).toBe(true);
+      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all", "/api/operator/v1/scanner-universe"].includes(url))).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
@@ -69,8 +70,9 @@ describe("Module workspace routing", () => {
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
     // SYS-04: chain-health is shared by the System line and the timeline (one reader), indicators feed the synthesis.
     expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3",
-      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all"]));
-    for (const url of new Set(urls)) expect(urls.filter(u=>u===url).length).toBeLessThanOrEqual(2);
+      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all", "/api/operator/v1/scanner-universe"]));
+    // perp-depth has two owners (coverage card stream + synthesis head): at most two reads each under StrictMode.
+    for (const url of new Set(urls)) expect(urls.filter(u=>u===url).length).toBeLessThanOrEqual(url.includes("perp-depth") ? 4 : 2);
   });
 
   // M1-C1 reconciliation (EO-022). Was: a "Décisions" card of the Direction home.

@@ -70,15 +70,16 @@ describe("Accueil · la machine en un coup d'œil", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Incomplet"));
     const line = screen.getByTestId("home-system");
     expect(line.dataset.synth).toBe("INCOMPLETE");
-    // Ruban en retard = 1 anomalie (optionnelle) ; carnets, archive, fabrique, scanner, indicateurs = contrôles impossibles.
-    expect(line).toHaveTextContent("Système · 1 anomalie · 5 contrôles impossibles");
+    // Anomalies : ruban en retard, carnets et scanner sans publication (404 dans ce montage).
+    // Contrôles impossibles : archive et fabrique (aucune source, SYS-06), indicateurs illisibles.
+    expect(line).toHaveTextContent("Système · 3 anomalies · 3 contrôles impossibles");
     expect(line.querySelector("a")).toHaveAttribute("href", "/paper-live/system");
     expect(screen.queryByTestId("home-stage-observe")).toBeNull();
     // 2026-12-11 (doublons D8) : le compte des ticks 24 h vit dans Système, plus dans le titre.
     expect(screen.getByRole("status")).not.toHaveTextContent("tick(s) réussi(s)");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
       "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth?contract=3": 1,
-      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all": 1 })));
+      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all": 1, "/api/operator/v1/scanner-universe": 1 })));
   });
 
   it("without boot time puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {

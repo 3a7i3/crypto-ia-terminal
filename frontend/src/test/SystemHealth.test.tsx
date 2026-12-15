@@ -6,7 +6,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { MemoryRouter } from "react-router-dom";
 import React from "react";
 import {
-  EXPECTED, buildSystemHealth, chainObservations, downState, synthesize, summaryLine, type Observation,
+  EXPECTED, buildSystemHealth, chainObservations, depthObservation, downState, scannerObservation, synthesize, summaryLine,
+  validateDepthHead, validateScannerHead, type Observation,
 } from "../lib/systemHealth";
 import { activeSnapshotReaders, usePassiveSnapshot, type PassiveSnapshotState } from "../lib/usePassiveSnapshot";
 import type { ChainHealth, ChainLink } from "../lib/chainHealth";
@@ -193,6 +194,35 @@ describe("SYS-04 · correspondance avec chain-health v1", () => {
   });
 });
 
+describe("SYS-04 · carnets et scanner (sources existantes)", () => {
+  const ok = <T,>(snapshot: T, receivedAt = 0): PassiveSnapshotState<T> => ({ status: "success", snapshot, receivedAt });
+  const book = (freshness: string, remaining_ms: number) => ({ freshness, remaining_ms });
+  const depth = (rows: { freshness: string; remaining_ms: number }[]) => ({ schema: "perp-depth/3" as const, published_ms: 1_000, served_ms: 1_500,
+    assets: { BTC: Object.fromEntries(rows.map((r, i) => [`v${i}`, r])) } });
+  it("carnets : fraîcheur publiée par chaque carnet, jamais recopiée ; expiration à la plus longue validité restante", () => {
+    const o = depthObservation(ok(depth([book("FRESH", 1500), book("STALE", 0), book("FRESH", 800)])));
+    expect(o.t).toEqual({ age0: 0, ok: 1.5, late: 1.5 });
+    expect(o.why).toContain("2/3 carnets frais au relevé");
+    expect(synthesize([...nominal().filter(x => x.id !== "meo.depth"), { ...o, since: 1 }], 20).comps.find(c => c.id === "meo.depth")!.s).toBe("OK");
+    expect(synthesize([...nominal().filter(x => x.id !== "meo.depth"), { ...o, since: 2 }], 20).comps.find(c => c.id === "meo.depth")!.s).toBe("UNKNOWN");
+    expect(depthObservation(ok(depth([book("STALE", 0)]))).s).toBe("DEGRADED");
+    expect(depthObservation({ status: "error", code: "DEPTH_UNAVAILABLE", kind: "SOURCE", httpStatus: 503, lastValidAt: null }).s).toBe("UNAVAILABLE");
+    expect(depthObservation({ status: "error", code: "X_CONTRACT_ERROR", kind: "CONTRACT", httpStatus: 200, lastValidAt: null }).s).toBe("UNCOVERED");
+  });
+  it("scanner : borne de fraîcheur publiée par le producteur ; non configuré = non couvert, pas une panne", () => {
+    const doc = (ages: (number | null)[], status = "VERIFIED") => ({ product: "ScannerCommonUniverse" as const, status, computed_ms: 10_000_000, served_ms: 10_000_000,
+      freshness_max_age_ms: 3_600_000, sources: ages.map((a, i) => ({ market: `m${i}`, collected_ms: a === null ? null : 10_000_000 - a * 1000, current: true })) });
+    expect(scannerObservation(ok(doc([100, 600]))).t).toEqual({ age0: 600, ok: 3600, late: 3600 });
+    expect(scannerObservation(ok(doc([4000]))).t!.age0).toBe(4000); // > borne → périmée (preuve serveur)
+    expect(synthesize([...nominal().filter(x => x.id !== "tim.scanner"), scannerObservation(ok(doc([4000])))], 20).comps.find(c => c.id === "tim.scanner")!.s).toBe("STALE");
+    expect(scannerObservation(ok(doc([100, null]))).s).toBe("UNKNOWN");
+    expect(scannerObservation(ok(doc([100], "UNVERIFIABLE"))).s).toBe("DEGRADED");
+    expect(scannerObservation({ status: "error", code: "NOT_CONFIGURED", kind: "SOURCE", httpStatus: 503, lastValidAt: null }).s).toBe("UNCOVERED");
+    expect(validateScannerHead(doc([1]))).toBe(true);
+    expect(validateDepthHead({ ...depth([]), published_ms: 2_000 })).toBe(false); // publiée après le service
+  });
+});
+
 // ------------------------------------------------------------------------------------------------
 // Vues montées : Accueil et Système lisent la même synthèse (A02), aucune affirmation non prouvée (A04)
 // ------------------------------------------------------------------------------------------------
@@ -217,6 +247,7 @@ function serve(routes: Record<string, Route>) {
   return fetchMock;
 }
 const CH = "/api/operator/v1/chain-health", IND = "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all", HO = "/api/operator/v1/hosts";
+const DE = "/api/operator/v1/meo/perp-depth?contract=3", SC = "/api/operator/v1/scanner-universe";
 const SCENARIOS: Record<string, Record<string, Route>> = {
   "API actuelle saine": { [CH]: [200, chainOf()], [IND]: [503, { error_code: "INDICATORS_MISSING" }], [HO]: [200, hosts] },
   "tick en échec": { [CH]: [200, chainOf({ pilote_tick: link("pilote_tick", "DOWN", 60, "dernier passage en échec à l'étape collect (code 2)") })], [IND]: [503, { error_code: "INDICATORS_MISSING" }], [HO]: [200, hosts] },
@@ -412,17 +443,19 @@ describe("SYS-04 · client de lecture partagé", () => {
     expect(screen.getByTestId("comp-meo.states")).toHaveTextContent("Non garanti");
   });
 
-  it("budget : page Système placard fermé ≤ 3 GET/min (avant SYS-04 : 17,1), aucune lecture du placard", async () => {
-    const fetchMock = serve({ [CH]: [200, chainOf()], [IND]: [503, { error_code: "INDICATORS_MISSING" }], [HO]: [200, hosts] });
+  it("budget : page Système placard fermé ≤ 3,5 GET/min (avant SYS-04 : 17,1), aucune lecture du placard", async () => {
+    const fetchMock = serve({ [CH]: [200, chainOf()], [IND]: [503, { error_code: "INDICATORS_MISSING" }], [HO]: [200, hosts], [DE]: [503, { error_code: "DEPTH_UNAVAILABLE" }], [SC]: [503, { error_code: "NOT_CONFIGURED" }] });
     render(<MemoryRouter><SystemRoute /></MemoryRouter>);
     await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
     const urls = fetchMock.mock.calls.map(c => String(c[0]));
     const by = (u: string) => urls.filter(x => x === u).length;
-    expect(new Set(urls)).toEqual(new Set([CH, IND, HO]));
+    expect(new Set(urls)).toEqual(new Set([CH, IND, HO, DE, SC]));
     expect(by(CH)).toBeLessThanOrEqual(11);
     expect(by(HO)).toBeLessThanOrEqual(11);
     expect(by(IND)).toBeLessThanOrEqual(6);
-    expect(urls.length / 10).toBeLessThanOrEqual(3);
+    expect(by(DE)).toBeLessThanOrEqual(6);
+    expect(by(SC)).toBeLessThanOrEqual(3);
+    expect(urls.length / 10).toBeLessThanOrEqual(3.5);
     for (const placard of ["/api/operator/v1/storage-inventory", "/api/operator/v1/runtime-service", "/api/operator/v1/storage", "/api/operator/v1/data-catalogue"])
       expect(urls).not.toContain(placard);
   });

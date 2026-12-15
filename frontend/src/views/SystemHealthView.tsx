@@ -111,7 +111,7 @@ function Header({ h, retry }: { h: SystemHealth; retry?: () => void }) {
       <a href="#sys-mod" data-role="anchor-mod">Modules<small>{r.lost ? "non garantis" : c.anomalies || c.uncovered
         ? [c.anomalies ? LABEL.anomalies(c) : "", c.uncovered ? `${c.uncovered} non couv.` : ""].filter(Boolean).join(" · ") : "4 familles"}</small></a>
       <a href="#sys-dat">Données<small>5 sources</small></a>
-      <a href="#sys-res">Ressources<small>VM opérateur</small></a>
+      <a href="#sys-res">Ressources<small>VM</small></a>
       <a href="#sys-inc" data-role="anchor-inc">Incidents<small>{r.lost ? "supervision" : c.anomalies ? LABEL.anomalies(c) : "aucune anomalie"}</small></a>
     </nav>
   </section>;
@@ -145,7 +145,7 @@ function Data({ r, elapsed }: { r: HealthResult; elapsed: number }) {
       {row("Kraken · bougies du Pilote", by("pilote.tick"), "Collecte du dernier tick · vers Pilote")}
       {row("Kraken · ruban BTC", by("meo.live"), `${age(by("meo.live"))} · heure exchange non exposée par la v1 · vers Marché`)}
       {row("MEXC · vue spot", by("meo.overview"), `${age(by("meo.overview"))} · vers Accueil, Marché`)}
-      {row("Carnets perpétuels", by("meo.depth"), "Non couverts par la synthèse · voir Accueil › Couverture du marché")}
+      {row("Carnets perpétuels · 8 plateformes", by("meo.depth"), `${by("meo.depth").why} · détail dans Accueil › Couverture du marché`)}
       {row("Indicateurs (BTC · 1 h)", by("meo.ind"), by("meo.ind").why)}
     </ul>
     <Link className="sh-link" to="/paper-live/market">Détail des prix dans Marché ›</Link>
@@ -161,23 +161,30 @@ function Meter({ label, used, total, mark, note }: { label: string; used: number
     <small>{note}</small></div>;
 }
 
+const ROLE: Record<string, string> = { operator: "VM opérateur", agents: "VM agents", laboratory: "VM laboratoire" };
+function HostBlock({ row, ratio, lost }: { row: HostRow; ratio: number; lost: boolean }) {
+  const snap = row.snapshot;
+  if (!snap) return <div className="sh-unknown" data-testid={`res-${row.host}`}><b>{row.host} : {row.status === "MISSING" ? "aucune mesure" : row.status === "FUTURE_TIMESTAMP" ? "mesure datée dans le futur" : "mesure invalide"}.</b> Ce n'est pas une machine vide.</div>;
+  return <div className={"sh-host" + (lost ? " sh-dim" : "")} data-testid={`res-${row.host}`}>
+    <h3 className="sh-sub">{ROLE[snap.role] ?? snap.role} · {row.host} <small>{snap.cpu_count} vCPU · relevé il y a {fmtAge(row.age_s ?? NaN)}{row.status === "STALE" ? " · mesure ancienne" : ""}</small></h3>
+    <Meter label="Mémoire utilisée" used={snap.memory.total_bytes - snap.memory.available_bytes} total={snap.memory.total_bytes} mark={85}
+      note="Relevé instantané · repère visuel 85 %" />
+    {snap.filesystems.map(f => <Meter key={f.mount} label={`Disque ${f.mount}`} used={f.used_bytes} total={f.total_bytes} mark={ratio}
+      note={`Alerte de la source ≥ ${ratio} %${f.usage_alert ? " · ALERTE publiée" : ""}`} />)}
+  </div>;
+}
+
 function Resources({ lost }: { lost: boolean }) {
   const hosts = useHostCapacities();
-  const op: HostRow | undefined = hosts.status === "success" ? hosts.snapshot.hosts.find(h => h.snapshot?.role === "operator") ?? hosts.snapshot.hosts[0] : undefined;
-  const snap = op?.snapshot;
   const ratio = hosts.status === "success" ? Math.round(hosts.snapshot.disk_alert_ratio * 100) : 80;
+  const rows = hosts.status === "success" ? [...hosts.snapshot.hosts].sort((a, b) => (a.snapshot?.role === "operator" ? -1 : 0) - (b.snapshot?.role === "operator" ? -1 : 0)) : [];
   return <section className="sh-card" id="sys-res" aria-labelledby="sh-res" data-testid="sys-resources">
-    <h2 className="sh-sec" id="sh-res">Ressources <small>{op?.host ?? "VM opérateur"}</small></h2>
+    <h2 className="sh-sec" id="sh-res">Ressources <small>{rows.length ? `${rows.length} VM` : "VM"}</small></h2>
     {hosts.status === "loading" ? <p className="sh-stamp">Lecture des mesures…</p>
       : hosts.status === "error" ? <p className="sh-unknown"><b>Mesures indisponibles ({hosts.code}).</b> Ce n'est pas une machine vide.</p>
-      : !snap ? <p className="sh-unknown"><b>Aucune mesure fraîche.</b> {op ? `${op.host} · ${op.status}` : ""}</p>
-      : <div className={"sh-res" + (lost ? " sh-dim" : "")}>
-        <Meter label="Mémoire utilisée" used={snap.memory.total_bytes - snap.memory.available_bytes} total={snap.memory.total_bytes} mark={85}
-          note={`Relevé instantané il y a ${fmtAge(op!.age_s ?? NaN)} · repère visuel 85 %`} />
-        {snap.filesystems.map(f => <Meter key={f.mount} label={`Disque ${f.mount}`} used={f.used_bytes} total={f.total_bytes} mark={ratio}
-          note={`Alerte de la source ≥ ${ratio} %${f.usage_alert ? " · ALERTE publiée" : ""} · aucune prévision sans historique`} />)}
-        {op!.status !== "FRESH" && <p className="sh-unknown"><b>Mesure {op!.status === "STALE" ? "ancienne" : "absente"}.</b></p>}
-        <div className="sh-unknown"><b>Processeur : inconnu.</b> Charge, bridage et OOM non publiés (SYS-08). Hors synthèse.</div>
+      : <div className="sh-res">
+        {rows.map(r => <HostBlock key={r.host} row={r} ratio={ratio} lost={lost} />)}
+        <div className="sh-unknown"><b>Processeur : inconnu.</b> Charge, bridage et OOM non publiés (SYS-08). Aucune prévision sans historique. Hors synthèse.</div>
       </div>}
   </section>;
 }
