@@ -31,7 +31,7 @@ const pilote = {
     limit: 90_000, mark: 90_500, reprices: 2, reason: "EXPIRED", add_no: 0 }],
 };
 const link = (key: string, status: string) =>
-  ({ key, label: key, status, detail: "d", observed_at: "2026-12-09T05:00:00Z", age_s: 60 });
+  ({ key, label: key, status, detail: "d", observed_at: "2026-12-09T04:59:00Z", age_s: 60 });
 const chain = (tick = "OK") => ({
   schema: "cat.operator.chain-health/1", observed_at: "2026-12-09T05:00:00Z",
   links: [link("meo_btc", "OK"), link("meo_live", "LATE"), link("meo_overview", "OK"), link("meo_states", "OK"),
@@ -61,17 +61,25 @@ const show = () => render(<MemoryRouter><HomeView /></MemoryRouter>);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Accueil · la machine en un coup d'œil", () => {
-  it("sums up the machine in one headline from the worst stage, in GET only", async () => {
+  // SYS-04 (2026-12-15) : la phrase « pire étape » est remplacée par la synthèse commune à Système
+  // (même calcul, mêmes compteurs). Avec l'API actuelle, l'archive (critique, D2) n'est pas publiée :
+  // l'état ne peut pas être « Normal », il est « Incomplet » tant que SYS-06 n'existe pas.
+  it("sums up the machine with the shared System synthesis, in GET only", async () => {
     const fetchMock = serve();
     show();
-    // Pire état des flux MEO (un ruban en retard), jamais une moyenne.
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Une étape est en retard."));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Incomplet"));
+    const line = screen.getByTestId("home-system");
+    expect(line.dataset.synth).toBe("INCOMPLETE");
+    // Anomalies : ruban en retard, capacité VM, carnets et scanner sans publication (404 dans ce montage).
+    // Contrôles impossibles : archive et fabrique (aucune source, SYS-06), indicateurs illisibles.
+    expect(line).toHaveTextContent("Système · 4 anomalies · 3 contrôles impossibles");
+    expect(line.querySelector("a")).toHaveAttribute("href", "/paper-live/system");
     expect(screen.queryByTestId("home-stage-observe")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Une étape est en retard.");
     // 2026-12-11 (doublons D8) : le compte des ticks 24 h vit dans Système, plus dans le titre.
     expect(screen.getByRole("status")).not.toHaveTextContent("tick(s) réussi(s)");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
-      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth?contract=3": 1 })));
+      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth?contract=3": 1,
+      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all": 1, "/api/operator/v1/hosts": 1, "/api/operator/v1/scanner-universe": 1 })));
   });
 
   it("without boot time puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
@@ -91,15 +99,16 @@ describe("Accueil · la machine en un coup d'œil", () => {
     expect(screen.queryByText(/en chiffres/)).toBeNull();
   });
 
-  it("shows a blocked guard and a stopped tick as stopped, never as running", async () => {
+  it("shows a blocked guard and a stopped tick as a failure, never as running", async () => {
     serve({
       "/api/operator/v1/chain-health": [200, chain("DOWN")],
       "/api/operator/v1/pilote/state": [200, { ...pilote, guards: { ...pilote.guards,
         daily_loss: { ...pilote.guards.daily_loss, loss_pct: 0.031, blocked: true } } }],
     });
     show();
-    await waitFor(() => expect(screen.getByRole("status").dataset.status).toBe("DOWN"));
-    expect(screen.getByRole("status")).toHaveTextContent("Une étape est arrêtée ou bloquée.");
+    await waitFor(() => expect(screen.getByTestId("home-system").dataset.synth).toBe("FAILURE"));
+    expect(screen.getByRole("status")).toHaveTextContent("Défaillance");
+    expect(await screen.findByTestId("home-guard")).toHaveTextContent("entrées bloquées");
   });
 
   it("keeps an unreadable source unknown: no timeline, no capital, no invented state", async () => {
@@ -109,10 +118,11 @@ describe("Accueil · la machine en un coup d'œil", () => {
     });
     show();
     expect(await screen.findByText(/PILOTE_STATE_UNAVAILABLE/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("status").dataset.status).toBe("UNKNOWN"));
+    // Aucune lecture valide de l'API : la supervision est perdue, jamais « Normal ».
+    await waitFor(() => expect(screen.getByTestId("home-system").dataset.synth).toBe("LOST"));
     expect(screen.queryByTestId("home-timeline")).toBeNull();
     expect(screen.queryByTestId("home-capital")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Une partie de l'état est inconnue.");
+    expect(screen.getByTestId("home-system")).toHaveTextContent("Système · état actuel inconnu");
   });
 });
 it("borne les événements au démarrage et revient au direct", async () => {

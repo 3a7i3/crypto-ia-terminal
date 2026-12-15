@@ -92,6 +92,8 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     expect(screen.getByTestId("decisions-view")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("tab-system"));
+    // SYS-04: the tools placard mounts its views only once opened.
+    { const placard = await screen.findByTestId("fold-services"); placard.setAttribute("open", ""); fireEvent(placard, new Event("toggle")); }
     const diagnostics = screen.getByText("Diagnostic applicatif Advisor").closest("details")!;
     diagnostics.open = true; fireEvent(diagnostics, new Event("toggle"));
     await screen.findByTestId("system-view");
@@ -366,6 +368,8 @@ describe.skipIf(!HAS_FIXTURES)("cross-stack compatibility (real Python producer 
     vi.stubGlobal("fetch", fetchMock);
     if (window.location.pathname === "/") window.history.replaceState({}, "", "/paper-live/advisor-archive");
     render(<App />);
+    // SYS-04: the tools placard mounts its views only once opened.
+    { const placard = await screen.findByTestId("fold-services"); placard.setAttribute("open", ""); fireEvent(placard, new Event("toggle")); }
     await waitFor(() => expect(screen.getByTestId("runtime-service-view")).toHaveTextContent("host-cross-stack"));
     const view = screen.getByTestId("runtime-service-view");
     expect(view).toHaveTextContent("MainPID à la capture4321");

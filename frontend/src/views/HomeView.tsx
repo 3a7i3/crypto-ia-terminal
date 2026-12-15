@@ -6,49 +6,15 @@ import {reason,useDepth} from "./useDepth";
 import "./session.css";
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useChainHealth, type ChainLink, type LinkStatus } from "../lib/chainHealth";
+import { useChainHealth } from "../lib/chainHealth";
+import { HomeSystemLine } from "./SystemHealthView";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
 
 const dateUTC = (ms:number) => new Date(ms).toISOString().slice(0,10).split("-").reverse().join("/");
 const DAY = 86_400_000;
 
-const RANK: Record<LinkStatus, number> = { OK: 0, UNKNOWN: 1, LATE: 2, DOWN: 3 };
 const num = (v: number, d = 2) => v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
-const worst = (links: ChainLink[]): LinkStatus =>
-  links.length ? links.reduce<LinkStatus>((w, l) => (RANK[l.status] > RANK[w] ? l.status : w), "OK") : "UNKNOWN";
-
-type Stage = { key: string; title: string; verb: string; status: LinkStatus; fact: string; to: string };
-
-function stages(links: ChainLink[] | null, s: PiloteState | null, now: number): Stage[] {
-  const by = (k: string) => links?.find(l => l.key === k);
-  const meo = links?.filter(l => l.key.startsWith("meo_")) ?? [];
-  const tick = by("pilote_tick"), state = by("pilote_state");
-  const guards = s?.guards;
-  const blocked = guards ? guards.daily_loss.blocked : null;
-  const staleCount = guards ? Object.keys(guards.stale_data.stale_symbols).length : 0;
-  const refused = s ? Object.values(s.refused_entries ?? {}).reduce((a, b) => a + b, 0) : null;
-  const orders24 = s ? (s.recent_orders ?? []).filter(o => (o.intent === "OPEN" || o.intent === "PLACE") && o.ts_ms >= now - DAY).length : null;
-  const pending = s?.pending_orders?.length ?? 0;
-  return [
-    { key: "observe", title: "Observer", verb: "MEO lit le marché", to: "/paper-live/market",
-      status: links ? worst(meo) : "UNKNOWN",
-      fact: links ? `${meo.filter(l => l.status === "OK").length} / ${meo.length} flux à l'heure` : "Chaîne illisible" },
-    { key: "decide", title: "Décider", verb: "le Pilote choisit", to: "/paper-live/pilote",
-      status: tick?.status ?? "UNKNOWN",
-      fact: s?.as_of_ms ? `Dernière décision ${hhmm(s.as_of_ms)} UTC` : "Aucune décision lue" },
-    { key: "guard", title: "Filtrer", verb: "les garde-fous", to: "/paper-live/pilote",
-      status: !s || blocked === null ? "UNKNOWN" : blocked ? "DOWN" : staleCount ? "LATE" : "OK",
-      fact: !s ? "Garde-fous illisibles" : blocked ? "Entrées bloquées : perte du jour"
-        : staleCount ? `${staleCount} actif(s) aux données périmées` : `Ouverts${refused ? ` · ${refused} refus cumulés` : ""}` },
-    { key: "act", title: "Agir", verb: "ordres PAPER", to: "/paper-live/portfolio",
-      status: state?.status ?? "UNKNOWN",
-      fact: orders24 === null ? "Ordres illisibles" : `${orders24} ordre(s) sur 24 h${pending ? ` · ${pending} en attente` : ""}` },
-    { key: "manage", title: "Gérer", verb: "positions et risque", to: "/paper-live/portfolio",
-      status: s ? "OK" : "UNKNOWN",
-      fact: s ? `${s.positions.length} / ${s.risk.max_open} positions · drawdown ${s.capital.drawdown_pct === null ? "inconnu" : num(s.capital.drawdown_pct) + " %"}` : "Positions illisibles" },
-  ];
-}
 
 /** Schéma du déroulement : une étape par maillon, couleur = état, flèche = sens du processus. */
 
@@ -225,25 +191,17 @@ export const HomeView: React.FC = () => {
   const chain = useChainHealth();
   const pilote = usePilote();
   const now = Date.now();
-  const links = chain.status === "success" ? chain.snapshot.links : null;
   const s = pilote.kind === "connected" ? pilote.state : null;
-  const items = stages(links, s, now);
-  const overall = items.reduce<LinkStatus>((w, st) => (RANK[st.status] > RANK[w] ? st.status : w), links?.length ? worst(links) : "UNKNOWN");
   const failure = chain.status === "success" ? chain.snapshot.stability.last_failure : null;
   const start = chain.status === "success" ? chain.snapshot.boot_ms : null;
   const boot = typeof start==="number" && start>0 && start<=now ? start : null;
-  const headline = chain.status === "loading" && pilote.kind === "loading" ? "Lecture de l'état de la machine…"
-    : overall === "OK" ? "Opérationnel"
-    : overall === "DOWN" ? "Une étape est arrêtée ou bloquée."
-    : overall === "LATE" ? "Une étape est en retard."
-    : "Une partie de l'état est inconnue.";
+  // SYS-04 : l'état d'ensemble vient de la synthèse commune à Système (mêmes compteurs, même état).
   return <section className="home" data-testid="home-view" aria-label="La machine en un coup d'œil">
-    <p className="home-headline" data-status={overall} role="status">
-      <span aria-hidden="true" className="home-dot" />{headline}
-    </p>
+    <HomeSystemLine />
     <div className="health-summary">
-      <Link to="/paper-live/system">{links?.length ? links.filter(l=>l.status==="OK").length+"/"+links.length+" contrôles OK" : "Contrôles indisponibles"}</Link>
       {boot && <span>Depuis {Math.floor((now-boot)/DAY)} j {Math.floor((now-boot)/3600000)%24} h</span>}
+      {s?.guards?.daily_loss.blocked ? <span data-testid="home-guard">Garde-fou PAPER : entrées bloquées (perte du jour)</span>
+        : s?.guards && Object.keys(s.guards.stale_data.stale_symbols).length ? <span data-testid="home-guard">Garde-fou PAPER : {Object.keys(s.guards.stale_data.stale_symbols).length} actif(s) aux données périmées</span> : null}
       {s?.as_of_ms ? <span>Décision PAPER · {dateUTC(s.as_of_ms)} {hhmm(s.as_of_ms)} UTC</span> : null}
     </div>
     {s ? <Timeline key={s.paper_epoch_id+"-"+boot} boot={boot} s={s} now={now} failureAt={failure ? Date.parse(failure.at) : null} />

@@ -48,9 +48,11 @@ try {
       const response = await page.goto(`${baseUrl}/paper-live/system`, { waitUntil: "networkidle" });
       assert(response?.ok(), "System navigation failed");
       // 2026-12-09 (simplification) : la carte du service Advisor vit dans le pli « Archives » de Système.
+      // SYS-04 (2026-12-15) : le placard ne monte (et ne lit) ses vues qu'à l'ouverture ; attendre la fin de la lecture.
       await page.locator('[data-testid="fold-services"] > summary').click();
       const card = page.getByTestId("runtime-service-view");
       await card.waitFor();
+      await card.getByText("Lecture en cours", { exact: true }).waitFor({ state: "detached" });
       for(const label of ["Source et diagnostic","Paramètres et preuve du service"]) {const control=card.getByText(label,{exact:true});if(await control.count())await control.click();}
       const text = await card.innerText();
       for (const value of scenario.expected) assert(text.toLowerCase().includes(value.toLowerCase()), `${scenario.name}/${viewport.width} missing ${value}`);

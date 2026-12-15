@@ -18,6 +18,7 @@ import { StorageView } from "../views/StorageView";
 import { HostCapacityView } from "../views/HostCapacityCard";
 import { ChainHealthView } from "../views/ChainHealthCard";
 import { SystemOverview } from "../views/SystemOverview";
+import { SystemHealthView } from "../views/SystemHealthView";
 import { DataCatalogueView } from "../views/DataCatalogueCard";
 import { SnapshotStatusBanner } from "../components/SnapshotStatusBanner";
 import { PublicationStamp } from "../components/PublicationStamp";
@@ -144,24 +145,30 @@ function foldProps(key: string, defaultOpen: boolean) {
 }
 export const SystemRoute: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState(false);
-  // 2026-12-09 (Mathieu) : Système = placard d'outils. L'essentiel en mini graphiques, le reste replié.
-  // Les agents ne sont plus affichés (arrêtés sur décision opérateur) ; leur code reste dans le dépôt.
+  // SYS-04 (2026-12-15) : en tête, la synthèse commune (état, incident, ancres). Le placard garde tous
+  // les outils existants mais ne monte son contenu qu'une fois ouvert : fermé, il ne lit plus rien.
+  const fold = foldProps("archives", false);
+  const [placard, setPlacard] = useState(fold.open);
   return (
     <section className="pilote sys" data-testid="system-overview">
-      <SystemOverview />
-      <details className="system-archives sys-placard" data-testid="fold-services" {...foldProps("archives", false)}>
-        <summary>Placard à outils · détail de la chaîne, VM, catalogue, ancien Advisor, journal</summary>
-        <ChainHealthView />
-        <HostCapacityView />
-        <DataCatalogueView />
-        <div className="system-source-grid">
-          <RuntimeServiceView />
-          <StorageView />
-        </div>
-        <details className="module-details" onToggle={(e) => setDiagnostics(e.currentTarget.open)}>
-          <summary>Diagnostic applicatif Advisor</summary>
-          {diagnostics && <AdvisorDiagnostics />}
-        </details>
+      <SystemHealthView />
+      <details className="system-archives sys-placard" data-testid="fold-services" open={fold.open}
+        onToggle={(e) => { fold.onToggle(e); setPlacard(e.currentTarget.open); }}>
+        <summary>Placard à outils · ancienne vue, détail de la chaîne, VM, catalogue, ancien Advisor, journal</summary>
+        {placard && <>
+          <SystemOverview />
+          <ChainHealthView />
+          <HostCapacityView />
+          <DataCatalogueView />
+          <div className="system-source-grid">
+            <RuntimeServiceView />
+            <StorageView />
+          </div>
+          <details className="module-details" onToggle={(e) => setDiagnostics(e.currentTarget.open)}>
+            <summary>Diagnostic applicatif Advisor</summary>
+            {diagnostics && <AdvisorDiagnostics />}
+          </details>
+        </>}
         <Link className="module-secondary-link" to="/paper-live/events">Consulter le journal des événements →</Link>
       </details>
     </section>

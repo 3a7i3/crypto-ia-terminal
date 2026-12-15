@@ -55,5 +55,5 @@ export function validateHostCapacities(x: unknown): x is HostCapacities {
 
 const errors = ["HOST_CAPACITY_NOT_CONFIGURED"];
 export type HostCapacitiesState = PassiveSnapshotState<HostCapacities>;
-export const useHostCapacities = (): HostCapacitiesState =>
-  usePassiveSnapshot("/api/operator/v1/hosts", validateHostCapacities, errors, "HOST_CAPACITY", 60_000);
+export const useHostCapacities = (intervalMs = 60_000): HostCapacitiesState =>
+  usePassiveSnapshot("/api/operator/v1/hosts", validateHostCapacities, errors, "HOST_CAPACITY", intervalMs);
