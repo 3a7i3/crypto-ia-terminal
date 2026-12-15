@@ -38,14 +38,20 @@ try {
   if(width<=760)await page.keyboard.press("Escape");
   // Absence stays explicit: the Pilote states its own deployment code and every stage stays unknown.
   await home.getByText(/SOURCE_NOT_DEPLOYED/).waitFor();
-  assert((await home.getByRole("status").first().innerText()).includes("inconnue"),"Absence fabricated a running machine");
+  // SYS-04 (2026-12-15): the headline is the shared System synthesis; with no valid API reading it is
+  // « Supervision perdue » and the line says the current state is unknown, never a running machine.
+  const sys=home.getByTestId("home-system");
+  await page.waitForFunction(()=>document.querySelector('[data-testid="home-system"]')?.dataset.synth==="LOST");
+  assert((await sys.innerText()).includes("état actuel inconnu"),"Absence fabricated a running machine");
+  assert(!["NORMAL","DEGRADED"].includes(await sys.getAttribute("data-synth")),"Absence fabricated a running machine");
   assert(await home.locator('[data-status="OK"]').count()===0,"Absence fabricated a state on time");
   // Vite development runs React StrictMode mount effects twice. Production
   // runs once; the home reads only the chain health, the Pilote state and the MEO market state.
   // /direction may mount the spot ticker before redirecting to Home. The coverage card reads perp-depth.
   const bootCounts=[...new Set(requests)].map(key=>[key,requests.filter(r=>r===key).length]);
   assert(requests.includes("GET /api/operator/v1/meo/perp-depth") && bootCounts.every(([k,n])=>n>=1&&n<=(k.endsWith("/meo/spot-overview")?4:2)),"Home bounded boot fetches changed: "+JSON.stringify(requests));
-  assert(requests.every(r=>["GET /api/operator/v1/chain-health","GET /api/operator/v1/pilote/state","GET /api/operator/v1/meo/spot-overview","GET /api/operator/v1/meo/perp-depth"].includes(r)),"Home reads another owner's source: "+JSON.stringify(requests));
+  // SYS-04: the shared System synthesis also reads the BTC 1 h indicators head (every 2 min).
+  assert(requests.every(r=>["GET /api/operator/v1/chain-health","GET /api/operator/v1/pilote/state","GET /api/operator/v1/meo/spot-overview","GET /api/operator/v1/meo/perp-depth","GET /api/operator/v1/meo/indicators"].includes(r)),"Home reads another owner's source: "+JSON.stringify(requests));
   assert(!/Capital disponible|Burn-in|\bPF\b|Win Rate/.test(await home.innerText()),"Home duplicated domain data");
   for(const [label,theme]of [["Sombre","dark"],["Clair","light"]]){
    await page.getByRole("button",{name:"Paramètres de l’application"}).click();await page.getByRole("radio",{name:label,exact:true}).check();
