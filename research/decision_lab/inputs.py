@@ -110,9 +110,18 @@ def load_meo_states(root) -> StateLoad:
     out = StateLoad()
     ledger, index = root / "ledger.jsonl", root / "index.json"
     if ledger.exists():
-        entries = [
-            json.loads(line) for line in ledger.read_text().splitlines() if line.strip()
-        ]
+        entries = []
+        for n, line in enumerate(ledger.read_text().splitlines(), 1):
+            if not line.strip():
+                continue
+            try:  # ligne tronquée (copie interrompue) : motif visible, jamais d'arrêt du tick
+                e = json.loads(line)
+                if not isinstance(e, dict) or not {"bucket_start_ms", "file", "sha256"} <= e.keys():
+                    raise ValueError
+            except ValueError:
+                out.rejected[f"ledger.jsonl:{n}"] = "LEDGER_LINE_INVALID"
+                continue
+            entries.append(e)
     elif index.exists():
         entries = json.loads(index.read_text()).get("entries", [])
     else:
@@ -165,6 +174,11 @@ def _meo_at(states, as_of_ms):
         best is None
         or as_of_ms - (best.bucket_start_ms + MEO_BUCKET_MS) > MEO_MAX_AGE_MS
     ):
+        return None
+    # Causalité (MKT-01B-A2-R1 A03) : l'état est daté par sa réception (received_ms, dans sa tranche), jamais
+    # par la fin théorique de la tranche. Un état reçu après as_of n'est jamais admis.
+    received = best.doc.get("received_ms")
+    if not isinstance(received, int) or received > as_of_ms:
         return None
     return best
 

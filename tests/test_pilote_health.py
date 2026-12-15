@@ -1,4 +1,5 @@
 """STAB-1 : constat de santé du tick du Pilote, script de tick et santé de la chaîne MEO → Pilote."""
+import re
 import json
 import os
 import subprocess
@@ -356,3 +357,9 @@ def test_tick_archive_failure_does_not_block_tick(machine, tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert "MDL-ARCHIVE-STEP-FAIL code=3" in out.stdout
     assert health(pub)["last_run"]["status"] == "OK"
+
+
+def test_tick_script_only_uses_declared_health_steps():
+    """Un arrêt pendant une étape inconnue de pilote-health rendrait la santé non écrite (refus du schéma)."""
+    steps = set(re.findall(r"\bSTEP=([A-Z]+)", (ROOT / "deploy/mdl_paper/mdl-paper-tick.sh").read_text()))
+    assert steps and steps <= set(ph.STEPS), steps - set(ph.STEPS)

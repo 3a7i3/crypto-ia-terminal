@@ -261,60 +261,121 @@ def cmd_history(
     return manifest
 
 
-def cmd_archive(src: Path, dst: Path) -> dict:
-    """Copie write-once des états dont le sha correspond au ledger source ; ledger d'archive en ajout seul."""
-    ledger = src / "ledger.jsonl"
-    entries = (
-        [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
-        if ledger.exists()
-        else []
-    )
+# Statuts d'actualisation de l'archive (MKT-01B-A2-R1 A01). « OK »/« UP_TO_DATE » gardent la ligne historique
+# MDL-ARCHIVE-OK ; tout autre statut l'écrit MDL-ARCHIVE-DEGRADED. Le statut décrit la copie, jamais la validité
+# du contexte utilisé par une décision (celle-ci est jugée par inputs._meo_at et journalisée dans la décision).
+ARCHIVE_EXIT = {"OK": 0, "UP_TO_DATE": 0, "SOURCE_ABSENT": 3, "INTEGRITY_ERROR": 4, "PARTIAL": 5, "LOCKED": 6}
+
+
+def _read_ledger(path: Path):
+    """Lignes valides et nombre de lignes illisibles (ligne tronquée par une interruption, clé absente)."""
+    good, bad = [], 0
+    if not path.exists():
+        return good, bad
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+            if not isinstance(e, dict) or not {"bucket_start_ms", "file", "sha256"} <= e.keys():
+                raise ValueError
+            good.append(e)
+        except ValueError:
+            bad += 1
+    return good, bad
+
+
+def _archive_status(st: dict, source_present: bool) -> str:
+    if not source_present:
+        return "SOURCE_ABSENT"
+    if st["sha_mismatch"] or st["repaired"]:
+        return "INTEGRITY_ERROR"
+    if st["missing"] or st["ledger_invalid_lines"]:
+        return "PARTIAL"
+    return "OK" if st["copied"] else "UP_TO_DATE"
+
+
+def cmd_archive(src: Path, dst: Path, *, now_ms=None, lock_timeout_s: float = 120.0) -> dict:
+    """Copie write-once des états dont le sha correspond au ledger source ; ledger d'archive en ajout seul.
+
+    Sérialisée par un verrou (dst/.archive.lock) : le tick (A2) et la minuterie historique de HH:07 peuvent
+    s'exécuter en même temps sans écrire deux fois une ligne ni entrelacer le ledger. Copie atomique
+    (fichier temporaire puis rename) ; un fichier d'archive présent mais absent du ledger (copie interrompue)
+    est vérifié et, s'il est faux, mis en quarantaine puis recopié. Chaque ligne nouvelle porte archived_ms
+    (heure de mise à disposition dans l'archive, preuve de disponibilité pour les rejeux futurs)."""
+    import fcntl
+
     dst.mkdir(parents=True, exist_ok=True)
-    out_ledger = dst / "ledger.jsonl"
-    known = set()
-    if out_ledger.exists():
-        known = {
-            json.loads(line)["file"]
-            for line in out_ledger.read_text().splitlines()
-            if line.strip()
-        }
-    stats = {"copied": 0, "already": 0, "missing": 0, "sha_mismatch": 0}
-    new_lines = []
-    for e in sorted(entries, key=lambda x: x["bucket_start_ms"]):
-        if e["file"] in known:
-            stats["already"] += 1
-            continue
-        s = src / e["file"]
-        if not s.exists():
-            stats["missing"] += 1
-            continue
-        data = s.read_bytes()
-        if _sha(data) != e["sha256"]:
-            stats["sha_mismatch"] += 1
-            continue
-        d = dst / e["file"]
-        d.parent.mkdir(parents=True, exist_ok=True)
-        if not d.exists():
-            shutil.copyfile(s, d)
-        if _sha(d.read_bytes()) != e["sha256"]:
-            raise RuntimeError(f"copie altérée : {d}")
-        new_lines.append(
-            json.dumps(
-                {
-                    "bucket_start_ms": e["bucket_start_ms"],
-                    "file": e["file"],
-                    "sha256": e["sha256"],
-                },
-                sort_keys=True,
-            )
-        )
-        stats["copied"] += 1
-    if new_lines:
-        with out_ledger.open("a") as fh:
-            fh.write("\n".join(new_lines) + "\n")
-    total = len(known) + stats["copied"]
-    print(f"MDL-ARCHIVE-OK {json.dumps(stats, sort_keys=True)} total={total}")
-    return stats
+    st = {"copied": 0, "already": 0, "missing": 0, "sha_mismatch": 0, "repaired": 0,
+          "ledger_invalid_lines": 0, "source_invalid_lines": 0}
+    with (dst / ".archive.lock").open("a") as lk:
+        deadline = time.monotonic() + lock_timeout_s
+        while True:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    st["status"] = "LOCKED"
+                    print(f"MDL-ARCHIVE-DEGRADED status=LOCKED {json.dumps(st, sort_keys=True)}")
+                    return st
+                time.sleep(0.2)
+        ledger = src / "ledger.jsonl"
+        source_present = ledger.exists()
+        entries, st["source_invalid_lines"] = _read_ledger(ledger)
+        out_ledger = dst / "ledger.jsonl"
+        known_entries, st["ledger_invalid_lines"] = _read_ledger(out_ledger)
+        known = {e["file"] for e in known_entries}
+        st["missing"] += st["source_invalid_lines"]
+        stamp = int(time.time() * 1000) if now_ms is None else now_ms
+        new_lines = []
+        for e in sorted(entries, key=lambda x: x["bucket_start_ms"]):
+            if e["file"] in known:
+                st["already"] += 1
+                continue
+            s = src / e["file"]
+            if not s.exists():
+                st["missing"] += 1
+                continue
+            data = s.read_bytes()
+            if _sha(data) != e["sha256"]:
+                st["sha_mismatch"] += 1
+                continue
+            d = dst / e["file"]
+            d.parent.mkdir(parents=True, exist_ok=True)
+            if d.exists() and _sha(d.read_bytes()) != e["sha256"]:
+                q = dst / ".quarantine"
+                q.mkdir(exist_ok=True)
+                os.replace(d, q / f"{d.name}.{stamp}")
+                st["repaired"] += 1
+            if not d.exists():
+                tmp = d.with_name(d.name + ".tmp")
+                with tmp.open("wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, d)
+            if _sha(d.read_bytes()) != e["sha256"]:
+                raise RuntimeError(f"copie altérée : {d}")
+            new_lines.append(json.dumps({"archived_ms": stamp, "bucket_start_ms": e["bucket_start_ms"],
+                                         "file": e["file"], "sha256": e["sha256"]}, sort_keys=True))
+            known.add(e["file"])
+            st["copied"] += 1
+        if new_lines:
+            with out_ledger.open("ab") as fh:
+                if fh.tell() and out_ledger.read_bytes()[-1:] != b"\n":
+                    fh.write(b"\n")  # ligne tronquée par une interruption : elle reste illisible, jamais recollée
+                fh.write(("\n".join(new_lines) + "\n").encode())
+                fh.flush()
+                os.fsync(fh.fileno())
+        st["status"] = _archive_status(st, source_present)
+        st["latest_bucket_start_ms"] = max(
+            [e["bucket_start_ms"] for e in known_entries] + [json.loads(x)["bucket_start_ms"] for x in new_lines],
+            default=None)
+        st["total"] = len(known)
+    tag = "MDL-ARCHIVE-OK" if st["status"] in ("OK", "UP_TO_DATE") else "MDL-ARCHIVE-DEGRADED"
+    print(f"{tag} status={st['status']} {json.dumps(st, sort_keys=True)} total={st['total']}")
+    return st
 
 
 def main(argv=None) -> int:
@@ -335,6 +396,8 @@ def main(argv=None) -> int:
     a = sub.add_parser("archive-states")
     a.add_argument("--src", default="/var/lib/cat-meo-overview/states")
     a.add_argument("--dst", required=True)
+    a.add_argument("--strict", action="store_true",
+                   help="code de sortie ≠ 0 si le statut n'est ni OK ni UP_TO_DATE (utilisé par le tick)")
     args = p.parse_args(argv)
     if args.cmd == "candles":
         cmd_candles(Path(args.out).expanduser(), args.pair, args.symbol)
@@ -343,7 +406,9 @@ def main(argv=None) -> int:
     elif args.cmd == "universe":
         cmd_universe(Path(args.overview), Path(args.out).expanduser(), args.quote)
     else:
-        cmd_archive(Path(args.src), Path(args.dst).expanduser())
+        st = cmd_archive(Path(args.src), Path(args.dst).expanduser())
+        if args.strict:
+            return ARCHIVE_EXIT[st["status"]]
     return 0
 
 

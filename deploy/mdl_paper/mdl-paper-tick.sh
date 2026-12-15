@@ -96,14 +96,18 @@ mapfile -t FILES < <(ls -1 "$RUN"candles-kraken-*.json)
 # (tranche finie ≤ T et âgée de ≤ 600 s), donc S-ADV-1M s'abstenait à chaque tick régulier (640/640 le 15/12).
 # Même copie write-once que cat-mdl-archive-states (qui reste en place) ; seules les tranches finies ≤ T sont
 # retenues ensuite par _meo_at, une tranche future copiée ici n'est jamais lue. Un échec ne bloque pas le tick :
-# il reste visible au journal et les cas gardent le statut UNKNOWN.
-STEP=ARCHIVE
+# il reste visible au journal (statut SOURCE_ABSENT, PARTIAL, INTEGRITY_ERROR ou LOCKED). Le statut de la copie
+# n'est pas la validité du contexte : chaque décision reste jugée sur l'archive présente (état de ≤ 600 s ou UNKNOWN)
+# et le journal des décisions garde l'état effectivement utilisé.
+# Aucune étape « ARCHIVE » propre : pilote-health n'accepte que ses étapes déclarées ; un arrêt du service pendant la copie
+# doit rester enregistré (étape COLLECT), jamais refusé par le schéma (domaine Système, inchangé ici).
 ARCHIVE_PY=${CAT_MDL_ARCHIVE_PY:-/usr/bin/python3}
-if "$ARCHIVE_PY" -I "$SRC/research/decision_lab/collect/mdl_collect.py" archive-states \
+if "$ARCHIVE_PY" -I "$SRC/research/decision_lab/collect/mdl_collect.py" archive-states --strict \
      --dst "$MDL/archive/meo-states" ${CAT_MEO_STATES_SRC:+--src "$CAT_MEO_STATES_SRC"} >>"$ROOT/collect.log" 2>&1; then
-  echo "MDL-ARCHIVE-STEP-OK $(grep -F MDL-ARCHIVE-OK "$ROOT/collect.log" | tail -1)"
+  echo "MDL-ARCHIVE-STEP-OK $(grep -E '^MDL-ARCHIVE-(OK|DEGRADED)' "$ROOT/collect.log" | tail -1)"
 else
-  echo "MDL-ARCHIVE-STEP-FAIL code=$? (états MEO non rafraîchis : contexte UNKNOWN attendu)"
+  code=$?
+  echo "MDL-ARCHIVE-STEP-FAIL code=$code $(grep -E '^MDL-ARCHIVE-(OK|DEGRADED)' "$ROOT/collect.log" | tail -1)"
 fi
 
 STEP=TICK

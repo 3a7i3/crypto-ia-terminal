@@ -287,12 +287,14 @@ def test_archive_states_write_once_and_sha_checked(tmp_path):
     root = _states(tmp_path, [T0, T0 + 300_000])
     dst = tmp_path / "archive"
     assert mdl_collect.cmd_archive(root, dst)["copied"] == 2
-    assert mdl_collect.cmd_archive(root, dst) == {
+    again = mdl_collect.cmd_archive(root, dst)
+    assert {k: again[k] for k in ("copied", "already", "missing", "sha_mismatch")} == {
         "copied": 0,
         "already": 2,
         "missing": 0,
         "sha_mismatch": 0,
     }
+    assert again["status"] == "UP_TO_DATE"
     from observability.meo_spot_overview import seal_state
 
     seal_state(
