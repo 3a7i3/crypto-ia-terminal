@@ -84,7 +84,9 @@ Le test `test_a03_tick_at_1002_uses_bucket_received_before_as_of` le reproduit.
 
 Condition d'admissibilité causale :
 
-    received_ms ≤ T  et  fin de tranche ≤ T  et  T − fin ≤ 600 s  et  archived_ms ≤ D
+    received_ms ≤ T  et  fin de tranche ≤ T  et  T − fin ≤ 600 s  et  archived_ms ≤ decided_ms
+
+(définitions de D et decided_ms précisées en R2, section R-A2-04 ci-dessous)
 
 - Les trois premières conditions sont maintenant appliquées par le code (garde `received_ms` ajoutée, V).
 - La quatrième est garantie en exploitation par l'ordre du script : copie, puis calcul.
@@ -177,3 +179,116 @@ Conséquences PAPER : **non simulées (U)**.
 
 - Revenir au commit précédent de la branche.
 - Aucune donnée n'est migrée : `archived_ms` est un champ ajouté et ignoré par les lecteurs. `.archive.lock` et `.quarantine/` peuvent rester.
+
+---
+
+# MKT-01B-A2-R2 · Consolidation finale (contre-expertise GPT de `c770bff`)
+
+| Point | Verdict | Résumé |
+|---|---|---|
+| R-A2-01 | LEVÉ (V) | Chaque état déjà inscrit est relu à chaque passage. Absent ou faux → `INTEGRITY_ERROR`, jamais `UP_TO_DATE`. |
+| R-A2-02 | LEVÉ (V) | `archived_ms` est pris après copie et `fsync`, plus une marge vérifiée après publication. La commande rend la main seulement après `archived_ms`. |
+| R-A2-03 | LEVÉ (V) | Lignes mal typées, chemins hors racine, JSON invalide, registre illisible : refus avec motif, aucun arrêt. |
+| R-A2-04 | DOCUMENTÉ (V/I) + BACKLOG | Quatre instants séparés ci-dessous. Moteur PAPER non modifié. |
+
+## R-A2-01 · Intégrité des archives existantes
+
+Le défaut levé : avant R2, une copie déjà inscrite puis supprimée ou altérée passait inaperçue. Le statut restait `UP_TO_DATE`, et seul le lecteur la refusait ensuite.
+
+Désormais, à chaque passage :
+
+| Constat | Action | Statut |
+|---|---|---|
+| Fichier inscrit absent, source encore juste | Restauré depuis la source | `INTEGRITY_ERROR` (`archive_missing`, `restored`) |
+| Fichier inscrit faux, source encore juste | Version fausse mise en `.quarantine/`, restauration | `INTEGRITY_ERROR` (`archive_corrupt`, `restored`) |
+| Fichier inscrit absent, source purgée ou différente | Aucune invention : `UNRECOVERABLE` | `INTEGRITY_ERROR` à chaque passage |
+| Copie non inscrite fausse (interruption) | Quarantaine, recopie | `INTEGRITY_ERROR` (`repaired`) |
+
+Conservation de la preuve :
+- Le registre historique n'est jamais réécrit sur ses lignes existantes.
+- Une ligne dont le fichier est perdu reste en place. Le lecteur la refuse alors avec le motif `MISSING`.
+- Chaque réparation est ajoutée à `repairs.jsonl` : fichier, constat, empreinte attendue, quarantaine, action, heure.
+
+Limite (I) : le contrôle relit toutes les empreintes à chaque passage. Le coût est d'environ 288 fichiers par jour d'archive. Négligeable aujourd'hui ; à réévaluer au-delà de quelques centaines de milliers de fichiers.
+
+## R-A2-02 · Disponibilité effective
+
+Le défaut levé : dans R1, `archived_ms` était pris **avant** les copies, donc antérieur à la visibilité de la ligne.
+
+R2 procède ainsi :
+1. Les copies sont faites, avec `fsync` des fichiers et du répertoire.
+2. `archived_ms = horloge + 1 s` (marge).
+3. Le registre est réécrit en entier dans `ledger.jsonl.tmp` (`fsync`), sans toucher aux octets des lignes existantes, puis publié par `rename`.
+4. Si l'horloge atteint `archived_ms` avant ou juste après la publication, la valeur est relevée (marge doublée) et le registre est republié. Le compteur `archived_ms_raised` le signale.
+5. La commande attend que l'horloge dépasse `archived_ms` avant de rendre la main. Le calcul du tick, qui suit, a donc toujours `decided_ms ≥ archived_ms`.
+
+Coût : au plus environ 1 s par tick qui copie.
+
+Limite (V) :
+- Pendant l'éventuelle republication (relèvement), une ligne a été visible quelques millisecondes avec la première valeur. Ce n'est possible qu'avec une écriture plus lente que la marge, et c'est compté.
+- Les lecteurs ne prennent pas le verrou. Le tick n'est pas concerné, car il lit après la copie dans le même processus séquentiel.
+
+## R-A2-03 · Robustesse du lecteur
+
+Ajoutés dans `load_meo_states` et dans le registre de `cmd_archive`. Ce dernier valide de la même façon, car le script reste autonome.
+
+| Cas | Motif |
+|---|---|
+| JSON malformé, ligne non objet | `LEDGER_LINE_INVALID` |
+| `bucket_start_ms` non entier, booléen ou négatif | `LEDGER_LINE_INVALID` |
+| `sha256` non hexadécimal de 64 caractères | `LEDGER_LINE_INVALID` |
+| `file` non texte, absolu, avec `..`, `.` ou segment vide, sans `.json` | `PATH_INVALID` |
+| Registre illisible (répertoire, droits) | `LEDGER_UNREADABLE` |
+| `index.json` sans liste `entries` | `LEDGER_INVALID` |
+| État : répertoire ou absent | `MISSING` |
+| État illisible (erreur d'E/S) | `UNREADABLE` |
+| État : JSON invalide | `STATE_JSON_INVALID` |
+| État : JSON non objet, mauvais schéma ou mauvaise tranche | `SCHEMA_OR_BUCKET_MISMATCH` |
+
+À noter :
+- Un chemin hors racine n'est jamais lu ni copié. Le test vérifie qu'aucun fichier n'est créé hors de l'archive.
+- Sur des données valides, le comportement est inchangé : voir le rejeu ci-dessous.
+
+## R-A2-04 · Causalité PAPER (documentation, moteur inchangé)
+
+| Instant | Définition | Source aujourd'hui | Tick régulier du 15/12 |
+|---|---|---|---|
+| `as_of_ms` (T) | Clôture de la bougie 1h décidée | journal des décisions | HH:00:00 |
+| `available_from_ms` | Moment où l'état devient lisible dans l'archive : `archived_ms` | registre d'archive (R2) ; avant, journald (J) ou date de naissance (B) | HH:02:0x + ≤ 1 s |
+| `decided_ms` | Début du calcul des décisions, après l'étape de copie | non journalisé (P) | ≥ `available_from_ms` par construction |
+| `placed_ms` | Horodatage de l'ordre PAPER | `orders` : `placed_ms = as_of_ms` (code actuel) | HH:00:00 |
+
+**D** dans les rapports MKT-01B désigne le début du service tick (journald). C'est une borne basse de `decided_ms`, et non `decided_ms` lui-même : avec A2, la copie s'intercale entre les deux.
+
+Constat (V) : `placed_ms = as_of_ms`, alors que la décision est prise à `decided_ms` ≈ T + 2 min. Un ordre PAPER est donc daté environ 2 minutes avant l'instant où il a pu être décidé, et peut se remplir sur la bougie [T, T+1 h) dès son début.
+
+Ce biais est **hérité** : il existait avant A2 et concerne toutes les stratégies. Il n'est pas corrigé ici (moteur PAPER exclu du lot).
+
+**Backlog proposé (P) : MKT-PAPER-TIME-01.**
+- Journaliser `decided_ms` par décision.
+- Poser `placed_ms = max(as_of_ms, decided_ms)`.
+- N'évaluer le remplissage que sur les prix postérieurs à `placed_ms` (sous-bougies 1 min, ou exclure la bougie entamée).
+- Qualifier l'effet sur l'historique PAPER par un rejeu dédié, et l'exposer à Système (contrat A05 : `decided_at`).
+
+## Rejeu R2 (critères d'acceptation)
+
+Voir la section A06 mise à jour ci-dessous, à partir du rejeu du code R2.
+
+### A06 mis à jour · rejeu du code R2
+
+- Banc identique, `python3.11 -I`, `unshare -n`, deux passages (ordre normal et inversé) : **identiques**.
+- Sortie canonique `89449c45…`, inchangée par rapport au code historique `b1412b66` et au code R1 :
+  - témoin 3 840/3 840 `REPRODUIT_INTEGRAL` ;
+  - A2 : 20/20 VERIFIED, 0 tranche future, S-ADV-1M à 608 NO_ENTRY et 32 ENTER_LONG.
+- Environ 268 s CPU par passage. Aucune simulation PAPER supplémentaire.
+
+## Limites résiduelles (R2)
+
+1. Disponibilité historique : avant ce lot, aucune ligne d'archive ne porte `archived_ms`. Les rejeux du passé restent prouvés par journald (J) ou la date de naissance des fichiers (B) seulement.
+2. `decided_ms` n'est pas journalisé (MKT-PAPER-TIME-01).
+3. `placed_ms = as_of_ms` : un ordre est daté avant sa décision et peut se remplir sur une bougie entamée. Biais hérité, non corrigé ici.
+4. Le contrôle d'intégrité relit toutes les empreintes à chaque passage (coût linéaire).
+5. Les lecteurs hors tick ne prennent pas le verrou.
+6. Le contrat Système (A05) reste à valider. `pilote-health` est inchangé.
+7. La minuterie de :07 est conservée ; les consommateurs hors dépôt restent inconnus (U).
+8. Endurance en production non démontrée : aucune installation.

@@ -12,6 +12,8 @@ import time
 from hashlib import sha256
 from pathlib import Path
 
+import pytest
+
 
 from research.decision_lab import inputs
 from research.decision_lab.collect import mdl_collect
@@ -187,14 +189,14 @@ def test_a03_tick_at_1002_uses_bucket_received_before_as_of(tmp_path):
     for b in (T - 2 * B, T - B, T):  # 09:50, 09:55, 10:00 (cette dernière scellée à 10:00:11)
         _seal(src, b)
     copy_ms = T + 120_000  # A2 : copie dans le tick de 10:02
-    mdl_collect.cmd_archive(src, dst, now_ms=copy_ms)
+    mdl_collect.cmd_archive(src, dst, clock=lambda: copy_ms)
     st, _ = _case_for(dst)
     assert st.bucket_start_ms == T - B
     received = st.doc["received_ms"]
     archived = next(x["archived_ms"] for x in _ledger(dst) if x["bucket_start_ms"] == st.bucket_start_ms)
     assert received == T - B + COLLECT_LAG < T  # information antérieure à as_of
-    assert archived == copy_ms  # disponible dans l'archive avant le calcul de 10:02
-    assert all(x["archived_ms"] == copy_ms for x in _ledger(dst))  # la tranche 10:00 copiée, jamais admise
+    assert copy_ms < archived <= copy_ms + mdl_collect.ARCHIVE_PUBLISH_MARGIN_MS  # après la copie, avant le calcul
+    assert all(x["archived_ms"] == archived for x in _ledger(dst))  # la tranche 10:00 copiée, jamais admise
 
 
 def test_a03_state_received_after_as_of_is_never_admitted(tmp_path):
@@ -267,3 +269,139 @@ def test_a04_killed_archive_then_rerun_is_consistent(tmp_path):
     load = inputs.load_meo_states(dst)
     assert len(load.states) == 300
     assert set(load.rejected.values()) <= {"LEDGER_LINE_INVALID"}
+
+
+# ---------------------------------------------------------------- R2 : intégrité de l'existant, disponibilité, lecteur
+
+
+def test_r01_registered_file_missing_is_never_up_to_date_and_is_restored(tmp_path):
+    src, dst = _fresh(tmp_path)
+    victim = _ledger(dst)[-1]["file"]
+    (dst / victim).unlink()
+    st = mdl_collect.cmd_archive(src, dst)
+    assert (st["status"], st["archive_missing"], st["restored"], st["copied"]) == ("INTEGRITY_ERROR", 1, 1, 0)
+    rep = [json.loads(x) for x in (dst / "repairs.jsonl").read_text().splitlines()]
+    assert rep[0]["file"] == victim and rep[0]["action"] == "RESTORED_FROM_SOURCE"
+    assert mdl_collect.cmd_archive(src, dst)["status"] == "UP_TO_DATE"  # réparé, puis seulement à jour
+    assert _case_for(dst)[0].bucket_start_ms == T - B
+
+
+def test_r01_registered_file_corrupt_is_quarantined_and_restored(tmp_path):
+    src, dst = _fresh(tmp_path)
+    victim = dst / _ledger(dst)[-1]["file"]
+    victim.write_text(victim.read_text().replace("CALME", "AGITE"))
+    before = len(_ledger(dst))
+    st = mdl_collect.cmd_archive(src, dst)
+    assert (st["status"], st["archive_corrupt"], st["restored"]) == ("INTEGRITY_ERROR", 1, 1)
+    q = list((dst / ".quarantine").iterdir())
+    assert len(q) == 1 and "AGITE" in q[0].read_text()  # preuve gardée
+    assert len(_ledger(dst)) == before  # registre historique inchangé
+    assert _case_for(dst)[1].rejected == {}
+
+
+def test_r01_unrecoverable_loss_stays_visible(tmp_path):
+    src, dst = _fresh(tmp_path)
+    led = _ledger(dst)
+    victim = led[-1]["file"]
+    (dst / victim).unlink()
+    (src / victim).unlink()  # la source a purgé l'état (rétention 7 jours)
+    for _ in range(2):
+        st = mdl_collect.cmd_archive(src, dst)
+        assert st["status"] == "INTEGRITY_ERROR" and st["archive_missing"] == 1 and st["restored"] == 0
+    assert _ledger(dst) == led  # la ligne n'est jamais effacée
+    rep = [json.loads(x) for x in (dst / "repairs.jsonl").read_text().splitlines()]
+    assert [r["action"] for r in rep] == ["UNRECOVERABLE", "UNRECOVERABLE"]
+    st_used, load = _case_for(dst)
+    assert load.rejected == {victim: "MISSING"} and st_used.bucket_start_ms == T - 2 * B
+
+
+def test_r01_source_fingerprint_differs_from_archive_is_not_restored(tmp_path):
+    src, dst = _fresh(tmp_path)
+    victim = _ledger(dst)[-1]["file"]
+    (dst / victim).unlink()
+    (src / victim).write_text("{}")  # source altérée depuis la copie
+    st = mdl_collect.cmd_archive(src, dst)
+    assert st["restored"] == 0 and st["status"] == "INTEGRITY_ERROR"
+    assert not (dst / victim).exists()
+
+
+def test_r02_archived_ms_never_precedes_visibility(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    _seal(src, T - B)
+    t0 = mdl_collect._now_ms()
+    st = mdl_collect.cmd_archive(src, dst)
+    t1 = mdl_collect._now_ms()
+    (line,) = _ledger(dst)
+    assert line["archived_ms"] == st["archived_ms"] > t0
+    assert line["archived_ms"] <= t1  # la commande rend la main seulement après archived_ms (decided_ms ≥ archived_ms)
+    assert (dst / "ledger.jsonl").stat().st_mtime_ns // 1_000_000 <= line["archived_ms"]
+
+
+def test_r02_slow_write_raises_archived_ms(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    _seal(src, T - B)
+    ticks = iter([0, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000])  # l'horloge saute pendant l'écriture
+    st = mdl_collect.cmd_archive(src, dst, clock=lambda: next(ticks))
+    assert st["archived_ms_raised"] == 1 and _ledger(dst)[0]["archived_ms"] == 5_000 + 2_000
+
+
+@pytest.mark.parametrize("line", [
+    "{", "[]", "42", "null",
+    '{"bucket_start_ms": "1", "file": "a/x.json", "sha256": "%s"}' % ("0" * 64),
+    '{"bucket_start_ms": true, "file": "a/x.json", "sha256": "%s"}' % ("0" * 64),
+    '{"bucket_start_ms": 1, "file": 7, "sha256": "%s"}' % ("0" * 64),
+    '{"bucket_start_ms": 1, "file": "a/x.json", "sha256": "zz"}',
+    '{"bucket_start_ms": 1, "file": "../../etc/passwd.json", "sha256": "%s"}' % ("0" * 64),
+    '{"bucket_start_ms": 1, "file": "/etc/x.json", "sha256": "%s"}' % ("0" * 64),
+    '{"bucket_start_ms": 1, "file": "a/./x.json", "sha256": "%s"}' % ("0" * 64),
+])
+def test_r03_reader_and_archiver_refuse_invalid_lines_without_stopping(tmp_path, line):
+    src, dst = _fresh(tmp_path)
+    for root in (src, dst):
+        with (root / "ledger.jsonl").open("a") as fh:
+            fh.write(line + "\n")
+    st, load = _case_for(dst)
+    assert st.bucket_start_ms == T - B and len(load.states) == 3
+    assert set(load.rejected.values()) <= {"LEDGER_LINE_INVALID", "PATH_INVALID"} and len(load.rejected) == 1
+    r = mdl_collect.cmd_archive(src, dst)
+    assert r["status"] == "PARTIAL" and r["copied"] == 0
+    assert not (tmp_path / "etc").exists()
+
+
+def test_r03_state_file_invalid_json_or_directory_or_not_object(tmp_path):
+    _, dst = _fresh(tmp_path)
+    led = _ledger(dst)
+    bad = {"20991231/meo-market-state-bad.json": b"{not json", "20991231/meo-market-state-arr.json": b"[1]"}
+    lines = []
+    for rel, data in bad.items():
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dst / rel).write_bytes(data)
+        lines.append({"bucket_start_ms": T, "file": rel, "sha256": sha256(data).hexdigest()})
+    (dst / "20991231/meo-market-state-dir.json").mkdir()
+    lines.append({"bucket_start_ms": T + B, "file": "20991231/meo-market-state-dir.json", "sha256": "0" * 64})
+    (dst / "ledger.jsonl").write_text("".join(json.dumps(x) + "\n" for x in [*led, *lines]))
+    st, load = _case_for(dst)
+    assert st.bucket_start_ms == T - B
+    assert sorted(load.rejected.values()) == ["MISSING", "SCHEMA_OR_BUCKET_MISMATCH", "STATE_JSON_INVALID"]
+
+
+def test_r03_unreadable_ledger_and_bad_index(tmp_path):
+    root = tmp_path / "a"
+    (root / "ledger.jsonl").mkdir(parents=True)  # chemin invalide : un répertoire
+    load = inputs.load_meo_states(root)
+    assert load.states == [] and load.rejected == {"ledger.jsonl": "LEDGER_UNREADABLE"}
+    root = tmp_path / "b"
+    root.mkdir()
+    (root / "index.json").write_text('{"entries": 3}')
+    assert inputs.load_meo_states(root).rejected == {"index.json": "LEDGER_INVALID"}
+    (root / "index.json").write_text("{")
+    assert inputs.load_meo_states(root).rejected == {"index.json": "LEDGER_UNREADABLE"}
+
+
+def test_r03_tick_survives_invalid_archive(tmp_path):
+    """Le moteur PAPER reçoit une archive hostile : le tick ne s'interrompt pas, le contexte devient UNKNOWN."""
+    root = tmp_path / "arc"
+    root.mkdir()
+    (root / "ledger.jsonl").write_bytes(b'\xff\xfe{"bucket_start_ms": [], "file": {}}\n{\n')
+    load = inputs.load_meo_states(root)
+    assert load.states == [] and set(load.rejected.values()) == {"LEDGER_LINE_INVALID"}

@@ -104,40 +104,81 @@ def load_candles(path) -> FrozenCandles:
     )
 
 
+_SHA_HEX = frozenset("0123456789abcdef")
+
+
+def _entry_problem(e) -> str | None:
+    """Motif de refus d'une ligne de registre, ou None. Chemin relatif simple sous la racine, jamais ailleurs."""
+    if not isinstance(e, dict):
+        return "LEDGER_LINE_INVALID"
+    b, f, h = e.get("bucket_start_ms"), e.get("file"), e.get("sha256")
+    if not isinstance(b, int) or isinstance(b, bool) or b < 0:
+        return "LEDGER_LINE_INVALID"
+    if not isinstance(h, str) or len(h) != 64 or not set(h) <= _SHA_HEX:
+        return "LEDGER_LINE_INVALID"
+    if not isinstance(f, str) or not f or "\\" in f or "\x00" in f:
+        return "PATH_INVALID"
+    parts = f.split("/")
+    if Path(f).is_absolute() or any(x in ("..", ".", "") for x in parts) or not f.endswith(".json"):
+        return "PATH_INVALID"
+    return None
+
+
 def load_meo_states(root) -> StateLoad:
-    """Lit ledger.jsonl (ou index.json) et ne garde que les états dont l'empreinte correspond au fichier."""
+    """Lit ledger.jsonl (ou index.json) et ne garde que les états dont l'empreinte correspond au fichier.
+
+    Aucune observation invalide n'interrompt le tick (MKT-01B-A2-R2, R-A2-03) : registre illisible, ligne
+    malformée ou mal typée, chemin hors racine, fichier illisible ou JSON invalide sont refusés avec un motif."""
     root = Path(root)
     out = StateLoad()
     ledger, index = root / "ledger.jsonl", root / "index.json"
-    if ledger.exists():
-        entries = []
-        for n, line in enumerate(ledger.read_text().splitlines(), 1):
-            if not line.strip():
-                continue
-            try:  # ligne tronquée (copie interrompue) : motif visible, jamais d'arrêt du tick
-                e = json.loads(line)
-                if not isinstance(e, dict) or not {"bucket_start_ms", "file", "sha256"} <= e.keys():
-                    raise ValueError
-            except ValueError:
-                out.rejected[f"ledger.jsonl:{n}"] = "LEDGER_LINE_INVALID"
-                continue
-            entries.append(e)
-    elif index.exists():
-        entries = json.loads(index.read_text()).get("entries", [])
-    else:
+    raw: list = []
+    try:
+        if ledger.exists():
+            for n, line in enumerate(ledger.read_text(errors="replace").splitlines(), 1):
+                if not line.strip():
+                    continue
+                try:  # ligne tronquée (copie interrompue) : motif visible, jamais d'arrêt du tick
+                    raw.append((f"ledger.jsonl:{n}", json.loads(line)))
+                except ValueError:
+                    out.rejected[f"ledger.jsonl:{n}"] = "LEDGER_LINE_INVALID"
+        elif index.exists():
+            doc = json.loads(index.read_text(errors="replace"))
+            items = doc.get("entries") if isinstance(doc, dict) else None
+            if not isinstance(items, list):
+                out.rejected["index.json"] = "LEDGER_INVALID"
+                return out
+            raw = [(f"index.json:{n}", e) for n, e in enumerate(items, 1)]
+        else:
+            return out
+    except (OSError, ValueError):
+        out.rejected[ledger.name if ledger.exists() else index.name] = "LEDGER_UNREADABLE"
         return out
-    for e in entries:
-        path = root / e["file"]
-        if not path.exists():
-            out.rejected[e["file"]] = "MISSING"
+    for where, e in raw:
+        why = _entry_problem(e)
+        if why:
+            out.rejected[where] = why
             continue
-        data = path.read_bytes()
+        path = root / e["file"]
+        try:
+            if not path.is_file():
+                out.rejected[e["file"]] = "MISSING"
+                continue
+            data = path.read_bytes()
+        except OSError:
+            out.rejected[e["file"]] = "UNREADABLE"
+            continue
         if sha256(data) != e["sha256"]:
             out.rejected[e["file"]] = "SHA_MISMATCH"
             continue
-        doc = json.loads(data)
+        try:
+            doc = json.loads(data)
+        except ValueError:
+            out.rejected[e["file"]] = "STATE_JSON_INVALID"
+            continue
         if (
-            doc.get("schema") != MEO_STATE_SCHEMA
+            not isinstance(doc, dict)
+            or doc.get("schema") != MEO_STATE_SCHEMA
             or doc.get("bucket_start_ms") != e["bucket_start_ms"]
         ):
             out.rejected[e["file"]] = "SCHEMA_OR_BUCKET_MISMATCH"
