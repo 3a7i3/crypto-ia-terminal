@@ -935,17 +935,23 @@ def get_paper_order_history(epoch: str, kind: str, identifier: str):
 
 
 @app.get("/api/operator/v1/meo/perp-depth")
-def get_perp_depth():
+def get_perp_depth(contract: str = ""):
+    """V04-FINAL : lecteur strict (depth_health). Publication absente, sans producteur verrouillé, illisible,
+    trop grande, future ou périmée → 503 DEPTH_UNAVAILABLE. Sinon 200 avec l'état de chacun des 40 couples
+    et la couverture calculée sur le même instantané. N'ajoute aucun maillon à chain-health."""
+    from observability.operator_api.depth_health import Unavailable, assess
+
     path = Path(os.environ.get("MEO_PERP_DEPTH_PATH", "/var/lib/cat-meo-overview/perp-depth.json"))
     headers = {"Cache-Control": "no-store"}
+    if contract != "3":
+        return JSONResponse({"error_code": "DEPTH_UNAVAILABLE", "cause": "UPGRADE_REQUIRED"},
+                            status_code=503, headers=headers)
     try:
-        with path.open("rb") as stream:
-            data = stream.read(128001)
-        if len(data) > 128000:
-            raise ValueError("oversize snapshot")
-    except (OSError, ValueError):
-        return JSONResponse({"error_code": "DEPTH_UNAVAILABLE"}, status_code=503, headers=headers)
-    return Response(data, media_type="application/json", headers=headers)
+        data = assess(path)
+    except Unavailable as exc:
+        return JSONResponse({"error_code": "DEPTH_UNAVAILABLE", "cause": exc.cause}, status_code=503,
+                            headers=headers)
+    return JSONResponse(data, headers=headers)
 
 
 @app.get("/api/operator/v1/meo/indicators")

@@ -6,9 +6,9 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals()});
 const click=(t:string)=>fireEvent.click(screen.getByText(t));
 async function mount(){
  const t=Date.now();
- const b={bid:2,ask:3,status:"ok",received_ms:t};
- const assets={BTC:{okx:b},DOGE:{mexc:{...b,bid:4,ask:5,bands:{1000:[null,[20,5,20]]},flow:{buy:20,sell:5,end:t,count:2}},gate:{...b,received_ms:t-3000},htx:{...b,ask:1}}};
- vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({published_ms:t,assets})}));
+ const b={bid:2,ask:3,status:"ok",freshness:"FRESH",book_ref:"synthetic",time_basis:"exchange",remaining_ms:2000,received_ms:t};
+ const assets={BTC:{okx:b},DOGE:{mexc:{...b,bid:4,ask:5,bands:{1000:[null,[20,5,20]]},flow:{buy:20,sell:5,end:t,count:2}},gate:{...b,freshness:"STALE",received_ms:t-3000},htx:{...b,freshness:"INVALID",ask:1}}};
+ vi.stubGlobal("fetch",async()=>({ok:true,json:async()=>({schema:"perp-depth/3",served_ms:t,published_ms:t,assets})}));
  render(<AssetMarket/>);
  await screen.findByText(/1 \/ 8 sources/);
 }
@@ -23,4 +23,16 @@ it("isolates historical frames by asset",async()=>{
  await mount();click("Historique");click("DOGE");
  expect(screen.getByText(/4,5 USDT/)).toBeTruthy();
  click("SOL");expect(screen.getByText(/Aucun relevé valide/)).toBeTruthy();
+});
+
+import contract from "./fixtures/depth-v3.json";
+
+it("C43 keeps three undated venues out of live and historical prices",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify(contract))));
+  render(<AssetMarket/>);
+  expect(await screen.findByText(/2 \/ 8 sources/)).toBeTruthy();
+  expect(screen.getAllByText("Réception seule")).toHaveLength(3);
+  expect(document.querySelector(".am-hero strong")?.textContent?.replace(/\s/g,"")).toBe("100005USDT");
+  click("Historique");
+  expect(screen.getByText(/2\/8/).textContent?.replace(/\s/g,"")).toContain("100005USDT");
 });
