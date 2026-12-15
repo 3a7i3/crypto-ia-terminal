@@ -3,6 +3,8 @@
 // PnL, ni verdict, ni ne lit de journal. Règles : livrables SYS-03 v3 (04_REGLES.md), corrections
 // SYS04-A01 (inventaire attendu), A02 (compteurs uniques), A03 (expiration dynamique), A04 (aucune
 // affirmation au-delà du contrat).
+import { reason as bookReason, type Book } from "../views/useDepth";
+import { useHostCapacities, type HostCapacities } from "./hostCapacity";
 import { useEffect, useState } from "react";
 import { useChainHealth, type ChainHealth, type ChainLink } from "./chainHealth";
 import { monotonicNow, usePassiveSnapshot, type PassiveSnapshotState } from "./usePassiveSnapshot";
@@ -47,9 +49,9 @@ export interface Expected { id: string; fam: Family; name: string; crit: Critica
  */
 export const EXPECTED: readonly Expected[] = [
   { id: "meo.btc", fam: "meo", name: "MEO BTC · tranches scellées", crit: "importante", dims: ["op", "sci"] },
-  { id: "meo.live", fam: "meo", name: "MEO BTC · ruban en direct", crit: "optionnelle", dims: ["op"] },
+  { id: "meo.live", fam: "meo", name: "MEO BTC · ruban", crit: "optionnelle", dims: ["op"] },
   { id: "meo.overview", fam: "meo", name: "Vue multi-exchange Kraken × MEXC", crit: "importante", dims: ["op"] },
-  { id: "meo.states", fam: "meo", name: "États de marché scellés (5 min)", crit: "critique", dims: ["op", "sci"] },
+  { id: "meo.states", fam: "meo", name: "Index des états de marché (5 min)", crit: "critique", dims: ["op", "sci"] },
   { id: "meo.depth", fam: "meo", name: "Carnets perpétuels", crit: "importante", dims: ["op"] },
   { id: "meo.ind", fam: "meo", name: "Indicateurs de marché", crit: "optionnelle", dims: ["op"] },
   { id: "pilote.tick", fam: "pap", name: "Pilote · tick horaire", crit: "critique", dims: ["op"] },
@@ -57,7 +59,8 @@ export const EXPECTED: readonly Expected[] = [
   { id: "mdl.archive", fam: "pap", name: "Archive des états MEO", crit: "critique", dims: ["sci"] },
   { id: "mdl.factory", fam: "pap", name: "Fabrique de stratégies", crit: "importante", dims: ["sci"] },
   { id: "api.operator", fam: "api", name: "API opérateur (lecture)", crit: "critique", dims: ["op"] },
-  { id: "api.hosts", fam: "api", name: "Mesure de capacité des VM", crit: "importante", dims: ["op"] },
+  { id: "api.disks", fam: "api", name: "Alertes disque au relevé", crit: "importante", dims: ["op"] },
+  { id: "api.hosts", fam: "api", name: "Capacité des VM déclarées", crit: "importante", dims: ["op"] },
   { id: "tim.scanner", fam: "tim", name: "Univers scanner", crit: "optionnelle", dims: ["op"] },
   { id: "or.live", fam: "tim", name: "OR Live · 3 services", crit: "indéterminée", dims: [] },
 ];
@@ -68,6 +71,7 @@ export interface Observation {
   id: string;
   s?: string;              // état fixe (ignoré si `t` est fourni)
   t?: Timing;              // état recalculé à chaque instant (A03)
+  unverified?: boolean;
   since?: number;          // secondes depuis la réception de CETTE mesure (défaut : `elapsed`)
   why?: string;            // phrase courte
   facts?: [string, string][];
@@ -85,8 +89,9 @@ export const EXPIRED_WHY = "observation expirée · relecture attendue";
 
 /** A03 : à la réception, l'âge serveur prouve un retard ; ensuite, sans relecture, l'assurance expire (Inconnu). */
 export function timed(t: Timing, elapsed: number): CompState {
+  if (![t.age0, t.ok, t.late].every(v => Number.isFinite(v) && v >= 0) || t.ok > t.late) return "INVALID";
   if (t.age0 > t.late) return "STALE";
-  if (t.age0 > t.ok) return "LATE";
+  if (t.age0 > t.ok) return t.age0 + Math.max(0, elapsed) > t.late ? "UNKNOWN" : "LATE";
   return t.age0 + Math.max(0, elapsed) <= t.ok ? "OK" : "UNKNOWN";
 }
 
@@ -111,8 +116,10 @@ export function synthesize(observed: readonly (Observation | null | undefined)[]
     const o = hits[0];
     if (o.t) {
       const since = o.since ?? elapsed;
-      const s = timed(o.t, since);
-      return { ...e, s, t: o.t, since, why: s === "UNKNOWN" ? EXPIRED_WHY : o.why ?? "", facts: o.facts ?? [] };
+      const temporal = timed(o.t, since);
+      // La v1 ne distingue pas SYNTHETIC et LIVE, même pour un ruban récent.
+      const s = temporal === "OK" && o.unverified ? "UNKNOWN" : temporal;
+      return { ...e, s, t: o.t, since, why: temporal === "UNKNOWN" ? EXPIRED_WHY : o.why ?? "", facts: o.facts ?? [] };
     }
     return isState(o.s) && o.s !== "UNRATED" && o.s !== "EXPIRED"
       ? { ...e, s: o.s, why: o.why ?? "", facts: o.facts ?? [] }
@@ -172,8 +179,6 @@ export const V1_THRESHOLDS: Record<string, { id: string; ok: number; late: numbe
   pilote_tick: { id: "pilote.tick", ok: 4500, late: 8100, validity: "≤ 75 min · en retard ≤ 135 min" },
   pilote_state: { id: "pilote.state", ok: 4500, late: 8100, validity: "≤ 75 min · en retard ≤ 135 min" },
 };
-/** Tolérance d'horloge pour un horodatage postérieur au relevé (même règle que /hosts). */
-export const FUTURE_TOLERANCE_S = 60;
 export const V1_LIMIT = "API actuelle : chain-health/1, indicateurs, carnets et scanner ; ni état des unités ni redémarrages (SYS-06)";
 
 const isoSeconds = (iso: string | null): number | null => {
@@ -199,7 +204,7 @@ export function chainObservations(chain: ChainHealth): Observation[] {
     const facts: [string, string][] = [["Source", `chain-health · ${link.key}`], ["Détail publié", link.detail || "—"]];
     if (link.key === "disks") {
       const s: CompState = link.status === "OK" ? "OK" : link.status === "LATE" ? "DEGRADED" : link.status === "DOWN" ? "UNAVAILABLE" : "UNKNOWN";
-      out.push({ id: "api.hosts", s, why: link.detail, facts });
+      out.push({ id: "api.disks", s, why: link.detail, facts });
       continue;
     }
     const rule = V1_THRESHOLDS[link.key];
@@ -208,16 +213,31 @@ export function chainObservations(chain: ChainHealth): Observation[] {
     const live = link.key === "meo_live";
     if (live) facts.push(["Limite", "Le contrat v1 n'expose pas la nature de la preuve : un ruban SYNTHETIC n'est pas distinguable (SYS-05)"]);
     const obsAt = isoSeconds(link.observed_at);
-    if (obsAt !== null && obsAt > at + FUTURE_TOLERANCE_S) {
-      out.push({ id: rule.id, s: "INVALID", why: "horodatage postérieur au relevé (horloge ou donnée fausse)", facts });
-      continue;
-    }
-    if (link.status === "OK" && link.age_s !== null) {
-      out.push({ id: rule.id, t: { age0: link.age_s, ok: rule.ok, late: rule.late }, why: link.detail + (live ? " · nature LIVE non vérifiable (contrat v1)" : ""), facts });
-    } else if (link.status === "OK") {
-      out.push({ id: rule.id, s: "UNKNOWN", why: "âge non publié", facts });
+    if (link.status === "OK" || (link.status === "LATE" && !live)) {
+      if (obsAt === null || !at || link.age_s === null) {
+        out.push({ id: rule.id, s: "UNKNOWN", why: "date ou âge non publié", facts });
+        continue;
+      }
+      const age = at - obsAt;
+      // Une borne de tranche future ne date pas la disponibilité de son contenu.
+      if (age < 0 && link.key === "meo_states") {
+        out.push({ id: rule.id, s: "UNKNOWN", why: "fin de tranche future · publication non datée", facts });
+        continue;
+      }
+      // La v1 tronque les secondes. Refuser les écarts au-delà de cet arrondi.
+      if (age < 0 || Math.abs(age - link.age_s) > 1) {
+        out.push({ id: rule.id, s: "INVALID", why: age < 0 ? "date postérieure au relevé" : "âge et date incompatibles", facts });
+        continue;
+      }
+      const age0 = Math.max(age, link.age_s);
+      if (link.status === "LATE" && age0 <= rule.ok) {
+        out.push({ id: rule.id, s: "INVALID", why: "retard incompatible avec l’âge publié", facts });
+        continue;
+      }
+      out.push({ id: rule.id, t: { age0, ok: rule.ok, late: rule.late }, unverified: live,
+        why: link.detail + (live ? " · nature LIVE non vérifiable (contrat v1)" : ""), facts });
     } else if (link.status === "LATE") {
-      out.push({ id: rule.id, s: live ? "DEGRADED" : "LATE", why: link.detail, facts });
+      out.push({ id: rule.id, s: "DEGRADED", why: link.detail, facts });
     } else if (link.status === "DOWN") {
       out.push({ id: rule.id, ...downState(link), facts });
     } else {
@@ -256,7 +276,7 @@ export function indicatorsObservation(ind: PassiveSnapshotState<IndicatorsHead>,
     return { id: "meo.ind", s: "UNKNOWN", why: "âge non mesurable sans relevé de la chaîne", facts };
   const serverAtReceipt = (isoSeconds(chain.snapshot.observed_at) ?? 0) + (ind.receivedAt - chain.receivedAt) / 1000;
   const age0 = serverAtReceipt - asOf;
-  if (age0 < -FUTURE_TOLERANCE_S) return { id: "meo.ind", s: "INVALID", why: "horodatage postérieur au relevé", facts };
+  if (age0 < 0) return { id: "meo.ind", s: "UNKNOWN", why: "horodatage postérieur au relevé", facts };
   return { id: "meo.ind", t: { age0: Math.max(0, age0), ...INDICATORS_VALIDITY }, why: "publication servie",
     facts: [["Validité", "≤ 3 min (publication chaque minute)"], ...facts] };
 }
@@ -291,6 +311,8 @@ export function depthObservation(st: PassiveSnapshotState<DepthHead>): Observati
     return { id: "meo.depth", s: "UNKNOWN", why: `Lecture impossible (${st.code})`, facts };
   }
   const rows = Object.values(st.snapshot.assets).flatMap(g => Object.values(g));
+  if (rows.some(r => r?.freshness === "FRESH" && (bookReason(r as Book, 0) !== "" || (r as Book).received_ms > st.snapshot.served_ms)))
+    return { id: "meo.depth", s: "INVALID", why: "carnet déclaré frais sans preuve valide", facts };
   const fresh = rows.filter(r => r && r.freshness === "FRESH" && typeof r.remaining_ms === "number" && r.remaining_ms > 0);
   const why = `${fresh.length}/${rows.length} carnets frais au relevé`;
   facts.push(["Au relevé", why], ["Publication", `${Math.round((st.snapshot.served_ms - st.snapshot.published_ms) / 1000)} s avant le service`]);
@@ -326,8 +348,10 @@ export function scannerObservation(st: PassiveSnapshotState<ScannerHead>): Obser
   facts.push(["Validité", `Borne publiée par le producteur : ${fmtAge(bound)}`], ["Statut publié", d.status]);
   const ages = d.sources.map(s => s.collected_ms === null ? null : (serverNow - s.collected_ms) / 1000);
   if (!ages.length || ages.some(a => a === null)) return { id: "tim.scanner", s: "UNKNOWN", why: "catalogue sans date de collecte", facts };
-  if ((ages as number[]).some(a => a < -FUTURE_TOLERANCE_S)) return { id: "tim.scanner", s: "INVALID", why: "date de collecte postérieure au service", facts };
-  if (d.status === "UNVERIFIABLE") return { id: "tim.scanner", s: "DEGRADED", why: "univers non vérifiable (source bloquante)", facts };
+  if ((ages as number[]).some(a => a < 0)) return { id: "tim.scanner", s: "INVALID", why: "date de collecte postérieure au service", facts };
+  if (!["VERIFIED", "VERIFIED_EMPTY", "UNVERIFIABLE"].includes(d.status))
+    return { id: "tim.scanner", s: "INVALID", why: "statut scanner inconnu", facts };
+  if (d.status === "UNVERIFIABLE" || d.sources.some(s => s.current !== true)) return { id: "tim.scanner", s: "DEGRADED", why: "univers non vérifiable (source bloquante)", facts };
   const oldest = Math.max(0, ...(ages as number[]));
   return { id: "tim.scanner", t: { age0: oldest, ok: bound, late: bound }, why: `${d.sources.length} catalogues · plus ancien collecté`, facts };
 }
@@ -352,28 +376,44 @@ export interface SystemHealth {
   chain: PassiveSnapshotState<ChainHealth>;
 }
 
+// Borne prudente incluant le transit HTTP. Le délai de supervision reste calculé à réception.
+export function elapsedRead(st: PassiveSnapshotState<unknown>, now: number): number {
+  if (st.status !== "success" || st.suspended) return Infinity;
+  return Math.max(0, (now - (st.requestedAt ?? st.receivedAt ?? -Infinity)) / 1000);
+}
+
+export function capacityObservation(hosts: PassiveSnapshotState<HostCapacities>, now: number): Observation {
+  const id = "api.hosts";
+  if (hosts.status !== "success") return { id, s: hosts.status === "error" ? "UNAVAILABLE" : "UNKNOWN", why: "capacité non obtenue" };
+  const rows = hosts.snapshot.hosts;
+  if (rows.some(r => r.status === "INVALID" || r.status === "FUTURE_TIMESTAMP"))
+    return { id, s: "INVALID", why: "mesure VM invalide" };
+  if (!rows.some(r => r.snapshot?.role === "operator") || rows.some(r => r.status !== "FRESH" || r.age_s === null))
+    return { id, s: "DEGRADED", why: "opérateur absent ou mesure non fraîche" };
+  const bound = hosts.snapshot.stale_after_s;
+  return { id, t: { age0: Math.max(...rows.map(r => r.age_s!)), ok: bound, late: bound },
+    since: elapsedRead(hosts, now), why: "plus ancienne mesure des VM déclarées" };
+}
+
 /** Assemble la synthèse à l'instant `now` (monotone, ms). Pure : testable sans React. */
 export function buildSystemHealth(chain: PassiveSnapshotState<ChainHealth>, ind: PassiveSnapshotState<IndicatorsHead>, now: number,
-  depth: PassiveSnapshotState<DepthHead> = { status: "loading" }, scanner: PassiveSnapshotState<ScannerHead> = { status: "loading" }): SystemHealth {
-  const lastValid = chain.status === "success" ? chain.receivedAt ?? now : chain.status === "error" ? chain.lastValidAt ?? null : null;
+  depth: PassiveSnapshotState<DepthHead> = { status: "loading" }, scanner: PassiveSnapshotState<ScannerHead> = { status: "loading" },
+  hosts: PassiveSnapshotState<HostCapacities> = { status: "loading" }): SystemHealth {
+  const lastValid = chain.status === "success" ? chain.receivedAt ?? null : chain.status === "error" ? chain.lastValidAt ?? null : null;
   const sinceValid = lastValid === null ? Infinity : Math.max(0, (now - lastValid) / 1000);
   const observed: Observation[] = [apiObservation(chain), ...V1_UNCOVERED, indicatorsObservation(ind, chain), depthObservation(depth), scannerObservation(scanner)];
-  let elapsed = 0;
+  observed.push(capacityObservation(hosts, now));
   if (chain.status === "success") {
-    observed.push(...chainObservations(chain.snapshot));
-    elapsed = sinceValid;
+    const since = elapsedRead(chain, now);
+    for (const o of chainObservations(chain.snapshot)) observed.push({ ...o, since });
   }
-  // Les indicateurs expirent depuis leur propre réception, pas depuis celle de la chaîne.
-  const indObs = observed.find(o => o.id === "meo.ind");
-  if (indObs?.t && ind.status === "success" && ind.receivedAt !== undefined) indObs.since = Math.max(0, (now - ind.receivedAt) / 1000);
-  // Carnets et scanner : expiration depuis leur propre réception.
-  for (const [id, st] of [["meo.depth", depth], ["tim.scanner", scanner]] as const) {
+  for (const [id, st] of [["meo.ind", ind], ["meo.depth", depth], ["tim.scanner", scanner]] as const) {
     const o = observed.find(x => x.id === id);
-    if (o?.t && st.status === "success" && st.receivedAt !== undefined) o.since = Math.max(0, (now - st.receivedAt) / 1000);
+    if (o?.t) o.since = elapsedRead(st, now);
   }
-  // La perte de supervision se juge sur la seule lecture de l'API ; l'expiration des autres mesures sur `elapsed`.
-  const result = synthesize(observed, sinceValid - elapsed, elapsed);
-  return { ready: chain.status !== "loading", result, sinceValid, chain };
+  const result = synthesize(observed, sinceValid);
+  const rechecking = chain.status === "success" && chain.suspended && !result.lost;
+  return { ready: chain.status !== "loading" && !rechecking, result, sinceValid, chain };
 }
 
 /** Horloge monotone rafraîchie chaque seconde (A03 : l'âge affiché et l'expiration avancent seuls). */
@@ -388,18 +428,21 @@ export function useMonotonicNow(stepMs = 1000): number {
   return now;
 }
 
+// 9 lectures au plus sur les 10 premières minutes, contre 11 à 60 s.
+export const SYSTEM_HOST_INTERVAL = 75_000;
 export const useDepthHead = () => usePassiveSnapshot(DEPTH_ENDPOINT, validateDepthHead, depthErrors, "PERP_DEPTH", 120_000);
 export const useScannerHead = () => usePassiveSnapshot(SCANNER_ENDPOINT, validateScannerHead, scannerErrors, "SCANNER_UNIVERSE", 300_000);
 export const useIndicatorsHead = () => usePassiveSnapshot(INDICATORS_ENDPOINT, validateIndicatorsHead, indicatorErrors, "INDICATORS", 120_000);
 
 /** Point d'entrée unique d'Accueil et de Système : mêmes lectures, même synthèse. */
 export function useSystemHealth(): SystemHealth {
+  const hosts = useHostCapacities(SYSTEM_HOST_INTERVAL);
   const chain = useChainHealth();
   const ind = useIndicatorsHead();
   const depth = useDepthHead();
   const scanner = useScannerHead();
   const now = useMonotonicNow();
-  return buildSystemHealth(chain, ind, now, depth, scanner);
+  return buildSystemHealth(chain, ind, now, depth, scanner, hosts);
 }
 
 // --- Libellés partagés (A02 : compteurs, ancres, familles, incidents et Accueil lisent la même chose). ---

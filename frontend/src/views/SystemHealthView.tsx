@@ -6,7 +6,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { useHostCapacities, type HostRow } from "../lib/hostCapacity";
 import {
-  BLIND, DIMTXT, EXPECTED, EXPIRED_WHY, FAULT, GLOBAL, GOOD, LABEL, STATES, V1_LIMIT, fmtAge, plural, summaryLine, useSystemHealth,
+  SYSTEM_HOST_INTERVAL, elapsedRead, useMonotonicNow, BLIND, DIMTXT, EXPECTED, EXPIRED_WHY, FAULT, GLOBAL, GOOD, LABEL, STATES, V1_LIMIT, fmtAge, plural, summaryLine, useSystemHealth,
   type CompState, type Component, type Family, type HealthResult, type SystemHealth,
 } from "../lib/systemHealth";
 
@@ -72,12 +72,12 @@ function Alert({ r, elapsed }: { r: HealthResult; elapsed: number }) {
   if (!h) return <p className="sh-nominal"><b aria-hidden="true">✓</b>Aucune anomalie, aucun contrôle impossible.</p>;
   if (r.headKind === "uncovered") return <div className="sh-incident" data-s="UNKNOWN" data-testid="sys-head">
     <h2><span aria-hidden="true">?</span>Contrôle impossible : {h.name}</h2>
-    <p>{h.why === EXPIRED_WHY ? "Observation expirée, relecture attendue." : "Aucune mesure disponible."} Ce n'est pas une panne constatée.</p>
+    <p>{h.why === EXPIRED_WHY ? "Observation expirée, relecture attendue." : h.why || "Aucune mesure disponible."} Ce n'est pas une panne constatée.</p>
     <Proof c={h} />{rest()}</div>;
   return <div className="sh-incident" data-s={FAULT.has(h.s) && h.crit === "critique" ? "DOWN" : "DEGRADED"} data-testid="sys-head">
     <h2><span aria-hidden="true">{STATES[h.s].icon}</span>{h.name} : {STATES[h.s].label.toLowerCase()}</h2>
     <p>{subOf(h, elapsed)}.</p>
-    <p>{h.crit === "critique" ? "Composant critique." : "Effet local."}{h.depends && r.comps.some(x => x.id === h.depends && !GOOD.has(x.s)) ? " Conséquence possible du tick." : ""}</p>
+    <p>{h.crit === "critique" ? "Composant critique." : "Impact à confirmer."}{h.depends && r.comps.some(x => x.id === h.depends && !GOOD.has(x.s)) ? " Conséquence possible du tick." : ""}</p>
     <Proof c={h} />{rest()}</div>;
 }
 
@@ -142,7 +142,7 @@ function Data({ r, elapsed }: { r: HealthResult; elapsed: number }) {
   return <section className="sh-card" id="sys-dat" aria-labelledby="sh-dat" data-testid="sys-data-sources">
     <h2 className="sh-sec" id="sh-dat">Données <small>réception ≠ heure de marché</small></h2>
     <ul className="sh-data">
-      {row("Kraken · bougies du Pilote", by("pilote.tick"), "Collecte du dernier tick · vers Pilote")}
+      {row("Pilote · dernier cycle", by("pilote.tick"), "Statut du tick · qualité des bougies non vérifiée")}
       {row("Kraken · ruban BTC", by("meo.live"), `${age(by("meo.live"))} · heure exchange non exposée par la v1 · vers Marché`)}
       {row("MEXC · vue spot", by("meo.overview"), `${age(by("meo.overview"))} · vers Accueil, Marché`)}
       {row("Carnets perpétuels · 8 plateformes", by("meo.depth"), `${by("meo.depth").why} · détail dans Accueil › Couverture du marché`)}
@@ -175,7 +175,8 @@ function HostBlock({ row, ratio, lost }: { row: HostRow; ratio: number; lost: bo
 }
 
 function Resources({ lost }: { lost: boolean }) {
-  const hosts = useHostCapacities();
+  const hosts = useHostCapacities(SYSTEM_HOST_INTERVAL);
+  const elapsed = elapsedRead(hosts, useMonotonicNow());
   const ratio = hosts.status === "success" ? Math.round(hosts.snapshot.disk_alert_ratio * 100) : 80;
   const rows = hosts.status === "success" ? [...hosts.snapshot.hosts].sort((a, b) => (a.snapshot?.role === "operator" ? -1 : 0) - (b.snapshot?.role === "operator" ? -1 : 0)) : [];
   return <section className="sh-card" id="sys-res" aria-labelledby="sh-res" data-testid="sys-resources">
@@ -183,7 +184,12 @@ function Resources({ lost }: { lost: boolean }) {
     {hosts.status === "loading" ? <p className="sh-stamp">Lecture des mesures…</p>
       : hosts.status === "error" ? <p className="sh-unknown"><b>Mesures indisponibles ({hosts.code}).</b> Ce n'est pas une machine vide.</p>
       : <div className="sh-res">
-        {rows.map(r => <HostBlock key={r.host} row={r} ratio={ratio} lost={lost} />)}
+        {rows.map(r => {
+          const age = r.age_s === null ? null : r.age_s + elapsed;
+          if (age !== null && age > hosts.snapshot.stale_after_s && r.status === "FRESH")
+            return <p key={r.host} className="sh-unknown">{r.host} · observation expirée · relecture attendue</p>;
+          return <HostBlock key={r.host} row={{ ...r, age_s: age }} ratio={ratio} lost={lost} />;
+        })}
         <div className="sh-unknown"><b>Processeur : inconnu.</b> Charge, bridage et OOM non publiés (SYS-08). Aucune prévision sans historique. Hors synthèse.</div>
       </div>}
   </section>;
@@ -211,7 +217,7 @@ function Incidents({ r, since }: { r: HealthResult; since: number }) {
 export function SystemHealthView() {
   const h = useSystemHealth();
   if (!h.ready) return <section className="sh-card" data-testid="sys-header" data-synth="LOADING"><div className="sh-head"><h2 className="sh-title">État de la machine</h2>
-    <span className="sh-chip" data-s="UNKNOWN" role="status">Lecture…</span></div><p className="sh-stamp">Première lecture de l'API en cours.</p></section>;
+    <span className="sh-chip" data-s="UNKNOWN" role="status">Lecture…</span></div><p className="sh-stamp">Vérification de l’état en cours.</p></section>;
   const r = h.result, elapsed = h.sinceValid;
   return <div className="sh" data-testid="sys-health">
     <Header h={h} retry={() => window.location.reload()} />

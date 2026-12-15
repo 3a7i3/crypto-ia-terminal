@@ -30,6 +30,7 @@ const nominal = (): Observation[] => [
   { id: "mdl.factory", s: "WAITING" },
   { id: "tim.scanner", s: "WAITING" },
   { id: "api.operator", s: "OK" },
+  { id: "api.disks", s: "OK" },
   { id: "api.hosts", t: { age0: 120, ok: 900, late: 900 } },
   { id: "or.live", s: "UNRATED" },
 ];
@@ -122,7 +123,7 @@ describe("SYS-04 · table de vérité de la synthèse commune", () => {
 // Correspondance chain-health v1 (API actuelle, contrat inchangé)
 // ------------------------------------------------------------------------------------------------
 const OBS = "2026-12-15T18:00:00Z";
-const link = (key: string, status: ChainLink["status"], age_s: number | null = 60, detail = "d", observed_at: string | null = "2026-12-15T17:59:00Z"): ChainLink =>
+const link = (key: string, status: ChainLink["status"], age_s: number | null = 60, detail = "d", observed_at: string | null = age_s === null ? null : new Date(Date.parse(OBS) - age_s * 1000).toISOString()): ChainLink =>
   ({ key, label: key, status, detail, observed_at, age_s });
 const chainOf = (over: Partial<Record<string, ChainLink>> = {}): ChainHealth => ({
   schema: "cat.operator.chain-health/1", observed_at: OBS, boot_ms: null,
@@ -142,7 +143,8 @@ describe("SYS-04 · correspondance avec chain-health v1", () => {
     expect(h.result.head?.id).toBe("mdl.archive");
     expect(h.result.headKind).toBe("uncovered");
     expect(h.result.comps.find(c => c.id === "meo.ind")!.s).toBe("UNAVAILABLE");
-    expect(h.result.comps.find(c => c.id === "api.hosts")!.s).toBe("OK");
+    expect(h.result.comps.find(c => c.id === "api.disks")!.s).toBe("OK");
+    expect(h.result.comps.find(c => c.id === "api.hosts")!.s).toBe("UNKNOWN");
     expect(h.result.operational).toBe("DEGRADED"); // indicateurs indisponibles (optionnels)
     expect(h.result.scientific).toBe("INCOMPLETE");
   });
@@ -151,6 +153,30 @@ describe("SYS-04 · correspondance avec chain-health v1", () => {
     expect(obs.find(o => o.id === "pilote.state")).toMatchObject({ s: "INVALID" });
     const r = synthesize(obs, 0);
     expect(r.state).toBe("FAILURE");
+  });
+  it.each([
+    ["meo_states", "meo.states", 53, "UNKNOWN"],
+    ["meo_live", "meo.live", 30, "INVALID"],
+    ["pilote_state", "pilote.state", 1, "INVALID"],
+    ["pilote_tick", "pilote.tick", -8100, "INVALID"],
+    ["meo_overview", "meo.overview", null, "UNKNOWN"],
+  ] as const)("R1 · %s : date ambiguë, future ou contradictoire", (key, id, delta, expected) => {
+    const at = delta === null ? null : new Date(Date.parse(OBS) + delta * 1000).toISOString();
+    const h = buildSystemHealth(ok(chainOf({ [key]: link(key, "OK", 0, "d", at) })), indMissing, 0);
+    expect(h.result.comps.find(c => c.id === id)?.s).toBe(expected);
+  });
+  it("R1 · un retard constaté ne reste pas courant au-delà de 135 min", () => {
+    const ch = ok(chainOf({ pilote_tick: link("pilote_tick", "LATE", 8099) }));
+    const read = (ms: number) => buildSystemHealth(ch, indMissing, ms).result.comps.find(c => c.id === "pilote.tick");
+    expect(read(1000)?.s).toBe("LATE");
+    expect(read(2000)).toMatchObject({ s: "UNKNOWN", why: "observation expirée · relecture attendue" });
+  });
+  it("R1 · le transport consomme la validité mais la supervision date de la réponse", () => {
+    const ch = { status: "success" as const, snapshot: chainOf({ meo_overview: link("meo_overview", "OK", 89) }),
+      requestedAt: 0, receivedAt: 3000 };
+    const h = buildSystemHealth(ch, indMissing, 3000);
+    expect(h.sinceValid).toBe(0);
+    expect(h.result.comps.find(c => c.id === "meo.overview")?.s).toBe("UNKNOWN");
   });
   it("classement des maillons DOWN d'après le détail publié", () => {
     expect(downState(link("pilote_tick", "DOWN", 60, "dernier passage en échec à l'étape collect (code 2)")).s).toBe("FAILED");
@@ -179,7 +205,7 @@ describe("SYS-04 · correspondance avec chain-health v1", () => {
   });
   it("A03 : le ruban reçu à 2 s n'est plus garanti 20 s plus tard sans relecture", () => {
     const at = (ms: number) => buildSystemHealth(ok(chainOf(), 0), indMissing, ms).result.comps.find(c => c.id === "meo.live")!;
-    expect(at(8_000).s).toBe("OK");
+    expect(at(8_000)).toMatchObject({ s: "UNKNOWN", why: expect.stringContaining("nature LIVE non vérifiable") });
     expect(at(20_000)).toMatchObject({ s: "UNKNOWN", why: "observation expirée · relecture attendue" });
   });
   it("indicateurs : âge mesuré contre l'horloge du serveur, expiration depuis leur propre réception", () => {
@@ -196,11 +222,12 @@ describe("SYS-04 · correspondance avec chain-health v1", () => {
 
 describe("SYS-04 · carnets et scanner (sources existantes)", () => {
   const ok = <T,>(snapshot: T, receivedAt = 0): PassiveSnapshotState<T> => ({ status: "success", snapshot, receivedAt });
-  const book = (freshness: string, remaining_ms: number) => ({ freshness, remaining_ms });
+  const book = (freshness: string, remaining_ms: number) => ({ freshness, remaining_ms, status: "ok", time_basis: "exchange", book_ref: "test", received_ms: 900, bid: 2, ask: 3 });
   const depth = (rows: { freshness: string; remaining_ms: number }[]) => ({ schema: "perp-depth/3" as const, published_ms: 1_000, served_ms: 1_500,
     assets: { BTC: Object.fromEntries(rows.map((r, i) => [`v${i}`, r])) } });
   it("carnets : fraîcheur publiée par chaque carnet, jamais recopiée ; expiration à la plus longue validité restante", () => {
     const o = depthObservation(ok(depth([book("FRESH", 1500), book("STALE", 0), book("FRESH", 800)])));
+    expect(depthObservation(ok(depth([{ freshness: "FRESH", remaining_ms: 100 }]))).s).toBe("INVALID");
     expect(o.t).toEqual({ age0: 0, ok: 1.5, late: 1.5 });
     expect(o.why).toContain("2/3 carnets frais au relevé");
     expect(synthesize([...nominal().filter(x => x.id !== "meo.depth"), { ...o, since: 1 }], 20).comps.find(c => c.id === "meo.depth")!.s).toBe("OK");
@@ -218,6 +245,8 @@ describe("SYS-04 · carnets et scanner (sources existantes)", () => {
     expect(scannerObservation(ok(doc([100, null]))).s).toBe("UNKNOWN");
     expect(scannerObservation(ok(doc([100], "UNVERIFIABLE"))).s).toBe("DEGRADED");
     expect(scannerObservation({ status: "error", code: "NOT_CONFIGURED", kind: "SOURCE", httpStatus: 503, lastValidAt: null }).s).toBe("UNCOVERED");
+    expect(scannerObservation(ok(doc([1], "OTHER"))).s).toBe("INVALID");
+    expect(scannerObservation(ok(doc([-1]))).s).toBe("INVALID");
     expect(validateScannerHead(doc([1]))).toBe(true);
     expect(validateDepthHead({ ...depth([]), published_ms: 2_000 })).toBe(false); // publiée après le service
   });
@@ -443,6 +472,36 @@ describe("SYS-04 · client de lecture partagé", () => {
     expect(screen.getByTestId("comp-meo.states")).toHaveTextContent("Non garanti");
   });
 
+  it("R1 · retour immédiat sans progression de l’horloge : aucune assurance avant relecture", async () => {
+    let paused = false;
+    vi.stubGlobal("fetch", vi.fn(() => paused ? new Promise<Response>(() => {}) :
+      Promise.resolve(new Response(JSON.stringify(chainOf())))));
+    render(<MemoryRouter><HomeSystemLine /><SystemHealthView /></MemoryRouter>);
+    await flush();
+    expect(screen.getByTestId("sys-header").dataset.synth).toBe("INCOMPLETE");
+    paused = true;
+    setVisibility("hidden");
+    setVisibility("visible");
+    await flush();
+    expect(screen.getByTestId("home-system").dataset.synth).toBe("LOADING");
+    expect(screen.getByTestId("sys-header").dataset.synth).toBe("LOADING");
+    expect(screen.queryByTestId("comp-pilote.tick")).toBeNull();
+  });
+
+  it("R1 · expiration de la VM sur les deux vues, indépendante du disque", async () => {
+    serve({ [CH]: [200, chainOf()], [IND]: [503, { error_code: "INDICATORS_MISSING" }],
+      [HO]: [200, { ...hosts, hosts: [{ ...hosts.hosts[0], age_s: 899 }] }] });
+    render(<MemoryRouter><HomeSystemLine /><SystemHealthView /></MemoryRouter>);
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByTestId("comp-api.hosts")).toHaveTextContent("Vérifié");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByTestId("comp-api.hosts")).toHaveTextContent("Observation expirée");
+    expect(screen.getByTestId("comp-api.disks")).toHaveTextContent("Vérifié");
+    expect(screen.getByText(/cat-operators · observation expirée/)).toBeInTheDocument();
+    expect(screen.getByTestId("home-system").dataset.counts).toEqual(screen.getByTestId("sys-header").dataset.counts);
+  });
+
   it("budget : page Système placard fermé ≤ 3,5 GET/min (avant SYS-04 : 17,1), aucune lecture du placard", async () => {
     const fetchMock = serve({ [CH]: [200, chainOf()], [IND]: [503, { error_code: "INDICATORS_MISSING" }], [HO]: [200, hosts], [DE]: [503, { error_code: "DEPTH_UNAVAILABLE" }], [SC]: [503, { error_code: "NOT_CONFIGURED" }] });
     render(<MemoryRouter><SystemRoute /></MemoryRouter>);
@@ -451,7 +510,7 @@ describe("SYS-04 · client de lecture partagé", () => {
     const by = (u: string) => urls.filter(x => x === u).length;
     expect(new Set(urls)).toEqual(new Set([CH, IND, HO, DE, SC]));
     expect(by(CH)).toBeLessThanOrEqual(11);
-    expect(by(HO)).toBeLessThanOrEqual(11);
+    expect(by(HO)).toBeLessThanOrEqual(9);
     expect(by(IND)).toBeLessThanOrEqual(6);
     expect(by(DE)).toBeLessThanOrEqual(6);
     expect(by(SC)).toBeLessThanOrEqual(3);
@@ -463,7 +522,7 @@ describe("SYS-04 · client de lecture partagé", () => {
 
 describe("SYS-04 · libellé d'Accueil", () => {
   it("dit les compteurs de la synthèse, ou l'inconnu en supervision perdue", () => {
-    expect(summaryLine(synthesize(nominal(), 20))).toBe("13 contrôles vérifiés");
+    expect(summaryLine(synthesize(nominal(), 20))).toBe("14 contrôles vérifiés");
     expect(summaryLine(synthesize(drop(set(nominal(), "meo.ind", { s: "DISABLED" }), "mdl.archive"), 20))).toBe("1 anomalie · 1 contrôle impossible");
     expect(summaryLine(synthesize(nominal(), 200))).toBe("état actuel inconnu");
   });

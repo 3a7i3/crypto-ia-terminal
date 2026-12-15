@@ -9,7 +9,7 @@ export type SnapshotErrorKind = "TRANSPORT" | "TIMEOUT" | "HTTP" | "SOURCE" | "C
  */
 export type PassiveSnapshotState<T> =
   | { status: "loading" }
-  | { status: "success"; snapshot: T; receivedAt?: number }
+  | { status: "success"; snapshot: T; receivedAt?: number; requestedAt?: number; suspended?: boolean }
   | { status: "error"; code: string; kind?: SnapshotErrorKind; httpStatus?: number; lastValidAt?: number | null };
 
 const READ_TIMEOUT_MS = 10_000;
@@ -61,6 +61,7 @@ function createEntry<T>(key: string, endpoint: string, validate: (x: unknown) =>
     let next: PassiveSnapshotState<T>;
     try {
       const read = async (): Promise<PassiveSnapshotState<T>> => {
+        const requestedAt = monotonicNow();
         const response = await fetch(endpoint, { method: "GET", signal: controller.signal });
         if (!response.ok) {
           // Un corps d'erreur peut ne pas être du JSON (500 text/plain) : c'est une réponse du serveur, pas une coupure.
@@ -76,7 +77,7 @@ function createEntry<T>(key: string, endpoint: string, validate: (x: unknown) =>
           return fail(`${prefix}_CONTRACT_ERROR`, "CONTRACT", response.status);
         }
         if (!validate(body)) return fail(`${prefix}_CONTRACT_ERROR`, "CONTRACT", response.status);
-        return { status: "success", snapshot: body, receivedAt: monotonicNow() };
+        return { status: "success", snapshot: body, requestedAt, receivedAt: monotonicNow() };
       };
       const abort = new Promise<never>((_, reject) => {
         controller.signal.addEventListener("abort", () => reject(new Error("ABORTED")), { once: true });
@@ -98,6 +99,8 @@ function createEntry<T>(key: string, endpoint: string, validate: (x: unknown) =>
     if (hidden()) {
       // Veille / arrière-plan : aucune lecture ; l'expiration des assurances est calculée au retour.
       entry.paused = true;
+      // Le temps monotone peut se figer pendant la veille. Une nouvelle réponse lèvera le doute.
+      if (entry.state.status === "success") publish({ ...entry.state, suspended: true });
       entry.generation++;
       entry.controller?.abort();
       clearTimeout(entry.timer);

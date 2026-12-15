@@ -31,7 +31,7 @@ const pilote = {
     limit: 90_000, mark: 90_500, reprices: 2, reason: "EXPIRED", add_no: 0 }],
 };
 const link = (key: string, status: string) =>
-  ({ key, label: key, status, detail: "d", observed_at: "2026-12-09T05:00:00Z", age_s: 60 });
+  ({ key, label: key, status, detail: "d", observed_at: "2026-12-09T04:59:00Z", age_s: 60 });
 const chain = (tick = "OK") => ({
   schema: "cat.operator.chain-health/1", observed_at: "2026-12-09T05:00:00Z",
   links: [link("meo_btc", "OK"), link("meo_live", "LATE"), link("meo_overview", "OK"), link("meo_states", "OK"),
@@ -70,16 +70,16 @@ describe("Accueil · la machine en un coup d'œil", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Incomplet"));
     const line = screen.getByTestId("home-system");
     expect(line.dataset.synth).toBe("INCOMPLETE");
-    // Anomalies : ruban en retard, carnets et scanner sans publication (404 dans ce montage).
+    // Anomalies : ruban en retard, capacité VM, carnets et scanner sans publication (404 dans ce montage).
     // Contrôles impossibles : archive et fabrique (aucune source, SYS-06), indicateurs illisibles.
-    expect(line).toHaveTextContent("Système · 3 anomalies · 3 contrôles impossibles");
+    expect(line).toHaveTextContent("Système · 4 anomalies · 3 contrôles impossibles");
     expect(line.querySelector("a")).toHaveAttribute("href", "/paper-live/system");
     expect(screen.queryByTestId("home-stage-observe")).toBeNull();
     // 2026-12-11 (doublons D8) : le compte des ticks 24 h vit dans Système, plus dans le titre.
     expect(screen.getByRole("status")).not.toHaveTextContent("tick(s) réussi(s)");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
       "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth?contract=3": 1,
-      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all": 1, "/api/operator/v1/scanner-universe": 1 })));
+      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all": 1, "/api/operator/v1/hosts": 1, "/api/operator/v1/scanner-universe": 1 })));
   });
 
   it("without boot time puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
