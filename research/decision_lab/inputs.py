@@ -136,6 +136,20 @@ def load_meo_states(root) -> StateLoad:
         out.states.append(
             SealedState(e["bucket_start_ms"], e["file"], e["sha256"], doc)
         )
+    # Deux états vérifiés pour une même tranche : aucune version n'est choisie en silence (MKT-01B, épreuve F6).
+    # La tranche entière est refusée avec un motif ; _meo_at se replie sur une tranche antérieure admissible.
+    # Une même ligne (fichier et empreinte) répétée dans le registre n'est pas une seconde version.
+    uniq = {}
+    for s in out.states:
+        uniq.setdefault((s.file, s.sha256), s)
+    out.states = list(uniq.values())
+    seen = {}
+    for s in out.states:
+        seen.setdefault(s.bucket_start_ms, []).append(s)
+    for dup in (v for v in seen.values() if len(v) > 1):
+        for s in dup:
+            out.rejected[s.file] = "DUPLICATE_BUCKET"
+    out.states = [s for s in out.states if len(seen[s.bucket_start_ms]) == 1]
     out.states.sort(key=lambda s: s.bucket_start_ms)
     return out
 
