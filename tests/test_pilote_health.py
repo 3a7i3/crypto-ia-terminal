@@ -1,4 +1,5 @@
 """STAB-1 : constat de santé du tick du Pilote, script de tick et santé de la chaîne MEO → Pilote."""
+import re
 import json
 import os
 import subprocess
@@ -330,3 +331,35 @@ def test_installer_cron_filter_survives_an_empty_result(tmp_path):
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
     assert r.returncode == 0 and "SUITE" in r.stdout, r.stderr
     assert out.read_text() == ""
+
+
+def _archive_py(tmp_path, code):
+    p = tmp_path / "archive-python"
+    p.write_text(f'#!/bin/bash\necho "$*" > "{tmp_path}/archive.args"\necho MDL-ARCHIVE-OK copied=1\nexit {code}\n')
+    p.chmod(0o755)
+    return p
+
+
+def test_tick_copies_meo_states_just_before_compute(machine, tmp_path):
+    """MKT-01B option A2 : la copie des états scellés précède le calcul, dans le même tick."""
+    env, pub, _ = machine
+    out = tick(env, CAT_MDL_ARCHIVE_PY=str(_archive_py(tmp_path, 0)))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "archive-states" in (tmp_path / "archive.args").read_text()
+    assert "MDL-ARCHIVE-STEP-OK" in out.stdout
+    assert out.stdout.index("MDL-ARCHIVE-STEP-OK") < out.stdout.index("MDL-PAPER-TICK-OK")
+    assert health(pub)["last_run"]["status"] == "OK"
+
+
+def test_tick_archive_failure_does_not_block_tick(machine, tmp_path):
+    env, pub, _ = machine
+    out = tick(env, CAT_MDL_ARCHIVE_PY=str(_archive_py(tmp_path, 3)))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "MDL-ARCHIVE-STEP-FAIL code=3" in out.stdout
+    assert health(pub)["last_run"]["status"] == "OK"
+
+
+def test_tick_script_only_uses_declared_health_steps():
+    """Un arrêt pendant une étape inconnue de pilote-health rendrait la santé non écrite (refus du schéma)."""
+    steps = set(re.findall(r"\bSTEP=([A-Z]+)", (ROOT / "deploy/mdl_paper/mdl-paper-tick.sh").read_text()))
+    assert steps and steps <= set(ph.STEPS), steps - set(ph.STEPS)

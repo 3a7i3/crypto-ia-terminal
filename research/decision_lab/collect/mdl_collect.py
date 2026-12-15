@@ -16,7 +16,6 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import sys
 import time
 import urllib.request
@@ -261,60 +260,228 @@ def cmd_history(
     return manifest
 
 
-def cmd_archive(src: Path, dst: Path) -> dict:
-    """Copie write-once des états dont le sha correspond au ledger source ; ledger d'archive en ajout seul."""
-    ledger = src / "ledger.jsonl"
-    entries = (
-        [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
-        if ledger.exists()
-        else []
-    )
+# Statuts d'actualisation de l'archive (MKT-01B-A2-R1 A01). « OK »/« UP_TO_DATE » gardent la ligne historique
+# MDL-ARCHIVE-OK ; tout autre statut l'écrit MDL-ARCHIVE-DEGRADED. Le statut décrit la copie, jamais la validité
+# du contexte utilisé par une décision (celle-ci est jugée par inputs._meo_at et journalisée dans la décision).
+ARCHIVE_PUBLISH_MARGIN_MS = 1_000  # archived_ms = heure de fin des copies + marge, vérifiée après publication
+ARCHIVE_EXIT = {"OK": 0, "UP_TO_DATE": 0, "SOURCE_ABSENT": 3, "INTEGRITY_ERROR": 4, "PARTIAL": 5, "LOCKED": 6}
+
+
+def _valid_entry(e) -> bool:
+    """Même contrôle que inputs._entry_problem (ce script reste autonome, sans import du dépôt)."""
+    if not isinstance(e, dict):
+        return False
+    b, f, h = e.get("bucket_start_ms"), e.get("file"), e.get("sha256")
+    if not isinstance(b, int) or isinstance(b, bool) or b < 0:
+        return False
+    if not isinstance(h, str) or len(h) != 64 or not set(h) <= set("0123456789abcdef"):
+        return False
+    if not isinstance(f, str) or not f or "\\" in f or "\x00" in f or not f.endswith(".json"):
+        return False
+    return not Path(f).is_absolute() and all(x not in ("..", ".", "") for x in f.split("/"))
+
+
+def _read_ledger(path: Path):
+    """Lignes valides et nombre de lignes refusées (tronquée par une interruption, mal typée, chemin hors racine)."""
+    good, bad = [], 0
+    if not path.exists():
+        return good, bad
+    for line in path.read_text(errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            e = None
+        if _valid_entry(e):
+            good.append(e)
+        else:
+            bad += 1
+    return good, bad
+
+
+def _archive_status(st: dict, source_present: bool) -> str:
+    if not source_present:
+        return "SOURCE_ABSENT"
+    if st["sha_mismatch"] or st["repaired"] or st["archive_missing"] or st["archive_corrupt"]:
+        return "INTEGRITY_ERROR"
+    if st["missing"] or st["ledger_invalid_lines"] or st["source_invalid_lines"]:
+        return "PARTIAL"
+    return "OK" if st["copied"] else "UP_TO_DATE"
+
+
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _quarantine(dst: Path, d: Path, stamp: int) -> str:
+    q = dst / ".quarantine"
+    q.mkdir(exist_ok=True)
+    target = q / f"{d.name}.{stamp}"
+    os.replace(d, target)
+    return str(target.relative_to(dst))
+
+
+def cmd_archive(src: Path, dst: Path, *, now_ms=None, lock_timeout_s: float = 120.0, clock=_now_ms) -> dict:
+    """Copie write-once des états dont le sha correspond au ledger source ; ledger d'archive en ajout seul.
+
+    Sérialisée par un verrou (dst/.archive.lock) : le tick (A2) et la minuterie historique de HH:07 peuvent
+    s'exécuter en même temps sans écrire deux fois une ligne. Copie atomique (temporaire, fsync, rename).
+
+    Intégrité de l'existant (R-A2-01) : chaque état déjà inscrit est relu. Absent ou faux, il rend le statut
+    INTEGRITY_ERROR (jamais UP_TO_DATE) ; s'il est encore disponible et juste à la source, il est restauré, la
+    version fausse est gardée en quarantaine et chaque réparation est écrite dans dst/repairs.jsonl.
+
+    Disponibilité (R-A2-02) : archived_ms est pris APRÈS la copie et le fsync de tous les fichiers, puis le
+    registre est réécrit atomiquement ; si l'horloge a dépassé archived_ms avant la fin de l'écriture, la valeur
+    est relevée et le registre réécrit. archived_ms n'est donc jamais antérieur à la visibilité de la ligne."""
+    import fcntl
+
     dst.mkdir(parents=True, exist_ok=True)
-    out_ledger = dst / "ledger.jsonl"
-    known = set()
-    if out_ledger.exists():
-        known = {
-            json.loads(line)["file"]
-            for line in out_ledger.read_text().splitlines()
-            if line.strip()
-        }
-    stats = {"copied": 0, "already": 0, "missing": 0, "sha_mismatch": 0}
-    new_lines = []
-    for e in sorted(entries, key=lambda x: x["bucket_start_ms"]):
-        if e["file"] in known:
-            stats["already"] += 1
-            continue
-        s = src / e["file"]
-        if not s.exists():
-            stats["missing"] += 1
-            continue
-        data = s.read_bytes()
-        if _sha(data) != e["sha256"]:
-            stats["sha_mismatch"] += 1
-            continue
-        d = dst / e["file"]
-        d.parent.mkdir(parents=True, exist_ok=True)
-        if not d.exists():
-            shutil.copyfile(s, d)
-        if _sha(d.read_bytes()) != e["sha256"]:
-            raise RuntimeError(f"copie altérée : {d}")
-        new_lines.append(
-            json.dumps(
-                {
-                    "bucket_start_ms": e["bucket_start_ms"],
-                    "file": e["file"],
-                    "sha256": e["sha256"],
-                },
-                sort_keys=True,
-            )
-        )
-        stats["copied"] += 1
-    if new_lines:
-        with out_ledger.open("a") as fh:
-            fh.write("\n".join(new_lines) + "\n")
-    total = len(known) + stats["copied"]
-    print(f"MDL-ARCHIVE-OK {json.dumps(stats, sort_keys=True)} total={total}")
-    return stats
+    st = {"copied": 0, "already": 0, "missing": 0, "sha_mismatch": 0, "repaired": 0,
+          "archive_missing": 0, "archive_corrupt": 0, "restored": 0,
+          "ledger_invalid_lines": 0, "source_invalid_lines": 0}
+    with (dst / ".archive.lock").open("a") as lk:
+        deadline = time.monotonic() + lock_timeout_s
+        while True:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    st["status"] = "LOCKED"
+                    print(f"MDL-ARCHIVE-DEGRADED status=LOCKED {json.dumps(st, sort_keys=True)}")
+                    return st
+                time.sleep(0.2)
+        ledger = src / "ledger.jsonl"
+        source_present = ledger.exists()
+        entries, st["source_invalid_lines"] = _read_ledger(ledger)
+        src_by_file = {e["file"]: e for e in entries}
+        out_ledger = dst / "ledger.jsonl"
+        known_entries, st["ledger_invalid_lines"] = _read_ledger(out_ledger)
+        known = {e["file"] for e in known_entries}
+        stamp = _now_ms() if now_ms is None else now_ms  # nommage des quarantaines seulement
+        repairs = []
+
+        def put(d: Path, data: bytes):
+            d.parent.mkdir(parents=True, exist_ok=True)
+            tmp = d.with_name(d.name + ".tmp")
+            with tmp.open("wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, d)
+
+        # 1. Intégrité de ce qui est déjà inscrit (R-A2-01).
+        for e in known_entries:
+            d = dst / e["file"]
+            try:
+                ok = d.is_file() and _sha(d.read_bytes()) == e["sha256"]
+            except OSError:
+                ok = False
+            if ok:
+                continue
+            kind = "archive_corrupt" if d.exists() else "archive_missing"
+            st[kind] += 1
+            rec = {"file": e["file"], "bucket_start_ms": e["bucket_start_ms"], "found": kind.upper(),
+                   "expected_sha256": e["sha256"]}
+            if d.exists():
+                rec["quarantine"] = _quarantine(dst, d, stamp)
+            se = src_by_file.get(e["file"])
+            s = src / e["file"]
+            if se is not None and se["sha256"] == e["sha256"] and s.is_file() and _sha(s.read_bytes()) == e["sha256"]:
+                put(d, s.read_bytes())
+                st["restored"] += 1
+                rec["action"] = "RESTORED_FROM_SOURCE"
+            else:
+                rec["action"] = "UNRECOVERABLE"  # la ligne de registre reste : la perte est visible, jamais effacée
+            repairs.append(rec)
+
+        # 2. Nouveaux états.
+        new_entries = []
+        for e in sorted(entries, key=lambda x: x["bucket_start_ms"]):
+            if e["file"] in known:
+                st["already"] += 1
+                continue
+            s = src / e["file"]
+            if not s.is_file():
+                st["missing"] += 1
+                continue
+            data = s.read_bytes()
+            if _sha(data) != e["sha256"]:
+                st["sha_mismatch"] += 1
+                continue
+            d = dst / e["file"]
+            if d.exists() and (not d.is_file() or _sha(d.read_bytes()) != e["sha256"]):
+                repairs.append({"file": e["file"], "bucket_start_ms": e["bucket_start_ms"],
+                                "found": "UNLISTED_COPY_CORRUPT", "expected_sha256": e["sha256"],
+                                "quarantine": _quarantine(dst, d, stamp), "action": "RECOPIED"})
+                st["repaired"] += 1
+            if not d.exists():
+                put(d, data)
+            if _sha(d.read_bytes()) != e["sha256"]:
+                raise RuntimeError(f"copie altérée : {d}")
+            new_entries.append(e)
+            known.add(e["file"])
+            st["copied"] += 1
+        _fsync_dir(dst)
+
+        # 3. Registre : archived_ms pris après les copies, jamais antérieur à la visibilité de la ligne (R-A2-02).
+        if new_entries:
+            old = out_ledger.read_bytes() if out_ledger.exists() else b""
+            if old and not old.endswith(b"\n"):
+                old += b"\n"  # ligne tronquée : elle reste illisible, jamais recollée
+            margin = ARCHIVE_PUBLISH_MARGIN_MS
+            archived = clock() + margin
+            raised = 0
+            while True:
+                body = "".join(json.dumps({"archived_ms": archived, "bucket_start_ms": e["bucket_start_ms"],
+                                           "file": e["file"], "sha256": e["sha256"]}, sort_keys=True) + "\n"
+                               for e in new_entries)
+                tmp = out_ledger.with_name("ledger.jsonl.tmp")
+                with tmp.open("wb") as fh:
+                    fh.write(old + body.encode())
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                if clock() >= archived:  # écriture plus lente que la marge : relever avant publication
+                    margin *= 2
+                    archived = clock() + margin
+                    raised += 1
+                    continue
+                os.replace(tmp, out_ledger)
+                _fsync_dir(dst)
+                if clock() >= archived:  # publiée trop tard pour la valeur écrite : relever et republier
+                    margin *= 2
+                    archived = clock() + margin
+                    raised += 1
+                    continue
+                break
+            st["archived_ms_raised"] = raised
+            # Le calcul qui suit (tick A2) ne commence qu'après archived_ms : decided_ms ≥ archived_ms toujours.
+            while clock is _now_ms and _now_ms() < archived:
+                time.sleep(min(0.05, (archived - _now_ms()) / 1000))
+            st["archived_ms"] = archived
+        if repairs:
+            with (dst / "repairs.jsonl").open("a") as fh:
+                for r in repairs:
+                    fh.write(json.dumps(dict(r, at_ms=_now_ms()), sort_keys=True) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        st["status"] = _archive_status(st, source_present)
+        st["latest_bucket_start_ms"] = max(
+            [e["bucket_start_ms"] for e in known_entries] + [e["bucket_start_ms"] for e in new_entries], default=None)
+        st["total"] = len(known)
+    tag = "MDL-ARCHIVE-OK" if st["status"] in ("OK", "UP_TO_DATE") else "MDL-ARCHIVE-DEGRADED"
+    print(f"{tag} status={st['status']} {json.dumps(st, sort_keys=True)} total={st['total']}")
+    return st
 
 
 def main(argv=None) -> int:
@@ -335,6 +502,8 @@ def main(argv=None) -> int:
     a = sub.add_parser("archive-states")
     a.add_argument("--src", default="/var/lib/cat-meo-overview/states")
     a.add_argument("--dst", required=True)
+    a.add_argument("--strict", action="store_true",
+                   help="code de sortie ≠ 0 si le statut n'est ni OK ni UP_TO_DATE (utilisé par le tick)")
     args = p.parse_args(argv)
     if args.cmd == "candles":
         cmd_candles(Path(args.out).expanduser(), args.pair, args.symbol)
@@ -343,7 +512,9 @@ def main(argv=None) -> int:
     elif args.cmd == "universe":
         cmd_universe(Path(args.overview), Path(args.out).expanduser(), args.quote)
     else:
-        cmd_archive(Path(args.src), Path(args.dst).expanduser())
+        st = cmd_archive(Path(args.src), Path(args.dst).expanduser())
+        if args.strict:
+            return ARCHIVE_EXIT[st["status"]]
     return 0
 
 
