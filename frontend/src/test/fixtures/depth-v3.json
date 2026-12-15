@@ -1,0 +1,324 @@
+{
+  "schema": "perp-depth/3",
+  "published_ms": 1797260299950,
+  "served_ms": 1797260300000,
+  "age_ms": 50,
+  "max_age_ms": 2000,
+  "assets": {
+    "BTC": {
+      "okx": {
+        "bid": 99999.5,
+        "ask": 100000.5,
+        "spread_bp": 0.1,
+        "buy": 5,
+        "sell": 6,
+        "received_ms": 1797260299900,
+        "book_ref": "[\"book/1\", \"okx\", \"BTC/USDT:USDT\", \"11111111111111111111111111111111\", 1, 1, null]",
+        "status": "ok",
+        "exchange_ms": 1797260299850,
+        "time_basis": "exchange",
+        "age_ms": 150,
+        "freshness": "FRESH",
+        "remaining_ms": 1850
+      },
+      "bitget": {
+        "bid": 100009.5,
+        "ask": 100010.5,
+        "spread_bp": 0.0999900009999,
+        "buy": 5,
+        "sell": 6,
+        "received_ms": 1797260299900,
+        "book_ref": "[\"book/1\", \"bitget\", \"BTC/USDT:USDT\", \"11111111111111111111111111111111\", 1, 1, null]",
+        "status": "ok",
+        "exchange_ms": 1797260299850,
+        "time_basis": "exchange",
+        "age_ms": 150,
+        "freshness": "FRESH",
+        "remaining_ms": 1850
+      },
+      "gate": {
+        "status": "receipt_only",
+        "freshness": "RECEIPT_ONLY",
+        "time_basis": "receipt",
+        "received_ms": 1797260299900,
+        "age_ms": 100,
+        "remaining_ms": 1900
+      },
+      "kucoinfutures": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "htx": {
+        "status": "receipt_only",
+        "freshness": "RECEIPT_ONLY",
+        "time_basis": "receipt",
+        "received_ms": 1797260299900,
+        "age_ms": 100,
+        "remaining_ms": 1900
+      },
+      "bitfinex": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "mexc": {
+        "status": "receipt_only",
+        "freshness": "RECEIPT_ONLY",
+        "time_basis": "receipt",
+        "received_ms": 1797260299900,
+        "age_ms": 100,
+        "remaining_ms": 1900
+      },
+      "binanceusdm": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      }
+    },
+    "ETH": {
+      "okx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitget": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "gate": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "kucoinfutures": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "htx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitfinex": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "mexc": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "binanceusdm": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      }
+    },
+    "SOL": {
+      "okx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitget": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "gate": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "kucoinfutures": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "htx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitfinex": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "mexc": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "binanceusdm": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      }
+    },
+    "DOGE": {
+      "okx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitget": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "gate": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "kucoinfutures": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "htx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitfinex": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "mexc": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "binanceusdm": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      }
+    },
+    "SUI": {
+      "okx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitget": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "gate": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "kucoinfutures": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "htx": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "bitfinex": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "mexc": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      },
+      "binanceusdm": {
+        "status": "missing",
+        "freshness": "UNAVAILABLE",
+        "remaining_ms": 0
+      }
+    }
+  },
+  "coverage": {
+    "universe": 40,
+    "ok": 2,
+    "receipt_only": 3,
+    "partial_band": 0,
+    "verdict": "PARTIAL",
+    "states": {
+      "missing": 35,
+      "ok": 2,
+      "receipt_only": 3
+    },
+    "by_venue": {
+      "okx": {
+        "ok": 1,
+        "of": 5
+      },
+      "bitget": {
+        "ok": 1,
+        "of": 5
+      },
+      "gate": {
+        "ok": 0,
+        "of": 5
+      },
+      "kucoinfutures": {
+        "ok": 0,
+        "of": 5
+      },
+      "htx": {
+        "ok": 0,
+        "of": 5
+      },
+      "bitfinex": {
+        "ok": 0,
+        "of": 5
+      },
+      "mexc": {
+        "ok": 0,
+        "of": 5
+      },
+      "binanceusdm": {
+        "ok": 0,
+        "of": 5
+      }
+    },
+    "by_asset": {
+      "BTC": {
+        "ok": 2,
+        "of": 8
+      },
+      "ETH": {
+        "ok": 0,
+        "of": 8
+      },
+      "SOL": {
+        "ok": 0,
+        "of": 8
+      },
+      "DOGE": {
+        "ok": 0,
+        "of": 8
+      },
+      "SUI": {
+        "ok": 0,
+        "of": 8
+      }
+    },
+    "venues_without_ok": [
+      "gate",
+      "kucoinfutures",
+      "htx",
+      "bitfinex",
+      "mexc",
+      "binanceusdm"
+    ]
+  }
+}

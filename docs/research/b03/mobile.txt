@@ -1,0 +1,12 @@
+360 market 360 BTC/USDT·PERPÉTUELS100005USDT2/8sourcesfraîches·3enréceptionseule·seuil2sDispersion1pb·médianedesmilieux
+expired BTC/USDT·PERPÉTUELS—USDT0/8sourcesfraîches·seuil2s
+360 overview 360 2
+expired 0
+384 market 384 BTC/USDT·PERPÉTUELS100005USDT2/8sourcesfraîches·3enréceptionseule·seuil2sDispersion1pb·médianedesmilieux
+expired BTC/USDT·PERPÉTUELS—USDT0/8sourcesfraîches·seuil2s
+384 overview 384 2
+expired 0
+412 market 412 BTC/USDT·PERPÉTUELS100005USDT2/8sourcesfraîches·3enréceptionseule·seuil2sDispersion1pb·médianedesmilieux
+expired BTC/USDT·PERPÉTUELS—USDT0/8sourcesfraîches·seuil2s
+412 overview 412 2
+expired 0

@@ -1,3 +1,4 @@
+import {reason,useDepth} from "./useDepth";
 // 2026-12-09 — Accueil « la machine en un coup d'œil » (simplification de l'interface, lot 2).
 // Présentation seule, en GET : santé de la chaîne (chain-health), état PAPER du Pilote (pilote/state)
 // et phrase d'état du marché MEO (spot-overview). Aucune valeur financière recalculée : capital, ROI
@@ -203,42 +204,17 @@ function CapitalCard({ s }: { s: PiloteState }) {
 const assets = ["BTC","ETH","SOL","DOGE","SUI"];
 const venues = ["okx","bitget","gate","kucoinfutures","htx","bitfinex","mexc","binanceusdm"];
 function MarketCard() {
-  const [sample,setSample]=useState<{time:number; counts:(number|null)[]}>();
-  useEffect(()=>{
-    const controller=new AbortController();
-    let timer:number;
-    async function read(){
-      try {
-        const res=await fetch("/api/operator/v1/meo/perp-depth",{
-          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(4000)]),cache:"no-store"
-        });
-        if(!res.ok) throw Error();
-        const data=await res.json();
-        const time=data.published_ms;
-        if(!Number.isSafeInteger(time)||time>Date.now()+2000||Date.now()-time>10000||!data.assets) throw Error();
-        const counts=assets.map(asset=>{
-          const rows=data.assets[asset];
-          if(!rows)return null;
-          return venues.filter(id=>{
-            const row=rows[id];
-            return row?.status==="ok" && Number.isFinite(row.bid) && row.bid>0 &&
-              Number.isFinite(row.ask) && row.ask>row.bid && Number.isSafeInteger(row.received_ms) &&
-              row.received_ms<=time && time-row.received_ms<=2000;
-          }).length;
-        });
-        if(!controller.signal.aborted)setSample({time,counts});
-      } catch {if(!controller.signal.aborted)setSample(undefined);}
-      if(!controller.signal.aborted)timer=window.setTimeout(read,5000);
-    }
-    void read();
-    return ()=>{controller.abort();clearTimeout(timer)};
-  },[]);
+  const {frame,elapsed,failed}=useDepth();
+  const sample=frame&&!failed?{time:frame.published_ms,limited:assets.map(asset=>venues.filter(id=>reason(frame.assets[asset]?.[id],elapsed)==="Réception seule").length),counts:assets.map(asset=>{
+    const rows=frame.assets[asset];
+    return rows?venues.filter(id=>!reason(rows[id],elapsed)).length:null;
+  })}:undefined;
   return <section className="home-card" data-testid="home-market">
     <h2>Couverture du marché</h2>
     {sample ? <>
-      <small>Carnets reçus depuis 2 s ou moins au relevé de {new Date(sample.time).toISOString().slice(11,19)} UTC</small>
+      <small>Source et réception ≤ 2 s · publication à {new Date(sample.time).toISOString().slice(11,19)} UTC</small>
       {assets.map((asset,i)=><div key={asset} className="coverage-row"><b>{asset}</b>
-        {sample.counts[i]===null ? "Non publié" : <><meter aria-label={asset} max={venues.length} value={sample.counts[i]!}/>{sample.counts[i]}/{venues.length}</>}
+        {sample.counts[i]===null ? "Non publié" : <><meter aria-label={asset} max={venues.length} value={sample.counts[i]!}/>{sample.counts[i]}/{venues.length}{sample.limited[i]>0 && <small> + {sample.limited[i]} en réception seule</small>}</>}
       </div>)}
     </> : <p className="home-muted">Aucun relevé récent disponible.</p>}
     <Link className="home-more" to="/paper-live/market">Voir le marché →</Link>

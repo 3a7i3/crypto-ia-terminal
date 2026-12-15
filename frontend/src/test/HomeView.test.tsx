@@ -71,7 +71,7 @@ describe("Accueil · la machine en un coup d'œil", () => {
     // 2026-12-11 (doublons D8) : le compte des ticks 24 h vit dans Système, plus dans le titre.
     expect(screen.getByRole("status")).not.toHaveTextContent("tick(s) réussi(s)");
     expect(new Set(fetchMock.mock.calls.map(c => c[0]))).toEqual(new Set(Object.keys({
-      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth": 1 })));
+      "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth?contract=3": 1 })));
   });
 
   it("without boot time puts only the last 24 hours on the timeline: ticks, orders, cancellations, closures and a tick failure", async () => {
@@ -132,12 +132,32 @@ it("borne les événements au démarrage et revient au direct", async () => {
 });
 
 it("sépare absence de publication et carnets périmés", async () => {
-  const row = {status:"ok",bid:1,ask:2,received_ms:now};
-  serve({"/api/operator/v1/meo/perp-depth":[200,{published_ms:now,assets:{
-    DOGE:{gate:row,okx:{...row,received_ms:now-2001}},SOL:{htx:{...row,ask:0}}
+  const row = {status:"ok",freshness:"FRESH",book_ref:"synthetic",time_basis:"exchange",remaining_ms:2000,bid:1,ask:2,received_ms:now};
+  serve({"/api/operator/v1/meo/perp-depth?contract=3":[200,{schema:"perp-depth/3",served_ms:now,published_ms:now,assets:{
+    DOGE:{gate:row,okx:{...row,freshness:"STALE",received_ms:now-2001}},SOL:{htx:{...row,freshness:"INVALID",ask:0}}
   }}]});
   show();
   expect(await screen.findByText("1/8")).toBeTruthy();
   expect(screen.getByText("0/8")).toBeTruthy();
   expect(screen.getAllByText("Non publié")).toHaveLength(3);
+});
+
+import contract from "./fixtures/depth-v3.json";
+
+it("counts only 2 of 8 in the actual C43 HTTP response",async()=>{
+  serve({"/api/operator/v1/meo/perp-depth?contract=3":[200,contract]});
+  show();
+  const card=within(screen.getByTestId("home-market"));
+  await waitFor(()=>expect(card.getByLabelText("BTC")).toHaveAttribute("value","2"));
+  expect(card.getByText(/3 en réception seule/)).toBeTruthy();
+});
+
+it("B05 removes coverage immediately on interruption while the tab remains open", async () => {
+  serve({"/api/operator/v1/meo/perp-depth?contract=3":[200,contract]});
+  show();
+  const card = within(screen.getByTestId("home-market"));
+  expect(await card.findByLabelText("BTC")).toHaveAttribute("value","2");
+  fireEvent(window, new Event("offline"));
+  expect(card.queryByLabelText("BTC")).toBeNull();
+  expect(card.getByText("Aucun relevé récent disponible.")).toBeTruthy();
 });
