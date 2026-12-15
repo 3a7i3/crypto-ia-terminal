@@ -36,3 +36,14 @@ it("C43 keeps three undated venues out of live and historical prices",async()=>{
   click("Historique");
   expect(screen.getByText(/2\/8/).textContent?.replace(/\s/g,"")).toContain("100005USDT");
 });
+
+it("B05 removes the live median immediately on interruption before TTL expiry", async () => {
+  vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify(contract))));
+  render(<AssetMarket/>);
+  await screen.findByText(/2 \/ 8 sources/);
+  const price=()=>document.querySelector(".am-hero strong")?.textContent?.replace(/\s/g,"");
+  expect(price()).toBe("100005USDT");
+  fireEvent(window, new Event("offline"));
+  expect(screen.getByText(/Lecture interrompue/)).toBeTruthy();
+  expect(price()).toBe("—USDT");
+});

@@ -151,3 +151,13 @@ it("counts only 2 of 8 in the actual C43 HTTP response",async()=>{
   await waitFor(()=>expect(card.getByLabelText("BTC")).toHaveAttribute("value","2"));
   expect(card.getByText(/3 en réception seule/)).toBeTruthy();
 });
+
+it("B05 removes coverage immediately on interruption while the tab remains open", async () => {
+  serve({"/api/operator/v1/meo/perp-depth?contract=3":[200,contract]});
+  show();
+  const card = within(screen.getByTestId("home-market"));
+  expect(await card.findByLabelText("BTC")).toHaveAttribute("value","2");
+  fireEvent(window, new Event("offline"));
+  expect(card.queryByLabelText("BTC")).toBeNull();
+  expect(card.getByText("Aucun relevé récent disponible.")).toBeTruthy();
+});

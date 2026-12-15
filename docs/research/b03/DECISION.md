@@ -24,3 +24,11 @@ Le client impute le trajet entier et retient le plus grand temps écoulé des de
 ## Prochaine décision
 
 Contre-revue du candidat. Restent ouverts C37, vérification du relais et du verrou sous la sandbox réelle, test sur S24+, charge, endurance et reprise. Aucune admission R6. Aucun changement de PAPER.
+
+## B-05 · Correctif de restauration après B-04
+
+C37 reste indéterminé. QUALIFIED dans matrice.txt décrit le résultat du lecteur, pas la preuve d’une session active. book_ref ne valide que la structure et les identifiants attendus. Le rejeu B-03 est un contrôle ciblé du lecteur et de l’API. Les 414 observations de B-04 relèvent du banc indépendant.
+
+La répétition B-05 remplace celle de B-03 pour la restauration. Deux cycles locaux, 256 sondes au total. Phase protégée de la sortie confirmée du collecteur v3 au prochain lancement v3 ou à la fin des sondes. Sur chaque URL, 44 réponses 503, zéro 200 et neuf erreurs de connexion. Les erreurs ne valent pas refus. Quatre contrôles UNLOCKED comptés dans la chronologie. Les deux API restaurées démarrent avec MEO_PERP_DEPTH_PATH=/dev/null/books.json et laissent le producteur historique écrire ailleurs. Sans cette surcharge, le test négatif échoue sur 200 raw/1.
+
+Les deux tests de vue simulent offline avec un onglet ouvert avant expiration. Retirer la condition failed de l’Accueil ou du calcul des sources du Marché fait échouer le test correspondant. Mutations retirées. Vitest 1 164 réussis et 147 ignorés, TypeScript valide, quatre tests de procédure réussis. Aucun changement du code applicatif. Ces observations ne qualifient ni les clients hors ligne déjà chargés, ni la configuration systemd, ni le relais réel, ni l’endurance.

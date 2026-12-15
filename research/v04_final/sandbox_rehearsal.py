@@ -61,6 +61,7 @@ class Sandbox:
         self.t0 = time.monotonic()
         self.timeline = []
         self.probes = []
+        self.protected = False
         self.data = root / "var/lib/cat-meo-depth"
         self.data.mkdir(parents=True)
         self.books = self.data / "books.json"
@@ -131,11 +132,15 @@ class Sandbox:
                  confirmed_exit=gone, stderr_tail=err.strip().splitlines()[-1:] if err else [])
         return gone
 
-    def start_api(self, rel):
+    def start_api(self, rel, *, masked=False):
+        env = self.env(rel)
+        if masked:
+            # Linux ENOTDIR even while the old collector publishes a valid books.json.
+            env["MEO_PERP_DEPTH_PATH"] = "/dev/null/books.json"
         self.port = free_port()
         proc = subprocess.Popen([sys.executable, "-B", "-m", "uvicorn", "observability.operator_api.app:app",
                                  "--host", "127.0.0.1", "--port", str(self.port), "--log-level", "warning"],
-                                cwd=rel, env=self.env(rel), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                cwd=rel, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for _ in range(200):
             try:
                 self.get("/api/operator/v1/chain-health")
@@ -151,19 +156,32 @@ class Sandbox:
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read() or b"null")
 
+    def probe_depth(self, query):
+        protected = self.protected
+        sample = dict(t_s=round(time.monotonic()-self.t0, 3), protected=protected,
+                      query=query, code=None)
+        try:
+            code, body = self.get("/api/operator/v1/meo/perp-depth" + query)
+            sample.update(code=code, cause=body.get("cause"),
+                          schema=body.get("schema", "raw/1") if code == 200 else None)
+        except OSError as exc:
+            sample["error"] = type(exc).__name__
+        self.probes.append(sample)
+        return sample
+
     def probe_loop(self):
         while not self.stop_probe.is_set():
-            t = round(time.monotonic() - self.t0, 3)
-            try:
-                code, body = self.get("/api/operator/v1/meo/perp-depth?contract=3")
-                ok = None
-                if code == 200 and isinstance(body, dict):
-                    ok = sum(r.get("status") == "ok" for g in body.get("assets", {}).values() for r in g.values())
-                self.probes.append({"t_s": t, "code": code, "schema": (body or {}).get("schema", "raw/1")
-                                    if code == 200 else None, "cause": (body or {}).get("cause"), "ok": ok})
-            except OSError as exc:
-                self.probes.append({"t_s": t, "code": None, "error": type(exc).__name__})
+            for query in ("", "?contract=3"):
+                self.probe_depth(query)
             time.sleep(0.25)
+
+    def require_closed(self, phase):
+        for query in ("", "?contract=3"):
+            sample = self.probe_depth(query)
+            self.log(phase, query=query, code=sample["code"])
+            if sample["code"] != 503:
+                raise RuntimeError(f"Depth not closed: {sample}")
+
 
     def wait_publication(self, after_inode=None, timeout=90):
         start = time.monotonic()
@@ -217,6 +235,7 @@ def rehearse(sb, cycles):
         sb.log("new API up on legacy producer", links=sb.links(), code=code, cause=body.get("cause"))
         sb.stop(sb.collector, "old collector")
         before = sb.inode()
+        sb.protected = False
         sb.collector = sb.start_collector(sb.new)
         waited, _ = sb.wait_publication(before)
         code, body = sb.get("/api/operator/v1/meo/perp-depth?contract=3")
@@ -228,6 +247,8 @@ def rehearse(sb, cycles):
         # ── rollback ──
         sb.log(f"cycle {cycle}: rollback")
         sb.stop(sb.collector, "new collector")
+        sb.protected = True
+        sb.require_closed("writer stopped")
         writer = os.open(sb.data / ".books.json.writer", os.O_RDWR)
         import fcntl
         fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if a writer remained
@@ -240,10 +261,13 @@ def rehearse(sb, cycles):
         sb.collector = sb.start_collector(sb.old)
         waited, _ = sb.wait_publication(before)
         sb.log("old collector fresh publication", first_publication_s=waited)
+        sb.require_closed("legacy writer with strict API")
         sb.stop(sb.api, "new API")
-        sb.api = sb.start_api(sb.old)
-        sb.log("old API restored", links=sb.links(), perp_depth=sb.get("/api/operator/v1/meo/perp-depth?contract=3")[0])
+        sb.api = sb.start_api(sb.old, masked=True)
+        sb.require_closed("old API restored masked")
+        sb.log("other links", links=sb.links())
         time.sleep(2)
+        sb.require_closed("final refusal")
     sb.stop_probe.set()
     probe.join()
     sb.stop(sb.collector, "old collector (end)")
@@ -270,6 +294,8 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cycles", type=int, default=2)
     args = parser.parse_args(argv)
+    if args.cycles < 1:
+        parser.error("cycles must be positive")
     root = args.out / "sandbox"
     root.mkdir(parents=True, exist_ok=False)
     sb = Sandbox(root, args.base)
@@ -280,8 +306,15 @@ def main(argv=None):
             if proc and proc.poll() is None:
                 proc.kill()
     result = {"timeline": sb.timeline, "windows": windows(sb.probes), "probes": len(sb.probes),
-              "unlocked_checks_passed": 2 * args.cycles}
+              "samples": sb.probes,
+              "unlocked_checks_passed": sum(e.get("code") == 503 and e.get("cause") == "UNLOCKED"
+                                            for e in sb.timeline),
+              "protected_503": sum(p["protected"] and p["code"] == 503 for p in sb.probes),
+              "unsafe_200": sum(p["protected"] and p["code"] == 200 for p in sb.probes),
+              "protected_errors": sum(p["protected"] and p["code"] is None for p in sb.probes)}
     (args.out / "f08_rehearsal.json").write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")
+    if any(p["protected"] and p["code"] not in (503, None) for p in sb.probes):
+        raise RuntimeError("Unexpected HTTP response during rollback")
     print(json.dumps(result["windows"], indent=1))
 
 

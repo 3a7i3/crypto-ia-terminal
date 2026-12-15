@@ -8,7 +8,7 @@ au Pilote, ni au Wallet, ni aux ordres, ni au capital, ni aux seuils R4, ni à u
 Ce qui change :
 - le collecteur `observability/perp_depth.py` ;
 - le lecteur strict `observability/operator_api/depth_health.py` et la route `GET /api/operator/v1/meo/perp-depth?contract=3` ;
-- la vue `AssetMarket.tsx`, avec `lib/depthAge.ts`.
+- les vues `HomeView.tsx`, `AssetMarket.tsx` et `PerpDepth.tsx` (non montée), le hook `useDepth.ts` et `lib/depthAge.ts`.
 
 `chain-health` garde ses sept liens.
 
@@ -69,12 +69,12 @@ Résultat attendu (`f08_rehearsal.json`) :
 
 ## 3. Aller (ordre imposé)
 
-Pour toute sonde utiliser ?contract=3. Sans ce paramètre le refus 503 UPGRADE_REQUIRED est attendu sur B-03. La répétition de laboratoire ne teste pas le masquage en amont.
+Pour les sondes v3 utiliser ?contract=3. Sans ce paramètre le refus 503 UPGRADE_REQUIRED est attendu sur B-03. À chaque bascule sonder aussi sans paramètre. Le laboratoire teste la variable de chemin directement, sans systemd ni relais.
 
 Sonder toutes les 5 s pendant les transitions : code HTTP de perp-depth, `coverage.ok`, sept liens, PID,
 `MemoryCurrent`, charge. Ces sondes ne sont pas automatisées et ne déclenchent rien.
 
-1. **Vue d'abord.** Déployer le web contenant `AssetMarket` et Accueil v3. Les deux refusent une réponse plus ancienne. Un ancien onglet pourra conserver des données déjà chargées. Avant la transition, masquer la route en amont, faire fermer les anciennes vues et vérifier la purge des clients.
+1. **Vue d'abord.** Déployer le web contenant `AssetMarket` et Accueil v3. Les deux refusent une réponse plus ancienne. Un ancien onglet pourra conserver des données déjà chargées. Avant la transition, faire fermer les anciennes vues et vérifier le renouvellement des clients. Si un ancien client garde des données en cache, ne pas déclarer son écran sûr.
 2. **Lecteur strict.** Basculer l'API. L'ancien producteur ne pose aucun verrou, donc la route répond **503 `DEPTH_UNAVAILABLE` / `UNLOCKED`**. Ce 503 bref et explicite est attendu (en bac à sable : 3,3 s par cycle).
 3. **Arrêter l'ancien producteur** avec `systemctl stop cat-meo-perp-depth`. Confirmer la sortie : `systemctl show -p MainPID --value` vaut 0, et `books.json` n'est plus remplacé (`stat -c %i` stable pendant 3 s). L'ancien code n'a pas de gestionnaire SIGTERM : il meurt sans nettoyage et peut laisser un `tmp*` dans le répertoire.
 4. **Basculer le collecteur** par un drop-in réversible `/etc/systemd/system/cat-meo-perp-depth.service.d/50-v04-final.conf`. Il contient `WorkingDirectory` et `ExecStart` vers la nouvelle livraison, rien d'autre. Ne modifier ni l'unité d'origine ni les limites. Ensuite : `systemctl daemon-reload`, puis `systemctl start cat-meo-perp-depth`.
@@ -98,12 +98,19 @@ traces 160 Mio. Ne jamais arrêter d'autres services pour sauver l'essai.
 
 ## 4. Retour (ordre imposé, répété deux fois en bac à sable)
 
-1. **Masquer :** bloquer la route en amont et contrôler le refus côté client avant tout retour. Ensuite, `systemctl stop cat-meo-perp-depth`. Le nouveau lecteur répond aussitôt 503 `UNLOCKED`, car le verrou est relâché à la sortie, sous 0,02 s en bac à sable.
+1. **Masquer :** garder l’API stricte active et arrêter le collecteur avec `systemctl stop cat-meo-perp-depth`. Dès la sortie confirmée, exiger HTTP 503 sur la profondeur avec et sans `?contract=3` (respectivement UNLOCKED et UPGRADE_REQUIRED si le fichier subsiste). Contrôler aussi via le relais. Une erreur de connexion ne prouve pas le refus. Si le lecteur strict est lui-même en défaut, suspendre la bascule et ne pas restaurer une API historique reliée au fichier réel.
 2. **Confirmer l'absence d'écrivain :** `flock -n /var/lib/cat-meo-depth/.books.json.writer true` réussit, et `MainPID` vaut 0.
 3. **Restaurer :** supprimer le drop-in `50-v04-final.conf`, puis lancer `systemctl daemon-reload`.
 4. **Relancer uniquement l'ancien producteur :** `systemctl start cat-meo-perp-depth`. Attendre une publication *nouvelle*, c'est-à-dire un changement d'inode de `books.json` après le redémarrage. Tant qu'elle n'est pas là, le nouveau lecteur reste à 503 (le producteur historique ne verrouille pas).
-5. **Rétablir l'ancienne API, puis l'ancienne vue** par le mécanisme CAT-MAIN. Contrôler les sept liens. Maintenir la profondeur masquée en amont. Le couple historique API et interface réintroduit A-11. Ne jamais rouvrir la route sur ce couple.
-6. **Si la fraîcheur ne peut pas être établie,** garder l'indisponibilité explicite. Conserver la chronologie expurgée.
+5. **Rétablir l'ancienne API, puis l'ancienne vue** uniquement si le retour complet est indispensable. Par défaut, garder le lecteur strict et vérifier les deux 503 après la reprise des publications historiques. Pour un retour complet, avant tout démarrage de l’ancienne API, préparer un drop-in dédié de crypto-operator-api.service, prioritaire sur le réglage de profondeur existant. Sous Linux, /dev/null est un fichier spécial et ne peut contenir books.json.
+
+   ```ini
+   [Service]
+   Environment=MEO_PERP_DEPTH_PATH=/dev/null/books.json
+   ```
+
+   Recharger systemd, contrôler la priorité effective, y compris les EnvironmentFile et le lanceur. Valider d’abord le chemin de refus sur le lecteur strict redémarré. Si la valeur ne peut être garantie, rester sur le lecteur strict. Conserver cette surcharge lors de la restauration de l’API. Exiger 503 DEPTH_UNAVAILABLE sur les deux URL alors que le producteur continue à écrire. Contrôler les sept liens et le relais avant toute restauration de la vue.
+6. Garder cette surcharge après restauration et redémarrage. Toute réponse 200 en phase protégée invalide le retour. Suspendre la restauration et revenir au lecteur strict avec collecteur arrêté. Ne lever la surcharge que lors d’une livraison v3 distinctement autorisée. Le serveur ne peut effacer une ancienne page hors ligne.
 
 Les fichiers `.books.json.writer` et `.books.json.*.tmp` peuvent rester après un retour arrière. Ils sont
 inertes pour l'ancien code ; le nouveau collecteur nettoie les `.tmp` dès qu'il détient le verrou.
