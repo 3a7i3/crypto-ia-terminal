@@ -142,7 +142,12 @@ describe("Domaine Système — État de la machine", () => {
     expect(screen.queryByTestId("system-subnav")).toBeNull();
     expect(screen.queryByTestId("moc-visual-lab")).toBeNull();
     expect(screen.queryByText("Vue machine")).toBeNull();
-    expect(screen.getByTestId("host-capacity")).toBeInTheDocument();
+    // SYS-04 : la synthèse commune en tête ; le placard ne monte ses outils qu'une fois ouvert.
+    expect(screen.getByTestId("sys-header")).toBeInTheDocument();
+    expect(screen.queryByTestId("host-capacity")).toBeNull();
+    const placard = screen.getByTestId("fold-services");
+    placard.setAttribute("open", ""); fireEvent(placard, new Event("toggle"));
+    expect(await screen.findByTestId("host-capacity")).toBeInTheDocument();
     expect(screen.getByText(/^Placard à outils/)).toBeInTheDocument();
     expect(screen.getByTestId("tab-system")).toHaveClass("is-active");
     for (const call of fetchMock.mock.calls) {

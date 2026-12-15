@@ -51,7 +51,9 @@ describe("Module workspace routing", () => {
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
     // 2026-12-09: the home reads the chain health, the Pilote state and the MEO market state only.
-    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3"].includes(url))).toBe(true);
+    // SYS-04 (2026-12-15): plus the BTC 1 h indicators head, read every 2 min for the shared System synthesis.
+    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3",
+      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all"].includes(url))).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
@@ -65,7 +67,9 @@ describe("Module workspace routing", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3"]));
+    // SYS-04: chain-health is shared by the System line and the timeline (one reader), indicators feed the synthesis.
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3",
+      "/api/operator/v1/meo/indicators?asset=BTC&timeframe=1h&group=all"]));
     for (const url of new Set(urls)) expect(urls.filter(u=>u===url).length).toBeLessThanOrEqual(2);
   });
 
