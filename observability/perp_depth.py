@@ -301,7 +301,7 @@ async def _connect(factory, assets, board, venue):
             await asyncio.sleep(delay)
 
 
-async def _venue(feeds, venue, assets, board, clock):
+async def _venue(feeds, venue, assets, board, clock, levels=None):
     factory = getattr(feeds, venue)
     if venue == "bitfinex":
         factory = _bitfinex_adapter(factory)
@@ -319,6 +319,8 @@ async def _venue(feeds, venue, assets, board, clock):
                 m = ex.market(sym)
                 if not (m["active"] and m["linear"] and m["swap"]):
                     board.absent(asset, venue)
+                    if levels is not None:
+                        levels.fail(asset, venue, "absent")
                     return
                 book = await _bounded(ex.watch_order_book(sym), WATCH_TIMEOUT)
                 stats["arrivals"] += 1
@@ -332,12 +334,16 @@ async def _venue(feeds, venue, assets, board, clock):
                     identity.invalidate()
                 previous = book
                 board.ok(asset, venue, values, identity.publish(book.get("nonce")))
+                if levels is not None:          # same synchronous block: same validated version (I3)
+                    levels.offer(asset, venue, book, m["contractSize"], identity.current, values, sym)
             except Exception as err:
                 if not isinstance(err, InvalidBook):
                     stats["errors"] += 1
                 previous = None
                 identity.invalidate()
                 board.fail(asset, venue, err, "watch")
+                if levels is not None:
+                    levels.fail(asset, venue, reason(err))
                 await asyncio.sleep(RETRY_DELAY)
 
     observers = [asyncio.create_task(observe(a)) for a in assets]
@@ -382,8 +388,9 @@ def acquire_writer(path):
         os.close(fd)
         raise SystemExit(f"ARRÊT : un autre collecteur écrit déjà {path}") from None
     # Leftover temporaries of a killed predecessor: only ours, only now that we are the sole writer.
-    for stale in path.parent.glob("." + path.name + ".*.tmp"):
-        stale.unlink(missing_ok=True)
+    for pattern in ("." + path.name + ".*.tmp", ".levels.json.*.tmp"):
+        for stale in path.parent.glob(pattern):
+            stale.unlink(missing_ok=True)
     return fd
 
 
@@ -401,8 +408,20 @@ async def refuse_foreign_writer(path, wait=FOREIGN_WRITER_WAIT):
         raise SystemExit(f"ARRÊT : {path} est encore remplacé par un autre processus")
 
 
+def _write_levels(path, document):
+    """levels.json beside the books (meo-levels/1): atomic replace. Rows carry their own book_ref."""
+    f = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".levels.json.", suffix=".tmp", delete=False, mode="w")
+    try:
+        with f:
+            json.dump(document, f, allow_nan=False, separators=(",", ":"))
+        os.replace(f.name, path.with_name("levels.json"))
+    except BaseException:
+        Path(f.name).unlink(missing_ok=True)
+        raise
+
+
 async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, clock=now_ms,
-                  foreign_wait=FOREIGN_WRITER_WAIT, period=PUBLISH_PERIOD):
+                  foreign_wait=FOREIGN_WRITER_WAIT, period=PUBLISH_PERIOD, with_levels=True):
     import fcntl
     writer = acquire_writer(path)
     try:
@@ -410,7 +429,12 @@ async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, cl
         if feeds is None:
             import ccxt.pro as feeds
         board = Board(assets, venues, clock)
-        tasks = [asyncio.create_task(_venue(feeds, v, assets, board, clock)) for v in venues]
+        levels = None
+        if with_levels:
+            from observability.meo_levels import Levels
+            from observability.meo_observatory.policy import active_venues
+            levels = Levels(assets, venues, [v for v in active_venues() if v in venues], clock)
+        tasks = [asyncio.create_task(_venue(feeds, v, assets, board, clock, levels)) for v in venues]
         held = None
         start = time.monotonic()
         try:
@@ -431,6 +455,8 @@ async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, cl
                 if held is not None:
                     held.close()
                 held = f
+                if levels is not None:
+                    _write_levels(path, levels.document(clock()))
         finally:
             if held is not None:
                 held.close()
