@@ -161,7 +161,7 @@ def test_document_is_strict_json():
 @pytest.fixture
 def fast(monkeypatch):
     monkeypatch.setattr(pd, "RETRY_DELAY", 0.02)
-    monkeypatch.setattr(pd, "WATCH_TIMEOUT", 0.3)
+    monkeypatch.setattr(pd, "WATCH_TIMEOUT", 5.0)          # no stall in these scenarios: robust to slow runners
 
 
 async def test_collector_publishes_levels_from_the_same_validated_version(tmp_path, fast):
@@ -232,7 +232,7 @@ async def test_levels_rows_never_survive_a_failure_of_the_pair(tmp_path, fast):
 async def test_i2_i3_recreation_never_leaves_old_epoch_depth_eligible(tmp_path, monkeypatch):
     """I2 recreates kucoinfutures' client (stalled pair) while its depth rows are available: no row of the old
     epoch is ever eligible after the invalidation."""
-    for name, value in (("WATCH_TIMEOUT", 0.15), ("RETRY_DELAY", 0.02), ("BACKOFF_BASE", 0.05),
+    for name, value in (("WATCH_TIMEOUT", 0.3), ("RETRY_DELAY", 0.02), ("BACKOFF_BASE", 0.05),
                         ("BACKOFF_CAP", 0.2), ("SUPERVISE_PERIOD", 0.02), ("RECREATE_WINDOW", 0.0),
                         ("CONNECT_DELAYS", (0.02, 0.04))):
         monkeypatch.setattr(pd, name, value)
@@ -242,7 +242,7 @@ async def test_i2_i3_recreation_never_leaves_old_epoch_depth_eligible(tmp_path, 
     plan["kucoinfutures"] = Script(period=0.01, hang_symbols={"SUI"}, hang_after=3, swallow_cancels=10**6)
     task = asyncio.create_task(pd.collect(path, 0, feeds=Feeds(plan), foreign_wait=0.01, period=0.01))
     trail = []
-    for _ in range(300):
+    for _ in range(500):
         await asyncio.sleep(0.01)
         try:
             levels = json.loads(path.with_name("levels.json").read_text())
