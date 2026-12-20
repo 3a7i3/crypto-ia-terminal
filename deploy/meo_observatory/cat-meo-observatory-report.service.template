@@ -1,0 +1,26 @@
+# CAT EX-MKT-01 I1 — rapport quotidien de l'observatoire (J−1, UTC). MODÈLE NON INSTALLÉ.
+# Lit /var/lib/cat-meo-observatory/minutes, écrit /var/lib/cat-meo-observatory/reports/AAAAMMJJ.{json,md}.
+[Unit]
+Description=CAT MEO observatoire : rapport quotidien J-1
+
+[Service]
+Type=oneshot
+User=@@COMPTE_LECTEUR_DE_LA_PUBLICATION@@
+Group=@@GROUPE_DU_COMPTE@@
+WorkingDirectory=@@LIVRAISON_OBSERVATOIRE@@
+ExecStart=/usr/bin/python3 -B -s -E -m observability.meo_observatory report --base /var/lib/cat-meo-observatory
+TimeoutStartSec=120
+Nice=10
+CPUQuota=20%
+MemoryMax=256M
+StateDirectory=cat-meo-observatory
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=true
+SyslogIdentifier=cat-meo-observatory-report
