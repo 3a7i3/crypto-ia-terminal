@@ -172,7 +172,10 @@ async def test_a4_venue_without_unwatch_recreates_at_most_once_per_window(tmp_pa
 
 # ── A5: a lagged source is a state, never a reconnection ──
 
-async def test_a5_lagged_source_triggers_nothing(tmp_path):
+async def test_a5_lagged_source_triggers_nothing(tmp_path, monkeypatch):
+    # The scenario is a lagged source, not a slow runner: a watch timeout must not be the cause of an action here
+    # (CI run 50693098514 hit the 0.15 s test timeout on a loaded runner).
+    monkeypatch.setattr(pd, "WATCH_TIMEOUT", 5.0)
     scripts = plan(htx=Script(period=0.02, lag_ms=3000))
     samples, rec = await run(tmp_path / "books.json", scripts, 0.8)
     v = rec["venues"]["htx"]
