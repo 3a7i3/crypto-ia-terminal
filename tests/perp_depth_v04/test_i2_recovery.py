@@ -230,3 +230,33 @@ def test_recovery_document_is_strict_json_and_separate(tmp_path):
     assert doc["schema"] == "meo-recovery/1" and set(doc["venues"]) == set(pd.VENUES)
     pd._write_recovery(tmp_path / "books.json", doc)
     assert not (tmp_path / "books.json").exists() and (tmp_path / "recovery.json").exists()
+
+
+# ── GPT-I2-03: an instrument that disappears from the catalogue never stops the supervisor ──
+
+async def test_gpt_i2_03_inactive_then_delisted_then_relisted(tmp_path, monkeypatch):
+    monkeypatch.setattr(pd, "CATALOG_PERIOD", 0.2)
+    script = Script(period=0.02, absent={"SUI"})
+    steps = iter([lambda: script.delisted.add("SUI"),                     # SUI vanishes at the next reload
+                  lambda: (script.delisted.clear(), script.absent.clear())])  # ... then is listed again
+    samples, rec = await run(tmp_path / "books.json", plan(okx=script), 2.4,
+                             during=(0.3, lambda: next(steps)()))
+    mid = [s for s in samples if s["assets"]["SUI"]["okx"]["status"] == "absent"]
+    assert mid and all(s["assets"]["BTC"]["okx"]["status"] == "ok" for s in samples[len(samples) // 4:])
+    v = rec["venues"]["okx"]
+    assert v["catalog_reloads"] >= 2 and v["client_recreations"] == 0 and v["state"] == "READY"
+    no_reissue(refs(samples, "BTC", "okx"))
+
+
+async def test_gpt_i2_03_absence_kept_then_reappearance(tmp_path, monkeypatch):
+    monkeypatch.setattr(pd, "CATALOG_PERIOD", 0.2)
+    script = Script(period=0.02, delisted={"SUI"})                         # missing from the start
+    samples, rec = await run(tmp_path / "books.json", plan(okx=script), 1.0)
+    assert samples[-1]["assets"]["SUI"]["okx"]["status"] == "absent"      # stays absent, rechecked
+    assert rec["venues"]["okx"]["catalog_reloads"] >= 2
+    assert all(samples[-1]["assets"][a]["okx"]["status"] == "ok" for a in ("BTC", "ETH", "SOL", "DOGE"))
+    script2 = Script(period=0.02, delisted={"SUI"})
+    samples, rec = await run(tmp_path / "b2.json", plan(okx=script2), 1.4,
+                             during=(0.5, lambda: script2.delisted.clear()))
+    assert samples[-1]["assets"]["SUI"]["okx"]["status"] == "ok"
+    assert rec["venues"]["okx"]["client_recreations"] == 0 and script2.created == 1

@@ -474,6 +474,16 @@ class Recovery:
                 "venues": {v: r.document() for v, r in self.venues.items()}}
 
 
+def _listed(ex, sym):
+    """The market if the catalogue lists it as an active linear swap, else None. Never raises: a symbol missing
+    from the catalogue (GPT-I2-03) is an absence, not a supervisor failure."""
+    try:
+        m = ex.market(sym)
+        return m if m["active"] and m["linear"] and m["swap"] else None
+    except Exception:
+        return None
+
+
 async def _unwatch(ex, sym):
     """Targeted resubscription: drop this pair's stream only. Errors are ignored (bounded)."""
     try:
@@ -502,8 +512,8 @@ async def _venue(feeds, venue, assets, board, clock, recovery=None):
             previous = None
             while True:
                 try:
-                    m = ex.market(sym)
-                    if not (m["active"] and m["linear"] and m["swap"]):
+                    m = _listed(ex, sym)
+                    if m is None:
                         pair.absent = True
                         board.absent(asset, venue)
                         return
@@ -566,8 +576,7 @@ async def _venue(feeds, venue, assets, board, clock, recovery=None):
                         vr.catalog_errors += 1
                         continue
                     for a in absent:
-                        m = ex.market(a + "/USDT:USDT")
-                        if m["active"] and m["linear"] and m["swap"] and observers[a].done():
+                        if _listed(ex, a + "/USDT:USDT") is not None and observers[a].done():
                             vr.pairs[a].absent = False
                             observers[a] = observer(ex, epoch, a)
         finally:

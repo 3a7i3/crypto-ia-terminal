@@ -28,7 +28,7 @@ class Script:
                  period=0.05, lag_ms=0, timestamp=True, absent=(), contract=1.0, break_after=None,
                  break_exc=ccxt.NetworkError, break_count=1, watch_hang=False, close_delay=0.0,
                  close_exc=None, book_factory=None, levels=20, pool=0, swallow_cancels=0, hang_symbols=(),
-                 hang_after=0):
+                 hang_after=0, delisted=()):
         self.load_failures, self.load_exc, self.load_hang = load_failures, load_exc, load_hang
         self.period, self.lag_ms, self.timestamp = period, lag_ms, timestamp
         self.absent, self.contract = set(absent), contract
@@ -49,6 +49,7 @@ class Script:
         # hang_symbols: these assets stop delivering after hang_after updates (a stalled stream, no error).
         self.hang_symbols, self.hang_after = set(hang_symbols), hang_after
         self.delivered = {}
+        self.delisted = set(delisted)      # missing from the catalogue (load_markets omits them)
 
 
 def venue_class(name, script):
@@ -70,7 +71,8 @@ def venue_class(name, script):
             if script.loads <= script.load_failures:
                 raise script.load_exc(name + " unavailable")
             self.markets = {f"{a}/USDT:USDT": {"active": a not in script.absent, "linear": True, "swap": True,
-                                                 "contractSize": script.contract} for a in PRICES}
+                                                 "contractSize": script.contract} for a in PRICES
+                            if a not in script.delisted}
             return self.markets
 
         def market(self, symbol):
