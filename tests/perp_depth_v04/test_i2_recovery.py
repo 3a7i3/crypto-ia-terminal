@@ -18,11 +18,17 @@ from tests.perp_depth_v04.fakes import Feeds, Script
 def fast(monkeypatch):
     monkeypatch.setattr(pd, "CONNECT_DELAYS", (0.02, 0.04))
     monkeypatch.setattr(pd, "RETRY_DELAY", 0.02)
-    monkeypatch.setattr(pd, "WATCH_TIMEOUT", 0.15)
+    # Generous by default: a loaded or coverage-instrumented runner must not turn into spurious stalls. Tests that
+    # need a stall shorten it themselves (stall()).
+    monkeypatch.setattr(pd, "WATCH_TIMEOUT", 5.0)
     monkeypatch.setattr(pd, "BACKOFF_BASE", 0.05)
     monkeypatch.setattr(pd, "BACKOFF_CAP", 0.2)
     monkeypatch.setattr(pd, "SUPERVISE_PERIOD", 0.02)
     monkeypatch.setattr(pd, "CLOSE_TIMEOUT", 1)
+
+
+def stall(monkeypatch):
+    monkeypatch.setattr(pd, "WATCH_TIMEOUT", 0.3)
 
 
 def plan(**special):
@@ -142,9 +148,10 @@ async def test_a3_reappeared_market_is_resumed_by_the_shared_catalogue_check(tmp
 
 # ── A4: one silent asset; healthy pairs undisturbed ──
 
-async def test_a4_one_stalled_pair_is_resubscribed_alone(tmp_path):
+async def test_a4_one_stalled_pair_is_resubscribed_alone(tmp_path, monkeypatch):
+    stall(monkeypatch)
     scripts = plan(okx=Script(period=0.02, hang_symbols={"SUI"}, hang_after=5))
-    samples, rec = await run(tmp_path / "books.json", scripts, 1.5)
+    samples, rec = await run(tmp_path / "books.json", scripts, 2.5)
     v = rec["venues"]["okx"]
     assert v["client_recreations"] == 0 and scripts["okx"].created == 1
     assert scripts["okx"].unwatches >= 2
@@ -156,9 +163,10 @@ async def test_a4_one_stalled_pair_is_resubscribed_alone(tmp_path):
 
 
 async def test_a4_venue_without_unwatch_recreates_at_most_once_per_window(tmp_path, monkeypatch):
-    monkeypatch.setattr(pd, "RECREATE_WINDOW", 5.0)
+    stall(monkeypatch)
+    monkeypatch.setattr(pd, "RECREATE_WINDOW", 30.0)
     scripts = plan(kucoinfutures=Script(period=0.02, hang_symbols={"SUI"}, hang_after=5))
-    samples, rec = await run(tmp_path / "books.json", scripts, 2.0)
+    samples, rec = await run(tmp_path / "books.json", scripts, 4.0)
     v = rec["venues"]["kucoinfutures"]
     assert v["client_recreations"] == 1 and v["last_recreation_reason"] == "PAIR_STALLED"
     assert scripts["kucoinfutures"].unwatches == 0
@@ -173,9 +181,6 @@ async def test_a4_venue_without_unwatch_recreates_at_most_once_per_window(tmp_pa
 # ── A5: a lagged source is a state, never a reconnection ──
 
 async def test_a5_lagged_source_triggers_nothing(tmp_path, monkeypatch):
-    # The scenario is a lagged source, not a slow runner: a watch timeout must not be the cause of an action here
-    # (CI run 50693098514 hit the 0.15 s test timeout on a loaded runner).
-    monkeypatch.setattr(pd, "WATCH_TIMEOUT", 5.0)
     scripts = plan(htx=Script(period=0.02, lag_ms=3000))
     samples, rec = await run(tmp_path / "books.json", scripts, 0.8)
     v = rec["venues"]["htx"]
@@ -187,9 +192,10 @@ async def test_a5_lagged_source_triggers_nothing(tmp_path, monkeypatch):
 # ── A6 / A7: late deliveries during the replacement (GPT-I2-02) and repeated rotations ──
 
 async def test_a6_a7_late_books_of_a_replaced_client_are_never_published(tmp_path, monkeypatch):
+    stall(monkeypatch)
     monkeypatch.setattr(pd, "RECREATE_WINDOW", 0.0)            # rotate as often as the stall allows
     script = Script(period=0.02, hang_symbols={"SUI"}, hang_after=0, swallow_cancels=10**6)
-    samples, rec = await run(tmp_path / "books.json", plan(bitfinex=script), 3.0, sample=0.005)
+    samples, rec = await run(tmp_path / "books.json", plan(bitfinex=script), 4.0, sample=0.005)
     v = rec["venues"]["bitfinex"]
     assert v["client_recreations"] >= 3
     assert v["late_rejected"] >= 1                              # delivered during the stop, rejected
@@ -245,7 +251,8 @@ async def test_gpt_i2_03_inactive_then_delisted_then_relisted(tmp_path, monkeypa
     samples, rec = await run(tmp_path / "books.json", plan(okx=script), 2.4,
                              during=(0.3, lambda: next(steps)()))
     mid = [s for s in samples if s["assets"]["SUI"]["okx"]["status"] == "absent"]
-    assert mid and all(s["assets"]["BTC"]["okx"]["status"] == "ok" for s in samples[len(samples) // 4:])
+    btc = [s["assets"]["BTC"]["okx"]["status"] for s in samples]
+    assert mid and "ok" in btc and set(btc[btc.index("ok"):]) == {"ok"}     # once live, BTC never interrupted
     v = rec["venues"]["okx"]
     assert v["catalog_reloads"] >= 2 and v["client_recreations"] == 0 and v["state"] == "READY"
     no_reissue(refs(samples, "BTC", "okx"))
