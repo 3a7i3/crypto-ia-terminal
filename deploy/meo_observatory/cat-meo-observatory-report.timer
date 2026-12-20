@@ -1,0 +1,10 @@
+[Unit]
+Description=CAT MEO observatoire : rapport quotidien a 00:05 UTC
+
+[Timer]
+OnCalendar=*-*-* 00:05:00 UTC
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

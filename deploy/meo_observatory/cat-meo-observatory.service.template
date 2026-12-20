@@ -1,0 +1,47 @@
+# CAT EX-MKT-01 I1 — observatoire temporel MEO (fiabilité de réception par plateforme).
+# MODÈLE NON INSTALLÉ. Les champs @@…@@ sont à relever sur l'hôte (PROCEDURE.md §1) avant toute substitution.
+# Lit la publication du collecteur de profondeur (jamais écrite, aucun verrou exclusif), sans réseau ;
+# écrit seulement sous /var/lib/cat-meo-observatory. Aucun ordre, aucune clé, aucun usage décisionnel.
+[Unit]
+Description=CAT MEO observatoire temporel (lecture 1 Hz de la publication perp, sans reseau)
+After=cat-meo-perp-depth.service
+StartLimitIntervalSec=3600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+# Le compte doit pouvoir LIRE la publication (fichier 0600 du compte du collecteur / de l'API).
+User=@@COMPTE_LECTEUR_DE_LA_PUBLICATION@@
+Group=@@GROUPE_DU_COMPTE@@
+WorkingDirectory=@@LIVRAISON_OBSERVATOIRE@@
+# Format : HISTORICAL tant que le collecteur d5049bd tourne ; B03 seulement après l'installation B-03.
+ExecStart=/usr/bin/python3 -B -s -E -m observability.meo_observatory run --input @@CHEMIN_PUBLICATION@@ --input-format @@HISTORICAL_OU_B03@@ --base /var/lib/cat-meo-observatory --nature OBSERVATION
+Restart=always
+RestartSec=10s
+TimeoutStopSec=15s
+Nice=10
+CPUQuota=5%
+MemoryMax=128M
+StateDirectory=cat-meo-observatory
+StateDirectoryMode=0755
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=@@REPERTOIRE_PUBLICATION@@
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SyslogIdentifier=cat-meo-observatory
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
