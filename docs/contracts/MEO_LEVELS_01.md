@@ -18,13 +18,18 @@ historique d5049bd n'a pas de book_ref, donc pas de levels.json. Les volumes aff
 ## Même version que le meilleur bid/ask
 `Levels.offer` est appelé dans le même bloc synchrone que `measure` et `board.ok` (aucun `await`) : ccxt ne peut pas
 modifier le carnet entre-temps. La ligne porte le `book_ref` publié. Calcul au plus une fois par seconde et par
-couple (au moment du message, jamais à la publication), sauf changement de génération (recalcul immédiat).
+couple (horloge monotone, au moment du message, jamais à la publication), **quelle que soit la génération**
+(GPT-I3-03). Une nouvelle génération dans l'intervalle invalide aussitôt l'ancienne ligne et publie `THROTTLED`
+(avec `retry_in_ms`) jusqu'au prochain calcul autorisé. Une recréation du client (I2) efface toutes les lignes de la
+plateforme (`EPOCH_INVALIDATED`) avant toute attente.
 Toute erreur ou absence du couple efface la ligne (jamais reconduite au-delà d'une rupture).
 Jointure avec books.json : seulement si `book_ref` identique (`join_ok`), sinon refus (REF_MISMATCH).
 
 ## Agrégation (GPT-I3-01)
-À chaque publication, pour chaque ligne : `time_state` réévalué maintenant (SILENT si réception > 2 s, LAGGED_SOURCE
-si source > 2 s, NO_SOURCE_TIME, GENERATION_BROKEN si la génération courante du couple a changé), `carried`
+À chaque publication, pour chaque ligne : `time_state` réévalué maintenant, avec les contrôles d'I1 (GPT-I3-02) :
+GENERATION_BROKEN (génération courante changée), FUTURE_ROW (réception > maintenant), CLOCK_REGRESSION (calcul >
+maintenant), NO_SOURCE_TIME, SOURCE_AFTER_RECEIPT (source > réception), SILENT (réception > 2 s), LAGGED_SOURCE
+(source > 2 s) ; seules les lignes FRESH sont éligibles, `carried`
 (une version plus récente de la même génération a été vue sans recalcul) et `carried_ms`. Trois temps conservés :
 `source_ms`, `received_ms`, `computed_ms`.
 Agrégat par actif et plage = ratio des sommes sur un ensemble E identique pour les deux côtés : plateformes actives

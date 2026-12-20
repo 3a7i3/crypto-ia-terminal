@@ -15,11 +15,13 @@ import asyncio
 import json
 import math
 import os
+import random
 import signal
 import sys
 import tempfile
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 
 ASSETS = ("BTC", "ETH", "SOL", "DOGE", "SUI")
@@ -34,6 +36,14 @@ RETRY_DELAY = 5
 CLOSE_TIMEOUT = 10
 PUBLISH_PERIOD = 1.0
 FOREIGN_WRITER_WAIT = 2.5      # > one legacy publication period
+# I2 recovery. Delays never fall below the uncapped value: jitter only lengthens them, so the cap is a floor
+# in the plateau and the sliding window is the effective bound on attempts (GPT-I2-01).
+BACKOFF_BASE = 5.0
+BACKOFF_CAP = 300.0
+BACKOFF_JITTER = 0.2            # delay = min(cap, base * 2**k) * (1 + U[0, jitter])
+STABLE_RESET = 600.0           # k back to 0 after 10 min without a failure
+ATTEMPTS_PER_HOUR = 12         # client creations + load_markets per venue, sliding hour, burst included
+ATTEMPT_WINDOW = 3600.0
 
 # Reasons the file may carry. Anything else is published as "Error" (no free text, no exception message).
 SAFE_REASONS = frozenset({
@@ -277,88 +287,326 @@ async def _shutdown(client):
         raise asyncio.CancelledError()
 
 
-async def _connect(factory, assets, board, venue):
-    """Three bounded startup attempts, each with a new client, then explicit unavailability."""
-    delays = (*CONNECT_DELAYS, None)
-    for attempt, delay in enumerate(delays, start=1):
+class Backoff:
+    """Exponential delay with bounded, lengthening jitter. The random source is injected (tests: seeded)."""
+
+    def __init__(self, rng, base=None, cap=None):
+        self.rng, self.base, self.cap, self.k = rng, base, cap, 0
+
+    def next(self):
+        base = BACKOFF_BASE if self.base is None else self.base
+        cap = BACKOFF_CAP if self.cap is None else self.cap
+        delay = min(cap, base * 2 ** min(self.k, 30)) * (1 + self.rng.random() * BACKOFF_JITTER)
+        self.k += 1
+        return delay
+
+    def reset(self):
+        self.k = 0
+
+
+class AttemptWindow:
+    """Effective bound: at most ATTEMPTS_PER_HOUR attempts in any sliding ATTEMPT_WINDOW (GPT-I2-01)."""
+
+    def __init__(self, mono):
+        self.mono, self.times, self.waits = mono, deque(), 0
+
+    def delay(self):
+        now = self.mono()
+        while self.times and now - self.times[0] >= ATTEMPT_WINDOW:
+            self.times.popleft()
+        return 0.0 if len(self.times) < ATTEMPTS_PER_HOUR else self.times[0] + ATTEMPT_WINDOW - now
+
+    async def admit(self):
+        while (wait := self.delay()) > 0:
+            self.waits += 1
+            await asyncio.sleep(wait)
+        self.times.append(self.mono())
+
+
+async def _connect(factory, assets, board, venue, vr):
+    """Bounded startup burst (t, t+1 s, t+4 s), then retries with backoff. Never gives up (I2): a venue
+    that comes back is resumed without waiting for the 6 h rotation. Rows keep attempt 1..3 / exhausted
+    (burst semantics, unchanged for the reader); the ongoing recovery is in recovery.json."""
+    burst = len(CONNECT_DELAYS) + 1
+    n = 0
+    while True:
+        vr.state = "WAITING_ATTEMPT_WINDOW"
+        await vr.window.admit()
+        n += 1
         client = None
         try:
             board.stats[venue]["connects"] += 1
+            vr.connect_attempts += 1
+            vr.state = "CONNECTING"
             client = factory()
             await _bounded(client.load_markets(), CONNECT_TIMEOUT)
             return client
         except (Exception, asyncio.CancelledError) as exc:
             if not isinstance(exc, asyncio.CancelledError):
+                vr.connect_failures += 1
                 for asset in assets:
-                    board.fail(asset, venue, exc, "connect", attempt=attempt,
-                               exhausted=delay is None)
+                    board.fail(asset, venue, exc, "connect", attempt=min(n, burst),
+                               exhausted=n >= burst)
             if client is not None:
                 await _shutdown(client)
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            if delay is None:
-                return None
+            delay = CONNECT_DELAYS[n - 1] if n < burst else vr.backoff.next()
+            vr.state = "BACKOFF"
+            vr.next_attempt_mono = vr.mono() + delay
             await asyncio.sleep(delay)
 
 
-async def _venue(feeds, venue, assets, board, clock, levels=None):
+CATALOG_PERIOD = 1800.0        # one shared load_markets(reload=True) per venue while a pair is absent
+SUPERVISE_PERIOD = 1.0
+FAILING_CYCLES = 2             # every live pair failed twice in a row, no valid book: recreate the client
+STALL_CYCLES = 3               # venues without un_watch: one pair timed out 3 times in a row
+RECREATE_WINDOW = 600.0        # ... at most one such recreation per sliding 10 min
+NO_UNWATCH = frozenset({"kucoinfutures", "bitfinex"})     # ccxt.pro 4.5.97 has no un_watch_order_book
+RECOVERY_SCHEMA = "meo-recovery/1"
+
+
+class PairRecovery:
+    def __init__(self, rng, start_ms):
+        self.backoff = Backoff(rng, base=RETRY_DELAY)
+        self.attempts = self.recoveries = self.fails = self.timeouts = 0
+        self.errors = {}
+        self.absent = False
+        self.down_since_ms, self.wait_fresh_since_ms = start_ms, start_ms
+        self.failed_once = False
+        self.first_valid_ms = self.first_fresh_ms = None
+        self.unavailable_ms = 0
+        self.live_since_mono = None
+
+    def failed(self, why, now_ms):
+        self.fails += 1
+        self.attempts += 1
+        self.timeouts = self.timeouts + 1 if why == "TimeoutError" else 0
+        self.errors[why] = self.errors.get(why, 0) + 1
+        self.failed_once = True
+        self.live_since_mono = None
+        if self.down_since_ms is None:
+            self.down_since_ms = now_ms
+        if self.wait_fresh_since_ms is None:
+            self.wait_fresh_since_ms = now_ms
+
+    def valid(self, now_ms, fresh, mono):
+        if self.down_since_ms is not None:
+            if self.failed_once:
+                self.recoveries += 1
+            self.first_valid_ms = now_ms - self.down_since_ms   # first valid book != first fresh observation
+            self.unavailable_ms += self.first_valid_ms
+            self.down_since_ms = None
+        if fresh and self.wait_fresh_since_ms is not None:
+            self.first_fresh_ms = now_ms - self.wait_fresh_since_ms
+            self.wait_fresh_since_ms = None
+        self.fails = self.timeouts = 0
+        if self.live_since_mono is None:
+            self.live_since_mono = mono
+        elif mono - self.live_since_mono >= STABLE_RESET:
+            self.backoff.reset()
+
+    def document(self):
+        return {"attempts": self.attempts, "recoveries": self.recoveries, "errors": dict(self.errors),
+                "consecutive_failures": self.fails, "absent": self.absent, "retry_k": self.backoff.k,
+                "time_to_first_valid_ms": self.first_valid_ms, "time_to_first_fresh_ms": self.first_fresh_ms,
+                "unavailable_ms": self.unavailable_ms, "down": self.down_since_ms is not None}
+
+
+class VenueRecovery:
+    def __init__(self, venue, assets, clock, mono, rng):
+        self.venue, self.clock, self.mono = venue, clock, mono
+        self.backoff = Backoff(rng)
+        self.window = AttemptWindow(mono)
+        self.recreations = deque()
+        self.epoch = 0
+        self.state = "STARTING"
+        self.next_attempt_mono = None
+        self.epoch_started_mono = None
+        self.connect_attempts = self.connect_failures = self.client_recreations = 0
+        self.catalog_reloads = self.catalog_errors = self.late_rejected = self.recreations_deferred = 0
+        self.last_recreation_reason = None
+        self.tasks = 0
+        self.connections = None
+        start = clock()
+        self.pairs = {a: PairRecovery(rng, start) for a in assets}
+
+    def recreate_reason(self):
+        live = [p for p in self.pairs.values() if not p.absent]
+        if live and all(p.fails >= FAILING_CYCLES for p in live):
+            return "ALL_PAIRS_FAILING"
+        if self.venue in NO_UNWATCH and any(p.timeouts >= STALL_CYCLES for p in live):
+            now = self.mono()
+            while self.recreations and now - self.recreations[0] >= RECREATE_WINDOW:
+                self.recreations.popleft()
+            if self.recreations:
+                self.recreations_deferred += 1
+                return None
+            self.recreations.append(now)
+            return "PAIR_STALLED"
+        return None
+
+    def document(self):
+        now = self.mono()
+        wait = None if self.next_attempt_mono is None or self.state != "BACKOFF" else \
+            max(0, round((self.next_attempt_mono - now) * 1000))
+        return {"state": self.state, "epoch": self.epoch, "connect_attempts": self.connect_attempts,
+                "connect_failures": self.connect_failures, "attempts_last_hour": len(self.window.times),
+                "attempts_bound_per_hour": ATTEMPTS_PER_HOUR, "window_waits": self.window.waits,
+                "backoff_k": self.backoff.k, "next_attempt_in_ms": wait,
+                "client_recreations": self.client_recreations, "last_recreation_reason": self.last_recreation_reason,
+                "recreations_deferred": self.recreations_deferred, "catalog_reloads": self.catalog_reloads,
+                "catalog_errors": self.catalog_errors, "late_rejected": self.late_rejected,
+                "tasks": self.tasks, "connections": self.connections,
+                "pairs": {a: p.document() for a, p in self.pairs.items()}}
+
+
+class Recovery:
+    """Counters of meo-recovery/1, published in a separate recovery.json. Single asyncio thread."""
+
+    def __init__(self, assets, venues, clock=now_ms, mono=time.monotonic, rng=None):
+        rng = rng or random.Random()
+        self.clock = clock
+        self.venues = {v: VenueRecovery(v, assets, clock, mono, rng) for v in venues}
+
+    def document(self, published):
+        return {"schema": RECOVERY_SCHEMA, "published_ms": published,
+                "venues": {v: r.document() for v, r in self.venues.items()}}
+
+
+def _listed(ex, sym):
+    """The market if the catalogue lists it as an active linear swap, else None. Never raises: a symbol missing
+    from the catalogue (GPT-I2-03) is an absence, not a supervisor failure."""
+    try:
+        m = ex.market(sym)
+        return m if m["active"] and m["linear"] and m["swap"] else None
+    except Exception:
+        return None
+
+
+async def _unwatch(ex, sym):
+    """Targeted resubscription: drop this pair's stream only. Errors are ignored (bounded)."""
+    try:
+        await _bounded(ex.un_watch_order_book(sym), CLOSE_TIMEOUT)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        pass
+
+
+async def _venue(feeds, venue, assets, board, clock, recovery=None, levels=None):
+    """Supervisor of one venue. Owns the client and its epoch; never gives up until stopped."""
     factory = getattr(feeds, venue)
     if venue == "bitfinex":
         factory = _bitfinex_adapter(factory)
-    ex = await _connect(factory, assets, board, venue)
-    if ex is None:
-        return
+    vr = (recovery or Recovery(assets, (venue,), clock)).venues[venue]
     stats = board.stats[venue]
+    # One identity per pair for the whole process: a new observer or client never reissues a book_ref.
+    identities = {a: BookIdentity(venue, a + "/USDT:USDT") for a in assets}
 
-    async def observe(asset):
+    def observer(ex, epoch, asset):
         sym = asset + "/USDT:USDT"
-        identity = BookIdentity(venue, sym)
-        previous = None
-        while True:
-            try:
-                m = ex.market(sym)
-                if not (m["active"] and m["linear"] and m["swap"]):
-                    board.absent(asset, venue)
-                    if levels is not None:
-                        levels.fail(asset, venue, "absent")
-                    return
-                book = await _bounded(ex.watch_order_book(sym), WATCH_TIMEOUT)
-                stats["arrivals"] += 1
-                try:
-                    values = measure(book, m["contractSize"], clock=clock)
-                except InvalidBook:
-                    stats["rejected"] += 1
-                    raise
-                stats["accepted"] += 1
-                if previous is not None and previous is not book:
-                    identity.invalidate()
-                previous = book
-                board.ok(asset, venue, values, identity.publish(book.get("nonce")))
-                if levels is not None:          # same synchronous block: same validated version (I3)
-                    levels.offer(asset, venue, book, m["contractSize"], identity.current, values, sym)
-            except Exception as err:
-                if not isinstance(err, InvalidBook):
-                    stats["errors"] += 1
-                previous = None
-                identity.invalidate()
-                board.fail(asset, venue, err, "watch")
-                if levels is not None:
-                    levels.fail(asset, venue, reason(err))
-                await asyncio.sleep(RETRY_DELAY)
+        identity, pair = identities[asset], vr.pairs[asset]
 
-    observers = [asyncio.create_task(observe(a)) for a in assets]
-    try:
-        await asyncio.gather(*observers)
-    except Exception as err:
-        for a in assets:
-            board.fail(a, venue, err, "watch")
-    finally:
-        # gather propagates the first cancelled child at once: join every observer before closing the
-        # client, so that none keeps using it (or runs on, orphaned) after the stop.
+        async def observe():
+            previous = None
+            while True:
+                try:
+                    m = _listed(ex, sym)
+                    if m is None:
+                        pair.absent = True
+                        board.absent(asset, venue)
+                        if levels is not None:
+                            levels.fail(asset, venue, "absent")
+                        return
+                    pair.absent = False
+                    book = await _bounded(ex.watch_order_book(sym), WATCH_TIMEOUT)
+                    if vr.epoch != epoch:                 # late delivery of a replaced client
+                        vr.late_rejected += 1
+                        return
+                    stats["arrivals"] += 1
+                    try:
+                        values = measure(book, m["contractSize"], clock=clock)
+                    except InvalidBook:
+                        stats["rejected"] += 1
+                        raise
+                    stats["accepted"] += 1
+                    if previous is not None and previous is not book:
+                        identity.invalidate()
+                    previous = book
+                    board.ok(asset, venue, values, identity.publish(book.get("nonce")))
+                    if levels is not None:      # same synchronous block: same validated version (I3)
+                        levels.offer(asset, venue, book, m["contractSize"], identity.current, values, sym)
+                    pair.valid(values["received_ms"], board.rows[asset][venue]["fresh_at_receipt"], vr.mono())
+                except Exception as err:
+                    if vr.epoch != epoch:
+                        return
+                    if not isinstance(err, InvalidBook):
+                        stats["errors"] += 1
+                    previous = None
+                    identity.invalidate()
+                    board.fail(asset, venue, err, "watch")
+                    if levels is not None:
+                        levels.fail(asset, venue, reason(err))
+                    pair.failed(reason(err), clock())
+                    delay = pair.backoff.next()
+                    if reason(err) == "TimeoutError" and venue not in NO_UNWATCH:
+                        await _unwatch(ex, sym)
+                    await asyncio.sleep(delay)
+        return asyncio.create_task(observe())
+
+    while True:
+        ex = await _connect(factory, assets, board, venue, vr)
+        epoch = vr.epoch
+        vr.state, vr.epoch_started_mono = "READY", vr.mono()
+        vr.next_attempt_mono = None
+        observers = {a: observer(ex, epoch, a) for a in assets}
+        last_catalog = vr.mono()
+        why = None
         try:
-            await _stop(observers)
+            while why is None:
+                await asyncio.sleep(SUPERVISE_PERIOD)
+                vr.tasks = sum(not t.done() for t in observers.values())
+                clients = getattr(ex, "clients", None)
+                vr.connections = len(clients) if isinstance(clients, dict) else None
+                why = vr.recreate_reason()
+                if why is None and vr.mono() - vr.epoch_started_mono >= STABLE_RESET:
+                    vr.backoff.reset()
+                absent = [a for a in assets if vr.pairs[a].absent and observers[a].done()]
+                if why is None and absent and vr.mono() - last_catalog >= CATALOG_PERIOD:
+                    last_catalog = vr.mono()
+                    vr.catalog_reloads += 1
+                    try:
+                        await _bounded(ex.load_markets(True), CONNECT_TIMEOUT)
+                    except Exception:
+                        vr.catalog_errors += 1
+                        continue
+                    for a in absent:
+                        if _listed(ex, a + "/USDT:USDT") is not None and observers[a].done():
+                            vr.pairs[a].absent = False
+                            observers[a] = observer(ex, epoch, a)
         finally:
-            await _shutdown(ex)
+            # GPT-I2-02: invalidate the epoch BEFORE waiting for cancellation or close, so that nothing the
+            # old client delivers meanwhile is published.
+            vr.epoch += 1
+            for identity in identities.values():
+                identity.invalidate()
+            if levels is not None:              # no depth of the old epoch stays eligible
+                for a in assets:
+                    levels.fail(a, venue, "EPOCH_INVALIDATED")
+            vr.state = "RECREATING" if why else "STOPPING"
+            try:
+                await _stop(list(observers.values()))
+            finally:
+                await _shutdown(ex)
+            vr.tasks = 0
+        vr.client_recreations += 1
+        vr.last_recreation_reason = why
+        for a in assets:
+            vr.pairs[a].fails = vr.pairs[a].timeouts = 0
+        delay = vr.backoff.next()
+        vr.state, vr.next_attempt_mono = "BACKOFF", vr.mono() + delay
+        await asyncio.sleep(delay)
 
 
 async def _stop(tasks, nudge=1.0):
@@ -388,7 +636,7 @@ def acquire_writer(path):
         os.close(fd)
         raise SystemExit(f"ARRÊT : un autre collecteur écrit déjà {path}") from None
     # Leftover temporaries of a killed predecessor: only ours, only now that we are the sole writer.
-    for pattern in ("." + path.name + ".*.tmp", ".levels.json.*.tmp"):
+    for pattern in ("." + path.name + ".*.tmp", ".recovery.json.*.tmp", ".levels.json.*.tmp"):
         for stale in path.parent.glob(pattern):
             stale.unlink(missing_ok=True)
     return fd
@@ -408,6 +656,20 @@ async def refuse_foreign_writer(path, wait=FOREIGN_WRITER_WAIT):
         raise SystemExit(f"ARRÊT : {path} est encore remplacé par un autre processus")
 
 
+def _write_recovery(path, document):
+    """recovery.json beside the books: atomic replace, no lock (diagnostics, not the B-03 contract)."""
+    target = path.with_name("recovery.json")
+    f = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".recovery.json.", suffix=".tmp", delete=False,
+                                    mode="w")
+    try:
+        with f:
+            json.dump(document, f, allow_nan=False, separators=(",", ":"))
+        os.replace(f.name, target)
+    except BaseException:
+        Path(f.name).unlink(missing_ok=True)
+        raise
+
+
 def _write_levels(path, document):
     """levels.json beside the books (meo-levels/1): atomic replace. Rows carry their own book_ref."""
     f = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".levels.json.", suffix=".tmp", delete=False, mode="w")
@@ -421,7 +683,8 @@ def _write_levels(path, document):
 
 
 async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, clock=now_ms,
-                  foreign_wait=FOREIGN_WRITER_WAIT, period=PUBLISH_PERIOD, with_levels=True):
+                  foreign_wait=FOREIGN_WRITER_WAIT, period=PUBLISH_PERIOD, rng=None, mono=time.monotonic,
+                  with_levels=True):
     import fcntl
     writer = acquire_writer(path)
     try:
@@ -429,12 +692,13 @@ async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, cl
         if feeds is None:
             import ccxt.pro as feeds
         board = Board(assets, venues, clock)
+        recovery = Recovery(assets, venues, clock, mono, rng)
         levels = None
         if with_levels:
             from observability.meo_levels import Levels
             from observability.meo_observatory.policy import active_venues
             levels = Levels(assets, venues, [v for v in active_venues() if v in venues], clock)
-        tasks = [asyncio.create_task(_venue(feeds, v, assets, board, clock, levels)) for v in venues]
+        tasks = [asyncio.create_task(_venue(feeds, v, assets, board, clock, recovery, levels)) for v in venues]
         held = None
         start = time.monotonic()
         try:
@@ -455,6 +719,7 @@ async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, cl
                 if held is not None:
                     held.close()
                 held = f
+                _write_recovery(path, recovery.document(clock()))
                 if levels is not None:
                     _write_levels(path, levels.document(clock()))
         finally:

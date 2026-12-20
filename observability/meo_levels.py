@@ -14,13 +14,14 @@ Definitions (contract docs/contracts/MEO_LEVELS_01.md):
   aggregation time (GPT-I3-01). Empty E or zero denominator = null.
 """
 import json
+import time
 from decimal import Decimal
 
 from observability.perp_depth import MAX_AGE_MS, InvalidBook, _validate_side
 
 SCHEMA = "meo-levels/1"
 BANDS = (5, 25, 100, 250, 500, 1000)
-MIN_INTERVAL_MS = 1000          # at most one computation per pair and second, at message time (same version)
+MIN_INTERVAL_MS = 1000          # at most one computation per pair and second (monotonic), whatever the generation
 EDGE_REL = 1e-9                 # near a bound, decide in Decimal on the shortest decimal of each float (repr),
                                 # i.e. on the decimal strings the exchange sent
 
@@ -101,20 +102,30 @@ def join_ok(levels_row, books_row):
 class Levels:
     """Per pair: the last computed row, at most once a second, from the version just validated by measure()."""
 
-    def __init__(self, assets, venues, active_venues, clock):
+    def __init__(self, assets, venues, active_venues, clock, mono=time.monotonic):
         self.assets, self.venues, self.active, self.clock = assets, venues, tuple(active_venues), clock
+        self.mono = mono
         self.rows = {a: {v: {"status": "pending"} for v in venues} for a in assets}
         self.current = {a: dict.fromkeys(venues) for a in assets}       # latest published book_ref per pair
+        self.last_compute = {a: dict.fromkeys(venues) for a in assets}  # monotonic seconds, kept across failures
         self.previous_included = {}
-        self.computations = 0
+        self.computations = self.throttled = 0
 
     def offer(self, asset, venue, book, contract_size, ref, values, instrument):
-        """Call in the same synchronous block as measure() and board.ok(): no await in between."""
+        """Call in the same synchronous block as measure() and board.ok(): no await in between.
+
+        Effective 1 Hz per pair (GPT-I3-03): a new generation inside the interval invalidates the old row at once
+        and publishes THROTTLED until the next allowed computation; it never forces an extra computation."""
         self.current[asset][venue] = ref
-        last = self.rows[asset][venue]
-        if last.get("status") == "ok" and values["received_ms"] - last["received_ms"] < MIN_INTERVAL_MS \
-                and generation(last["book_ref"]) == generation(ref):
+        last, now = self.last_compute[asset][venue], self.mono()
+        if last is not None and now - last < MIN_INTERVAL_MS / 1000:
+            row = self.rows[asset][venue]
+            if row.get("status") != "ok" or generation(row["book_ref"]) != generation(ref):
+                self.throttled += 1
+                self.rows[asset][venue] = {"status": "THROTTLED", "book_ref": ref,
+                                           "retry_in_ms": round((last + MIN_INTERVAL_MS / 1000 - now) * 1000)}
             return
+        self.last_compute[asset][venue] = now
         try:
             result = bands(book, contract_size)
         except InvalidBook as exc:
@@ -132,15 +143,23 @@ class Levels:
         self.rows[asset][venue] = {"status": status}
 
     def _eligibility(self, row, current, now):
+        """Same temporal checks as the I1 observatory (GPT-I3-02), re-evaluated at each aggregation."""
         if row.get("status") != "ok":
             return "NOT_OK"
         if current is None or generation(current) != generation(row["book_ref"]):
             return "GENERATION_BROKEN"
-        if row["source_ms"] is None:
+        rcv, src = row["received_ms"], row["source_ms"]
+        if rcv > now:
+            return "FUTURE_ROW"
+        if row["computed_ms"] > now:
+            return "CLOCK_REGRESSION"
+        if src is None:
             return "NO_SOURCE_TIME"
-        if now - row["received_ms"] > MAX_AGE_MS:
+        if src > rcv:
+            return "SOURCE_AFTER_RECEIPT"
+        if now - rcv > MAX_AGE_MS:
             return "SILENT"
-        if now - row["source_ms"] > MAX_AGE_MS:
+        if now - src > MAX_AGE_MS:
             return "LAGGED_SOURCE"
         return None
 

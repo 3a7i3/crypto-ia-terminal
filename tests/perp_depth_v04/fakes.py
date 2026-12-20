@@ -27,7 +27,8 @@ class Script:
     def __init__(self, *, load_failures=0, load_exc=ccxt.ExchangeNotAvailable, load_hang=False,
                  period=0.05, lag_ms=0, timestamp=True, absent=(), contract=1.0, break_after=None,
                  break_exc=ccxt.NetworkError, break_count=1, watch_hang=False, close_delay=0.0,
-                 close_exc=None, book_factory=None, levels=20, pool=0, swallow_cancels=0):
+                 close_exc=None, book_factory=None, levels=20, pool=0, swallow_cancels=0, hang_symbols=(),
+                 hang_after=0, delisted=()):
         self.load_failures, self.load_exc, self.load_hang = load_failures, load_exc, load_hang
         self.period, self.lag_ms, self.timestamp = period, lag_ms, timestamp
         self.absent, self.contract = set(absent), contract
@@ -44,6 +45,11 @@ class Script:
         self.created = self.loads = self.watches = self.closes_started = self.closes_done = 0
         self.open_sessions = 0
         self.breaks = 0
+        self.unwatches = 0
+        # hang_symbols: these assets stop delivering after hang_after updates (a stalled stream, no error).
+        self.hang_symbols, self.hang_after = set(hang_symbols), hang_after
+        self.delivered = {}
+        self.delisted = set(delisted)      # missing from the catalogue (load_markets omits them)
 
 
 def venue_class(name, script):
@@ -58,14 +64,15 @@ def venue_class(name, script):
             self.updates = {}
             self.closed = False
 
-        async def load_markets(self):
+        async def load_markets(self, reload=False):
             script.loads += 1
             if script.load_hang:
                 await asyncio.Event().wait()
             if script.loads <= script.load_failures:
                 raise script.load_exc(name + " unavailable")
             self.markets = {f"{a}/USDT:USDT": {"active": a not in script.absent, "linear": True, "swap": True,
-                                                 "contractSize": script.contract} for a in PRICES}
+                                                 "contractSize": script.contract} for a in PRICES
+                            if a not in script.delisted}
             return self.markets
 
         def market(self, symbol):
@@ -75,6 +82,10 @@ def venue_class(name, script):
             script.watches += 1
             if script.watch_hang:
                 await asyncio.Event().wait()
+            asset = symbol.split("/")[0]
+            if asset in script.hang_symbols and script.delivered.get(asset, 0) >= script.hang_after:
+                await asyncio.Event().wait()
+            script.delivered[asset] = script.delivered.get(asset, 0) + 1
             try:
                 await asyncio.sleep(script.period)
             except asyncio.CancelledError:
@@ -98,6 +109,10 @@ def venue_class(name, script):
             current.clear()
             current.update(fresh)                  # same object between updates, like ccxt
             return current
+
+        async def un_watch_order_book(self, symbol):
+            script.unwatches += 1
+            self.books.pop(symbol, None)
 
         async def close(self):
             script.closes_started += 1
