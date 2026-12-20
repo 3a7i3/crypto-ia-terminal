@@ -24,7 +24,7 @@ bloquent pas les mesures des autres plateformes.
 | Ligne non OK | exactement `{status: <nom d'exception>}` | `status` ∈ `SAFE_REASONS`, champs ⊆ `phase, since_ms, error_ms, attempt, exhausted` |
 | Verrou producteur | **aucune garantie** (`lock_guarantee: NONE`) | **obligatoire** : inode lu verrouillé, sinon `UNLOCKED` (rien n'est observé) |
 | Identité d'observation | `(received_ms, exchange_ms)` : limitée, deux versions identiques sur ces deux temps sont confondues | `book_ref` = `(session, génération, séquence)` |
-| Versions exhaustives | non disponibles (`null`) | `séquence` : nombre exact de versions publiées entre deux lectures d'une même session |
+| Versions exhaustives | non disponibles (`null`) | `séquence` : nombre exact de versions publiées entre deux lectures OK consécutives d'une même session. `within_minute` = versions datées dans la minute (deux lectures OK consécutives dans la même minute) ; `spanning` = delta prouvé mais non daté à la minute (après un trou, une lecture non OK ou une frontière de minute), avec `[from_ms, to_ms]` ; `complete=false` dès qu'une lecture de la minute n'a pas vu la séquence. Aucun volume n'est réparti arbitrairement ; total = within + spanning |
 | Ruptures | **non démontrables** (`breaks: null`) : aucun trou n'est attribué à un redémarrage | changement de session, de génération, recul de séquence |
 | Compteurs | non publiés (`counters: null`) | delta par minute de `connects, arrivals, accepted, rejected, errors` ; `COUNTER_RESET` si un compteur recule |
 | Usage | observation expérimentale, aucun usage décisionnel | aucun usage décisionnel en I1 |
@@ -91,7 +91,8 @@ Couverture publiée par actif (plateformes actives) et par plateforme, toujours 
 - Minute en cours non archivée à l'arrêt (déclarée `abandoned_minute_start_ms`) ; minute déjà archivée refusée (`DUPLICATE_MINUTE`).
 - Ligne partielle laissée par un arrêt brutal tronquée au redémarrage, avec trace au registre.
 - Jour scellé en gzip déterministe (mtime 0) ; empreintes du gzip et du brut au registre.
-- Plafond dur 100 Mio sur `minutes/ + reports/ + ledger.jsonl` : purge du jour scellé le plus ancien puis du rapport le plus ancien ; sinon `SATURATED` et minutes perdues comptées dans `current.json`.
+- Plafond dur 100 Mio commun, découpé en budgets : rapports min(4 Mio, plafond/8), registre min(256 Kio, plafond/16), données = reste. Minutes : purge du jour scellé le plus ancien, sinon `SATURATED DATA_BUDGET` et minutes perdues comptées. Scellement borné par le budget données (sinon jour brut conservé, `SATURATED SEAL_BUDGET`, nouvel essai après 1 h). Rapport refusé (`REPORT_BUDGET_EXCEEDED`, code 3, rien écrit) s'il dépasse son budget. Registre plein : aucune purge sans trace (`SATURATED LEDGER_BUDGET`). Usage et saturation exposés dans `current.json`.
+- Mémoire : rapport et scellement lus ligne à ligne (≈ 23 Mio RSS pour un jour de 34 Mo brut, contre 262 Mio en 55c8496).
 - Un seul écrivain par base (verrou `.writer`).
 - Aucune interpolation : une minute sans enregistrement est `NOT_RECORDED_CAUSE_UNKNOWN` dans le rapport.
 - Aucun flux brut de marché stocké (doctrine 2026-12-16).

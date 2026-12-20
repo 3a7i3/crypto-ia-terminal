@@ -85,11 +85,14 @@ class _Pair:
     __slots__ = ("states", "not_ok", "new_obs", "offset", "without_source", "source_invalid",
                  "source_inversions", "age", "versions", "versions_complete", "session_changes",
                  "generation_changes", "sequence_regressions", "last_identity", "last_src", "last_ref",
-                 "last_state", "last_age", "last_offset", "last_fresh_ms")
+                 "last_state", "last_age", "last_offset", "last_fresh_ms", "versions_span", "span_from",
+                 "span_to", "last_seen_ms", "broken")
 
     def __init__(self):
         self.last_identity = self.last_src = self.last_ref = None
         self.last_state = self.last_age = self.last_offset = self.last_fresh_ms = None
+        self.last_seen_ms = None        # read time of the last version whose sequence is known (B-03)
+        self.broken = False             # a read since then could not see the pair: the delta is not localised
         self.reset()
 
     def reset(self):
@@ -99,7 +102,9 @@ class _Pair:
         self.offset = Histogram()
         self.without_source = self.source_invalid = self.source_inversions = 0
         self.age = Histogram()
-        self.versions = 0
+        self.versions = 0               # versions published between two consecutive reads of this minute
+        self.versions_span = 0          # proven versions whose time cannot be placed in this minute
+        self.span_from = self.span_to = None
         self.versions_complete = True
         self.session_changes = self.generation_changes = self.sequence_regressions = 0
 
@@ -162,6 +167,8 @@ class Observatory:
         if state != src.OK:
             for p in self.pairs.values():
                 p.last_state = "UNOBSERVABLE"
+                p.broken = True
+                p.versions_complete = False
             return closed
         self.pub_age.add(wall_ms - reading.published_ms)
         for key, pair in self.pairs.items():
@@ -180,6 +187,9 @@ class Observatory:
             p.not_ok[row.status] = p.not_ok.get(row.status, 0) + 1
         else:
             st = self._ok(p, row, now)
+        if row is None or row.kind != "ok" or st == "FUTURE_ROW":
+            p.broken = True                 # this read could not see the pair's sequence
+            p.versions_complete = False
         p.states[st] = p.states.get(st, 0) + 1
         p.last_state = st
         if st == "FRESH":
@@ -192,6 +202,8 @@ class Observatory:
         identity = row.identity()
         if identity != p.last_identity:
             self._observe(p, row, identity)
+        if self.fmt == src.B03:
+            self._versions(p, row, now)
         age = now - rcv
         p.age.add(age)
         p.last_age = age
@@ -221,23 +233,37 @@ class Observatory:
             if p.last_src is not None and row.exchange_ms < p.last_src:
                 p.source_inversions += 1
             p.last_src = row.exchange_ms
-        if self.fmt == src.B03:
-            ref = (row.session, row.generation, row.sequence)
-            last = p.last_ref
-            if last is None:
-                p.versions_complete = False          # first version seen: what came before is unknown
-            elif last[0] != ref[0]:
-                p.session_changes += 1               # new producer session: proven break, count unknown
-                p.versions_complete = False
-            elif ref[2] < last[2]:
-                p.sequence_regressions += 1
-                p.versions_complete = False
-            else:
-                p.versions += ref[2] - last[2]
-                if ref[1] != last[1]:
-                    p.generation_changes += 1
-            p.last_ref = ref
         p.last_identity = identity
+
+    def _versions(self, p, row, now):
+        """B-03 sequences, at every read where the pair is OK (GPT-I1-02).
+
+        A delta between two consecutive reads of the same minute, with nothing unobservable between them, is
+        placed in that minute. Any other proven delta (across a minute boundary, after a read that could not
+        see the pair) is kept apart with its interval: its versions exist, their time is unknown."""
+        ref = (row.session, row.generation, row.sequence)
+        last = p.last_ref
+        if last is None:
+            p.versions_complete = False          # first version seen: what came before is unknown
+        elif last[0] != ref[0]:
+            p.session_changes += 1               # new producer session: proven break, count unknown
+            p.versions_complete = False
+        elif ref[2] < last[2]:
+            p.sequence_regressions += 1
+            p.versions_complete = False
+        else:
+            delta = ref[2] - last[2]
+            if ref[1] != last[1]:
+                p.generation_changes += 1
+            if not p.broken and p.last_seen_ms // 60_000 * 60_000 == self.minute:
+                p.versions += delta
+            else:
+                p.versions_span += delta
+                p.span_from = p.last_seen_ms if p.span_from is None else min(p.span_from, p.last_seen_ms)
+                p.span_to = now if p.span_to is None else max(p.span_to, now)
+        p.last_ref = ref
+        p.last_seen_ms = now
+        p.broken = False
 
     def _stats(self, stats):
         if self.stats_base is not None and any(stats[v][k] < self.stats_base[v][k]
@@ -280,8 +306,13 @@ class Observatory:
                     "offset_rcv_minus_src_ms": p.offset.rows(),
                     "age_at_read_ms": p.age.rows(),
                     # No version ever seen for this pair: nothing proves that none was published.
-                    "versions_exhaustive": ({"count": p.versions,
-                                             "complete": p.versions_complete and p.last_ref is not None}
+                    # within_minute: exact count between the first and the last read of the minute, when
+                    # complete. spanning: proven versions whose time is only known to lie in [from_ms, to_ms].
+                    "versions_exhaustive": ({"within_minute": p.versions,
+                                             "complete": p.versions_complete and p.last_ref is not None,
+                                             "spanning": ({"count": p.versions_span, "from_ms": p.span_from,
+                                                           "to_ms": p.span_to} if p.span_from is not None
+                                                          else None)}
                                             if b03 else None),
                     "breaks": ({"session_changes": p.session_changes,
                                 "generation_changes": p.generation_changes,

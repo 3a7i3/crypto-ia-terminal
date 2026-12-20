@@ -8,7 +8,7 @@ déploiement. Cette procédure ne touche ni au collecteur, ni à l'API, ni au re
 
 - une livraison `/opt/cat-meo-observatory/releases/<sha>` (`git archive <sha> observability`) et le lien `current` ;
 - trois unités : `cat-meo-observatory.service`, `cat-meo-observatory-report.service`, `cat-meo-observatory-report.timer` ;
-- un répertoire d'état `/var/lib/cat-meo-observatory` (créé par systemd, plafonné à 100 Mio par le programme).
+- un répertoire d'état `/var/lib/cat-meo-observatory` (créé par systemd, plafonné à 100 Mio par le programme, budgets données/rapports/registre ; rapport en flux ≈ 23 Mio RSS mesuré).
 
 **Interaction B-05 :** le nouveau timer modifie l'inventaire des minuteries que capture `b05_creneau.py`. Ne pas installer
 pendant une campagne B-05 (prévol à rollback-verif). Installer avant le prévol suivant ou après la clôture.

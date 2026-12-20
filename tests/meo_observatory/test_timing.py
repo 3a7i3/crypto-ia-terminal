@@ -136,7 +136,7 @@ def test_a08_b03_session_change_is_a_proven_break():
     feed(o, docs, src.B03)
     p = close(o, src.B03)[0]["pairs"]["okx"]["BTC"]
     assert p["breaks"]["session_changes"] == 1
-    assert p["versions_exhaustive"] == {"count": 29 + 29, "complete": False}
+    assert p["versions_exhaustive"] == {"within_minute": 29 + 29, "complete": False, "spanning": None}
 
 
 def test_a08_historical_never_attributes_a_restart():
@@ -157,10 +157,16 @@ def test_b03_versions_are_exhaustive_between_reads():
     feed(o, [b03_doc(T0 + i * 1000, seq=1 + 7 * i) for i in range(60)], src.B03)
     p = close(o, src.B03)[0]["pairs"]["gate"]["ETH"]
     assert p["new_observations_sampled"] == 60
-    assert p["versions_exhaustive"] == {"count": 59 * 7, "complete": False}     # first version: unknown before
+    assert p["versions_exhaustive"] == {"within_minute": 59 * 7, "complete": False, "spanning": None}
     feed(o, [b03_doc(T0 + 60_000 + i * 1000, seq=500 + i) for i in range(60)], src.B03, start=T0 + 60_000)
     p = close(o, src.B03)[0]["pairs"]["gate"]["ETH"]
-    assert p["versions_exhaustive"] == {"count": (500 - 414) + 59, "complete": True}
+    # The closing MISSING read of the first minute broke the chain: 86 versions proven, time not placed.
+    assert p["versions_exhaustive"] == {"within_minute": 59, "complete": False,
+                                        "spanning": {"count": 500 - 414, "from_ms": T0 + 59_500,
+                                                     "to_ms": T0 + 60_500}}
+    feed(o, [b03_doc(T0 + 120_000 + i * 1000, seq=600 + i) for i in range(60)], src.B03, start=T0 + 120_000)
+    p = close(o, src.B03)[0]["pairs"]["gate"]["ETH"]
+    assert p["versions_exhaustive"]["within_minute"] == 59 and p["versions_exhaustive"]["complete"] is False
 
 
 def test_b03_counters_delta_and_reset():
@@ -220,4 +226,40 @@ def test_b03_pair_never_seen_has_no_complete_version_count():
     rows = {(a, "okx"): b03_row(a, "okx", T0, status="ExchangeNotAvailable") for a in ASSETS}
     feed(o, [b03_doc(T0 + i * 1000, seq=i + 1, rows=rows) for i in range(60)], src.B03)
     p = close(o, src.B03)[0]["pairs"]["okx"]["BTC"]
-    assert p["versions_exhaustive"] == {"count": 0, "complete": False}
+    assert p["versions_exhaustive"] == {"within_minute": 0, "complete": False, "spanning": None}
+
+
+def test_gpt_i1_02_versions_after_a_gap_are_never_placed_in_the_return_minute():
+    o = Observatory(src.B03, "SYNTHETIC")
+    recs = []
+    recs += o.ingest(src.classify(b03_doc(T0 - 100, seq=1), src.B03), T0, 0)
+    recs += o.ingest(src.Reading("MISSING"), T0 + 60_000, 60_000)
+    recs += o.ingest(src.classify(b03_doc(T0 + 119_900, seq=121), src.B03), T0 + 120_000, 120_000)
+    recs += o.ingest(src.classify(b03_doc(T0 + 179_900, seq=181), src.B03), T0 + 180_000, 180_000)
+    recs += o.ingest(src.Reading("MISSING"), T0 + 240_000, 240_000)
+    v = [r["pairs"]["okx"]["BTC"]["versions_exhaustive"] for r in recs]
+    assert v[0] == {"within_minute": 0, "complete": False, "spanning": None}        # first version
+    assert v[1] == {"within_minute": 0, "complete": False, "spanning": None}        # unobservable minute
+    assert v[2] == {"within_minute": 0, "complete": True,
+                    "spanning": {"count": 120, "from_ms": T0, "to_ms": T0 + 120_000}}
+    assert v[3] == {"within_minute": 0, "complete": True,
+                    "spanning": {"count": 60, "from_ms": T0 + 120_000, "to_ms": T0 + 180_000}}
+    # Demonstrable total preserved: 120 + 60 = 181 - 1.
+    assert sum(x["within_minute"] + (x["spanning"] or {}).get("count", 0) for x in v) == 180
+
+
+def test_versions_across_a_minute_boundary_and_a_not_ok_read_are_kept_apart():
+    o = Observatory(src.B03, "SYNTHETIC")
+    recs = o.ingest(src.classify(b03_doc(T0 + 58_900, seq=10), src.B03), T0 + 59_000, 0)
+    recs += o.ingest(src.classify(b03_doc(T0 + 59_900, seq=12), src.B03), T0 + 60_000, 1_000)    # boundary
+    down = {("BTC", "okx"): b03_row("BTC", "okx", T0, status="NetworkError")}
+    recs += o.ingest(src.classify(b03_doc(T0 + 60_900, seq=13, rows=down), src.B03), T0 + 61_000, 2_000)
+    recs += o.ingest(src.classify(b03_doc(T0 + 61_900, seq=20), src.B03), T0 + 62_000, 3_000)
+    recs += o.ingest(src.classify(b03_doc(T0 + 62_900, seq=21), src.B03), T0 + 63_000, 4_000)
+    recs += o.ingest(src.Reading("MISSING"), T0 + 120_000, 5_000)
+    v = recs[1]["pairs"]["okx"]["BTC"]["versions_exhaustive"]
+    assert v == {"within_minute": 1, "complete": False,
+                 "spanning": {"count": 2 + 8, "from_ms": T0 + 59_000, "to_ms": T0 + 62_000}}
+    assert recs[1]["pairs"]["gate"]["BTC"]["versions_exhaustive"] == {
+        "within_minute": 13 - 12 + 20 - 13 + 1, "complete": True,
+        "spanning": {"count": 2, "from_ms": T0 + 59_000, "to_ms": T0 + 60_000}}

@@ -61,30 +61,36 @@ def _ranges(minutes):
 
 
 def build(day, records):
-    """day 'AAAAMMJJ', records = minute records of that day (any order). Returns the report dict."""
+    """day 'AAAAMMJJ', records = an iterable of minute records of that day, in any order.
+
+    One pass, one record in memory at a time (GPT-I1-03): every aggregate is a commutative sum or a fixed-bin
+    histogram merge, so the result does not depend on the order and memory does not grow with the day."""
     start = calendar.timegm(time.strptime(day, "%Y%m%d")) * 1000
-    natures = sorted({r["nature"] for r in records})
-    if len(natures) > 1:
-        raise ValueError("MIXED_NATURE")
-    recs = sorted(records, key=lambda r: r["minute_start_ms"])
-    seen = [r["minute_start_ms"] for r in recs]
-    if len(set(seen)) != len(seen):
-        raise ValueError("DUPLICATE_MINUTE")
-    if any(not start <= m < start + 86_400_000 for m in seen):
-        raise ValueError("MINUTE_OUTSIDE_DAY")
-    missing = sorted(set(range(start, start + 86_400_000, 60_000)) - set(seen))
+    natures = set()
+    seen = set()
     formats = {}
     reads = {"attempted": 0, "states": {}, "clock_regressions": 0, "clock_steps": 0}
     pub_age = Histogram()
     partial = []
     venues = {v: {"fresh": 0, "attempted": 0, "observable": 0, "states": {}, "not_ok": {}, "new_obs": 0,
                   "without_source": 0, "source_invalid": 0, "inversions": 0, "offset": Histogram(),
-                  "age": Histogram(), "versions": 0, "versions_minutes": 0, "versions_complete_minutes": 0,
+                  "age": Histogram(), "versions": 0, "versions_span": 0, "versions_minutes": 0,
+                  "versions_complete_minutes": 0,
                   "breaks": {"session_changes": 0, "generation_changes": 0, "sequence_regressions": 0},
                   "counters": {}, "counter_minutes": 0, "assets": {a: _share(0, 0) for a in ASSETS}}
                for v in VENUES}
-    policies = sorted({json.dumps(r["policy"], sort_keys=True) for r in recs})
-    for r in recs:
+    policies = set()
+    for r in records:
+        minute = r["minute_start_ms"]
+        if minute in seen:
+            raise ValueError("DUPLICATE_MINUTE")
+        if not start <= minute < start + 86_400_000:
+            raise ValueError("MINUTE_OUTSIDE_DAY")
+        seen.add(minute)
+        natures.add(r["nature"])
+        if len(natures) > 1:
+            raise ValueError("MIXED_NATURE")
+        policies.add(json.dumps(r["policy"], sort_keys=True))
         formats[r["input_format"]] = formats.get(r["input_format"], 0) + 1
         att = r["reads"]["attempted"]
         if att < PARTIAL_READS:
@@ -118,7 +124,8 @@ def build(day, records):
                 agg["offset"].merge(p["offset_rcv_minus_src_ms"])
                 agg["age"].merge(p["age_at_read_ms"])
                 if p["versions_exhaustive"] is not None:
-                    agg["versions"] += p["versions_exhaustive"]["count"]
+                    agg["versions"] += p["versions_exhaustive"]["within_minute"]
+                    agg["versions_span"] += (p["versions_exhaustive"]["spanning"] or {}).get("count", 0)
                     agg["versions_minutes"] += 1
                     agg["versions_complete_minutes"] += p["versions_exhaustive"]["complete"]
                 if p["breaks"] is not None:
@@ -128,6 +135,9 @@ def build(day, records):
                 agg["counter_minutes"] += 1
                 for k, n in counters["delta"][v].items():
                     agg["counters"][k] = agg["counters"].get(k, 0) + n
+    missing = sorted(set(range(start, start + 86_400_000, 60_000)) - seen)
+    partial.sort()
+    policies = sorted(policies)
     out_venues = {}
     for v in VENUES:
         a = venues[v]
@@ -146,7 +156,8 @@ def build(day, records):
                                         "bins": off},
             "age_at_read_ms": {"n": sum(x[2] for x in age), "p50": _q(age, .5), "p95": _q(age, .95),
                                "bins": age},
-            "versions_exhaustive": ({"count": a["versions"], "pair_minutes": a["versions_minutes"],
+            "versions_exhaustive": ({"within_minutes": a["versions"], "spanning_minutes": a["versions_span"],
+                                     "pair_minutes": a["versions_minutes"],
                                      "complete_pair_minutes": a["versions_complete_minutes"]}
                                     if a["versions_minutes"] else None),
             "breaks": a["breaks"] if formats.get("B03") else None,
@@ -165,9 +176,9 @@ def build(day, records):
     fmts = sorted(formats)
     limits = [x for f in fmts for x in LIMITS.get(f, [])] + LIMITS["ALL"]
     return {
-        "schema": SCHEMA, "day": day, "nature": natures[0] if natures else None,
+        "schema": SCHEMA, "day": day, "nature": next(iter(natures)) if natures else None,
         "decision_use": False, "input_formats": formats, "policies": [json.loads(p) for p in policies],
-        "minutes": {"expected": 1440, "recorded": len(recs),
+        "minutes": {"expected": 1440, "recorded": len(seen),
                     "not_recorded": [{"from": _hhmm(a), "to": _hhmm(b), "minutes": (b - a) // 60_000 + 1,
                                       "cause": "NOT_RECORDED_CAUSE_UNKNOWN"} for a, b in _ranges(missing)],
                     "partial": [{"from": _hhmm(a), "to": _hhmm(b), "minutes": (b - a) // 60_000 + 1}
@@ -190,9 +201,11 @@ def _bin(b):
 def _versions(ver):
     if not ver:
         return "non disponible"
+    total = ver["within_minutes"] + ver["spanning_minutes"]
+    text = f"{total} dont {ver['spanning_minutes']} non datées à la minute"
     if ver["complete_pair_minutes"] < ver["pair_minutes"]:
-        return f"≥ {ver['count']} (incomplet sur {ver['pair_minutes'] - ver['complete_pair_minutes']} couple-minutes)"
-    return str(ver["count"])
+        return f"≥ {text} (incomplet sur {ver['pair_minutes'] - ver['complete_pair_minutes']} couple-minutes)"
+    return text
 
 
 def markdown(rep):
