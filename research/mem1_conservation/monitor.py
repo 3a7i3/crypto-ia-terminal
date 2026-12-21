@@ -15,6 +15,7 @@ from research.mem1_conservation import day as d
 
 RIGHTS = {"create": (), "read": ("",)}
 REPLAY_OK = ("IDENTICAL", "CODE_CHANGED_SAME_RESULT")
+REPORT_QUIET = ("REPORT_VERIFIED", "REPORT_ABSENT", "REPORT_VERSION_UNKNOWN", "RETRY")
 VERIFIED, LOST, NO_RECEIPT, DEGRADED = "VERIFIED", "LOST", "NO_RECEIPT", "DEGRADED"
 
 # reason -> (what Mathieu reads, what to do). Unlisted reasons fall back to the last line.
@@ -38,11 +39,25 @@ MEANING = {
     "LOT_CORRUPT": ("copie altérée, rejetée", "Une nouvelle copie part automatiquement tant que la source existe."),
     "BUNDLE_CORRUPT": ("copie altérée après le reçu", "Une nouvelle copie part automatiquement tant que la source existe."),
     "OBJECT_CORRUPT": ("un objet du coffre est altéré", "Restaurer le coffre depuis l'autre copie."),
+    "LINK_LOST": ("un maillon du coffre distant a disparu, ce qui en dépend n'est plus restaurable",
+                  "Relancer le vérificateur, qui recopie les maillons manquants, puis une restauration complète."),
+    "LINK_ALTERED": ("un maillon du coffre distant est altéré",
+                     "Remettre ce maillon depuis le coffre du vérificateur, puis relancer une restauration complète."),
+    "MIRROR_DIVERGENT": ("la copie distante diffère du coffre du vérificateur", "Comparer les deux coffres avant toute reprise."),
+    "VAULT_BEHIND_RECEIPTS": ("le coffre du vérificateur a perdu un maillon déjà reçu, plus rien n'y est ajouté",
+                              "Restaurer le coffre du vérificateur depuis une copie complète."),
+    "HEAD_MISMATCH": ("la restauration ne retrouve pas le dernier dépôt",
+                      "Réparer la copie distante, puis relancer une restauration complète."),
+    "RESTORATION_DUE": ("copie distante réparée, restauration complète pas encore prouvée",
+                        "Relancer une restauration complète."),
+    "REPORT_MISMATCH": ("le rapport reçu ne correspond pas aux minutes scellées, il est gardé à part",
+                        "Les minutes sont intactes. Refaire le rapport I1 de cette journée ; il sera repris tout seul."),
     "RECEIPT_DAMAGED": ("reçu illisible ou altéré", "Examiner le reçu ; les minutes sont toujours dans le lot."),
     "LEDGER_INCOMPATIBLE": ("le registre I1 ne prolonge pas celui du coffre", "Examiner le registre avant toute reprise."),
     "SEALED_NOT_UNIQUE": ("plusieurs scellements pour la même journée", "Examiner le registre I1."),
     "REDEPOSIT_EXHAUSTED": ("trois copies altérées de suite", "Contrôler le transfert et le stockage."),
 }
+REPLAY_FAILED = ("la restauration d'essai a échoué", "Examiner la copie distante, puis relancer une restauration complète.")
 OTHER = ("pas encore de reçu, cause non établie", "La reprise est automatique au prochain passage de l'export.")
 
 
@@ -52,36 +67,74 @@ def check(store, state_dir, *, start, now_ms):
     said = {r: d.latest_state(store, f"status/{r}/") for r in ("producer", "verifier")}
     today = vlt.day_start_ms(day_of(now_ms))
     silent = [r for r in said if (said[r] or {"at_ms": 0})["at_ms"] < today]
-    days = [_day(store, day, said, silent) for day in d.expected_days(start, now_ms)]
+    expected = d.expected_days(start, now_ms)
+    receipts = {day: d.load_signed(store, f"receipts/{day}.json") for day in expected}
+    links = d.receipted_links(store)               # receipts before the chain: a running verifier writes them after it
+    shas, records, broken = d.read_chain(store)
+    chain = dict(enumerate(zip(shas, records), 1))
+    broken = broken or _missing_link(links, chain, said["verifier"])
+    days = [_day(store, day, receipts[day], said, silent, chain) for day in expected]
     replays = [x for x in (d.load_signed(store, n)[0] for n in store.list("replays/result-")) if x]
+    replay = replays[-1] if replays else None
     vault = (said["verifier"] or {}).get("vault")
     open_now = {f"DAY/{x['day']}": x["reason"] for x in days if x["status"] in (NO_RECEIPT, DEGRADED, "CONFLICT")}
     open_now.update({f"LOSS/{x['day']}": x["reason"] for x in days if x["status"] == LOST})
+    open_now.update({f"REPORT/{x['day']}": x["report_state"] for x in days if x["report_state"] not in REPORT_QUIET})
     open_now.update({f"SILENCE/{r}": r.upper() + "_SILENT" for r in silent})
     if vault and not vault["ok"]:
-        open_now["VAULT"] = "OBJECT_CORRUPT"
-    if replays and replays[-1]["status"] not in REPLAY_OK:
-        open_now["REPLAY"] = replays[-1]["status"]
+        open_now["VAULT"] = vault["refusal"].split(":")[0]
+    if broken:
+        open_now["CHAIN"] = broken
+    if replay and replay["status"] not in REPLAY_OK:
+        open_now["REPLAY"] = replay["status"]
     doc = {"schema": "cat-mem1-monitor/1", "at_ms": now_ms, "start": start, "days": days,
            "unresolved": [x["day"] for x in days if x["status"] != VERIFIED],
            "last_verified_day": max((x["day"] for x in days if x["status"] == VERIFIED), default=None),
            "minutes": {"recorded": sum(x["recorded"] or 0 for x in days), "expected": d.MINUTES_PER_DAY * len(days),
                        "unknown_days": sum(x["recorded"] is None for x in days)},
            "last_seen": {r: (said[r] or {}).get("at_ms") for r in said}, "silent": silent, "vault": vault,
-           "last_replay": replays[-1] if replays else None}
-    verified = {x["day"] for x in days if x["status"] == VERIFIED}
-    doc["incidents"] = _incidents(state_dir, open_now, verified, now_ms)
-    doc["all_conserved"] = bool(days) and not doc["incidents"]
+           "last_replay": replay,
+           "chain": {"links": len(shas), "head_sha256": shas[-1] if shas else None, "broken": broken}}
+    closable = {f"{kind}/{x['day']}" for x in days for kind, ok in
+                (("DAY", x["status"] == VERIFIED), ("LOSS", x["status"] == VERIFIED), ("REPORT", x["report"])) if ok}
+    # CHAIN and REPLAY close on a complete restoration made after they opened, not on a repaired copy
+    restored_ms = replay["at_ms"] if replay and replay["status"] in REPLAY_OK else None
+    doc["incidents"] = _incidents(state_dir, open_now, closable, restored_ms, now_ms)
+    doc["all_clear"] = bool(days) and not doc["incidents"]
+    doc["all_conserved"] = bool(days) and not [k for k in doc["incidents"] if not k.startswith("REPORT/")]
     write_atomic(state_dir / "state.json", vlt.canonical(doc))
     return doc
 
 
-def _day(store, day, said, silent):
+def _missing_link(links, chain, verifier):
+    """Every receipted accession and the last head the verifier announced must still be in the mirrored chain."""
+    links = dict(links)
+    head = (verifier or {}).get("vault") or {}
+    if head.get("head_seq"):
+        links[head["head_seq"]] = head["head_sha256"]
+    if any(seq not in chain for seq in links):
+        return "LINK_LOST"
+    return "LINK_ALTERED" if any(chain[seq][0] != sha for seq, sha in links.items()) else None
+
+
+def _report_state(store, day, verifier):
+    receipt, damaged = d.load_signed(store, f"report-receipts/{day}.json")
+    if receipt:
+        return "REPORT_VERIFIED"
+    if damaged:
+        return "RECEIPT_DAMAGED"
+    said = [x["state"] for x in (verifier or {}).get("reports", []) if x["day"] == day]
+    return next((x for x in said if x not in REPORT_QUIET), said[0] if said else "REPORT_ABSENT")
+
+
+def _day(store, day, held, said, silent, chain):
     out = {"day": day, "status": NO_RECEIPT, "reason": "CAUSE_UNKNOWN", "declared_by": None, "detail": None,
            "recorded": None, "coverage": None, "receipt": None, "waiting": bool(store.list(f"waiting/{day}/")),
-           "report": store.read(f"report-receipts/{day}.json") is not None}
+           "report_state": _report_state(store, day, said["verifier"]),
+           "report_copies": len(store.list(f"reports/{day}/"))}
+    out["report"] = out["report_state"] == "REPORT_VERIFIED"
     lots = store.list(f"lots/{day}/")
-    receipt, damaged = d.load_signed(store, f"receipts/{day}.json")
+    receipt, damaged = held
     if receipt:
         out.update(receipt={k: receipt[k] for k in ("gz_sha256", "raw_sha256", "verified_at_ms", "gz_bytes")},
                    coverage=receipt["coverage"], recorded=receipt["coverage"]["recorded"])
@@ -90,7 +143,7 @@ def _day(store, day, said, silent):
     if damaged:
         return dict(out, status=DEGRADED, reason="RECEIPT_DAMAGED")
     if receipt:
-        reason = _reread(store, receipt, lots)
+        reason = _reread(store, receipt, lots, chain)
         return dict(out, status=DEGRADED if reason else VERIFIED, reason=reason)
     for role in ("verifier", "producer"):
         line = next((x for x in (said[role] or {}).get("days", []) if x["day"] == day), None)
@@ -104,9 +157,14 @@ def _day(store, day, said, silent):
     return out
 
 
-def _reread(store, receipt, lots):
-    """None if one intact lot and the mirrored vault object still carry the receipted bytes; else a reason."""
-    sha = receipt["gz_sha256"]
+def _reread(store, receipt, lots, chain):
+    """None if one intact lot, the mirrored vault object and the accession of the receipt still agree; else a reason."""
+    sha, (link, record) = receipt["gz_sha256"], chain.get(receipt["vault"]["seq"], (None, None))
+    if link is None:
+        return "LINK_LOST" if store.read(d.accession_name(receipt["vault"]["seq"])) is None else "LINK_ALTERED"
+    if link != receipt["vault"]["accession_sha256"] or not any(
+            it["key"] == f"I1_DAY/{receipt['day']}" and it["sha256"] == sha for it in record["items"]):
+        return "LINK_ALTERED"
     kept = store.read(f"mirror/objects/{sha[:2]}/{sha}")
     if kept is None or vlt.sha256(kept) != sha:
         return "OBJECT_CORRUPT"
@@ -124,19 +182,24 @@ def _reread(store, receipt, lots):
     return "BUNDLE_CORRUPT"
 
 
-def _incidents(state_dir, open_now, verified, now_ms):
+def _incidents(state_dir, open_now, closable, restored_ms, now_ms):
     """Open and close incidents, one notification each. The notification is saved with the state before it is sent:
     after a crash it is sent at the next run, and its id prevents a second one."""
     path, log = state_dir / "incidents.json", state_dir / "alerts.jsonl"
     saved = json.loads(path.read_bytes()) if path.exists() else {"open": {}, "outbox": []}
     book = saved["open"]
     _send(log, saved["outbox"])
-    for key in set(book) - set(open_now):          # a day leaves the list only once verified, never by omission
+    gone = set()
+    for key in set(book) - set(open_now):          # an incident closes on a proof, never by omission
         kind, _, what = key.partition("/")
-        if kind in ("DAY", "LOSS") and what not in verified and not {f"DAY/{what}", f"LOSS/{what}"} & set(open_now):
-            open_now[key] = book[key]["reason"]
-    gone = {k for k in set(book) - set(open_now) if k.partition("/")[0] not in ("DAY", "LOSS")
-            or k.partition("/")[2] in verified}
+        if kind in ("CHAIN", "REPLAY"):
+            proven = restored_ms is not None and restored_ms > book[key]["since_ms"]
+        else:
+            proven = key in closable or kind not in ("DAY", "LOSS", "REPORT")
+        if proven:
+            gone.add(key)
+        elif not (kind in ("DAY", "LOSS") and {f"DAY/{what}", f"LOSS/{what}"} & set(open_now)):
+            open_now[key] = "RESTORATION_DUE" if kind == "CHAIN" else book[key]["reason"]
     outbox = []
     for kind, keys in (("ALERT", sorted(set(open_now) - set(book))), ("RECOVERY", sorted(gone))):
         if keys:
@@ -160,7 +223,7 @@ def _send(log, notes):
 
 
 def meaning(reason):
-    return MEANING.get(reason, OTHER)
+    return MEANING.get(reason) or (REPLAY_FAILED if reason.startswith(("REFUSED:", "RESULT_", "CODE_")) else OTHER)
 
 
 def fr(day):
@@ -171,7 +234,8 @@ def label(key):
     kind, _, what = key.partition("/")
     return {"DAY": f"Journée du {fr(what)}" if what else "", "LOSS": f"PERTE de la journée du {fr(what)}" if what else "",
             "SILENCE": {"producer": "Machine source", "verifier": "Vérificateur"}.get(what, what),
-            "VAULT": "Coffre", "REPLAY": "Restauration"}[kind]
+            "VAULT": "Coffre", "CHAIN": "Chaîne du coffre distant", "REPLAY": "Restauration",
+            "REPORT": f"Rapport du {fr(what)}" if what else ""}[kind]
 
 
 def message(kind, reasons, others):

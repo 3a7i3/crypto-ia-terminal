@@ -19,7 +19,7 @@ ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--line);paddin
 .row{display:flex;justify-content:space-between;gap:12px}.row b:last-child{text-align:right}
 """
 DAY_STATUS = {VERIFIED: ("Sauvegardée", "ok"), LOST: ("Perdue", "bad"), "CONFLICT": ("Conflit", "bad"),
-              "DEGRADED": ("Copie altérée", "bad"), "NO_RECEIPT": ("Non sauvegardée", "warn")}
+              "DEGRADED": ("Copie à réparer", "bad"), "NO_RECEIPT": ("Non sauvegardée", "warn")}
 
 
 def num(n):
@@ -40,10 +40,12 @@ def _plural(n, one, many):
 
 def headline(state):
     left = len(state["unresolved"])
-    if state["all_conserved"]:
+    if state["all_clear"]:
         return "Toutes les journées attendues sont sauvegardées", "ok"
     if left:
         return _plural(left, "journée n'est pas sauvegardée", "journées ne sont pas sauvegardées"), "bad"
+    if state["all_conserved"]:
+        return "Journées sauvegardées, un rapport est à examiner", "warn"
     return "Journées sauvegardées, mais un contrôle a échoué", "warn"
 
 
@@ -63,6 +65,13 @@ def _coverage(x):
     return ", ".join(parts)
 
 
+def _report(x):
+    text = {"REPORT_VERIFIED": "rapport vérifié", "REPORT_ABSENT": "rapport non rattaché",
+            "REPORT_VERSION_UNKNOWN": "rapport reçu, contenu non vérifié (version inconnue)"}.get(
+                x["report_state"], "rapport reçu, non validé")
+    return text + (", une autre version gardée à part" if x["report"] and x["report_copies"] > 1 else "")
+
+
 def body(state):
     title, tone = headline(state)
     m, replay, late = state["minutes"], state["last_replay"], state["unresolved"]
@@ -77,7 +86,8 @@ def body(state):
     unknown = f" ({_plural(m['unknown_days'], 'journée inconnue', 'journées inconnues')})" if m["unknown_days"] else ""
     last = state["last_verified_day"]
     replay_txt = "jamais exécutée" if not replay else (
-        ("identique" if replay["status"] in REPLAY_OK else "échec") + ", " + when(replay["at_ms"]))
+        f"identique jusqu'au {fr(replay['last_day'])}, " if replay["status"] in REPLAY_OK and replay["last_day"] else
+        "échec, ") + when(replay["at_ms"])
     vault = state["vault"]
     out.append("<section><h2>En bref</h2><dl>"
                f"<dt>Dernier jour validé</dt><dd>{fr(last) if last else 'aucun'}</dd>"
@@ -95,7 +105,7 @@ def body(state):
             if x["declared_by"] else "") + ".</p>"
         proof = f"empreinte {x['receipt']['gz_sha256'][:12]}, " if x["receipt"] else ""
         out.append(f'<li><div class=row><b>{fr(x["day"])}</b><b class={tone}>{text}</b></div>{why}'
-                   f'<p class=mut>{_coverage(x)}</p><p class=mut>{proof}rapport {"rattaché" if x["report"] else "non rattaché"}</p></li>')
+                   f'<p class=mut>{_coverage(x)}</p><p class=mut>{proof}{_report(x)}</p></li>')
     out.append("</ul></section><p class=mut>Une journée sauvegardée peut contenir des trous : la sauvegarde prouve les "
                "octets, pas la couverture. Si ce contrôle date de plus de 26 heures, la surveillance elle-même est arrêtée."
                "</p>")

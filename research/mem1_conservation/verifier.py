@@ -6,10 +6,14 @@ the store mirror and read back. ACCEPTED or NO_OP from MEM-0 is never enough (ME
 """
 from __future__ import annotations
 
+import gzip
+import json
 import tempfile
 import time
 from pathlib import Path
 
+from observability.meo_observatory import report as i1report
+from observability.meo_observatory.policy import canonical as i1_canonical
 from research.ex_mkt_02_mem0 import recompute, restore, vault as vlt
 from research.mem1_conservation import day as d
 from research.mem1_conservation.monitor import REPLAY_OK
@@ -21,26 +25,45 @@ RECEIPT_SCHEMA = "cat-mem1-receipt/1"
 BLOCKED_UNATTESTED = "BLOCKED_UNATTESTED_REVISION"
 REVISION_MISMATCH = "REVISION_MISMATCH"
 MIRROR_DIVERGENT = "MIRROR_DIVERGENT"
+VAULT_BEHIND_RECEIPTS = "VAULT_BEHIND_RECEIPTS"
+REPORT_MISMATCH = "REPORT_MISMATCH"
+REPORT_VERSION_UNKNOWN = "REPORT_VERSION_UNKNOWN"
 
 
 def run(store, vault, *, start, now_ms, hook=no_hook):
     store, days, reports = store.role(**RIGHTS, hook=hook), [], []
-    with tempfile.TemporaryDirectory(prefix="mem1-") as tmp:
-        for day in d.expected_days(start, now_ms):
-            days.append(dict(day=day, **_guard(_day, store, vault, day, now_ms, tmp, hook)))
-        for name in store.list("reports/"):
-            day = name.split("/")[1]
-            if store.read(f"receipts/{day}.json") is not None:
-                reports.append(dict(day=day, **_guard(_report, store, vault, day, name, now_ms, tmp)))
-    try:
-        fixity = {"ok": True, **vault.verify()}
-        mirror(store, vault)
+    expected = d.expected_days(start, now_ms)
+    try:                                           # nothing is added to a vault that forgot an accession already receipted
+        _holds(store, vault)
+        fixity = {"ok": True}
     except vlt.Refusal as exc:
         fixity = {"ok": False, "refusal": str(exc)}
+        days = [{"day": day, "state": exc.category, "detail": exc.detail} for day in expected]
+    if fixity["ok"]:
+        with tempfile.TemporaryDirectory(prefix="mem1-") as tmp:
+            for day in expected:
+                days.append(dict(day=day, **_guard(_day, store, vault, day, now_ms, tmp, hook)))
+            for name in store.list("reports/"):
+                day = name.split("/")[1]
+                if store.read(f"receipts/{day}.json") is not None:
+                    reports.append(dict(day=day, **_guard(_report, store, vault, day, name, now_ms, tmp)))
+        try:
+            fixity.update(vault.verify())
+            mirror(store, vault)
+        except vlt.Refusal as exc:
+            fixity = {"ok": False, "refusal": str(exc)}
     doc = {"schema": "cat-mem1-verifier-status/1", "at_ms": now_ms, "days": days, "reports": reports,
            "vault": fixity}
     store.put_new(f"status/verifier/{now_ms:013d}.json", d.signed(doc))
     return dict(doc, bytes_put=store.bytes_put)
+
+
+def _holds(store, vault):
+    links = d.receipted_links(store)               # read first: another verifier may be adding to both
+    held = {rec["seq"]: sha for rec, sha in vault.accessions()}
+    for seq, sha in sorted(links.items()):
+        if held.get(seq) != sha:
+            raise vlt.Refusal(VAULT_BEHIND_RECEIPTS, f"seq={seq}")
 
 
 def _guard(step, *args):
@@ -178,42 +201,93 @@ def _mirrored(store, vault, revision):
 
 
 def _report(store, vault, day, name, now_ms, tmp):
+    """Receipt a daily report only if I1's own code, applied to the sealed minutes, gives the same two files."""
     held, _damaged = d.load_signed(store, f"report-receipts/{day}.json")
-    if held:
-        return ("REPORT_VERIFIED", None) if held["lot"] == name else (vlt.CONFLICT, name)
+    if held and held["lot"] == name:
+        return "REPORT_VERIFIED", None
     data = store.read(name)
     files = d.open_lot(data, vault.nature)
     if set(files) != {"bundle.json", f"reports/{day}.json", f"reports/{day}.md"}:
         raise vlt.Refusal(vlt.BUNDLE_CORRUPT, "REPORT_LOT_CONTENT")
+    _same_as_minutes(store, vault, day, files, name)
+    if held:                                       # the same content under another name: nothing to add
+        return "REPORT_VERIFIED", None
     path = Path(tmp) / "ingest.tar.gz"
     path.write_bytes(data)
     _accept(vault, path)
     mirror(store, vault)
     for p in (f"{day}.json", f"{day}.md"):
-        _mirrored(store, vault, _last(vault, f"I1_REPORT/{p}"))
+        revision = _last(vault, f"I1_REPORT/{p}")
+        accession = _mirrored(store, vault, revision)
     store.put_new(f"report-receipts/{day}.json", d.signed(
         {"schema": "cat-mem1-report-receipt/1", "day": day, "lot": name, "lot_sha256": vlt.sha256(data),
+         "vault": {"seq": revision["seq"], "accession_sha256": accession}, "code_sha256": d.code_sha256(),
          "verified_at_ms": now_ms}))
     return "REPORT_VERIFIED", "REPORT_RECEIPT_ISSUED"
 
 
-def replay(store, vault, work, *, now_ms):
-    """Restore the store mirror into a new directory, recompute there in a fresh interpreter, compare.
+def _same_as_minutes(store, vault, day, files, name):
+    """The rejected files stay in ``reports/``, outside the vault; the day itself is not concerned."""
+    try:
+        schema = vlt.strict_json(files[f"reports/{day}.json"]).get("schema")
+    except (vlt.Refusal, AttributeError):
+        raise vlt.Refusal(REPORT_MISMATCH, f"{name}:JSON_UNREADABLE") from None
+    if schema != i1report.SCHEMA:
+        raise vlt.Refusal(REPORT_VERSION_UNKNOWN, f"{name}:{schema}")
+    receipt, _damaged = d.load_signed(store, f"receipts/{day}.json")
+    if not receipt:
+        raise vlt.Refusal(vlt.OBJECT_CORRUPT, f"RECEIPT:{day}")
+    raw = gzip.decompress(vault.read_object(receipt["gz_sha256"]))
+    doc = i1report.build(day, (json.loads(x) for x in raw.splitlines()))
+    wrong = [ext for ext, data in (("json", i1_canonical(doc).encode()), ("md", i1report.markdown(doc).encode()))
+             if files[f"reports/{day}.{ext}"] != data]
+    if wrong:
+        raise vlt.Refusal(REPORT_MISMATCH, f"{name}:" + ",".join(wrong))
 
-    The reference is the report kept by the previous successful replay (so an older cut is proven again after the
-    vault has grown); the first time it is the report of the current head."""
+
+def replay(store, vault, work, *, now_ms):
+    """Restore the store mirror into new directories, recompute there in fresh interpreters, compare twice.
+
+    ``current``: the restored chain must end at the head the verifier's vault holds (sequence and SHA-256), contain
+    every receipted accession and give the result of that head. ``historical``: an older reference must still give
+    its own result; it says nothing about the last deposit. Only a verified current head becomes a reference."""
     store, work = store.role(**RIGHTS), Path(work)
     work.mkdir(parents=True, exist_ok=False)
-    recompute.write_outputs(recompute.recompute(vault), work / "head")
-    head = (work / "head" / "report.json").read_bytes()
-    references = store.list("replays/reference-")
-    reference = store.read(references[-1]) if references else head
-    (work / "reference.json").write_bytes(reference)
-    result = restore.drill(store.root / "objects" / "mirror", work / "reference.json", work / "restored")
-    if result["status"] in REPLAY_OK:
-        store.put_new(f"replays/reference-{vault.accessions()[-1][0]['seq']:08d}.json", head)
-    doc = {"schema": "cat-mem1-replay/1", "at_ms": now_ms, "status": result["status"],
-           "detail": result.get("detail"), "result_sha256": result.get("result_sha256"),
-           "reference_sha256": vlt.sha256(reference)}
+    current, historical, head, days = None, None, {"seq": None, "sha256": None}, []
+    try:
+        _holds(store, vault)
+        rec, sha = vault.accessions()[-1]
+        head = {"seq": rec["seq"], "sha256": sha}
+        own = f"replays/reference-{rec['seq']:08d}.json"
+        older = [n for n in store.list("replays/reference-") if n < own]
+        reference = store.read(own)
+        if reference is None:
+            recompute.write_outputs(recompute.recompute(vault), work / "head")
+            reference = (work / "head" / "report.json").read_bytes()
+        current = _drill(store, reference, work / "current")
+        if current["status"] in REPLAY_OK:
+            chain = vlt.Vault(work / "current" / "vault").accessions()
+            if (chain[-1][0]["seq"], chain[-1][1]) != (head["seq"], head["sha256"]):
+                current["status"] = "HEAD_MISMATCH"
+            days = sorted(it["key"][7:] for r, _sha in chain for it in r["items"] if it["key"].startswith("I1_DAY/"))
+        if older:
+            historical = _drill(store, store.read(older[-1]), work / "historical")
+        status = next((x["status"] for x in (current, historical) if x and x["status"] not in REPLAY_OK), current["status"])
+        if status in REPLAY_OK:
+            store.put_new(own, reference)
+    except vlt.Refusal as exc:
+        status = f"REFUSED:{exc.category}"
+    except OSError as exc:                         # the mirror itself cannot be read
+        status = f"REFUSED:{exc.__class__.__name__}"
+    doc = {"schema": "cat-mem1-replay/2", "at_ms": now_ms, "status": status, "head": head, "current": current,
+           "historical": historical, "last_day": days[-1] if days and status in REPLAY_OK else None}
     store.put_new(f"replays/result-{now_ms:013d}.json", d.signed(doc))
     return doc
+
+
+def _drill(store, reference, work):
+    ref = work.with_name(work.name + "-reference.json")
+    ref.write_bytes(reference)
+    r = restore.drill(store.root / "objects" / "mirror", ref, work)
+    return {"status": r["status"], "detail": r.get("detail"), "result_sha256": r.get("result_sha256"),
+            "reference_sha256": vlt.sha256(reference)}

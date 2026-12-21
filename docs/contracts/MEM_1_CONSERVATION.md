@@ -42,7 +42,20 @@ Un reçu n'existe qu'après, dans cet ordre :
 
 Sans preuve : `AWAITING_PROOF`, octets gardés sous `waiting/`, hors coffre. La preuve revenue, le lot est repris seul,
 même si I1 a purgé la source. Révision identique déjà non attestée : `BLOCKED_UNATTESTED_REVISION`, sans réécriture.
-Rapport quotidien : rattaché une fois, plus tard, sans toucher au reçu du jour.
+
+**Rapport quotidien (GPT-MEM1-03).** Rattaché une fois, plus tard, sans toucher au reçu du jour. Son reçu exige que le code
+d'I1, appliqué aux minutes scellées, redonne exactement les mêmes fichiers JSON et Markdown. Sinon `REPORT_MISMATCH` : pas
+de reçu de rapport, version gardée sous `reports/` hors coffre, incident ouvert jusqu'à l'arrivée d'un rapport juste ; les
+minutes restent conservées. Schéma inconnu : `REPORT_VERSION_UNKNOWN`, affiché « contenu non vérifié », sans reçu ni
+alerte. Une version divergente arrivée après un rapport vérifié est gardée et affichée, sans alerte.
+
+**Chaîne et restauration (GPT-MEM1-02).** À chaque passage, le surveillant relit toute la chaîne distante : suite des
+maillons, maillon nommé par chaque reçu et son lien au jour, dernière tête annoncée par le vérificateur. Un maillon perdu
+ou altéré est donc vu sans nouvelle exécution du vérificateur (`LINK_LOST`, `LINK_ALTERED`). Le rejeu donne deux résultats
+séparés : `current`, qui doit retrouver la tête du coffre (séquence et SHA-256), et `historical`, une coupure plus ancienne.
+Seule une tête restaurée devient référence. Les incidents de chaîne et de restauration ne se ferment qu'après une
+restauration complète réussie, postérieure à leur ouverture (`RESTORATION_DUE` en attendant). Un vérificateur dont le
+coffre ne contient plus un maillon déjà reçu n'ajoute rien (`VAULT_BEHIND_RECEIPTS`).
 
 ## 4. États visibles
 
@@ -52,7 +65,7 @@ Rapport quotidien : rattaché une fois, plus tard, sans toucher au reçu du jour
 | `NO_RECEIPT` | pas de reçu ; cause non établie, ou déclarée par un rôle et présentée comme telle |
 | `LOST` | aucun octet conservé et événement `PURGED` / `PURGED_CAP` d'I1 |
 | `CONFLICT` | deux contenus ; les deux gardés ; le jour est bloqué, même déjà reçu |
-| `DEGRADED` | octets altérés après le reçu |
+| `DEGRADED` | octets altérés, ou maillon du reçu perdu ou altéré |
 
 Sauvegarde, couverture et restauration sont trois informations distinctes. Un trou n'est jamais comblé ; trou interne et
 minutes hors couverture sont séparés. Une journée non reçue compte « inconnue », pas zéro.

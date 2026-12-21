@@ -160,6 +160,39 @@ def load_signed(store, name):
         return None, True
 
 
+def accession_name(seq):
+    return f"mirror/accessions/{seq:08d}.json"
+
+
+def read_chain(store):
+    """([sha256 of each mirrored accession], [record], reason): the unbroken part, and why it stops if it does."""
+    shas, records = [], []
+    for name in store.list("mirror/accessions/"):
+        raw = store.read(name)
+        if name != accession_name(len(shas) + 1):
+            return shas, records, "LINK_LOST"
+        try:
+            rec = vlt.strict_json(raw, vlt.CHAIN_BROKEN)
+        except Refusal:
+            rec = None
+        if not isinstance(rec, dict) or rec.get("seq") != len(shas) + 1 \
+                or rec.get("predecessor_sha256") != (shas[-1] if shas else None):
+            return shas, records, "LINK_ALTERED"
+        shas.append(vlt.sha256(raw))
+        records.append(rec)
+    return shas, records, None
+
+
+def receipted_links(store):
+    """{seq: sha256} of every accession that a day or report receipt names: what the chain must still hold."""
+    out = {}
+    for name in store.list("receipts/") + store.list("report-receipts/"):
+        doc, _damaged = load_signed(store, name)
+        if doc:
+            out[doc["vault"]["seq"]] = doc["vault"]["accession_sha256"]
+    return out
+
+
 def latest_state(store, prefix):
     for name in reversed(store.list(prefix)):
         doc, _bad = load_signed(store, name)

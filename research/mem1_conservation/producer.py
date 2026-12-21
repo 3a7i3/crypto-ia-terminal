@@ -58,7 +58,7 @@ def _day(base, store, day, ledger, readable, nature, now_ms, tmp, hook):
     receipt, _damaged = d.load_signed(store, f"receipts/{day}.json")
     source = read_regular(base / "minutes" / f"{day}.jsonl.gz") if readable else None
     if receipt and (source is None or vlt.sha256(source) == receipt["gz_sha256"]):
-        attached = _report(base, store, day, receipt, nature, now_ms, tmp)
+        attached = _report(base, store, day, nature, now_ms, tmp)
         if not _rejected(store, day, receipt["gz_sha256"]) or source is None:
             return "RECEIPTED", attached
     waiting = [] if receipt else [store.read(n) for n in store.list(f"waiting/{day}/")]
@@ -100,21 +100,15 @@ def _absent(base, day, ledger, readable):
     return "ABSENT_CAUSE_UNKNOWN", None
 
 
-def _report(base, store, day, receipt, nature, now_ms, tmp):
+def _report(base, store, day, nature, now_ms, tmp):
     """Attach the daily report once, after the day itself is receipted. A late report never delays the minutes."""
-    if store.read(f"report-receipts/{day}.json") is not None:
-        return "REPORT_ATTACHED"
+    held, _damaged = d.load_signed(store, f"report-receipts/{day}.json")
     parts = {f"reports/{day}.{ext}": read_regular(base / "reports" / f"{day}.{ext}") for ext in ("json", "md")}
     if None in parts.values():
-        return "REPORT_NOT_AVAILABLE"
-    try:
-        doc = vlt.strict_json(parts[f"reports/{day}.json"])
-        minutes = doc["minutes"]["recorded"]
-    except (vlt.Refusal, KeyError, TypeError):
-        return "REPORT_REFUSED"
-    if doc.get("day") != day or minutes != receipt["coverage"]["recorded"]:
-        return "REPORT_REFUSED"
-    key = vlt.sha256(vlt.canonical({p: vlt.sha256(b) for p, b in parts.items()}))
-    store.put_new(f"reports/{day}/{key}.tar.gz",
-                  d.lot_bytes(nature, {p: ("I1_REPORT", b) for p, b in parts.items()}, now_ms, tmp))
+        return "REPORT_ATTACHED" if held else "REPORT_NOT_AVAILABLE"
+    # sent as it is, even if it looks wrong: judging it belongs to the verifier, and the evidence must be kept
+    name = f"reports/{day}/{vlt.sha256(vlt.canonical({p: vlt.sha256(b) for p, b in parts.items()}))}.tar.gz"
+    if held and held["lot"] == name:
+        return "REPORT_ATTACHED"
+    store.put_new(name, d.lot_bytes(nature, {p: ("I1_REPORT", b) for p, b in parts.items()}, now_ms, tmp))
     return "REPORT_DEPOSITED"
