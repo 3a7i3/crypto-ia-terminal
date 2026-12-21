@@ -494,7 +494,7 @@ async def _unwatch(ex, sym):
         pass
 
 
-async def _venue(feeds, venue, assets, board, clock, recovery=None):
+async def _venue(feeds, venue, assets, board, clock, recovery=None, levels=None):
     """Supervisor of one venue. Owns the client and its epoch; never gives up until stopped."""
     factory = getattr(feeds, venue)
     if venue == "bitfinex":
@@ -516,6 +516,8 @@ async def _venue(feeds, venue, assets, board, clock, recovery=None):
                     if m is None:
                         pair.absent = True
                         board.absent(asset, venue)
+                        if levels is not None:
+                            levels.fail(asset, venue, "absent")
                         return
                     pair.absent = False
                     book = await _bounded(ex.watch_order_book(sym), WATCH_TIMEOUT)
@@ -533,6 +535,8 @@ async def _venue(feeds, venue, assets, board, clock, recovery=None):
                         identity.invalidate()
                     previous = book
                     board.ok(asset, venue, values, identity.publish(book.get("nonce")))
+                    if levels is not None:      # same synchronous block: same validated version (I3)
+                        levels.offer(asset, venue, book, m["contractSize"], identity.current, values, sym)
                     pair.valid(values["received_ms"], board.rows[asset][venue]["fresh_at_receipt"], vr.mono())
                 except Exception as err:
                     if vr.epoch != epoch:
@@ -542,6 +546,8 @@ async def _venue(feeds, venue, assets, board, clock, recovery=None):
                     previous = None
                     identity.invalidate()
                     board.fail(asset, venue, err, "watch")
+                    if levels is not None:
+                        levels.fail(asset, venue, reason(err))
                     pair.failed(reason(err), clock())
                     delay = pair.backoff.next()
                     if reason(err) == "TimeoutError" and venue not in NO_UNWATCH:
@@ -585,6 +591,9 @@ async def _venue(feeds, venue, assets, board, clock, recovery=None):
             vr.epoch += 1
             for identity in identities.values():
                 identity.invalidate()
+            if levels is not None:              # no depth of the old epoch stays eligible
+                for a in assets:
+                    levels.fail(a, venue, "EPOCH_INVALIDATED")
             vr.state = "RECREATING" if why else "STOPPING"
             try:
                 await _stop(list(observers.values()))
@@ -627,7 +636,7 @@ def acquire_writer(path):
         os.close(fd)
         raise SystemExit(f"ARRÊT : un autre collecteur écrit déjà {path}") from None
     # Leftover temporaries of a killed predecessor: only ours, only now that we are the sole writer.
-    for pattern in ("." + path.name + ".*.tmp", ".recovery.json.*.tmp"):
+    for pattern in ("." + path.name + ".*.tmp", ".recovery.json.*.tmp", ".levels.json.*.tmp"):
         for stale in path.parent.glob(pattern):
             stale.unlink(missing_ok=True)
     return fd
@@ -661,8 +670,21 @@ def _write_recovery(path, document):
         raise
 
 
+def _write_levels(path, document):
+    """levels.json beside the books (meo-levels/1): atomic replace. Rows carry their own book_ref."""
+    f = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".levels.json.", suffix=".tmp", delete=False, mode="w")
+    try:
+        with f:
+            json.dump(document, f, allow_nan=False, separators=(",", ":"))
+        os.replace(f.name, path.with_name("levels.json"))
+    except BaseException:
+        Path(f.name).unlink(missing_ok=True)
+        raise
+
+
 async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, clock=now_ms,
-                  foreign_wait=FOREIGN_WRITER_WAIT, period=PUBLISH_PERIOD, rng=None, mono=time.monotonic):
+                  foreign_wait=FOREIGN_WRITER_WAIT, period=PUBLISH_PERIOD, rng=None, mono=time.monotonic,
+                  with_levels=True):
     import fcntl
     writer = acquire_writer(path)
     try:
@@ -671,7 +693,12 @@ async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, cl
             import ccxt.pro as feeds
         board = Board(assets, venues, clock)
         recovery = Recovery(assets, venues, clock, mono, rng)
-        tasks = [asyncio.create_task(_venue(feeds, v, assets, board, clock, recovery)) for v in venues]
+        levels = None
+        if with_levels:
+            from observability.meo_levels import Levels
+            from observability.meo_observatory.policy import active_venues
+            levels = Levels(assets, venues, [v for v in active_venues() if v in venues], clock)
+        tasks = [asyncio.create_task(_venue(feeds, v, assets, board, clock, recovery, levels)) for v in venues]
         held = None
         start = time.monotonic()
         try:
@@ -693,6 +720,8 @@ async def collect(path, seconds, *, feeds=None, assets=ASSETS, venues=VENUES, cl
                     held.close()
                 held = f
                 _write_recovery(path, recovery.document(clock()))
+                if levels is not None:
+                    _write_levels(path, levels.document(clock()))
         finally:
             if held is not None:
                 held.close()
