@@ -242,7 +242,9 @@ async def test_i2_i3_recreation_never_leaves_old_epoch_depth_eligible(tmp_path, 
     plan["kucoinfutures"] = Script(period=0.01, hang_symbols={"SUI"}, hang_after=3, swallow_cancels=10**6)
     task = asyncio.create_task(pd.collect(path, 0, feeds=Feeds(plan), foreign_wait=0.01, period=0.01))
     trail = []
-    for _ in range(500):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 30
+    while loop.time() < deadline and len({e for e, *_ in trail}) < 4:    # stop on the condition, not a duration
         await asyncio.sleep(0.01)
         try:
             levels = json.loads(path.with_name("levels.json").read_text())
