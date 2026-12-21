@@ -37,7 +37,7 @@ def plan(**special):
     return out
 
 
-async def run(path, scripts, seconds, *, during=None, sample=0.01):
+async def run(path, scripts, seconds, *, during=None, sample=0.01, until=None):
     """Collector on fakes. Returns raw books samples and the last recovery document."""
     samples = []
     task = asyncio.create_task(pd.collect(path, 0, feeds=Feeds(scripts), foreign_wait=0.01, period=0.02,
@@ -51,6 +51,8 @@ async def run(path, scripts, seconds, *, during=None, sample=0.01):
             during = None
         try:
             samples.append(json.loads(path.read_text()))
+            if until and until(json.loads(path.with_name("recovery.json").read_text())):
+                break                                   # condition reached: no dependence on runner speed
         except (FileNotFoundError, ValueError):
             pass
     recovery = json.loads(path.with_name("recovery.json").read_text())
@@ -166,7 +168,8 @@ async def test_a4_venue_without_unwatch_recreates_at_most_once_per_window(tmp_pa
     stall(monkeypatch)
     monkeypatch.setattr(pd, "RECREATE_WINDOW", 30.0)
     scripts = plan(kucoinfutures=Script(period=0.02, hang_symbols={"SUI"}, hang_after=5))
-    samples, rec = await run(tmp_path / "books.json", scripts, 4.0)
+    samples, rec = await run(tmp_path / "books.json", scripts, 30.0,
+                             until=lambda r: r["venues"]["kucoinfutures"]["recreations_deferred"] >= 1)
     v = rec["venues"]["kucoinfutures"]
     assert v["client_recreations"] == 1 and v["last_recreation_reason"] == "PAIR_STALLED"
     assert scripts["kucoinfutures"].unwatches == 0
@@ -195,7 +198,8 @@ async def test_a6_a7_late_books_of_a_replaced_client_are_never_published(tmp_pat
     stall(monkeypatch)
     monkeypatch.setattr(pd, "RECREATE_WINDOW", 0.0)            # rotate as often as the stall allows
     script = Script(period=0.02, hang_symbols={"SUI"}, hang_after=0, swallow_cancels=10**6)
-    samples, rec = await run(tmp_path / "books.json", plan(bitfinex=script), 4.0, sample=0.005)
+    samples, rec = await run(tmp_path / "books.json", plan(bitfinex=script), 30.0, sample=0.005,
+                             until=lambda r: r["venues"]["bitfinex"]["client_recreations"] >= 3)
     v = rec["venues"]["bitfinex"]
     assert v["client_recreations"] >= 3
     assert v["late_rejected"] >= 1                              # delivered during the stop, rejected
