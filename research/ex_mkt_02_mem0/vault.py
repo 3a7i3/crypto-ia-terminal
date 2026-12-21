@@ -9,7 +9,8 @@ Layout of a vault root (created by ``init``, never a default path, never inside 
 
 An accession is the only authority. Its ``t_known_ms`` (vault host wall clock at acceptance) is the knowledge
 time used by every as-of recompute: it is later than the real availability, never earlier. A bundle is accepted
-whole or refused whole (typed refusal, nothing written). Identical content is a NO_OP. A different content for
+whole or refused whole (typed refusal, nothing written). ``t_known_ms`` is strictly increasing
+along the chain (``T_KNOWN_COLLISION`` refuses an equal one), so an as-of cut is a fixed prefix of the chain. Identical content is a NO_OP. A different content for
 the same logical object is a CONFLICT unless it extends it (open I1 day growing, open day then sealed, I1 ledger
 appended) or the operator declares a CORRECTION with a reason: the correction is a new revision, the earlier
 revision stays readable and every earlier as-of result stays reproducible.
@@ -70,6 +71,7 @@ DUPLICATE = "DUPLICATE"
 CONFLICT = "CONFLICT"
 SEALED_HASH_MISMATCH = "SEALED_HASH_MISMATCH"
 CLOCK_REGRESSION = "CLOCK_REGRESSION"
+T_KNOWN_COLLISION = "T_KNOWN_COLLISION"
 WRITER_BUSY = "WRITER_BUSY"
 NOT_A_VAULT = "NOT_A_VAULT"
 CHAIN_BROKEN = "CHAIN_BROKEN"
@@ -341,8 +343,8 @@ class Vault:
                 raise Refusal(CHAIN_BROKEN, f"ACCESSION_HEADER:{i}")
             if rec.get("predecessor_sha256") != (prev[1] if prev else None):
                 raise Refusal(CHAIN_BROKEN, f"PREDECESSOR:{i}")
-            if prev and rec["t_known_ms"] < prev[0]["t_known_ms"]:
-                raise Refusal(CHAIN_BROKEN, f"T_KNOWN_REGRESSION:{i}")
+            if prev and rec["t_known_ms"] <= prev[0]["t_known_ms"]:
+                raise Refusal(CHAIN_BROKEN, f"T_KNOWN_NOT_STRICTLY_INCREASING:{i}")
             prev = (rec, sha256(raw))
             out.append(prev)
         return out
@@ -389,6 +391,11 @@ class Vault:
             t_known = self.clock_ms()
             if chain and t_known < chain[-1][0]["t_known_ms"]:
                 raise Refusal(CLOCK_REGRESSION, str(t_known))
+            if chain and t_known == chain[-1][0]["t_known_ms"]:
+                # GPT-MEM-04: an as-of cut must select the same accessions forever. Two accessions at the same
+                # millisecond would let a later one join an earlier cut. Refused; nothing is written; the operator
+                # ingests again a moment later. No time is invented or shifted.
+                raise Refusal(T_KNOWN_COLLISION, str(t_known))
             bundle_ref = {"manifest_sha256": self._put(files["bundle.json"]),
                           "archive_sha256": self._put(archive) if archive is not None else None,
                           "source": man["source"], "extracted_at_ms": man.get("extracted_at_ms"),

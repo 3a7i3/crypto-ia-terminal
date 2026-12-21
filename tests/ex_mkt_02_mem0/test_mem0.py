@@ -452,7 +452,7 @@ def test_knowledge_time_never_goes_backwards(tmp_path):
     last.write_bytes(vlt.canonical(r))
     with pytest.raises(vlt.Refusal) as e:
         v.verify()
-    assert e.value.category == vlt.CHAIN_BROKEN and "T_KNOWN_REGRESSION" in e.value.detail
+    assert e.value.category == vlt.CHAIN_BROKEN and "T_KNOWN_NOT_STRICTLY_INCREASING" in e.value.detail
 
 
 def test_m4_slice_that_is_not_the_rule_choice_is_an_incident_witness(tmp_path):
@@ -481,3 +481,45 @@ def test_m4_slice_id_must_match_the_capture_time(tmp_path):
     with pytest.raises(vlt.Refusal) as e:
         vault(tmp_path).ingest(tmp_path / "k.tar.gz")
     assert "SLICE_ID_TIME_MISMATCH" in e.value.detail
+
+
+def test_gpt_mem_04_same_millisecond_accession_is_refused_and_the_cut_never_changes(tmp_path):
+    """Counter-example GPT-MEM-04 (66255f1): two accessions at the same t_known_ms changed a past cut."""
+    base = i1_base(tmp_path / "i1", [D2])
+    v = vlt.Vault(vault(tmp_path).root, clock_ms=lambda: 1_800_000_000_000)        # frozen vault clock
+    assert v.ingest(extract_i1(base, tmp_path / "a.tar.gz"))["status"] == "ACCEPTED"
+    cut = recompute.recompute(v, 1_800_000_000_000)
+    days = cut["result"]["populations"]["I1_MINUTES"]["days"]
+    assert days[0]["minutes"]["recorded"] == 1
+    assert v.ingest(extract_i1(base, tmp_path / "a2.tar.gz"))["status"] == "NO_OP"  # NO_OP kept
+    a = arc.Archive(base, clock_ms=lambda: 1).open()
+    a.append(rec(D2 + MIN))
+    a.close()
+    with pytest.raises(vlt.Refusal) as e:
+        v.ingest(extract_i1(base, tmp_path / "b.tar.gz"))
+    assert e.value.category == vlt.T_KNOWN_COLLISION
+    assert v.verify()["accessions"] == 1                                            # nothing written
+    assert recompute.recompute(v, 1_800_000_000_000)["result_sha256"] == cut["result_sha256"]
+    later = vlt.Vault(v.root, clock_ms=lambda: 1_800_000_000_001)                   # a moment later
+    assert later.ingest(extract_i1(base, tmp_path / "c.tar.gz"))["status"] == "ACCEPTED"
+    assert recompute.recompute(later, 1_800_000_000_000)["result_sha256"] == cut["result_sha256"]
+    assert recompute.recompute(later)["result"]["populations"]["I1_MINUTES"]["days"][0]["minutes"]["recorded"] == 2
+
+
+def test_gpt_mem_04_forged_equal_t_known_in_the_chain_is_refused(tmp_path):
+    base = i1_base(tmp_path / "i1", [D2])
+    v = vault(tmp_path)
+    v.ingest(extract_i1(base, tmp_path / "a.tar.gz"))
+    a = arc.Archive(base, clock_ms=lambda: 1).open()
+    a.append(rec(D2 + MIN))
+    a.close()
+    v.ingest(extract_i1(base, tmp_path / "b.tar.gz"))
+    first = json.loads((v.root / "accessions" / "00000001.json").read_text())
+    last = v.root / "accessions" / "00000002.json"
+    last.chmod(0o600)
+    r = json.loads(last.read_text())
+    r["t_known_ms"] = first["t_known_ms"]
+    last.write_bytes(vlt.canonical(r))
+    with pytest.raises(vlt.Refusal) as e:
+        v.verify()
+    assert e.value.category == vlt.CHAIN_BROKEN and "T_KNOWN_NOT_STRICTLY_INCREASING" in e.value.detail
