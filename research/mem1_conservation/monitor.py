@@ -40,9 +40,10 @@ MEANING = {
     "BUNDLE_CORRUPT": ("copie altérée après le reçu", "Une nouvelle copie part automatiquement tant que la source existe."),
     "OBJECT_CORRUPT": ("un objet du coffre est altéré", "Restaurer le coffre depuis l'autre copie."),
     "LINK_LOST": ("un maillon du coffre distant a disparu, ce qui en dépend n'est plus restaurable",
-                  "Relancer le vérificateur, qui recopie les maillons manquants, puis une restauration complète."),
+                  "Relancer le vérificateur, qui recopie les maillons manquants s'il garde un coffre local, sinon les "
+                  "remettre depuis une copie, puis relancer une restauration complète."),
     "LINK_ALTERED": ("un maillon du coffre distant est altéré",
-                     "Remettre ce maillon depuis le coffre du vérificateur, puis relancer une restauration complète."),
+                     "Remettre ce maillon depuis une copie saine, puis relancer une restauration complète."),
     "MIRROR_DIVERGENT": ("la copie distante diffère du coffre du vérificateur", "Comparer les deux coffres avant toute reprise."),
     "VAULT_BEHIND_RECEIPTS": ("le coffre du vérificateur a perdu un maillon déjà reçu, plus rien n'y est ajouté",
                               "Restaurer le coffre du vérificateur depuis une copie complète."),
@@ -55,6 +56,15 @@ MEANING = {
     "RECEIPT_DAMAGED": ("reçu illisible ou altéré", "Examiner le reçu ; les minutes sont toujours dans le lot."),
     "LEDGER_INCOMPATIBLE": ("le registre I1 ne prolonge pas celui du coffre", "Examiner le registre avant toute reprise."),
     "SEALED_NOT_UNIQUE": ("plusieurs scellements pour la même journée", "Examiner le registre I1."),
+    "STORE_UNREACHABLE": ("le stockage distant n'a pas répondu ou a refusé l'accès, le dépôt n'est pas établi",
+                          "La reprise est automatique ; si cela dure, vérifier l'identité et les droits du producteur."),
+    "LEDGER_HALF_FULL": ("le registre I1 a dépassé la moitié de son plafond",
+                         "Prévoir la mission I1 : une fois plein, plus aucune journée n'est scellée."),
+    "LEDGER_FULL": ("le registre I1 est plein ou presque, les scellements s'arrêtent", "Agir sur I1 sans attendre."),
+    "ARCHIVE_OBJECT_LOST": ("un objet d'un mois clos a disparu", "Le remettre depuis une copie ; le mois sera relu en entier."),
+    "ARCHIVE_OBJECT_ALTERED": ("un objet d'un mois clos a changé", "Comparer avec une copie avant toute réparation."),
+    "LATE_AFTER_CLOSE": ("un objet est arrivé après la clôture du mois, il n'est pas repris", "Décision nécessaire sur cette pièce."),
+    "INVENTORY_LOST": ("l'inventaire d'un mois clos a disparu ou changé", "Le remettre depuis une copie."),
     "REDEPOSIT_EXHAUSTED": ("trois copies altérées de suite", "Contrôler le transfert et le stockage."),
 }
 REPLAY_FAILED = ("la restauration d'essai a échoué", "Examiner la copie distante, puis relancer une restauration complète.")
@@ -65,9 +75,37 @@ def check(store, state_dir, *, start, now_ms):
     store, state_dir = store.role(**RIGHTS), Path(state_dir)
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     said = {r: d.latest_state(store, f"status/{r}/") for r in ("producer", "verifier")}
+    silent = silent_roles(said, now_ms)
+    seen = observe(store, d.expected_days(start, now_ms), said, silent)
+    doc = dict(summary(seen["days"]), schema="cat-mem1-monitor/1", at_ms=now_ms, start=start,
+               last_seen={r: (said[r] or {}).get("at_ms") for r in said}, silent=silent, vault=seen["vault"],
+               last_replay=seen["replay"], chain=seen["chain"])
+    open_now = dict(seen["open"], **{f"SILENCE/{r}": r.upper() + "_SILENT" for r in silent})
+    doc["incidents"] = _incidents(state_dir, open_now, seen["closable"], seen["restored_ms"], now_ms)
+    doc.update(verdict(doc["days"], doc["incidents"]))
+    write_atomic(state_dir / "state.json", vlt.canonical(doc))
+    return doc
+
+
+def silent_roles(said, now_ms):
     today = vlt.day_start_ms(day_of(now_ms))
-    silent = [r for r in said if (said[r] or {"at_ms": 0})["at_ms"] < today]
-    expected = d.expected_days(start, now_ms)
+    return [r for r in said if (said[r] or {"at_ms": 0})["at_ms"] < today]
+
+
+def summary(days):
+    return {"days": days, "unresolved": [x["day"] for x in days if x["status"] != VERIFIED],
+            "last_verified_day": max((x["day"] for x in days if x["status"] == VERIFIED), default=None),
+            "minutes": {"recorded": sum(x["recorded"] or 0 for x in days), "expected": d.MINUTES_PER_DAY * len(days),
+                        "unknown_days": sum(x["recorded"] is None for x in days)}}
+
+
+def verdict(days, incidents):
+    return {"all_clear": bool(days) and not incidents,
+            "all_conserved": bool(days) and not [k for k in incidents if not k.startswith(("REPORT/", "LEDGER/"))]}
+
+
+def observe(store, expected, said, silent):
+    """Facts of one vault and of the days it must hold, read from the store alone. Decides nothing about incidents."""
     receipts = {day: d.load_signed(store, f"receipts/{day}.json") for day in expected}
     links = d.receipted_links(store)               # receipts before the chain: a running verifier writes them after it
     shas, records, broken = d.read_chain(store)
@@ -80,30 +118,19 @@ def check(store, state_dir, *, start, now_ms):
     open_now = {f"DAY/{x['day']}": x["reason"] for x in days if x["status"] in (NO_RECEIPT, DEGRADED, "CONFLICT")}
     open_now.update({f"LOSS/{x['day']}": x["reason"] for x in days if x["status"] == LOST})
     open_now.update({f"REPORT/{x['day']}": x["report_state"] for x in days if x["report_state"] not in REPORT_QUIET})
-    open_now.update({f"SILENCE/{r}": r.upper() + "_SILENT" for r in silent})
     if vault and not vault["ok"]:
         open_now["VAULT"] = vault["refusal"].split(":")[0]
     if broken:
         open_now["CHAIN"] = broken
     if replay and replay["status"] not in REPLAY_OK:
         open_now["REPLAY"] = replay["status"]
-    doc = {"schema": "cat-mem1-monitor/1", "at_ms": now_ms, "start": start, "days": days,
-           "unresolved": [x["day"] for x in days if x["status"] != VERIFIED],
-           "last_verified_day": max((x["day"] for x in days if x["status"] == VERIFIED), default=None),
-           "minutes": {"recorded": sum(x["recorded"] or 0 for x in days), "expected": d.MINUTES_PER_DAY * len(days),
-                       "unknown_days": sum(x["recorded"] is None for x in days)},
-           "last_seen": {r: (said[r] or {}).get("at_ms") for r in said}, "silent": silent, "vault": vault,
-           "last_replay": replay,
-           "chain": {"links": len(shas), "head_sha256": shas[-1] if shas else None, "broken": broken}}
     closable = {f"{kind}/{x['day']}" for x in days for kind, ok in
                 (("DAY", x["status"] == VERIFIED), ("LOSS", x["status"] == VERIFIED), ("REPORT", x["report"])) if ok}
     # CHAIN and REPLAY close on a complete restoration made after they opened, not on a repaired copy
     restored_ms = replay["at_ms"] if replay and replay["status"] in REPLAY_OK else None
-    doc["incidents"] = _incidents(state_dir, open_now, closable, restored_ms, now_ms)
-    doc["all_clear"] = bool(days) and not doc["incidents"]
-    doc["all_conserved"] = bool(days) and not [k for k in doc["incidents"] if not k.startswith("REPORT/")]
-    write_atomic(state_dir / "state.json", vlt.canonical(doc))
-    return doc
+    return {"days": days, "vault": vault, "replay": replay, "open": open_now, "closable": closable,
+            "restored_ms": restored_ms, "shas": shas,
+            "chain": {"links": len(shas), "head_sha256": shas[-1] if shas else None, "broken": broken}}
 
 
 def _missing_link(links, chain, verifier):
@@ -187,15 +214,24 @@ def _incidents(state_dir, open_now, closable, restored_ms, now_ms):
     after a crash it is sent at the next run, and its id prevents a second one."""
     path, log = state_dir / "incidents.json", state_dir / "alerts.jsonl"
     saved = json.loads(path.read_bytes()) if path.exists() else {"open": {}, "outbox": []}
-    book = saved["open"]
     _send(log, saved["outbox"])
-    gone = set()
+    book, outbox = transition(saved["open"], open_now, closable, lambda _what: restored_ms, now_ms)
+    write_atomic(path, vlt.canonical({"open": book, "outbox": outbox}))
+    _send(log, outbox)
+    return book
+
+
+def transition(book, open_now, closable, restored_ms, now_ms):
+    """(open incidents, notifications) from the previous book and what is seen now. ``restored_ms(what)``: time of
+    the last complete restoration of the vault concerned."""
+    open_now, gone = dict(open_now), set()
     for key in set(book) - set(open_now):          # an incident closes on a proof, never by omission
         kind, _, what = key.partition("/")
         if kind in ("CHAIN", "REPLAY"):
-            proven = restored_ms is not None and restored_ms > book[key]["since_ms"]
+            at_ms = restored_ms(what)
+            proven = at_ms is not None and at_ms > book[key]["since_ms"]
         else:
-            proven = key in closable or kind not in ("DAY", "LOSS", "REPORT")
+            proven = key in closable or kind not in ("DAY", "LOSS", "REPORT", "ARCHIVE")
         if proven:
             gone.add(key)
         elif not (kind in ("DAY", "LOSS") and {f"DAY/{what}", f"LOSS/{what}"} & set(open_now)):
@@ -208,10 +244,7 @@ def _incidents(state_dir, open_now, closable, restored_ms, now_ms):
             note = {"at_ms": now_ms, "kind": kind, "incidents": reasons, "still_open": others,
                     "text": message(kind, reasons, others)}
             outbox.append(dict(note, id=vlt.sha256(vlt.canonical(note))))
-    book = {k: {"since_ms": book.get(k, {}).get("since_ms", now_ms), "reason": r} for k, r in open_now.items()}
-    write_atomic(path, vlt.canonical({"open": book, "outbox": outbox}))
-    _send(log, outbox)
-    return book
+    return {k: {"since_ms": book.get(k, {}).get("since_ms", now_ms), "reason": r} for k, r in open_now.items()}, outbox
 
 
 def _send(log, notes):
@@ -235,7 +268,8 @@ def label(key):
     return {"DAY": f"Journée du {fr(what)}" if what else "", "LOSS": f"PERTE de la journée du {fr(what)}" if what else "",
             "SILENCE": {"producer": "Machine source", "verifier": "Vérificateur"}.get(what, what),
             "VAULT": "Coffre", "CHAIN": "Chaîne du coffre distant", "REPLAY": "Restauration",
-            "REPORT": f"Rapport du {fr(what)}" if what else ""}[kind]
+            "REPORT": f"Rapport du {fr(what)}" if what else "", "LEDGER": "Registre I1",
+            "ARCHIVE": f"Archive de {what[4:]}/{what[:4]}"}[kind]
 
 
 def message(kind, reasons, others):

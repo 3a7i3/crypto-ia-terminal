@@ -12,6 +12,9 @@ Code : `research/mem1_conservation/`. Tests : `tests/mem1_conservation/`. Plan :
 python3 -B -m research.mem1_conservation bench   --out /tmp/mem1-banc       # T01–T17, synthétique, réseau interdit
 python3 -B -m research.mem1_conservation private --lot "$LOT" --out /tmp/mem1-prive   # T03 réel et T18, hors Git
 python3 -B -m research.mem1_conservation measure --out /tmp/mem1-mesures    # octets, durée, mémoire
+python3 -B -m research.mem1_conservation remote-bench   --out /tmp/mem1-p3        # P3-01–P3-14, service simulé, réseau interdit
+python3 -B -m research.mem1_conservation remote-measure --out /tmp/mem1-p3-mesures # journées denses, jours 1, 7 et 30 (environ 10 min)
+python3 -B -m research.mem1_conservation restore --export COPIE_DU_BUCKET --out DOSSIER_NEUF [--month AAAAMM] [--head AAAAMM:seq:sha256]
 ```
 
 `unshare -rn` devant la commande retire en plus tout réseau au niveau du noyau. `--out` doit être neuf et hors du dépôt.
@@ -86,6 +89,7 @@ déduire la cause. Ces horaires sont des hypothèses du banc.
 - **Révision non attestée.** MEM-0 ne sait pas attester après coup une révision identique. En sortir demande une évolution
   de MEM-0.
 - **Rejeu.** Le recalcul MEM-0 relit tout le coffre, avec une limite de 600 s : environ 150 jours pleins au rythme mesuré.
+  Traité en P3 par un coffre par mois (§8) ; le store local garde cette limite.
 
 ## 7. Limites
 
@@ -97,3 +101,52 @@ déduire la cause. Ces horaires sont des hypothèses du banc.
 - Un registre I1 tronqué avant le premier dépôt n'est pas détectable. Les reçus portent une empreinte, pas une signature.
 - Si le surveillant s'arrête, rien ici ne le signale : c'est l'objet de l'alerte d'absence du plan.
 - I1 scelle J à la première minute enregistrée ensuite : si I1 s'arrête, J reste `NOT_SEALED_YET` jusqu'à son retour.
+
+## 8. Stockage distant (P3, simulé)
+
+**Statut : banc local. Aucun envoi réseau réel n'existe dans le dépôt.** `remote.py` prépare les requêtes Cloud Storage et
+les confie à une fonction `send` ; seul le service simulé `simulated.py` la fournit. Le store local reste la référence.
+
+**Identité.** Le producteur demande à la VM un jeton d'instance, l'échange contre un jeton court, puis crée ses objets.
+La condition de fédération nomme le projet, la zone et l'instance, donc pas seulement le compte partagé. Jeton gardé en
+mémoire, renouvelé cinq minutes avant sa fin, jamais écrit ni cité dans une erreur.
+
+**Réponses du stockage.** Seul un 404 vaut absence. Une liste interrompue est refusée entière (`LIST_INCOMPLETE`). Une
+création répondue 403 reste incertaine (`STORE_UNREACHABLE` côté producteur) jusqu'au reçu. Un nom de lot désigne des
+minutes, pas une enveloppe : deux envois du même jour diffèrent par leur heure, ce n'est pas un conflit. Le vérificateur
+juge les minutes et le registre relus.
+
+**Un coffre par mois.** `mirror/AAAAMM/` est un coffre MEM-0 complet ; les règles des §3 et §4 s'y appliquent sans
+changement. Une coupure historique se lit donc mois par mois. Le vérificateur reconstruit le coffre depuis le stockage à
+chaque passage. S'il découvre qu'un autre a écrit le maillon avant lui, il jette le sien et repart du stockage.
+
+**Clôture.** Au moins dix jours après la fin du mois, dans l'ordre des mois, si chaque jour a son reçu ou n'a laissé
+aucun octet, et si une restauration complète vient de réussir. `inventory/AAAAMM.json` porte alors taille, MD5,
+génération et SHA-256 de chaque objet, la tête, les jours absents avec leur cause, et l'empreinte de l'inventaire
+précédent. Un mois bloqué par un conflit garde ouverts les suivants. Une pièce arrivée après clôture n'est pas reprise :
+`LATE_AFTER_CLOSE`.
+
+**Surveillant sans disque.** `monitor/<n>.json` est un journal en création seule : incidents ouverts, messages à envoyer,
+têtes déjà vues, inventaires déjà vus. Un message est écrit avant son envoi ; après une coupure il peut être redit avec le
+même `id`, jamais oublié. Deux surveillants simultanés : un seul écrit le numéro et parle. Journal illisible : arrêt, pas
+de mémoire vide. Mois ouverts relus en octets à chaque contrôle ; mois clos comparés à leur inventaire à chaque contrôle
+et relus en octets en 30 jours. Une altération muette d'un mois clos, sans changement de métadonnées, peut donc attendre
+jusqu'à 30 jours.
+
+**Restauration indépendante.** `restoration.py` part d'un dossier neuf, avec le stockage ou une simple copie du bucket. La
+tête attendue vient du journal du surveillant, que le vérificateur ne peut pas écrire, ou de l'opérateur. Sans elle :
+`HEAD_NOT_PROVEN`. Un dépôt plus récent que la dernière restauration de nuit donne `HEAD_WITHOUT_REFERENCE`. La limite de
+600 s de MEM-0 est conservée ; la dépasser donne `REFUSED:TIMEOUT_600S` et un incident.
+
+**Registre I1.** Il est plafonné à 256 Kio, et plein il arrête les scellements. Incident `LEDGER` à 50 % puis à 95 %.
+Le corriger relève d'une mission I1.
+
+## 9. Ce que le banc P3 ne prouve pas
+
+- Que Google accepte le jeton d'instance dans une fédération, et l'obtient avec les portées actuelles de la VM.
+- Que les droits par dossier s'appliquent à cette identité, et que 412 ou 403 est bien la réponse à un objet présent.
+- Les durées réseau, la durabilité, les horloges et les tarifs réels.
+- L'envoi réel des alertes et l'absence du surveillant lui-même.
+
+Un maillon distant perdu ne peut plus être recopié par le vérificateur, qui n'a plus de coffre durable : il faut une copie
+du bucket. Les minutes restent dans leur lot. D'où l'archive trimestrielle du plan.

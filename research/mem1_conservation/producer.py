@@ -10,8 +10,10 @@ import stat
 import tempfile
 from pathlib import Path
 
+from observability.meo_observatory.archive import CAP_BYTES, budgets
 from research.ex_mkt_02_mem0 import vault as vlt
 from research.mem1_conservation import day as d
+from research.mem1_conservation.remote import StoreError
 from research.mem1_conservation.store import no_hook
 
 RIGHTS = {"create": ("lots/", "waiting/", "reports/", "status/producer/"),
@@ -33,23 +35,32 @@ def read_regular(path):
         return f.read(vlt.MAX_FILE_BYTES)
 
 
-def run(base, store, *, start, nature, now_ms, hook=no_hook):
-    base, days = Path(base), []
+def run(base, store, *, start, nature, now_ms, hook=no_hook, days=None, declared=()):
+    """``days``: the days to handle (all by default). ``declared``: older days for which only a purge already
+    written in the I1 ledger is reported, without any store access."""
+    base, handled, days = Path(base), d.expected_days(start, now_ms) if days is None else days, []
     store = store.role(**RIGHTS, hook=hook)
     readable = (base / "minutes").is_dir()
     ledger = read_regular(base / "ledger.jsonl") if readable else None
     if ledger is not None:                         # I1 may be appending: keep complete lines only
         ledger = ledger[:ledger.rfind(b"\n") + 1]
     with tempfile.TemporaryDirectory(prefix="mem1-") as tmp:
-        for day in d.expected_days(start, now_ms):
+        for day in handled:
             try:
                 state, detail = _day(base, store, day, ledger, readable, nature, now_ms, tmp, hook)
             except vlt.Refusal as exc:
                 state, detail = "REFUSED", str(exc)
+            except StoreError as exc:
+                state, detail = "STORE_UNREACHABLE", str(exc)
             except OSError as exc:
                 state, detail = "SOURCE_UNREADABLE", exc.__class__.__name__
             days.append({"day": day, "state": state, "detail": detail})
-    doc = {"schema": "cat-mem1-producer-status/1", "at_ms": now_ms, "source_readable": readable, "days": days}
+    for day in declared:
+        state, detail = _absent(base, day, ledger, readable)
+        if state == "PURGED_AT_SOURCE":
+            days.append({"day": day, "state": state, "detail": detail})
+    doc = {"schema": "cat-mem1-producer-status/1", "at_ms": now_ms, "source_readable": readable, "days": days,
+           "ledger": {"bytes": len(ledger or b""), "budget": budgets(CAP_BYTES)["ledger"]}}
     store.put_new(f"status/producer/{now_ms:013d}.json", d.signed(doc))
     return dict(doc, bytes_put=store.bytes_put)
 
