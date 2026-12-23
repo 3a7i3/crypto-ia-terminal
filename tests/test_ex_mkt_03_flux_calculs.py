@@ -65,6 +65,13 @@ def test_a1_grille_independante_de_la_premiere_transaction():
     assert [w.start_ms for w in full][-3:] == [w.start_ms for w in late][-3:]
 
 
+def test_a1_une_fenetre_partielle_n_est_jamais_qualifiee():
+    tracker = AbsorptionTracker(5_000, min_volume_usd=1.0)
+    events = [tracker.update(_t(ts)) for ts in (1_000, 5_000, 10_000)]
+    assert events[1] is None  # [0, 5000) a commence avant l'observation
+    assert events[2].start_ms == 5_000
+
+
 def test_a1_fenetres_vides_resumees():
     grid = WindowGrid(5_000)
     grid.update(_t(1_000))
@@ -371,6 +378,8 @@ def test_silences_distincts():
         _fact(50_000, "SUBSCRIBED"),
     )
     assert lost.status(0, 60_000, 0) == "CONNECTION_LOST"
+    ended = _covered(subscribed, _fact(20_000, "DISCONNECTED"))
+    assert ended.as_dict()["connection"] == "LOST"
     # Une deconnexion n'est pas la preuve qu'une transaction a ete perdue.
     assert lost.as_dict()["trade_exhaustiveness"] == "NOT_ATTESTED"
 

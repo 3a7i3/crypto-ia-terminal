@@ -312,6 +312,12 @@ def test_a6a_une_detection_expire(replay):
     assert engine.stats.absorptions == 2
 
 
+def test_a6a_une_detection_sue_tard_n_est_pas_recente(replay):
+    engine, snaps = replay([_t(0, "1"), _t(1_000_000, "2")], absorption_min_vol_usd=1.0)
+    assert engine.stats.absorptions == 1
+    assert "absorption" not in snaps[-1]
+
+
 def test_reglages_et_motifs_ecrits(replay):
     _, snaps = replay([_t(0, "1")], absorption_min_vol_usd=10.0)
     detectors = snaps[0]["detectors"]

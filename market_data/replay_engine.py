@@ -621,10 +621,13 @@ class ReplayEngine:
         ts = trade.timestamp_ms
         cvd = session.cvd.snapshot()
         book, status, age = self._book_at(session, ts, trade.received_ms)
-        for name in ("last_absorption", "last_sweep"):
-            event = getattr(session, name)
-            if event is not None and ts - event.detected_at_ms > self.event_ttl_ms:
-                setattr(session, name, None)
+        # L'age court depuis la fin de l'evenement : le savoir tard, faute de
+        # transaction pour clore la fenetre, ne le rend pas recent.
+        absorption, sweep = session.last_absorption, session.last_sweep
+        if absorption and ts - absorption.end_ms > self.event_ttl_ms:
+            session.last_absorption = None
+        if sweep and ts - sweep.timestamp_ms > self.event_ttl_ms:
+            session.last_sweep = None
         walls = session.persistence
         off = bool(walls.disabled_reason)
         windows, session.windows = session.windows, []

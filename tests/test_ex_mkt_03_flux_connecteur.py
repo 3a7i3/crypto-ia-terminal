@@ -533,3 +533,9 @@ def test_carnet_sans_multiplicateur_refuse(conn):
     with patch.object(conn, "_get_json", return_value=_rows("mexc_depth_rest.json")[0]):
         book = conn.fetch_orderbook("BTCUSDT")
     assert book.bids == [] and not book.is_usable
+
+
+def test_niveau_nul_d_un_instantane_n_est_pas_un_niveau():
+    book = MexcDepthBook()
+    assert book.on_snapshot(dict(_snapshot(), bids=[[100, 0, 0], [99, 25, 5]]))
+    assert book.top(5)[0] == [(99.0, 25.0)]

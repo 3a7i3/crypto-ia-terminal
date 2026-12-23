@@ -92,6 +92,7 @@ def test_c1_volume_inconnu_jamais_compte_en_vente():
     assert out.pressure_ratio is None and out.net_flow_usd is None
     assert (out.pressure_ratio_min, out.pressure_ratio_max) == (0.0, 1.0)
     assert flow.current_buy_pressure is None
+    assert flow._current_bucket.sell_usd == 0.0  # acceleration vendeuse intacte
 
 
 @pytest.mark.parametrize(
@@ -268,3 +269,11 @@ def test_un_ping_n_est_pas_une_activite_de_marche():
                 return got
 
     assert asyncio.run(run()) == ["coverage", "trade"]
+
+
+def test_evenement_exige_un_etat(tmp_path):
+    """Une confiance sans etat, venue d'un autre producteur, n'est pas un evenement."""
+    path = tmp_path / "etat.json"
+    state = {"state": None, "state_confidence": 0.9, "age_ms": 0}
+    path.write_text(json.dumps({"symbols": {"BTCUSDT": state}}))
+    assert lmi_events(path, min_confidence=0.0)["data"] == []
