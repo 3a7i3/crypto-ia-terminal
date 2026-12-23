@@ -83,3 +83,35 @@ def test_a_read_is_pinned_to_the_generation_that_was_listed(tmp_path):
     assert snap.read(name) is None and w.stores["monitor"].read(name) == b"replaced"
     with pytest.raises(PermissionError):
         snap.list("lots/")
+
+
+@pytest.mark.parametrize("which", ["archive_sha256", "manifest_sha256", "ledger"])
+def test_no_remote_receipt_while_an_object_of_the_accession_is_altered_in_the_store(tmp_path, which):
+    """GPT-MEM1-04 with the remote connector: the object goes bad between its copy and the receipt."""
+    w = rb.two_days(tmp_path)
+    w.run("producer")
+    real, hit = verifier._restorable, []
+
+    def restorable(store, vault, seq):
+        if not hit:                                    # the first day only: the second one names no new ledger
+            rec = vault.accessions()[seq - 1][0]
+            sha = rec["bundle"].get(which) or next(x["sha256"] for x in rec["items"] if x["key"] == "I1_LEDGER")
+            w.google.rot(f"mirror/202612/objects/{sha[:2]}/{sha}")
+            hit.append(sha)
+        real(store, vault, seq)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(verifier, "_restorable", restorable)
+        day = w.run("verifier")["months"]["202612"]["days"][0]
+    assert (day["state"], day["detail"]) == ("OBJECT_CORRUPT", f"MIRROR:{hit[0]}") and "20261220" not in w.receipts()
+
+
+def test_a_link_listed_then_gone_is_lost_not_a_crash(tmp_path):
+    w = rb.two_days(tmp_path)
+    w.night("20261222")
+    view = mth.MonthView(mth.Snapshot(w.stores["operator"], ("mirror/",)), "202612")
+    name = w.names("mirror/202612/accessions/")[-1]
+    w.google.put(name, w.google.objects[name]["data"])         # replaced: the generation that was listed is gone
+    assert d.read_chain(view)[2] == "LINK_LOST"
+    with pytest.raises(vlt.Refusal) as e:
+        verifier._sound_mirror(view, mth.open_vault(mth.MonthView(w.stores["operator"], "202612"), tmp_path / "v", bench.SYN))
+    assert str(e.value).endswith(":ABSENT") and e.value.category == verifier.MIRROR_INCOMPLETE

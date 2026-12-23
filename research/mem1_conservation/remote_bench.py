@@ -412,7 +412,8 @@ def p08(root):
 
 def p09(root):
     got = {}
-    for what in ("dernier maillon perdu", "dernier maillon altéré", "objet altéré", "chaîne raccourcie avec ses reçus"):
+    for what in ("dernier maillon perdu", "dernier maillon altéré", "objet altéré", "chaîne raccourcie avec ses reçus",
+                 "dernier maillon vide", "dernier maillon coupé"):
         w = two_days(root / what.replace(" ", "-"))
         assert w.night("20261222")["all_clear"]
         g, last = w.google, w.names("mirror/202612/accessions/")[-1]
@@ -424,13 +425,24 @@ def p09(root):
         elif what == "chaîne raccourcie avec ses reçus":   # everything that names the last links goes too
             for n in w.names("mirror/202612/accessions/")[1:] + w.names("receipts/20261221") + w.names("report-receipts/") + w.names("status/verifier/"):
                 g.objects.pop(n)
+        elif what in ("dernier maillon vide", "dernier maillon coupé"):
+            data = g.objects[name]["data"]
+            g.put(name, b"" if "vide" in what else data[:-1])
+            kept, proofs = dict(g.objects), set(w.names("mirror/") + w.names("receipts/"))
+            w.now += MIN
+            part = w.run("verifier")["months"]["202612"]
+            assert part["vault"]["refusal"].startswith("MIRROR_INCOMPLETE:")
+            assert {x["state"] for x in part["days"]} == {"MIRROR_INCOMPLETE"}
+            assert set(w.names("mirror/") + w.names("receipts/")) == proofs
+            assert all(g.objects[n] is it for n, it in kept.items())     # nothing added beside it, repaired or erased
         else:
             g.rot(name)
         w.now += MIN
         s = w.run("monitor")
         assert not s["all_conserved"] and len(w.alerts("ALERT")) == 1, what
         got[what] = {k: v["reason"] for k, v in s["incidents"].items()}
-        assert what == "objet altéré" or got[what]["CHAIN/202612"] == ("LINK_ALTERED" if "maillon altéré" in what else "LINK_LOST")
+        assert what == "objet altéré" or got[what]["CHAIN/202612"] == (
+            "LINK_ALTERED" if "maillon altéré" in what else "LINK_LOST" if "perdu" in what or "chaîne" in what else "LINK_INCOMPLETE")
         assert not w.restored("avant")["ok"]
         g.objects.update({n: it for n, it in saved.items() if g.objects.get(n) != it})   # put back from a sound copy
         w.now += MIN
@@ -441,7 +453,7 @@ def p09(root):
         w.run("restore")
         w.now += MIN
         assert w.run("monitor")["all_clear"] and w.restored("apres")["ok"]
-    return "Quatre atteintes vues au contrôle suivant ; chaîne close seulement après restauration complète.", {"incidents": got}
+    return "Six atteintes vues au contrôle suivant ; chaîne close seulement après restauration complète.", {"incidents": got}
 
 
 def p10(root):

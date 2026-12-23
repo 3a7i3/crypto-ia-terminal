@@ -169,8 +169,10 @@ def read_chain(store):
     shas, records = [], []
     for name in store.list("mirror/accessions/"):
         raw = store.read(name)
-        if name != accession_name(len(shas) + 1):
+        if raw is None or name != accession_name(len(shas) + 1):     # listed, then gone or replaced: not there any more
             return shas, records, "LINK_LOST"
+        if vlt.incomplete(raw):
+            return shas, records, "LINK_INCOMPLETE"
         try:
             rec = vlt.strict_json(raw, vlt.CHAIN_BROKEN)
         except Refusal:

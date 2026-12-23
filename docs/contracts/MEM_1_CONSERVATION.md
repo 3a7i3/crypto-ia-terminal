@@ -41,7 +41,8 @@ Un reçu n'existe qu'après, dans cet ordre :
    employé) ; sinon `LEDGER_INCOMPATIBLE` ;
 4. **MEM-1-01** : relecture de la révision réellement détenue par MEM-0, scellée, de mêmes empreintes et **attestée**.
    `ACCEPTED` et `NO_OP` ne suffisent jamais ;
-5. copie du coffre (`mirror/`) relue : le reçu signifie donc « restaurable sans le VPS ni le vérificateur ».
+5. copie du coffre (`mirror/`) relue : la chaîne jusqu'à cette accession et chaque objet qu'elle nomme (lot, manifeste,
+   journée, registre). Le reçu signifie donc « restaurable sans le VPS ni le vérificateur ».
 
 Sans preuve : `AWAITING_PROOF`, octets gardés sous `waiting/`, hors coffre. La preuve revenue, le lot est repris seul,
 même si I1 a purgé la source. Révision identique déjà non attestée : `BLOCKED_UNATTESTED_REVISION`, sans réécriture.
@@ -59,6 +60,14 @@ séparés : `current`, qui doit retrouver la tête du coffre (séquence et SHA-2
 Seule une tête restaurée devient référence. Les incidents de chaîne et de restauration ne se ferment qu'après une
 restauration complète réussie, postérieure à leur ouverture (`RESTORATION_DUE` en attendant). Un vérificateur dont le
 coffre ne contient plus un maillon déjà reçu n'ajoute rien (`VAULT_BEHIND_RECEIPTS`).
+
+**Publication atomique (GPT-MEM1-04).** Une accession est écrite sous `tmp/`, mise en lecture seule, synchronisée, puis liée
+à son nom définitif : elle apparaît entière ou pas du tout, et un nom existant n'est jamais remplacé (`WRITER_BUSY`). Un
+processus tué laisse au plus un reste dans `tmp/`, jamais lu, jamais effacé automatiquement. Le miroir ne reçoit que les
+accessions d'une chaîne déjà contrôlée, après leurs objets. Un maillon distant vide ou coupé arrête le vérificateur avant
+tout ajout (`MIRROR_INCOMPLETE`, avec le nom et la taille) et le surveillant le nomme (`LINK_INCOMPLETE`). Rien n'est réparé
+ni effacé automatiquement : remettre le maillon est une décision humaine, suivie d'une restauration complète.
+`MIRROR_DIVERGENT` reste réservé à un maillon entier mais différent.
 
 ## 4. États visibles
 
@@ -97,6 +106,7 @@ déduire la cause. Ces horaires sont des hypothèses du banc.
 - À prouver sur un vrai stockage distant : création exclusive et refus d'écrasement par les droits, listage complet après
   écriture, durabilité, horloges, accès concurrents, comportement en cas de coupure réseau.
 - Producteur et vérificateur appliquent séparément les mêmes règles, avec le même code : un défaut commun reste possible.
+- L'exclusion entre vérificateurs suppose un même disque local (`flock`, lien exclusif) ; rien n'est prouvé sur un partage réseau.
 - MEM-0 exige un seul coffre écrivain ; deux coffres divergents sont détectés (`MIRROR_DIVERGENT`), pas fusionnés.
 - Un registre I1 tronqué avant le premier dépôt n'est pas détectable. Les reçus portent une empreinte, pas une signature.
 - Si le surveillant s'arrête, rien ici ne le signale : c'est l'objet de l'alerte d'absence du plan.
@@ -119,6 +129,8 @@ juge les minutes et le registre relus.
 **Un coffre par mois.** `mirror/AAAAMM/` est un coffre MEM-0 complet ; les règles des §3 et §4 s'y appliquent sans
 changement. Une coupure historique se lit donc mois par mois. Le vérificateur reconstruit le coffre depuis le stockage à
 chaque passage. S'il découvre qu'un autre a écrit le maillon avant lui, il jette le sien et repart du stockage.
+Un maillon distant vide ou coupé donne aussi `MIRROR_INCOMPLETE` ici : le mois s'arrête sans ajout ni réparation. Comme ce
+vérificateur ne garde aucun coffre local, le maillon sain vient d'une copie du bucket.
 
 **Clôture.** Au moins dix jours après la fin du mois, dans l'ordre des mois, si chaque jour a son reçu ou n'a laissé
 aucun octet, et si une restauration complète vient de réussir. `inventory/AAAAMM.json` porte alors taille, MD5,

@@ -74,6 +74,9 @@ def _pass(store, dest, month, days, nature, now_ms, hook, clock_ms):
     view = mth.MonthView(mth.Snapshot(store, mth.prefixes(month)), month).role(hook=hook)
     try:
         vault = mth.open_vault(view, dest, nature, clock_ms)
+        for f in sorted((dest / "accessions").iterdir()):    # GPT-MEM1-04: named as the mirror's fault, nothing is added
+            if vlt.incomplete(f.read_bytes()):
+                raise vlt.Refusal(verifier.MIRROR_INCOMPLETE, f"{d.accession_name(int(f.stem))}:{f.stat().st_size}_BYTES")
     except vlt.Refusal as exc:
         refused = [{"day": x, "state": exc.category, "detail": exc.detail} for x in days]
         return view, None, {"days": refused, "reports": [], "vault": {"ok": False, "refusal": str(exc)}}

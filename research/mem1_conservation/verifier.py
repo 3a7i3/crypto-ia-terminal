@@ -2,7 +2,8 @@
 
 A receipt exists only after: the lot re-read from the store passes every check of ``day.check_day``; MEM-0 holds a
 SEALED revision of exactly these bytes that is itself attested by the I1 ledger; that revision has been copied to
-the store mirror and read back. ACCEPTED or NO_OP from MEM-0 is never enough (MEM-1-01).
+the store mirror and read back. ACCEPTED or NO_OP from MEM-0 is never enough (MEM-1-01). The mirror takes only
+accessions already checked in the vault chain, and a mirror found incomplete stops everything (GPT-MEM1-04).
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ RECEIPT_SCHEMA = "cat-mem1-receipt/1"
 BLOCKED_UNATTESTED = "BLOCKED_UNATTESTED_REVISION"
 REVISION_MISMATCH = "REVISION_MISMATCH"
 MIRROR_DIVERGENT = "MIRROR_DIVERGENT"
+MIRROR_INCOMPLETE = "MIRROR_INCOMPLETE"
 VAULT_BEHIND_RECEIPTS = "VAULT_BEHIND_RECEIPTS"
 REPLAY_TIMEOUT = "REFUSED:TIMEOUT_600S"
 REPORT_MISMATCH = "REPORT_MISMATCH"
@@ -47,6 +49,7 @@ def run_days(store, vault, expected, now_ms, hook=no_hook):
     days, reports = [], []
     try:                                           # nothing is added to a vault that forgot an accession already receipted
         _holds(store, vault)
+        _sound_mirror(store, vault)                # nor beside a mirror that can no longer be restored
         fixity = {"ok": True}
     except vlt.Refusal as exc:
         fixity = {"ok": False, "refusal": str(exc)}
@@ -127,6 +130,8 @@ def _day(store, vault, day, now_ms, tmp, hook):
         revision = _last(vault, key)
     _attested(revision, facts)
     accession = _mirrored(store, vault, revision)
+    if not receipt:
+        _restorable(store, vault, revision["seq"])
     if receipt:
         same = receipt["gz_sha256"] == facts["gz_sha256"] and receipt["vault"]["accession_sha256"] == accession
         return ("VERIFIED", None) if same else ("RECEIPT_CONTRADICTED", None)
@@ -180,22 +185,56 @@ def _accept(vault, path):
             time.sleep(0.005)
 
 
-def _files(vault):
-    """Vault files in an order where an interrupted mirror never shows an accession without its objects."""
-    yield vault.root / "vault.json"
-    yield from sorted((vault.root / "objects").rglob("*/*"))
-    yield from sorted((vault.root / "accessions").glob("*.json"))
-
-
 def mirror(store, vault):
-    """Copy the new vault files to the store (creation only). An accession that differs means two vaults."""
-    there = set(store.list("mirror/"))
-    for f in _files(vault):
+    """Copy the new vault files to the store (creation only). An accession that differs means two vaults.
+
+    The chain is read and checked first, then its objects are copied, then exactly the accessions of that chain: one
+    accepted meanwhile waits for the next run, and an interrupted mirror never shows an accession without its objects."""
+    chain, there = vault.accessions(), set(store.list("mirror/"))
+    if "mirror/vault.json" not in there:
+        store.put_new("mirror/vault.json", (vault.root / "vault.json").read_bytes())
+    for f in sorted((vault.root / "objects").rglob("*/*")):
         name = "mirror/" + f.relative_to(vault.root).as_posix()
         if name not in there:
-            store.put_new(name, f.read_bytes())
-        if f.parent.name == "accessions" and store.read(name) != f.read_bytes():
-            raise vlt.Refusal(MIRROR_DIVERGENT, name)
+            store.put_new(name, vault.read_object(f.name))
+    for rec, sha in chain:
+        name = d.accession_name(rec["seq"])
+        if name not in there:
+            raw = (vault.root / "accessions" / Path(name).name).read_bytes()
+            if vlt.sha256(raw) != sha:
+                raise vlt.Refusal(vlt.CHAIN_BROKEN, f"CHANGED_SINCE_CHECKED:{rec['seq']}")
+            store.put_new(name, raw)
+        _same_link(name, store.read(name), sha)
+
+
+def _same_link(name, raw, sha):
+    if raw is None:
+        raise vlt.Refusal(MIRROR_INCOMPLETE, f"{name}:ABSENT")
+    if vlt.sha256(raw) != sha:
+        if vlt.incomplete(raw):
+            raise vlt.Refusal(MIRROR_INCOMPLETE, f"{name}:{len(raw)}_BYTES")
+        raise vlt.Refusal(MIRROR_DIVERGENT, name)
+
+
+def _sound_mirror(store, vault):
+    """Every accession already in the mirror is whole and is the vault's own. Absent ones are copied later; a bad one is
+    named and left as it is: the store cannot overwrite it, and it is evidence."""
+    kept = {n: store.read(n) for n in store.list("mirror/accessions/")}     # read first: another verifier may add to both
+    own = {d.accession_name(rec["seq"]): sha for rec, sha in vault.accessions()}
+    for name, raw in sorted(kept.items(), key=lambda x: x[1] is not None and not vlt.incomplete(x[1])):  # incomplete first
+        _same_link(name, raw, own.get(name))
+
+
+def _restorable(store, vault, seq):
+    """Last reading before a receipt: the mirrored chain up to this accession, and every object the latter names."""
+    chain = vault.accessions()[:seq]
+    for rec, sha in chain:
+        name = d.accession_name(rec["seq"])
+        _same_link(name, store.read(name), sha)
+    for sha in vlt._named_objects(chain[-1][0]):
+        kept = store.read(f"mirror/objects/{sha[:2]}/{sha}")
+        if kept is None or vlt.sha256(kept) != sha:
+            raise vlt.Refusal(vlt.OBJECT_CORRUPT, f"MIRROR:{sha}")
 
 
 def _mirrored(store, vault, revision):
@@ -204,8 +243,7 @@ def _mirrored(store, vault, revision):
         mirror(store, vault)
     sha, raw = revision["sha256"], store.read("mirror/" + accession)
     kept = store.read(f"mirror/objects/{sha[:2]}/{sha}")
-    if raw != (vault.root / accession).read_bytes():
-        raise vlt.Refusal(MIRROR_DIVERGENT, accession)
+    _same_link("mirror/" + accession, raw, vlt.sha256((vault.root / accession).read_bytes()))
     if kept is None or vlt.sha256(kept) != sha or vlt.sha256(vault.read_object(sha)) != sha:
         raise vlt.Refusal(vlt.OBJECT_CORRUPT, sha)
     return vlt.sha256(raw)
@@ -230,6 +268,7 @@ def _report(store, vault, day, name, now_ms, tmp):
     for p in (f"{day}.json", f"{day}.md"):
         revision = _last(vault, f"I1_REPORT/{p}")
         accession = _mirrored(store, vault, revision)
+        _restorable(store, vault, revision["seq"])
     store.put_new(f"report-receipts/{day}.json", d.signed(
         {"schema": "cat-mem1-report-receipt/1", "day": day, "lot": name, "lot_sha256": vlt.sha256(data),
          "vault": {"seq": revision["seq"], "accession_sha256": accession}, "code_sha256": d.code_sha256(),

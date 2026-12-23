@@ -54,8 +54,8 @@ Sources : [tarifs Cloud Storage](https://cloud.google.com/storage/pricing),
 [absence de mesure](https://docs.cloud.google.com/monitoring/alerts/metric-absence),
 [Cloud Scheduler](https://cloud.google.com/scheduler/pricing).
 
-**Mesures P3 (service simulé, SYNTHETIC, sans réseau).** Une nuit au jour 30 : 27 créations, 122 listes, 2 553 lectures ;
-au jour 60, avec un mois clos, 2 584 appels en tout. Le nombre d'appels ne suit plus l'âge de l'archive. Journées denses
+**Mesures P3 (service simulé, SYNTHETIC, sans réseau).** Une nuit au jour 30 : 27 créations, 122 listes, 2 848 lectures ;
+au jour 60, avec un mois clos, 2 869 appels en tout (comptes refaits après GPT-MEM1-04 ; durées et mémoire mesurées avant). Le nombre d'appels ne suit plus l'âge de l'archive. Journées denses
 (1,25 Mo gzip), jour 30 : restauration de nuit 293 s pour deux recalculs, 1,1 Gio de mémoire et 219 Mio de fichiers
 temporaires ; vérificateur 3,4 s et 72 Mio de fichiers ; surveillant 0,2 s. Avec la coupure antérieure en plus, compter
 trois recalculs, environ 440 s (projection), chacun sous la limite de 600 s. Dimensionnement : 1 vCPU et 2 Gio.

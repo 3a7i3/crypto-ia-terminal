@@ -44,6 +44,12 @@ MEANING = {
                   "remettre depuis une copie, puis relancer une restauration complète."),
     "LINK_ALTERED": ("un maillon du coffre distant est altéré",
                      "Remettre ce maillon depuis une copie saine, puis relancer une restauration complète."),
+    "LINK_INCOMPLETE": ("un maillon du coffre distant est vide ou coupé, aucun nouveau reçu n'est possible",
+                        "Ne rien effacer. Garder ce maillon comme preuve, puis décider comment le remettre depuis une "
+                        "copie saine."),
+    "MIRROR_INCOMPLETE": ("la copie distante contient un maillon vide ou coupé, le vérificateur n'y ajoute plus rien",
+                          "Ne rien effacer. Garder ce maillon comme preuve, puis décider comment le remettre depuis une "
+                          "copie saine."),
     "MIRROR_DIVERGENT": ("la copie distante diffère du coffre du vérificateur", "Comparer les deux coffres avant toute reprise."),
     "VAULT_BEHIND_RECEIPTS": ("le coffre du vérificateur a perdu un maillon déjà reçu, plus rien n'y est ajouté",
                               "Restaurer le coffre du vérificateur depuis une copie complète."),
@@ -188,7 +194,8 @@ def _reread(store, receipt, lots, chain):
     """None if one intact lot, the mirrored vault object and the accession of the receipt still agree; else a reason."""
     sha, (link, record) = receipt["gz_sha256"], chain.get(receipt["vault"]["seq"], (None, None))
     if link is None:
-        return "LINK_LOST" if store.read(d.accession_name(receipt["vault"]["seq"])) is None else "LINK_ALTERED"
+        raw = store.read(d.accession_name(receipt["vault"]["seq"]))
+        return "LINK_LOST" if raw is None else "LINK_INCOMPLETE" if vlt.incomplete(raw) else "LINK_ALTERED"
     if link != receipt["vault"]["accession_sha256"] or not any(
             it["key"] == f"I1_DAY/{receipt['day']}" and it["sha256"] == sha for it in record["items"]):
         return "LINK_ALTERED"
