@@ -484,17 +484,14 @@ def test_duree_doute_anterieur_a_toute_transaction(replay):  # noqa: F811
 
 def test_coupure_non_datee_carnet_descriptif(replay):  # noqa: F811
     """Sans reception, rien ne dit que ce carnet etait connu a cette coupure."""
-    items = [trade(0), book(5, WALL), trade(10), trade(20, received_ms=None), trade(30)]
-    snaps = replay(items, **OPTIONS)[1]
-    assert [status(s)["book"] for s in snaps] == [OFF, Q, D, Q]
-    # Admis par elle, le carnet garde ce doute, et le mur au-dela de ses fenetres.
-    items = [trade(0), book(5, WALL), trade(10, received_ms=None), trade(20)]
-    for ts in range(10_000, 400_001, 10_000):
-        items += [book(ts, WALL), trade(ts + 1)]
-    snaps = replay(items, **OPTIONS)[1]
-    assert [status(s)["book"] for s in snaps[1:4]] == [D, D, Q]
-    assert status(snaps[-1])["trades_5m"] == Q
-    assert reasons(snaps[-1], "walls") == ["TRADE_RECEPTION_UNKNOWN"]
+    for items, want in (
+        ([book(5, WALL), trade(10), trade(20, received_ms=None)], [Q, D, Q]),
+        ([book(5, WALL), trade(10, received_ms=None), trade(20)], [D, Q, Q]),
+    ):
+        snaps = replay([*items, trade(30)], **OPTIONS)[1]
+        for family in ("book", "walls"):
+            assert [status(s)[family] for s in snaps] == want
+        assert {status(s)["trades_1m"] for s in snaps[1:]} == {D}
 
 
 def test_r3a_vieux_mur_garde_la_ligne_perdue(replay):  # noqa: F811

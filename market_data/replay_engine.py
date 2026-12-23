@@ -733,12 +733,8 @@ class ReplayEngine:
                 return
             session.book = session.pending.popleft()
             session.book_block = ""  # la rupture dure jusqu'a un carnet utilisable
-            doubts = book_doubts(book)
-            if trade.received_ms is None:
-                # Rien ne dit que ce carnet etait connu a cette transaction.
-                doubts += ("TRADE_RECEPTION_UNKNOWN",)
-            session.book_doubts = doubts
-            session.anomalies.update(d for d in doubts if d.startswith("BOOK_"))
+            session.book_doubts = doubts = book_doubts(book)
+            session.anomalies.update(doubts)
             before = session.contract_size
             if before is not None and not same_contract_size(before, book):
                 self._close_walls(
@@ -889,11 +885,12 @@ class ReplayEngine:
         else:
             found["book"] = wide.union(session.book_doubts)
             if trade.received_ms is None:
+                # Rien ne dit que ce carnet etait connu a cette coupure.
                 found["book"].add("TRADE_RECEPTION_UNKNOWN")
         if wall_status:
             missing["walls"] = wall_status
         else:
-            found["walls"] = wide.union(session.book_doubts, walls.doubts)
+            found["walls"] = found["book"] | walls.doubts
             if walls.oldest_wall_ms is not None:
                 found["walls"] |= log.since(walls.oldest_wall_ms) & _SESSION_WIDE
         for name, items in (
