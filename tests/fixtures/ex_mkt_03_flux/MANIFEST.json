@@ -1,0 +1,12 @@
+{
+ "nature": "SYNTHETIQUE",
+ "provenance": "Valeurs inventees. Formats releves sur contract.mexc.com le 2026-12-23 (lecture publique) : cles, types, ordre des colonnes, ordre des lots.",
+ "releves_reels": "Hors Git. Extraits minimaux et empreintes dans le dossier de contre-expertise EX-MKT-03.",
+ "sha256": {
+  "colonnes_carnet.json": "ba9e7049e211f09fe26fd6c6f56ff3e0c63af5fc9a4be43fe08973009ced9502",
+  "mexc_depth_rest.json": "ff497d3807c4691dc2178977d41a193d10711c3d82ffb88f40321971ea54f814",
+  "mexc_kline.json": "2b3751284e7833e24fedfd07f33dc6e846194f187c94607521b7e55638d4c677",
+  "mexc_ws_deals.jsonl": "1bb915fb4970586201dda7cf6ba45a30fee61b3e9f3250cc7120e35adb45fa8d",
+  "mexc_ws_depth.jsonl": "82f5aa975203eaa23f406a7e6a3c7311bdbf06933464ad908e0f5944bd192d52"
+ }
+}

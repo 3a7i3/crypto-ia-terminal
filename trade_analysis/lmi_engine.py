@@ -39,6 +39,9 @@ from trade_analysis.models import (
 from trade_analysis.recorder import LMIRecorder
 from trade_analysis.resistance_meter import ResistanceMeter
 
+# Au-dela, la derniere mesure du carnet n'est plus celle du moment.
+MAX_LIQUIDITY_AGE_MS = 5_000
+
 
 class LMIEngine:
     """
@@ -86,6 +89,7 @@ class LMIEngine:
             snapshot_interval_ms=snapshot_interval_ms,
         )
 
+        self._skipped_trades: int = 0
         self._last_flow: Optional[AggressiveFlow] = None
         self._last_liquidity: Optional[LiquidityDynamics] = None
         self._last_resistance: Optional[MarketResistance] = None
@@ -112,6 +116,10 @@ class LMIEngine:
         return None
 
     def _on_trade(self, trade: NormalizedTrade) -> Optional[PressureField]:
+        if trade.timestamp_ms is None or trade.size is None:
+            # Heure source ou conversion inconnue : comptee, jamais inventee.
+            self._skipped_trades += 1
+            return None
         self._current_price = trade.price
         if self._reference_price is None:
             self._reference_price = trade.price
@@ -134,9 +142,20 @@ class LMIEngine:
         return None
 
     def _on_book(self, book: NormalizedOrderBook) -> None:
-        dynamics = self._liquidity.on_book(book)
-        if dynamics:
-            self._last_liquidity = dynamics
+        # None (premier carnet, increment, carnet bloque, nouvelle epoque) efface
+        # la mesure precedente : une liquidite perimee n'est pas une mesure.
+        self._last_liquidity = self._liquidity.on_book(book)
+
+    def _liquidity_at(self, ts: int) -> Optional[LiquidityDynamics]:
+        """Derniere mesure de liquidite, ou None si elle est trop ancienne."""
+        liq = self._last_liquidity
+        if (
+            liq is None
+            or liq.timestamp_ms is None
+            or abs(ts - liq.timestamp_ms) > MAX_LIQUIDITY_AGE_MS
+        ):
+            return None
+        return liq
 
     def _build_field(self, ts: int, symbol: str) -> PressureField:
         price = self._current_price or 0.0
@@ -144,14 +163,7 @@ class LMIEngine:
         price_change = (price - ref) / ref * 10_000.0 if ref > 0 else 0.0
 
         flow = self._last_flow
-        liq = self._last_liquidity or LiquidityDynamics(
-            timestamp_ms=ts,
-            bid_added_usd=0.0, bid_removed_usd=0.0,
-            ask_added_usd=0.0, ask_removed_usd=0.0,
-            bid_consumed_usd=0.0, ask_consumed_usd=0.0,
-            cancellation_rate_bid=0.0, cancellation_rate_ask=0.0,
-            net_liquidity_change_usd=0.0,
-        )
+        liq = self._liquidity_at(ts)
         res = self._last_resistance
 
         state, confidence, components = classify_state(
@@ -216,6 +228,11 @@ class LMIEngine:
     # ------------------------------------------------------------------
 
     @property
+    def skipped_trades(self) -> int:
+        """Transactions sans heure source ou sans taille convertible."""
+        return self._skipped_trades
+
+    @property
     def event_count(self) -> int:
         return self._event_count
 
@@ -223,12 +240,15 @@ class LMIEngine:
     def last_state(self) -> Optional[MarketStateLabel]:
         if self._last_flow is None:
             return None
-        if self._last_liquidity and self._last_resistance:
+        if self._last_resistance:
             price = self._current_price or 0.0
             ref = self._reference_price or price
             pc = (price - ref) / ref * 10_000.0 if ref > 0 else 0.0
             s, _, _ = classify_state(
-                self._last_flow, self._last_liquidity, self._last_resistance, pc
+                self._last_flow,
+                self._liquidity_at(self._last_flow.timestamp_ms),
+                self._last_resistance,
+                pc,
             )
             return s
         return None

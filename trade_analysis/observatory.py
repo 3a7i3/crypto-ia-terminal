@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 from trade_analysis.lmi_engine import LMIEngine
-from trade_analysis.models import PressureField
+from trade_analysis.models import LMI_CONTRACT, PressureField
 from trade_analysis.recorder import LMIRecorder
 from trade_analysis.selection import SymbolSelector
 
@@ -172,6 +172,7 @@ class LiveStateStore:
             }
 
         return {
+            "contract": LMI_CONTRACT,
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "exchange": self.exchange,
             "watchlist": requested,

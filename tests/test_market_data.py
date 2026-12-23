@@ -145,7 +145,7 @@ class TestNormalizedOrderBook:
         assert empty_book.mid_price is None
         assert empty_book.spread is None
         assert empty_book.spread_bps is None
-        assert empty_book.imbalance(5) == 0.0
+        assert empty_book.imbalance(5) is None  # absent, pas equilibre
         assert empty_book.bid_depth(5) == 0.0
         assert empty_book.ask_depth(5) == 0.0
 
@@ -285,7 +285,7 @@ class TestOrderbookMetrics:
         assert imbalance(book_bid_heavy, 3) > 0
 
     def test_imbalance_empty_book(self, empty_book):
-        assert imbalance(empty_book, 5) == 0.0
+        assert imbalance(empty_book, 5) is None
 
     def test_weighted_mid_balanced(self, book_balanced):
         wm = weighted_mid(book_balanced, 3)
@@ -333,7 +333,7 @@ class TestOrderbookMetrics:
 
     def test_book_pressure_empty(self, empty_book):
         pr = book_pressure(empty_book)
-        assert pr["imbalance"] == 0.0
+        assert pr["imbalance"] is None
 
     def test_skew_balanced(self, book_balanced):
         assert skew(book_balanced, 3) == pytest.approx(1.0, rel=0.05)

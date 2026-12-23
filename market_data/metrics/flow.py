@@ -38,15 +38,28 @@ class DeltaWindow:
     _trades: deque = field(default_factory=deque, repr=False)
 
     def update(self, trade: NormalizedTrade) -> None:
+        if trade.timestamp_ms is None or trade.size is None:
+            return
         self._trades.append(trade)
         cutoff = trade.timestamp_ms - self.window_ms
         while self._trades and self._trades[0].timestamp_ms < cutoff:
             self._trades.popleft()
 
     @property
-    def delta(self) -> float:
-        """Buy volume - sell volume dans la fenetre."""
-        return sum(t.signed_size for t in self._trades)
+    def delta(self) -> Optional[float]:
+        """Buy volume - sell volume, None si un sens est inconnu (voir bornes)."""
+        if self.unknown_volume:
+            return None
+        return self.buy_volume - self.sell_volume
+
+    @property
+    def delta_bounds(self) -> tuple[float, float]:
+        d, u = self.buy_volume - self.sell_volume, self.unknown_volume
+        return d - u, d + u
+
+    @property
+    def unknown_volume(self) -> float:
+        return sum(t.size for t in self._trades if t.side not in ("buy", "sell"))
 
     @property
     def buy_volume(self) -> float:
@@ -58,12 +71,14 @@ class DeltaWindow:
 
     @property
     def total_volume(self) -> float:
-        return self.buy_volume + self.sell_volume
+        return self.buy_volume + self.sell_volume + self.unknown_volume
 
     @property
-    def delta_pct(self) -> float:
+    def delta_pct(self) -> Optional[float]:
         """Delta en % du volume total."""
         tv = self.total_volume
+        if self.delta is None:
+            return None
         return self.delta / tv * 100.0 if tv > 0 else 0.0
 
     @property
@@ -93,15 +108,19 @@ class CumulativeDeltaTracker:
         self.windows: dict[int, DeltaWindow] = {
             w: DeltaWindow(window_ms=w) for w in windows_ms
         }
-        self._session_delta = 0.0  # CVD depuis le debut de la session
+        self._session_delta: Optional[float] = 0.0  # None des qu'un sens est inconnu
 
     def update(self, trade: NormalizedTrade) -> None:
         for w in self.windows.values():
             w.update(trade)
-        self._session_delta += trade.signed_size
+        if self._session_delta is not None:
+            signed = trade.signed_size
+            self._session_delta = (
+                None if signed is None else self._session_delta + signed
+            )
 
     @property
-    def session_delta(self) -> float:
+    def session_delta(self) -> Optional[float]:
         return self._session_delta
 
     def snapshot(self) -> dict[str, float]:
@@ -161,6 +180,8 @@ class AbsorptionTracker:
         """
         Ajoute un trade. Retourne un AbsorptionEvent si detecte, None sinon.
         """
+        if trade.timestamp_ms is None or trade.size is None:
+            return None
         if self._price_open is None:
             self._price_open = trade.price
             self._window_start_ms = trade.timestamp_ms
@@ -252,6 +273,8 @@ class SweepDetector:
         self._sweep_start: Optional[NormalizedTrade] = None
 
     def update(self, trade: NormalizedTrade) -> Optional[SweepEvent]:
+        if trade.timestamp_ms is None or trade.size is None:
+            return None
         self._buffer.append(trade)
         # Garder seulement les trades dans la fenetre temporelle
         cutoff = trade.timestamp_ms - self.max_duration_ms
@@ -273,8 +296,14 @@ class SweepDetector:
         if price_move_bps >= self.min_move_bps and total_usd >= self.min_volume_usd:
             # Determiner la direction dominante du sweep
             buy_usd = sum(t.price * t.size for t in self._buffer if t.side == "buy")
-            sell_usd = total_usd - buy_usd
-            side = "buy" if buy_usd >= sell_usd else "sell"
+            sell_usd = sum(t.price * t.size for t in self._buffer if t.side == "sell")
+            other_usd = total_usd - buy_usd - sell_usd
+            if buy_usd > sell_usd + other_usd:
+                side = "buy"
+            elif sell_usd > buy_usd + other_usd:
+                side = "sell"
+            else:
+                side = "unknown"
 
             event = SweepEvent(
                 timestamp_ms=last.timestamp_ms,
@@ -356,6 +385,8 @@ class PersistenceTracker:
         """
         ts = book.timestamp_ms
         closed: list[WallLifecycle] = []
+        if ts is None or not book.is_usable:
+            return closed
 
         # Identifier les murs dans le snapshot courant
         current_walls: dict[str, WallSnapshot] = {}
@@ -434,28 +465,31 @@ class FlowSnapshot:
     timestamp_ms: int
     symbol: str
     # CVD
-    delta_1m: float
-    delta_5m: float
-    delta_pct_1m: float
+    delta_1m: Optional[float]
+    delta_5m: Optional[float]
+    delta_pct_1m: Optional[float]
     # Imbalance book
-    book_imbalance: float
-    book_pressure_imbalance: float
-    spread_bps: float
+    book_imbalance: Optional[float]
+    book_pressure_imbalance: Optional[float]
+    spread_bps: Optional[float]
     # Evenements recents
     last_absorption: Optional[AbsorptionEvent]
     last_sweep: Optional[SweepEvent]
     active_wall_count: int
 
     def as_dict(self) -> dict:
+        def r(value: Optional[float], digits: int) -> Optional[float]:
+            return None if value is None else round(value, digits)
+
         d = {
             "timestamp_ms": self.timestamp_ms,
             "symbol": self.symbol,
-            "delta_1m": round(self.delta_1m, 4),
-            "delta_5m": round(self.delta_5m, 4),
-            "delta_pct_1m": round(self.delta_pct_1m, 2),
-            "book_imbalance": round(self.book_imbalance, 4),
-            "book_pressure_imbalance": round(self.book_pressure_imbalance, 4),
-            "spread_bps": round(self.spread_bps, 4),
+            "delta_1m": r(self.delta_1m, 4),
+            "delta_5m": r(self.delta_5m, 4),
+            "delta_pct_1m": r(self.delta_pct_1m, 2),
+            "book_imbalance": r(self.book_imbalance, 4),
+            "book_pressure_imbalance": r(self.book_pressure_imbalance, 4),
+            "spread_bps": r(self.spread_bps, 4),
             "active_wall_count": self.active_wall_count,
         }
         if self.last_absorption:

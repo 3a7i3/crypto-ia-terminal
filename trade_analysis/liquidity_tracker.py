@@ -53,13 +53,24 @@ class LiquidityTracker:
         self._prev_book: Optional[NormalizedOrderBook] = None
         self._recent_trades: deque[NormalizedTrade] = deque()
 
+    def reset(self) -> None:
+        """Oublie le carnet precedent : aucune difference ne traverse une rupture."""
+        self._prev_book = None
+
     def on_trade(self, trade: NormalizedTrade) -> None:
+        if trade.timestamp_ms is None or trade.size is None:
+            return
         self._recent_trades.append(trade)
         cutoff = trade.timestamp_ms - self.trade_window_ms
         while self._recent_trades and self._recent_trades[0].timestamp_ms < cutoff:
             self._recent_trades.popleft()
 
     def on_book(self, book: NormalizedOrderBook) -> Optional[LiquidityDynamics]:
+        if not book.is_usable or not book.bids or not book.asks:
+            self.reset()
+            return None
+        if self._prev_book is not None and self._prev_book.epoch != book.epoch:
+            self.reset()
         if self._prev_book is None:
             self._prev_book = book
             return None
@@ -74,12 +85,15 @@ class LiquidityTracker:
 
         bid_consumed = 0.0
         ask_consumed = 0.0
+        unknown_consumed = 0.0
         for t in self._recent_trades:
             val = t.price * t.size
             if t.side == "buy":
                 ask_consumed += val
-            else:
+            elif t.side == "sell":
                 bid_consumed += val
+            else:
+                unknown_consumed += val
 
         bid_removed_net = max(0.0, bid_removed - bid_consumed)
         ask_removed_net = max(0.0, ask_removed - ask_consumed)
@@ -94,6 +108,11 @@ class LiquidityTracker:
             if (ask_removed_net + ask_consumed) > 0
             else 0.0
         )
+
+        if unknown_consumed > 0:
+            # On ne sait pas quel cote a ete execute : la part retiree par
+            # annulation n'est pas determinable.
+            canc_bid = canc_ask = None
 
         net_change = (bid_added + ask_added) - (bid_removed + ask_removed)
 
@@ -110,6 +129,7 @@ class LiquidityTracker:
             cancellation_rate_bid=canc_bid,
             cancellation_rate_ask=canc_ask,
             net_liquidity_change_usd=net_change,
+            unknown_consumed_usd=unknown_consumed,
         )
 
     def _diff_side(

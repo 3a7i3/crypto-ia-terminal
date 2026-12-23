@@ -95,23 +95,37 @@ def lmi_status(path: Path | None = None) -> dict:
     }
 
 
+def _pct(ratio: Optional[float]) -> Optional[float]:
+    return None if ratio is None else round(ratio * 100, 0)
+
+
+def _sum(group: dict, *keys: str) -> Optional[float]:
+    """Somme arrondie, None si le groupe ou une valeur manque."""
+    values = [group.get(k) for k in keys]
+    return None if any(v is None for v in values) else round(sum(values), 0)
+
+
 def _row(sym: str, st: dict) -> dict:
-    flow = st.get("flow", {})
-    res = st.get("resistance", {})
+    flow = st.get("flow") or {}
+    res = st.get("resistance") or {}
     buy = flow.get("buy_volume_usd", 0.0)
     sell = flow.get("sell_volume_usd", 0.0)
-    total = buy + sell
-    buy_pressure = round(flow.get("pressure_ratio", 0.5) * 100, 0)
+    unknown = flow.get("unknown_volume_usd", 0.0)
+    total = buy + sell + unknown
+    buy_pressure = _pct(flow.get("pressure_ratio"))
     return {
         "symbol": sym,
-        "state": st.get("state", "quiet"),
-        "state_confidence": st.get("state_confidence", 0.0),
+        # None = etat non determinable, a ne pas confondre avec "quiet"
+        "state": st.get("state"),
+        "state_confidence": st.get("state_confidence"),
+        "liquidity_status": "AVAILABLE" if st.get("liquidity") else "UNAVAILABLE",
         "buy_pressure": buy_pressure,
-        "sell_pressure": round(100 - buy_pressure, 0),
+        "sell_pressure": None if buy_pressure is None else round(100 - buy_pressure, 0),
         "price": st.get("price", 0.0),
         "price_change_bps": st.get("price_change_bps", 0.0),
         "executed_buy_usd": round(buy, 0),
         "executed_sell_usd": round(sell, 0),
+        "executed_unknown_usd": round(unknown, 0),
         "total_flow_usd": round(total, 0),
         "resistance": round(res.get("resistance_score", 0.0), 0),
         "fragility": round(res.get("fragility_score", 0.0), 3),
@@ -147,27 +161,17 @@ def lmi_symbol(symbol: str, path: Path | None = None) -> Optional[dict]:
                 break
     if st is None:
         return None
-    liq = st.get("liquidity", {})
+    liq = st.get("liquidity") or {}
     return {
         "symbol": key,
         "summary": _row(key, st),
         "liquidity": {
-            "consumed_usd": round(
-                liq.get("bid_consumed_usd", 0.0)
-                + liq.get("ask_consumed_usd", 0.0),
-                0,
-            ),
-            "removed_usd": round(
-                liq.get("bid_removed_usd", 0.0)
-                + liq.get("ask_removed_usd", 0.0),
-                0,
-            ),
-            "added_usd": round(
-                liq.get("bid_added_usd", 0.0) + liq.get("ask_added_usd", 0.0),
-                0,
-            ),
-            "cancellation_rate_bid": liq.get("cancellation_rate_bid", 0.0),
-            "cancellation_rate_ask": liq.get("cancellation_rate_ask", 0.0),
+            "status": "AVAILABLE" if liq else "UNAVAILABLE",
+            "consumed_usd": _sum(liq, "bid_consumed_usd", "ask_consumed_usd"),
+            "removed_usd": _sum(liq, "bid_removed_usd", "ask_removed_usd"),
+            "added_usd": _sum(liq, "bid_added_usd", "ask_added_usd"),
+            "cancellation_rate_bid": liq.get("cancellation_rate_bid"),
+            "cancellation_rate_ask": liq.get("cancellation_rate_ask"),
         },
         "state_components": st.get("state_components", {}),
         "raw": st,
@@ -183,9 +187,9 @@ def lmi_events(path: Path | None = None, min_confidence: float = 0.6) -> dict:
     symbols = _current_symbols(data)
     events = []
     for sym, st in symbols.items():
-        state = st.get("state", "quiet")
-        conf = st.get("state_confidence", 0.0)
-        if state == "quiet" or conf < min_confidence:
+        state = st.get("state")
+        conf = st.get("state_confidence")
+        if state in (None, "quiet") or conf is None or conf < min_confidence:
             continue
         if st.get("age_ms", 1e9) > STALE_MS:
             continue
@@ -194,9 +198,7 @@ def lmi_events(path: Path | None = None, min_confidence: float = 0.6) -> dict:
                 "symbol": sym,
                 "state": state,
                 "confidence": round(conf, 3),
-                "buy_pressure": round(
-                    st.get("flow", {}).get("pressure_ratio", 0.5) * 100, 0
-                ),
+                "buy_pressure": _pct((st.get("flow") or {}).get("pressure_ratio")),
                 "price": st.get("price", 0.0),
             }
         )

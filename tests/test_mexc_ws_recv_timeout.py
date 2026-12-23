@@ -41,12 +41,23 @@ def _make_depth_msg(symbol: str = "BTC_USDT", ts: int = 1_788_000_000_000) -> st
             "channel": "push.depth",
             "symbol": symbol,
             "data": {
-                "bids": [["78000", "5"]],
-                "asks": [["78001", "3"]],
-                "timestamp": ts,
+                "bids": [[78000, 5, 1]],
+                "asks": [[78001, 3, 1]],
+                "begin": 11,
+                "end": 11,
+                "version": 11,
+                "cts": ts,
             },
         }
     )
+
+
+_SNAPSHOT = {
+    "bids": [[78000, 9, 2]],
+    "asks": [[78001, 9, 2]],
+    "version": 10,
+    "timestamp": 1_788_000_000_000,
+}
 
 
 class _FakeWS:
@@ -88,7 +99,7 @@ async def test_stream_trades_recv_timeout_terminates_cleanly():
     asyncio.wait_for lève TimeoutError et stream_trades() doit
     terminer proprement (return, pas exception non capturée).
     """
-    from market_data.connectors.mexc import MEXCFuturesConnector, _RECV_TIMEOUT_S
+    from market_data.connectors.mexc import MEXCFuturesConnector
 
     conn = MEXCFuturesConnector()
     conn._log = MagicMock()
@@ -244,19 +255,23 @@ async def test_stream_orderbook_valid_message_before_timeout():
     with (
         patch("market_data.connectors.mexc._RECV_TIMEOUT_S", 0.15),
         patch("websockets.connect", return_value=ws),
+        patch.object(conn, "_fetch_depth", return_value=_SNAPSHOT),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
         books = []
         async for b in conn.stream_orderbook("BTCUSDT"):
             books.append(b)
-            break
+            if b.last_version == 11:
+                break
 
-    assert len(books) == 1
+    # Le carnet publie est l'instantane complete par l'increment.
+    books = books[-1:]
+    assert books[0].status == "VALID"
     assert books[0].symbol == "BTCUSDT"
     assert books[0].exchange == "mexc"
     assert books[0].timestamp_ms == 1_788_073_125_000
     assert len(books[0].bids) == 1
-    assert books[0].bids[0][0] == 78000.0
+    assert books[0].bids[0] == (78000.0, pytest.approx(0.0005))
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +385,7 @@ async def test_reconcile_recreates_done_task():
     obs._tasks["BTCUSDT"] = done_task
 
     # _run_symbol est patché pour ne pas faire de vrai WebSocket
-    with patch.object(obs, "_run_symbol", new_callable=AsyncMock) as mock_run:
+    with patch.object(obs, "_run_symbol", new_callable=AsyncMock):
         await obs._restart_dead_tasks()
 
     # La task done a été retirée et une nouvelle a été créée

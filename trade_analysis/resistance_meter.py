@@ -67,6 +67,8 @@ class ResistanceMeter:
         self._vol_entering: deque[float] = deque()
 
     def update(self, trade: NormalizedTrade) -> Optional[MarketResistance]:
+        if trade.timestamp_ms is None or trade.size is None:
+            return None
         val_usd = trade.price * trade.size
         self._cumul_vol_usd += val_usd
 

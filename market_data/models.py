@@ -24,7 +24,19 @@ from typing import Literal, Optional, Union
 # ---------------------------------------------------------------------------
 
 Exchange = Literal["binance", "hyperliquid", "mexc"]
-EventType = Literal["trade", "orderbook", "candle", "liquidity"]
+EventType = Literal["trade", "orderbook", "candle", "liquidity", "coverage"]
+
+# Version du format JSONL. Une ligne sans ``schema_version`` est de version 1 :
+# l'ancien connecteur y avait deja confondu "vente" et "sens inconnu", ces
+# lignes restent lisibles mais ne sont jamais qualifiees.
+SCHEMA_VERSION = 2
+
+BUY, SELL, UNKNOWN_SIDE = "buy", "sell", "unknown"
+
+
+def normalize_side(value: object) -> str:
+    """Seuls "buy" et "sell" sont des sens connus ; tout le reste est inconnu."""
+    return value if value in (BUY, SELL) else UNKNOWN_SIDE
 
 
 # ---------------------------------------------------------------------------
@@ -35,28 +47,59 @@ EventType = Literal["trade", "orderbook", "candle", "liquidity"]
 @dataclass
 class NormalizedTrade:
     """
-    Un echange individuel (tape) sur le marche.
-    side = cote du TAKER (celui qui traverse le book).
+    Un echange (tape) sur le marche.
+    side = cote du TAKER (celui qui traverse le book), ou "unknown".
+
+    Une valeur inconnue vaut ``None`` (ou "unknown"), jamais 0 ni un cote par
+    defaut. ``timestamp_ms`` est l'heure de l'evenement chez la source ; elle
+    n'est jamais remplacee par l'horloge locale.
     """
 
     exchange: str
     symbol: str  # format unifie "BTCUSDT"
-    timestamp_ms: int  # UTC epoch ms
+    timestamp_ms: Optional[int]  # UTC epoch ms, None si la source ne le donne pas
     price: float
-    size: float  # quantite en base asset
-    side: str  # "buy" | "sell"
-    trade_id: str = ""
+    size: Optional[float]  # quantite en base asset, None si conversion refusee
+    side: str  # "buy" | "sell" | "unknown"
+    trade_id: str = ""  # identifiant natif, "" si absent (jamais fabrique)
     is_liquidation: bool = False
     raw: dict = field(default_factory=dict, compare=False, repr=False)
 
-    @property
-    def value_usd(self) -> float:
-        return self.price * self.size
+    # Quantite native et conversion
+    raw_qty: Optional[str] = None  # texte decimal, dans l'unite de la source
+    raw_unit: str = ""  # "contracts" | "base" | ""
+    conversion: str = ""  # "OK" | "DEGRADED" | "REFUSED:<motif>" | ""
+    contract_size: Optional[str] = None
+    contract_source: str = ""
+    contract_fetched_at_ms: Optional[int] = None
+
+    # Identite du marche (cle d'isolation avec exchange et symbol)
+    product_type: str = ""  # "linear" | "inverse" | "" (inconnu)
+    quote: str = ""
+    settle: str = ""
+    session_id: str = ""
+
+    # Provenance
+    side_basis: str = ""  # "ATTESTED" | "UNATTESTED" | "" (inconnu)
+    self_trade: Optional[bool] = None
+    self_trade_raw: Optional[str] = None
+    granularity: str = "unknown"  # "individual" | "aggregated" | "unknown"
+    subscription_mode: str = ""
+    received_ms: Optional[int] = None  # horloge locale de reception
+    batch_seq: Optional[int] = None  # numero du message recu
+    batch_index: Optional[int] = None  # rang d'origine dans le message
+    order_flag: str = ""  # "ID_TIME_DISAGREE" si l'identifiant contredit l'heure
 
     @property
-    def signed_size(self) -> float:
-        """Positif pour buy, negatif pour sell (pour CVD)."""
-        return self.size if self.side == "buy" else -self.size
+    def value_usd(self) -> Optional[float]:
+        return None if self.size is None else self.price * self.size
+
+    @property
+    def signed_size(self) -> Optional[float]:
+        """Positif pour buy, negatif pour sell, None si sens ou taille inconnus."""
+        if self.size is None or self.side not in (BUY, SELL):
+            return None
+        return self.size if self.side == BUY else -self.size
 
 
 @dataclass
@@ -75,15 +118,32 @@ class NormalizedOrderBook:
     bids : [(price, size), ...] tries par prix DECROISSANT (meilleur bid en premier)
     asks : [(price, size), ...] tries par prix CROISSANT (meilleur ask en premier)
     is_snapshot : True pour snapshot complet, False pour update partiel
+    status      : "VALID" si la continuite est controlee par le connecteur,
+                  "UNATTESTED" si elle n'est pas connue, sinon motif de blocage
     """
 
     exchange: str
     symbol: str
-    timestamp_ms: int
+    timestamp_ms: Optional[int]
     bids: list[tuple[float, float]]  # (price, size) desc
     asks: list[tuple[float, float]]  # (price, size) asc
     sequence: int = 0
     is_snapshot: bool = True
+    status: str = "UNATTESTED"
+    first_version: Optional[int] = None
+    last_version: Optional[int] = None
+    epoch: int = 0  # change a chaque resynchronisation ; 0 = inconnu
+    guaranteed_levels: Optional[int] = None  # profondeur garantie, cote le plus court
+    received_ms: Optional[int] = None
+    product_type: str = ""
+    quote: str = ""
+    settle: str = ""
+    session_id: str = ""
+
+    @property
+    def is_usable(self) -> bool:
+        """Un increment ou un carnet bloque ne sert a aucun calcul."""
+        return self.is_snapshot and self.status in ("VALID", "UNATTESTED")
 
     @property
     def best_bid(self) -> Optional[float]:
@@ -119,16 +179,19 @@ class NormalizedOrderBook:
         """Volume total en USDT sur les N premiers niveaux ask."""
         return sum(p * s for p, s in self.asks[:levels])
 
-    def imbalance(self, levels: int = 5) -> float:
+    def imbalance(self, levels: int = 5) -> Optional[float]:
         """
         Desequilibre entre bids et asks.
         Range [-1, +1] : +1 = full buy pressure, -1 = full sell pressure.
+        None si un cote manque : l'absence n'est pas un equilibre.
         """
+        if not self.bids or not self.asks:
+            return None
         b = self.bid_depth(levels)
         a = self.ask_depth(levels)
         total = b + a
         if total == 0:
-            return 0.0
+            return None
         return (b - a) / total
 
     def walls(
@@ -169,7 +232,9 @@ class NormalizedLiquidityEvent:
 class NormalizedCandle:
     """
     Chandelle OHLCV avec volumes directionnels si disponibles.
-    buy_volume / sell_volume = repartition taker (CVD par candle).
+    buy_volume / sell_volume = repartition taker (CVD par candle), None si la
+    source ne la fournit pas. is_closed : True seulement avec une preuve
+    temporelle, None sinon.
     """
 
     exchange: str
@@ -180,22 +245,29 @@ class NormalizedCandle:
     high: float
     low: float
     close: float
-    volume: float  # volume total base asset
-    buy_volume: float = 0.0  # taker buy volume (si dispo)
-    sell_volume: float = 0.0
+    volume: Optional[float]  # volume total base asset, None si non convertible
+    buy_volume: Optional[float] = None  # taker buy volume (si dispo)
+    sell_volume: Optional[float] = None
     trade_count: int = 0
-    is_closed: bool = True
+    is_closed: Optional[bool] = None
+    raw_volume: Optional[str] = None  # quantite native (texte decimal)
+    raw_unit: str = ""
+    conversion: str = ""
 
     @property
-    def delta(self) -> float:
-        """CVD de la candle : buy_volume - sell_volume."""
+    def delta(self) -> Optional[float]:
+        """CVD de la candle : buy_volume - sell_volume, None si inconnu."""
+        if self.buy_volume is None or self.sell_volume is None:
+            return None
         return self.buy_volume - self.sell_volume
 
     @property
-    def delta_pct(self) -> float:
+    def delta_pct(self) -> Optional[float]:
         """Delta en % du volume total."""
         if self.volume == 0:
             return 0.0
+        if self.volume is None or self.delta is None:
+            return None
         return self.delta / self.volume * 100.0
 
     @property
@@ -211,12 +283,47 @@ class NormalizedCandle:
         return self.close >= self.open
 
 
+@dataclass
+class NormalizedCoverage:
+    """
+    Fait de collecte, distinct des faits de marche.
+
+    kind :
+      CONNECTED            connexion ouverte
+      SUBSCRIBED           abonnement confirme par la source
+      SUBSCRIPTION_FAILED  abonnement refuse par la source
+      ALIVE                reponse au ping : la connexion vit, rien de plus
+      BOOK_SYNCED          carnet complet et contigu
+      BOOK_BROKEN          carnet bloque (reason)
+      LOSS                 perte demontree (reason)
+      DISCONNECTED         connexion fermee (reason)
+
+    Aucun de ces faits ne certifie que la source a tout envoye.
+    """
+
+    exchange: str
+    symbol: str
+    timestamp_ms: Optional[int]
+    kind: str
+    channel: str = ""  # "trade" | "orderbook"
+    reason: str = ""
+    received_ms: Optional[int] = None
+    product_type: str = ""
+    quote: str = ""
+    settle: str = ""
+    session_id: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Enveloppe unifiee pour le stream
 # ---------------------------------------------------------------------------
 
 MarketData = Union[
-    NormalizedTrade, NormalizedOrderBook, NormalizedLiquidityEvent, NormalizedCandle
+    NormalizedTrade,
+    NormalizedOrderBook,
+    NormalizedLiquidityEvent,
+    NormalizedCandle,
+    NormalizedCoverage,
 ]
 
 
@@ -230,7 +337,7 @@ class MarketEvent:
     event_type: EventType
     exchange: str
     symbol: str
-    timestamp_ms: int
+    timestamp_ms: Optional[int]
     data: MarketData
 
     @classmethod
@@ -251,11 +358,16 @@ class MarketEvent:
     def from_liquidity(cls, event: NormalizedLiquidityEvent) -> "MarketEvent":
         return cls("liquidity", event.exchange, event.symbol, event.timestamp_ms, event)
 
+    @classmethod
+    def from_coverage(cls, fact: NormalizedCoverage) -> "MarketEvent":
+        return cls("coverage", fact.exchange, fact.symbol, fact.timestamp_ms, fact)
+
     def as_dict(self) -> dict:
         """Serialisation pour stockage JSONL."""
         import dataclasses
 
         base = {
+            "schema_version": SCHEMA_VERSION,
             "event_type": self.event_type,
             "exchange": self.exchange,
             "symbol": self.symbol,

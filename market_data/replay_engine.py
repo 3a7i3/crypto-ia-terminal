@@ -38,6 +38,7 @@ from market_data.metrics.flow import (
 )
 from market_data.metrics.orderbook import book_pressure, features_vector
 from market_data.models import (
+    normalize_side,
     MarketEvent,
     NormalizedCandle,
     NormalizedLiquidityEvent,
@@ -136,7 +137,7 @@ class ReplayEngine:
                 timestamp_ms=ts,
                 price=float(d.get("price", 0)),
                 size=float(d.get("size", 0)),
-                side=d.get("side", "buy"),
+                side=normalize_side(d.get("side")),
                 trade_id=str(d.get("trade_id", "")),
                 is_liquidation=bool(d.get("is_liquidation", False)),
             )
@@ -165,10 +166,10 @@ class ReplayEngine:
                 low=float(d.get("low", 0)),
                 close=float(d.get("close", 0)),
                 volume=float(d.get("volume", 0)),
-                buy_volume=float(d.get("buy_volume", 0)),
-                sell_volume=float(d.get("sell_volume", 0)),
+                buy_volume=d.get("buy_volume"),
+                sell_volume=d.get("sell_volume"),
                 trade_count=int(d.get("trade_count", 0)),
-                is_closed=bool(d.get("is_closed", True)),
+                is_closed=d.get("is_closed"),
             )
             return MarketEvent.from_candle(obj)
 
@@ -178,7 +179,7 @@ class ReplayEngine:
                 symbol=sym,
                 timestamp_ms=ts,
                 event_type=d.get("event_type", "liquidation"),
-                side=d.get("side", "buy"),
+                side=normalize_side(d.get("side")),
                 price=float(d.get("price", 0)),
                 size=float(d.get("size", 0)),
             )
@@ -262,20 +263,18 @@ class ReplayEngine:
 
     def _build_snapshot(self, ts_ms: int, symbol: str) -> FlowSnapshot:
         cvd = self._cvd.snapshot()
-        book_imb = 0.0
-        press_imb = 0.0
-        spread = 0.0
-        if self._last_book:
+        book_imb = press_imb = spread = None
+        if self._last_book and self._last_book.is_usable:
             book_imb = self._last_book.imbalance(5)
             press_imb = book_pressure(self._last_book, 0.5)["imbalance"]
-            spread = self._last_book.spread_bps or 0.0
+            spread = self._last_book.spread_bps
 
         return FlowSnapshot(
             timestamp_ms=ts_ms,
             symbol=symbol,
-            delta_1m=cvd.get("delta_1m", 0.0),
-            delta_5m=cvd.get("delta_5m", 0.0),
-            delta_pct_1m=cvd.get("delta_pct_1m", 0.0),
+            delta_1m=cvd["delta_1m"],
+            delta_5m=cvd["delta_5m"],
+            delta_pct_1m=cvd["delta_pct_1m"],
             book_imbalance=book_imb,
             book_pressure_imbalance=press_imb,
             spread_bps=spread,
