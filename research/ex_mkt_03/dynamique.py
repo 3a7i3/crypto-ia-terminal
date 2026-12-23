@@ -13,7 +13,7 @@ ACCELERATION = "ACCELERATION"
 DECELERATION = "DECELERATION"
 STABILISATION = "STABILISATION"
 RETOURNEMENT = "RETOURNEMENT"
-VITESSE_CONSTANTE = "VITESSE_CONSTANTE"
+VITESSE_COMPARABLE = "VITESSE_COMPARABLE"
 DONNEES_INSUFFISANTES = "DONNEES_INSUFFISANTES"
 
 
@@ -30,7 +30,7 @@ def etat(z0: float | None, z1: float | None, seuil: float) -> str:
         return ACCELERATION
     if ecart <= -seuil:
         return DECELERATION
-    return VITESSE_CONSTANTE
+    return VITESSE_COMPARABLE
 
 
 def mesurer(g: Grille, i: int, n: int, mediane: float | None, p: Parametres) -> dict:

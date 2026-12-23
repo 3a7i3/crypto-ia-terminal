@@ -193,8 +193,33 @@ def test_scores_contre_calcul_direct():
         x = ref.scores(g, n, -0.004)
         assert x["empirique"] == pytest.approx(0.004 / median(brut))
         assert x["rang"] == sum(v <= 0.004 for v in brut) / len(brut)
+        assert x["reference_effectif"] == len(brut)
+        assert x["reference_au_moins_egales"] == sum(v >= 0.004 for v in brut)
         pas = median(abs(c[i] / c[i - 1] - 1) for i in range(1, len(c)))
         assert x["racine"] == pytest.approx(0.004 / pas / n**0.5)
+
+
+def test_frequence_du_filtre_mesuree_sur_toute_la_population():
+    lots = panel(9 * 24)[:2]
+    court = lots[1]  # second actif sans référence : exclu et compté, jamais mis à zéro
+    lots[1] = lot([r for r in court.lignes if r[0] >= T0 - 24 * HEURE], court.instrument, court.pas_ms)  # fmt: skip
+    w = labo.calculer(lots, T0, (24,))["fenetres"]["24"]
+    x = w["panels"]["MEXC:PERP:USDT"]["frequences_notables"]
+    s = assembler(lots[:1], T0)
+    f = mvt.fenetre(T0, 24, P)
+    ref = mvt.Reference(s, f, P)
+    n = 3  # 15 min
+    vus = [abs(v) for _, v in mvt.variations(s.base, n, f.debut, f.fin)]
+    avant = [abs(v) for _, v in mvt.variations(s.base, n, f.ref_debut, f.ref_fin)]
+    k = sum(sum(a <= v for a in avant) / len(avant) >= 0.95 for v in vus)
+    y = x[mvt.HORIZON]["15m"]
+    assert (y["mesurees"], y["notables"]) == (len(vus), k) and len(vus) == 285
+    assert y["part"] == pytest.approx(k / len(vus)) and y["sans_reference"] == 285
+    rangs = [m["scores"]["rang"] for m in mvt.suites(s, f, ref) if m["echelle"] == "15m"]  # fmt: skip
+    y = x[mvt.SUITE]["15m"]
+    assert (y["mesurees"], y["notables"]) == (len(rangs), sum(r >= 0.95 for r in rangs))
+    jour = x[mvt.HORIZON]["1d"]  # aucune durée d'un jour ne tient dans 24 h
+    assert jour == {"mesurees": 0, "notables": 0, "sans_reference": 0, "part": None}
 
 
 def test_prix_immobile_donne_non_calculable_et_pas_zero():
@@ -281,7 +306,7 @@ def test_episode_reunit_les_echelles_sans_melanger_les_sens():
         (2, 1, dyn.DECELERATION),
         (2, 0.2, dyn.STABILISATION),
         (2, -1, dyn.RETOURNEMENT),
-        (1, 1.2, dyn.VITESSE_CONSTANTE),
+        (1, 1.2, dyn.VITESSE_COMPARABLE),
         (None, 1, dyn.DONNEES_INSUFFISANTES),
         (1, None, dyn.DONNEES_INSUFFISANTES),
     ],

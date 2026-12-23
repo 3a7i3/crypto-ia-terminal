@@ -1,4 +1,4 @@
-"""Résumé français d'un document marche-historique/1. Il met en forme ; il ne recalcule rien."""
+"""Résumé français d'un document marche-historique/2. Il met en forme ; il ne recalcule rien."""
 
 from __future__ import annotations
 

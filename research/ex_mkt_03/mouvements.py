@@ -4,12 +4,13 @@ La référence [D - W - R, D - W) précède toujours la fenêtre analysée [D - 
 Deux scores descriptifs sont publiés côte à côte :
   racine     = |variation| / (médiane |variation d'un pas| × racine(nombre de pas))
   empirique  = |variation| / médiane |variations de même durée|, avec son rang parmi elles.
+Le rang compare un mouvement choisi à toutes les variations glissantes de même durée : ce n'est pas une probabilité.
 """
 
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from statistics import median
 
@@ -108,6 +109,8 @@ class Reference:
             "empirique": None,
             "rang": None,
             "durees_independantes": r["independantes"],
+            "reference_effectif": len(r["valeurs"]),
+            "reference_au_moins_egales": None,
         }
         if pas["motif"] is None and pas["mediane"]:
             out["racine"] = abs(variation) / (pas["mediane"] * math.sqrt(n))
@@ -118,6 +121,9 @@ class Reference:
         else:
             out["empirique"] = abs(variation) / r["mediane"]
             out["rang"] = bisect_right(r["valeurs"], abs(variation)) / len(r["valeurs"])
+            out["reference_au_moins_egales"] = len(r["valeurs"]) - bisect_left(
+                r["valeurs"], abs(variation)
+            )
         return out
 
 
@@ -238,7 +244,7 @@ def episodes(mouvements: list, p: Parametres) -> dict:
 
     Le mouvement le plus inhabituel ancre l'épisode et absorbe ceux qui partagent au moins la moitié de la durée la
     plus courte des deux. Les bornes restent celles de l'ancre : aucun enchaînement ne peut étirer un épisode.
-    Le total est publié : par construction, environ 5 % des mesures ordinaires dépassent le rang 0,95.
+    Le total est publié ; la part des mesures qui passent le filtre se lit dans `frequences`, elle ne se suppose pas.
     """
     notables = [
         m
@@ -285,6 +291,44 @@ def episodes(mouvements: list, p: Parametres) -> dict:
         "total": len(out),
         **{n: sorted(out, key=t)[: p.taille_classement] for n, t in tris.items()},
     }
+
+
+def frequences(series: list, suites_: list, f: Fenetre, refs: dict, p: Parametres):
+    """Part observée des mesures de la fenêtre qui atteignent le rang notable, par méthode et par échelle.
+
+    Horizons : toutes les variations glissantes, pas seulement les plus fortes. Suites : toutes les suites. Les actifs
+    sans référence sont exclus et comptés à part. `part` vaut None quand rien n'est mesurable.
+    """
+    out: dict = {HORIZON: {}, SUITE: {}}
+
+    def ajouter(methode, echelle, rangs, sans_reference):
+        x = out[methode].setdefault(
+            echelle, {"mesurees": 0, "notables": 0, "sans_reference": 0}
+        )
+        x["mesurees"] += len(rangs)
+        x["notables"] += sum(r >= p.rang_notable for r in rangs)
+        x["sans_reference"] += sans_reference
+
+    for s in series:
+        for echelle, duree in ECHELLES.items():
+            if duree < s.base.pas or duree % s.base.pas:
+                continue
+            n = duree // s.base.pas
+            r = refs[s.instrument.id].de(s.base, n)
+            vs = [abs(v) for _, v in variations(s.base, n, f.debut, f.fin)]
+            if r["motif"] or not r["mediane"]:
+                ajouter(HORIZON, echelle, [], len(vs))
+            else:
+                total = len(r["valeurs"])
+                rangs = [bisect_right(r["valeurs"], v) / total for v in vs]
+                ajouter(HORIZON, echelle, rangs, 0)
+    for m in suites_:
+        rang = m["scores"]["rang"]
+        ajouter(SUITE, m["echelle"], [] if rang is None else [rang], rang is None)
+    for bloc in out.values():
+        for x in bloc.values():
+            x["part"] = x["notables"] / x["mesurees"] if x["mesurees"] else None
+    return out
 
 
 TRIS = {
