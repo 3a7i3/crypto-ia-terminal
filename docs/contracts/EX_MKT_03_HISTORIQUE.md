@@ -2,7 +2,7 @@
 
 Laboratoire hors ligne (`research/ex_mkt_03`), nature RESEARCH. Il décrit ce que des bougies closes montrent
 entre D − W et D. Il ne prédit rien, ne donne aucun ordre et n'est relié à aucun service, à l'API, à PAPER,
-PPL ou FIN. Schéma de sortie : `marche-historique/1`.
+PPL ou FIN. Schéma de sortie : `marche-historique/2`.
 
 ## 1. Entrées
 
@@ -37,15 +37,20 @@ PPL ou FIN. Schéma de sortie : `marche-historique/1`.
   `debut_tronque` et `en_cours` signalent une suite coupée par un bord.
 - **Scores** : `racine` = |v| / (médiane d'un pas × √n) ; `empirique` = |v| / médiane des variations de même durée ;
   `rang` = part de la référence inférieure ou égale. Les classements utilisent le score empirique.
-- **Récents** : uniquement les mesures de rang ≥ 0,95. Environ 5 % de mesures ordinaires passent ce filtre.
+- **Population comparée** : toutes les variations glissantes de même durée des 168 h de référence du même instrument.
+  `reference_effectif` donne leur nombre, `reference_au_moins_egales` combien égalent ou dépassent le mouvement.
+- **Récents** : uniquement les mesures de rang ≥ 0,95. La part qui passe ce filtre n'est jamais supposée :
+  `frequences_notables` la mesure par méthode et par échelle, ou vaut `null` sans référence.
 - **Épisodes** : mesures notables d'un même actif et de même sens, à partir de 5 min, partageant au moins la moitié
   de la durée la plus courte avec l'ancre. Les bornes affichées sont celles de l'ancre.
 - **Dynamique** : deux durées égales consécutives, z = variation / médiane habituelle, seuil s = 0,5.
   Dans l'ordre : donnée absente → `DONNEES_INSUFFISANTES` ; |z1| < s → `STABILISATION` ; signes opposés et |z0| ≥ s →
-  `RETOURNEMENT` ; |z1| − |z0| ≥ s → `ACCELERATION` ; ≤ −s → `DECELERATION` ; sinon `VITESSE_CONSTANTE`.
+  `RETOURNEMENT` ; |z1| − |z0| ≥ s → `ACCELERATION` ; ≤ −s → `DECELERATION` ; sinon `VITESSE_COMPARABLE`,
+  c'est-à-dire égale à la tolérance s près.
 
-Biais connu : une suite est choisie après coup pour son sens constant. Comparée à toutes les variations de même
-durée, elle dépasse donc plus souvent le rang 0,95 que 5 % du temps. Ce rang n'est pas une probabilité.
+Biais connu : une suite est choisie après coup pour son sens constant, puis comparée à toutes les variations de même
+durée. Son rang n'est donc pas une probabilité, et le seuil 0,95 ne fixe pas la part des mouvements retenus. Comparer
+les suites à des suites de même longueur est obligatoire avant P6.
 
 ## 5. Indice collectif
 

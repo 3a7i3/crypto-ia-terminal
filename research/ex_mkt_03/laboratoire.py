@@ -35,9 +35,10 @@ def _fenetre(series: list, coupure_ms: int, heures: int, p: mvt.Parametres) -> d
     qualite: dict = {}
     vitesses: dict = {}
     retenues = []
+    refs: dict = {}
     for s in series:
         couv = s.base.couverture(f.debut, f.fin)
-        ref = mvt.Reference(s, f, p)
+        ref = refs[s.instrument.id] = mvt.Reference(s, f, p)
         ok = mvt.suffisante(couv, p)
         qualite[s.instrument.id] = {
             "analyse": {
@@ -85,6 +86,13 @@ def _fenetre(series: list, coupure_ms: int, heures: int, p: mvt.Parametres) -> d
             "classements": classes,
             "comparaison_scores": mvt.comparer_scores(ms, p),
             "episodes": eps,
+            "frequences_notables": mvt.frequences(
+                [s for s in retenues if s.instrument.id in ids],
+                [m for m in ms if m["methode"] == mvt.SUITE],
+                f,
+                refs,
+                p,
+            ),
             "collectif": {
                 "impulsions": panel.impulsions(f),
                 "trajectoire": panel.trajectoire(f),

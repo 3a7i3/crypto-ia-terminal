@@ -5,4 +5,4 @@ lecture PAPER/PPL/FIN. Un score élevé dit « rare dans la référence », jama
 Contrat : docs/contracts/EX_MKT_03_HISTORIQUE.md.
 """
 
-SCHEMA = "marche-historique/1"
+SCHEMA = "marche-historique/2"
