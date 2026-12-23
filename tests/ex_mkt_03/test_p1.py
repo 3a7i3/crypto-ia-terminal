@@ -404,7 +404,11 @@ def test_identique_apres_restauration_a_neuf(tmp_path):
             check=True,
         )
         sorties.append(
-            [(out / n).read_bytes() for n in ("historique.json", "historique.md")]
+            [
+                (out / n).read_bytes()
+                for n in ("historique.json", "historique.md", "structure.json")
+                + ("page.html",)
+            ]
         )
     assert sorties[0] == sorties[1]
 

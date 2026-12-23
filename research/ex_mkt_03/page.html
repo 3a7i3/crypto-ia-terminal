@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lecture historique du marché</title>
+<meta name="claude:search" content="Page de lecture du marché crypto passé sur 24 h, 48 h, 72 h et 7 jours. On y consulte les mouvements récents, amples et inhabituels, les mouvements collectifs, les sommets, les creux et les zones de prix. Mise en page pour téléphone, avec courbe et bougies.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f6f7,#111315);--card:light-dark(#fff,#1a1d20);--ink:light-dark(#191c1f,#edeff1);--mut:light-dark(#5b6268,#a3abb2);--line:light-dark(#dfe3e6,#30353a);--up:light-dark(#257de0,#338ced);--dn:light-dark(#ec4647,#eb6263);--sel:light-dark(#191c1f,#edeff1);--on:light-dark(#fff,#111315)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,"Roboto",sans-serif;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+main{max-width:680px;margin:auto;padding:12px 14px}
+h1{font-size:1.3rem;line-height:1.2;margin:4px 0 2px;text-wrap:balance}h2{font-size:1.05rem;margin:0 0 6px}h3{font-size:.95rem;margin:16px 0 4px}
+p{margin:4px 0}.mut{color:var(--mut);font-size:.875rem}.num{font-variant-numeric:tabular-nums}
+section.c{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+button{font:inherit;color:inherit;background:none;border:0;min-height:44px;padding:0 10px;cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--up);outline-offset:2px}
+.seg{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px;margin:10px 0}
+.seg button{flex:1;border-radius:8px;padding:0 4px;font-size:.92rem;min-width:0}.seg.wrap{flex-wrap:wrap}.seg.wrap button{flex:1 0 28%}
+button[aria-pressed=true],button[aria-current=page]{background:var(--sel);color:var(--on);font-weight:600}
+#haut{position:sticky;top:0;z-index:2;background:var(--bg);padding:2px 0}
+nav{position:fixed;z-index:3;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav div{max-width:680px;margin:auto;display:flex;gap:4px}nav button{flex:1;border-radius:10px;padding:0 2px;font-size:.875rem;min-width:0;min-height:48px}
+ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--line);padding:10px 0}li:first-child{border:0}
+.l{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.l>:last-child{text-align:right}
+.v{font-weight:650;white-space:nowrap}.v::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:var(--mut)}.v.up::before{background:var(--up)}.v.dn::before{background:var(--dn)}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th{font-weight:500;color:var(--mut);text-align:left;font-size:.8rem}th,td{padding:7px 4px;border-top:1px solid var(--line);vertical-align:middle}td.num{white-space:nowrap}tr:first-child th{border:0}td.r,th.r{text-align:right}
+svg{display:block;width:100%;height:auto;touch-action:pan-y}svg text{fill:var(--mut);font-size:11px}
+.bar{display:grid;grid-template-columns:3.4em 1fr 4.6em;gap:8px;align-items:center;font-size:.9rem;margin:4px 0}.bar i{display:block;height:10px;position:relative}.bar i b{position:absolute;top:0;height:10px;border-radius:0 4px 4px 0;background:var(--up);left:50%}.bar i b.n{background:var(--dn);left:auto;right:50%;border-radius:4px 0 0 4px}.bar i::after{content:"";position:absolute;left:50%;top:-3px;height:16px;border-left:1px solid var(--mut)}.bar span:last-child{text-align:right}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}summary::before{content:"▸";margin-right:8px}details[open]>summary::before{content:"▾"}
+.warn{border-left:4px solid #d28e05;padding-left:10px}
+#lu{min-height:2.9em}
+@media(max-width:380px){nav button{font-size:.8rem}}
+</style>
+</head>
+<body>
+<main>
+<h1>Lecture historique du marché</h1>
+<p class="mut" id="sous"></p>
+<div id="haut"><div class="seg" id="fen" role="group" aria-label="Fenêtre"></div></div>
+<div id="vue"></div>
+<p class="mut" id="pied"></p>
+</main>
+<nav aria-label="Vues"><div id="vues"></div></nav>
+<script id="d" type="application/json">__DONNEES__</script>
+<script>
+"use strict";
+const D=JSON.parse(document.getElementById("d").textContent);
+const PRINCIPAL=Object.keys(D.fenetres["24"].panels).sort((a,b)=>a.includes("PERP")?-1:b.includes("PERP")?1:0)[0];
+const S={fen:"24",vue:"Synthèse",tri:"recents",panel:PRINCIPAL,ech:null,actif:null,niv:"1h"};
+const E=(t,a={},...k)=>{const e=document.createElement(t);for(const[c,v]of Object.entries(a)){if(c==="on")e.addEventListener("click",v);else if(v!==false&&v!=null)e.setAttribute(c,v)}for(const x of k.flat())if(x!=null)e.append(x);return e};
+const G=(t,a={},...k)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const[c,v]of Object.entries(a))e.setAttribute(c,v);e.append(...k);return e};
+const fr=(x,n)=>x.toLocaleString("fr-FR",{minimumFractionDigits:n,maximumFractionDigits:n});
+const pc=(x,n=2,s=true)=>x==null?"inconnu":(x<0?"−":s&&x>0?"+":"")+fr(Math.abs(x)*100,n)+"\u00a0%";
+const px=x=>x==null?"inconnu":x.toLocaleString("fr-FR",{maximumSignificantDigits:6});
+const h=ms=>{if(ms==null)return"en attente";const t=new Date(ms).toISOString();return t.slice(8,10)+"/"+t.slice(5,7)+" "+t.slice(11,16)};
+const ECH=["1m","5m","10m","15m","1h","4h","1d"];
+const ORDRE=["BTC","ETH","SOL","DOGE","SUI","ATOM"];
+const val=(x,n)=>E("span",{class:"v num "+(x>0?"up":x<0?"dn":"")},pc(x,n));
+const nom=i=>D.instruments[i].base;
+const PLACE={"MEXC:PERP:USDT":"MEXC perpétuel","KRAKEN:SPOT:USDT":"Kraken spot"};
+const place=p=>PLACE[p]||p;
+const ETAT={ACCELERATION:"accélère",DECELERATION:"ralentit",STABILISATION:"se stabilise",RETOURNEMENT:"se retourne",VITESSE_COMPARABLE:"vitesse comparable",DONNEES_INSUFFISANTES:"données insuffisantes"};
+const NIV={PROVISOIRE:"provisoire",NON_TESTE:"pas encore revisité",EN_VISITE:"visité en ce moment",TENU:"a repoussé le prix",FRANCHI:"franchi",DEPASSE_SANS_CONTACT:"dépassé par un saut",INDETERMINE:"indéterminé",REFERENCE_INSUFFISANTE:"référence insuffisante"};
+const carte=(...k)=>E("section",{class:"c"},...k);
+const seg=(cle,opts,cls="seg")=>E("div",{class:cls,role:"group"},opts.map(([v,t])=>E("button",{type:"button","aria-pressed":String(S[cle]===v),on:()=>{S[cle]=v;dessiner()}},t)));
+const F=()=>D.fenetres[S.fen];
+const FEN={24:"24 h",48:"48 h",72:"72 h",168:"7 jours"};
+
+function courbe(tr){
+  const pts=tr.points,W=360,H=170,g=36,b=20,ok=pts.filter(p=>p.mediane!=null);
+  if(!ok.length)return E("p",{class:"mut"},"Trajectoire inconnue : trop de bougies manquantes.");
+  const ys=ok.map(p=>p.mediane).concat(0),lo=Math.min(...ys),hi=Math.max(...ys),m=(hi-lo)*.08||.001;
+  const X=i=>g+(W-g-8)*(i+1)/pts.length,Y=v=>8+(H-b-8)*(hi+m-v)/(hi-lo+2*m);
+  const s=G("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Médiane des variations depuis le début de la fenêtre"});
+  for(const v of new Set([lo,0,hi])){s.append(G("line",{x1:g,x2:W-8,y1:Y(v),y2:Y(v),stroke:v===0?"var(--mut)":"var(--line)"}));if(v===0||Math.abs(Y(v)-Y(0))>12)s.append(G("text",{x:g-4,y:Y(v)+4,"text-anchor":"end"},fr(v*100,1)))}
+  let d="",leve=true;pts.forEach((p,i)=>{if(p.mediane==null){leve=true;return}d+=(leve?"M":"L")+X(i).toFixed(1)+" "+Y(p.mediane).toFixed(1);leve=false});
+  s.append(G("path",{d,fill:"none",stroke:"var(--up)","stroke-width":2,"stroke-linejoin":"round"}));
+  s.append(G("text",{x:g,y:H-4},h(pts[0].instant_ms)),G("text",{x:W-8,y:H-4,"text-anchor":"end"},h(pts.at(-1).instant_ms)));
+  const c=G("line",{y1:8,y2:H-b,stroke:"var(--ink)",visibility:"hidden"});s.append(c);
+  const lu=E("p",{class:"mut num",id:"lu","aria-live":"polite"},"Touchez la courbe pour lire une heure.");
+  const lire=e=>{const r=s.getBoundingClientRect(),i=Math.max(0,Math.min(pts.length-1,Math.round(((e.clientX-r.left)/r.width*W-g)/(W-g-8)*pts.length)-1)),p=pts[i];c.setAttribute("x1",X(i));c.setAttribute("x2",X(i));c.setAttribute("visibility","visible");lu.textContent=h(p.instant_ms)+" UTC : médiane "+pc(p.mediane)+". "+Object.entries(p.variations).map(([k,v])=>nom(k)+" "+pc(v,1)).join(", ")};
+  s.addEventListener("pointermove",lire);s.addEventListener("pointerdown",lire);
+  return E("div",{},s,lu);
+}
+
+function bougies(id){
+  const B=F().bougies[id],vs=B.v.filter(Boolean),W=360,H=230,dr=64,b=18;
+  if(!vs.length)return E("p",{class:"mut"},"Aucune bougie complète dans la fenêtre.");
+  let lo=Math.min(...vs.map(v=>v[2])),hi=Math.max(...vs.map(v=>v[1]));const m=(hi-lo)*.04||hi*.001;lo-=m;hi+=m;
+  const n=B.v.length,w=(W-dr)/n,Y=v=>6+(H-b-6)*(hi-v)/(hi-lo),s=G("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Bougies et niveaux de "+nom(id)});
+  const P=D.structure[id].pivots[S.niv],tags=[];
+  if(P)for(const[l,t]of[[P.sommets,"S"],[P.creux,"C"]])l.forEach((x,k)=>{if(x.prix<lo||x.prix>hi)return;const x0=Math.max(0,(x.formation_ms-B.t0)/B.pas*w);if(x.zone)s.append(G("rect",{x:x0,y:Y(x.zone[1]),width:Math.max(0,W-dr-x0),height:Math.max(1,Y(x.zone[0])-Y(x.zone[1])),fill:"var(--mut)","fill-opacity":.14}));s.append(G("line",{x1:x0,x2:W-dr,y1:Y(x.prix),y2:Y(x.prix),stroke:"var(--ink)","stroke-dasharray":t==="S"?"none":"4 3"}));tags.push([Y(x.prix),t+(k+1)+" "+px(x.prix)])});
+  B.v.forEach((v,i)=>{if(!v)return;const x=(i+.5)*w,c=v[3]>=v[0]?"var(--up)":"var(--dn)";s.append(G("line",{x1:x,x2:x,y1:Y(v[1]),y2:Y(v[2]),stroke:c}),G("rect",{x:x-Math.max(.6,w*.35),width:Math.max(1.2,w*.7),y:Y(Math.max(v[0],v[3])),height:Math.max(1,Math.abs(Y(v[0])-Y(v[3]))),fill:c}))});
+  tags.sort((a,b)=>a[0]-b[0]);let y=-9;for(const[t,x]of tags){y=Math.max(y+12,t+4);s.append(G("text",{x:W-dr+3,y,style:"font-size:9.5px;fill:var(--ink)"},x))}
+  s.append(G("text",{x:0,y:H-3},h(B.t0)),G("text",{x:W-dr,y:H-3,"text-anchor":"end"},h(B.t0+n*B.pas)));
+  return E("div",{},s,E("p",{class:"mut"},`Bougies de ${B.echelle}, bleu = hausse, rouge = baisse. S = sommet, C = creux (tirets), derniers confirmés en ${S.niv}, 1 = le plus ancien des deux. Bande grise = zone du niveau.`));
+}
+
+function qualite(){
+  const li=Object.entries(F().qualite).map(([i,q])=>E("tr",{},E("td",{},nom(i)+" "+place(D.instruments[i].panel).split(" ")[0]),...["analyse","reference"].map(k=>E("td",{class:"r num"},pc(q[k].part,1,false),q[k].statut==="QUALIFIE"?null:E("div",{class:"mut"},k==="analyse"?"hors classement":"référence insuffisante")))));
+  return E("details",{class:"c"},E("summary",{},"Qualité des données"),E("table",{},E("tr",{},E("th",{},"Actif"),E("th",{class:"r"},"Fenêtre"),E("th",{class:"r"},"Référence 7 j")),li),E("p",{class:"mut"},"Part des bougies avec transactions. Sous 95 %, l'actif sort du classement ou n'a pas de score."));
+}
+function frequences(P){
+  const M=[["HORIZON_FIXE","Durée fixe"],["SUITE_MEME_SIGNE","Suite de même sens"]],Q=P.frequences;
+  const li=M.flatMap(([m,t])=>ECH.filter(e=>Q[m][e]).map(e=>{const x=Q[m][e];return E("tr",{},E("td",{},t+" "+e),E("td",{class:"r num"},x.part==null?"non mesurable":pc(x.part,1,false)),E("td",{class:"r num"},fr(x.notables,0)+" / "+fr(x.mesurees,0)))}));
+  return E("details",{class:"c"},E("summary",{},"Part réelle qui passe le filtre"),E("table",{},E("tr",{},E("th",{},"Mesure"),E("th",{class:"r"},"Part"),E("th",{class:"r"},"Notables / mesurées")),li),E("p",{class:"mut"},"Comptée sur toute la fenêtre. Durée fixe : toutes les variations glissantes, donc très dépendantes entre elles. Suites : choisies pour leur sens constant, mais comparées à toutes les variations de même durée. Leur part ne se lit donc pas comme un hasard ordinaire."));
+}
+const duree=ms=>{const m=ms/6e4;return m<60?m+" min":m<1440?fr(Math.floor(m/60),0)+" h"+(m%60?" "+m%60:""):fr(m/1440,0)+" j"};
+function population(e,a){const s=a.scores,k=s.reference_au_moins_egales;return E("div",{class:"mut num"},`Percentile ${fr(s.rang*100,2)}. Au moins aussi fortes : ${fr(k,0)} sur ${fr(s.reference_effectif,0)} variations de ${duree(e.fin_ms-e.debut_ms)} en référence.`)}
+function comparaison(){
+  const l=F().places.map(c=>E("tr",{},E("td",{},nom(c.instruments[0])),E("td",{class:"r num"},pc(c.ecart_absolu_median,3,false)),E("td",{class:"r num"},pc(c.part_meme_sens,0,false)),E("td",{class:"r num"},c.heures_communes+"/"+c.heures_attendues)));
+  return l.length?E("details",{class:"c"},E("summary",{},"Contrôle avec Kraken spot"),E("table",{},E("tr",{},E("th",{},"Actif"),E("th",{class:"r"},"Écart médian"),E("th",{class:"r"},"Même sens"),E("th",{class:"r"},"Heures")),l),E("p",{class:"mut"},"Variations d'une heure comparées aux mêmes heures. Les deux places ne sont jamais mélangées.")):null;
+}
+
+const VUES={
+"Synthèse"(){
+  const P=F().panels[PRINCIPAL],T=P.trajectoire,f=T.points.at(-1),n=Object.keys(f.variations).length;
+  const tab=Object.entries(f.variations).sort((a,b)=>b[1]-a[1]).map(([i,v])=>{const y=(F().dynamique[i]||{})["1h"];return E("tr",{},E("td",{},E("button",{type:"button",style:"text-decoration:underline;padding:0 8px 0 0",on:()=>{S.actif=i;S.vue="Structure";dessiner(true)}},nom(i))),E("td",{class:"r"},val(v)),E("td",{class:"r"},y?ETAT[y.a_la_coupure.etat]:"hors classement"))});
+  const fort=P.episodes.inhabituels.slice(0,3);
+  return[carte(E("h2",{},`${place(PRINCIPAL)}, ${FEN[S.fen]}`),f.mediane==null?E("p",{},"Mouvement collectif inconnu."):E("p",{},"Médiane des ",String(n)," actifs : ",val(f.mediane),". ",E("span",{class:"num"},pc(f.part_hausse,0,false))," sont en hausse."),courbe(T)),
+  carte(E("h2",{},"Par actif"),E("table",{},E("tr",{},E("th",{},"Actif"),E("th",{class:"r"},"Variation"),E("th",{class:"r"},"Dernière heure")),tab),E("p",{class:"mut"},"« Dernière heure » compare la vitesse de l'heure écoulée à celle d'avant.")),
+  carte(E("h2",{},"Mouvements les plus inhabituels"),fort.length?E("ul",{},fort.map(e=>episode(e,P))):E("p",{class:"warn"},"Référence insuffisante : aucun score.")),qualite(),comparaison()]},
+"Mouvements"(){
+  const P=F().panels[S.panel],l=P.episodes[S.tri],t={recents:"Récents",amples:"Amples",inhabituels:"Inhabituels"};
+  return[seg("tri",Object.entries(t)),seg("panel",Object.keys(F().panels).sort((a,b)=>a===PRINCIPAL?-1:1).map(p=>[p,place(p)])),
+  carte(E("h2",{},`${l.length} sur ${fr(P.episodes.total,0)} épisodes notables`),l.length?E("ul",{},l.map(e=>episode(e,P))):E("p",{class:"warn"},"Référence insuffisante ou aucun mouvement notable."),E("p",{class:"mut"},"Notable = plus fort que 95 % des variations de même durée sur les 7 jours précédents. Le percentile situe un mouvement déjà choisi : ce n'est pas une probabilité."),P.non_classes.length?E("p",{class:"warn"},"Hors classement, données trop trouées : "+P.non_classes.map(nom).join(", ")):null),frequences(P)]},
+"Collectif"(){
+  const P=F().panels[S.panel],I=P.impulsions;const O=ECH.filter(e=>I[e]&&I[e].instants);if(!O.includes(S.ech))S.ech=O[0];
+  const B=I[S.ech];
+  const li=x=>E("li",{},E("details",{},E("summary",{style:"justify-content:space-between"},E("span",{class:"num",style:"flex:1"},h(x.debut_ms)),val(x.mediane,S.ech==="1m"?4:2)),
+    E("p",{class:"mut num"},`n° ${x.rang_brut} sur ${fr(B.instants,0)} variations · ${pc(x.part_hausse,0,false)} en hausse, ${pc(x.part_baisse,0,false)} en baisse · ${x.observes}/${x.attendus} actifs · dispersion ${pc(x.dispersion_mad,2,false)}`),
+    (m=>x.classement.map(c=>{const b=E("b",{class:c.contribution<0?"n":""});b.style.width=Math.abs(c.contribution||0)/m*50+"%";return E("div",{class:"bar"},E("span",{},nom(c.instrument)),E("i",{},b),E("span",{class:"num"},pc(c.variation)))}))(Math.max(...x.classement.map(c=>Math.abs(c.contribution||0)))||1),E("p",{class:"mut"},"Barre : part de chaque actif dans le mouvement total, la plus grande servant d'échelle.")));
+  return[seg("panel",Object.keys(F().panels).sort((a,b)=>a===PRINCIPAL?-1:1).map(p=>[p,place(p)])),seg("ech",O.map(e=>[e,e])),
+  B.reference?E("p",{class:"warn"},"Référence insuffisante à cette échelle : rangs dans la fenêtre seulement."):null,
+  carte(E("h2",{},"Plus fortes hausses médianes"),E("ul",{},B.hausses.map(li))),carte(E("h2",{},"Plus fortes baisses médianes"),E("ul",{},B.baisses.map(li))),E("p",{class:"mut"},"Heure de début, UTC. Chaque actif pèse autant qu'un autre.")]},
+"Structure"(){
+  const rang=i=>(D.structure[i].panel===PRINCIPAL?0:100)+(ORDRE.indexOf(nom(i))+1||50),ids=Object.keys(D.structure).sort((a,b)=>rang(a)-rang(b));S.actif=S.actif||ids.find(i=>nom(i)==="BTC")||ids[0];
+  const X=D.structure[S.actif],es=Object.keys(X.pivots);if(!es.includes(S.niv))S.niv="1h";const P=X.pivots[S.niv];
+  const lab=i=>nom(i)+(X&&D.structure[i].panel!==PRINCIPAL?" Kraken":"");
+  const niv=(t,x)=>E("li",{},E("div",{class:"l"},E("b",{},t),E("span",{class:"num"},px(x.prix))),E("div",{class:"l mut num"},E("span",{},NIV[x.etat]),E("span",{},"distance "+pc(x.distance))),E("div",{class:"mut num"},"Extrême : "+(x.extreme?"entre "+h(x.extreme.debut_ms)+" et "+h(x.extreme.fin_ms).slice(6):"heure inconnue")),E("div",{class:"mut num"},"Bougie close : "+h(x.formation_ms)),E("div",{class:"mut num"},"Confirmé : "+(x.confirmation_ms?h(x.confirmation_ms):"pas encore")),x.visites==null?null:E("div",{class:"mut num"},bilan(x)));
+  const C={PLUS_HAUT:"plus haut que le précédent",PLUS_BAS:"plus bas que le précédent",EGAL:"égal au précédent"};
+  const bloc=(t,k)=>[E("h3",{},t+(P[k+"_comparaison"]?" : dernier "+C[P[k+"_comparaison"]]:"")),E("ul",{},P[k].slice().reverse().map((x,i)=>niv(i?"Précédent":"Dernier confirmé",x)),P[k+"_provisoires"].map(x=>niv("Provisoire",x)))];
+  const ext=(t,x)=>[E("h3",{},t),x.niveaux.length?E("ul",{},x.niveaux.map(y=>niv(y.genre.endsWith("SOMMET")?"Plus haut":"Plus bas",y))):E("p",{class:"warn"},"Données insuffisantes."),x.niveaux.length&&!x.complet?E("p",{class:"warn"},"Des bougies manquent : un prix plus éloigné a pu exister."):null];
+  const Z=X.zones[S.fen][S.niv];
+  return[seg("actif",ids.map(i=>[i,lab(i)]),"seg wrap"),
+  carte(E("div",{class:"l"},E("h2",{},lab(S.actif)),E("span",{class:"num"},px(X.dernier_prix))),bougies(S.actif),E("table",{},E("tr",{},E("th",{},"Durée"),E("th",{class:"r"},"Avant"),E("th",{class:"r"},"Après"),E("th",{class:"r"},"État")),ECH.filter(e=>X.dynamique[e]).map(e=>[e,X.dynamique[e]]).map(([e,y])=>E("tr",{},E("td",{},e),E("td",{class:"r num"},pc(y.variation_avant)),E("td",{class:"r num"},pc(y.variation_apres)),E("td",{class:"r"},ETAT[y.etat]))))),
+  seg("niv",es.map(e=>[e,"Niveaux "+e])),carte(E("h2",{},"Sommets et creux, "+S.niv),bloc("Sommets","sommets"),bloc("Creux","creux")),
+  carte(E("h2",{},"Zones de réaction, "+FEN[S.fen]),Z.zones.length?E("ul",{},Z.zones.slice(0,5).map(z=>niv(`${z.sommets} sommet${z.sommets>1?"s":""}, ${z.creux} creux`,z.ancre))):E("p",{},"Aucune zone touchée par deux retournements confirmés."),E("p",{class:"mut"},"Un prix aléatoire produit aussi des zones : elles décrivent, elles ne prédisent pas.")),
+  carte(E("h2",{},"Extrêmes"),ext("Fenêtre de "+FEN[S.fen],X.extremes[S.fen]),ext("Veille UTC",X.veille)),
+  X.ouvertures.sauts_observables?null:E("p",{class:"mut"},"Ici, chaque bougie ouvre au prix de clôture de la précédente. Un saut de prix est donc invisible : certains franchissements peuvent en cacher un."),
+  E("p",{class:"mut"},"Les bougies ne permettent pas de conclure à une absorption.")]}
+};
+const pl=(n,t)=>n+" "+(n>1?t.replace(/( |$)/g,"s$1"):t);
+function bilan(x){const r=x.reactions,l=[x.visites?pl(x.visites,"visite")+" : "+pl(r.REJET,"rejet")+", "+pl(r.FRANCHISSEMENT,"franchissement"):"aucune visite observée"];if(x.sauts_sans_contact)l.push(pl(x.sauts_sans_contact,"saut")+" sans contact");if(x.indetermines)l.push(pl(x.indetermines,"passage indéterminé"));if(x.bougies_manquantes)l.push(pl(x.bougies_manquantes,"bougie manquante"));return l.join(" · ")}
+function episode(e,P){const a=P.ancres[e.ancre];return E("li",{},E("div",{class:"l"},E("b",{},nom(e.instrument)),val(e.variation)),E("div",{class:"l mut num"},E("span",{},h(e.debut_ms)+" → "+(h(e.fin_ms).slice(0,5)===h(e.debut_ms).slice(0,5)?h(e.fin_ms).slice(6):h(e.fin_ms))),E("span",{},"×\u00a0"+fr(e.empirique,1)+"\u00a0la\u00a0normale")),E("div",{class:"l mut num"},E("span",{},px(a.prix_debut)+" → "+px(a.prix_fin)),E("span",{},a.en_cours?"en cours":a.debut_tronque?"commencé avant":"")),population(e,a))}
+function dessiner(haut){
+  document.getElementById("fen").replaceChildren(...Object.keys(D.fenetres).sort((a,b)=>a-b).map(f=>E("button",{type:"button","aria-pressed":String(S.fen===f),on:()=>{S.fen=f;dessiner()}},FEN[f])));
+  document.getElementById("vues").replaceChildren(...Object.keys(VUES).map(v=>E("button",{type:"button","aria-current":S.vue===v?"page":false,on:()=>{S.vue=v;dessiner(true)}},v)));
+  document.getElementById("vue").replaceChildren(...VUES[S.vue]().filter(Boolean));if(haut)scrollTo(0,0);
+}
+const retro=Object.values(D.instruments).some(i=>i.disponibilite==="RETROSPECTIVE");
+document.getElementById("sous").textContent=`Arrêtée au ${h(D.coupure)} UTC. Description du passé, sans prévision.`+(retro?" Bougies relues après coup.":"");
+document.getElementById("pied").textContent="Empreintes : "+D.empreintes.map(x=>x.slice(0,12)).join(" · ");
+dessiner();
+</script>
+</body>
+</html>

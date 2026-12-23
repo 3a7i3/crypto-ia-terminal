@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from research.decision_lab.canonical import encode
-from research.ex_mkt_03 import laboratoire, lecture_mexc, resume
+from research.ex_mkt_03 import laboratoire, lecture_mexc, page, resume, structure
+from research.ex_mkt_03.mouvements import Parametres
 from research.ex_mkt_03.series import lire_lot_kraken, lire_lot_mexc
 
 DEPOT = Path(__file__).resolve().parents[2]
@@ -48,11 +49,18 @@ def main(argv=None) -> int:
             print(f)
         return 0
     lots = [lire_lot_mexc(f) for f in x.mexc] + [lire_lot_kraken(f) for f in x.kraken]
-    doc = laboratoire.calculer(lots, x.coupure * 1000)
+    d = x.coupure * 1000
+    doc = laboratoire.calculer(lots, d)
+    niveaux = structure.calculer(lots, d)
+    series = laboratoire.series_a(lots, d, Parametres(), laboratoire.FENETRES_H)
     x.sortie.mkdir(parents=True, exist_ok=True)
     (x.sortie / "historique.json").write_bytes(encode(doc))
     (x.sortie / "historique.md").write_text(resume.resumer(doc), encoding="utf-8")
-    print(doc["empreinte"])
+    (x.sortie / "structure.json").write_bytes(encode(niveaux))
+    (x.sortie / "page.html").write_text(
+        page.rendre(doc, niveaux, series), encoding="utf-8"
+    )
+    print(doc["empreinte"], niveaux["empreinte"])
     return 0
 
 
