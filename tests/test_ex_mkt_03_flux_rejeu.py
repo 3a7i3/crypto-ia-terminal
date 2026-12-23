@@ -386,10 +386,10 @@ def _capture(conn):  # noqa: F811
     """Messages MEXC simules -> connecteur -> lignes JSONL, comme un collecteur."""
     snapshot = lambda *_: _snapshot()  # noqa: E731
     books, book_facts, _ = _collect(
-        conn, "stream_orderbook", _rows("mexc_ws_depth.jsonl")[:5], snapshot=snapshot
+        conn, "stream_orderbook", _rows("mexc_ws_depth.ndjson")[:5], snapshot=snapshot
     )
     trades, trade_facts, _ = _collect(
-        conn, "stream_trades", _rows("mexc_ws_deals.jsonl")
+        conn, "stream_trades", _rows("mexc_ws_deals.ndjson")
     )
     events = [MarketEvent.from_orderbook(b) for b in books]
     events += [MarketEvent.from_trade(t) for t in trades]

@@ -128,7 +128,7 @@ def test_les_jeux_de_donnees_correspondent_a_leurs_empreintes():
 
 
 def test_b2_b3_b9_b10_flux_de_transactions(conn):
-    trades, facts, ws = _collect(conn, "stream_trades", _rows("mexc_ws_deals.jsonl"))
+    trades, facts, ws = _collect(conn, "stream_trades", _rows("mexc_ws_deals.ndjson"))
 
     assert json.loads(ws.sent[0])["param"]["compress"] is False
     # Lot remis dans l'ordre, transaction seule lue, identifiants natifs.
@@ -215,7 +215,7 @@ def test_transaction_inexploitable_refusee_et_signalee(conn, changes, reason):
 
 def test_message_illisible_est_une_perte_demontree(conn):
     trades, facts, _ = _collect(
-        conn, "stream_trades", ["{tronque", _rows("mexc_ws_deals.jsonl")[2]]
+        conn, "stream_trades", ["{tronque", _rows("mexc_ws_deals.ndjson")[2]]
     )
     assert len(trades) == 1
     assert ("LOSS", "UNREADABLE_MESSAGE") in [(f.kind, f.reason) for f in facts]
@@ -336,7 +336,7 @@ def _snapshot() -> dict:
 
 
 def _increments() -> list[dict]:
-    return [row["data"] for row in _rows("mexc_ws_depth.jsonl")]
+    return [row["data"] for row in _rows("mexc_ws_depth.ndjson")]
 
 
 def test_colonne_deux_baisse_de_la_quantite_executee():
@@ -426,7 +426,7 @@ def test_tampon_d_attente_borne():
 
 
 def _depth_rows() -> list[dict]:
-    return _rows("mexc_ws_depth.jsonl")
+    return _rows("mexc_ws_depth.ndjson")
 
 
 def test_b12_un_doublon_ne_publie_rien(conn):

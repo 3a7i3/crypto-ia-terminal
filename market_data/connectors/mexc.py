@@ -41,7 +41,6 @@ from market_data.models import (
     NormalizedOrderBook,
     NormalizedTrade,
 )
-from observability.market_flow.trades import SideConvention
 
 _BASE = "https://contract.mexc.com/api/v1/contract"
 # Endpoint WS Futures MEXC : l'ancien /ws redirige desormais vers une page
@@ -63,11 +62,8 @@ _MAX_SNAPSHOT_DELAY_S = 30.0
 
 # T : 1 = achat, 2 = vente. La documentation MEXC ne dit pas s'il s'agit du taker.
 # La comparaison avec le carnet le soutient, sans l'attester.
-MEXC_SIDE = SideConvention(
-    mapping=(("1", "BUY"), ("2", "SELL")),
-    attested=False,
-    evidence_ref="docs/contracts/EX_MKT_03_FLUX.md#sens-agresseur",
-)
+_SIDES = {"1": "buy", "2": "sell"}
+_SIDE_BASIS = "UNATTESTED"
 _SELF_TRADE = {"1": True, "2": False}
 
 _TF_MS = {
@@ -440,7 +436,6 @@ class MEXCFuturesConnector(BaseConnector):
         if contracts is None or contracts <= 0:
             raise DealRefusal("INVALID_QUANTITY")
         spec = self._spec_for(sym)
-        side = MEXC_SIDE.aggressor(None if deal.get("T") is None else str(deal["T"]))
         flag = None if deal.get("M") is None else str(deal["M"])
         native_id = deal.get("i")
         return NormalizedTrade(
@@ -449,7 +444,7 @@ class MEXCFuturesConnector(BaseConnector):
             timestamp_ms=source_time_ms(deal.get("t")),
             price=float(price),
             size=self._contract_to_base(sym, contracts, float(price)),
-            side=side.lower() if side in ("BUY", "SELL") else UNKNOWN_SIDE,
+            side=_SIDES.get(str(deal.get("T")), UNKNOWN_SIDE),
             trade_id="" if native_id is None else str(native_id),
             raw=deal,
             raw_qty=_text(contracts),
@@ -462,7 +457,7 @@ class MEXCFuturesConnector(BaseConnector):
             ),
             contract_source=spec.source,
             contract_fetched_at_ms=spec.fetched_at_ms,
-            side_basis="ATTESTED" if MEXC_SIDE.attested else "UNATTESTED",
+            side_basis=_SIDE_BASIS,
             self_trade=_SELF_TRADE.get(flag) if flag is not None else None,
             self_trade_raw=flag,
             subscription_mode=mode,

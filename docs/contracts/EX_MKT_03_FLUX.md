@@ -56,7 +56,8 @@ Un silence donne `NO_TRADE_RECEIVED_ON_LIVE_CONNECTION` ou `SILENCE_NOT_ATTESTED
 ## 5. Calculs
 
 - Fenêtres `[début, fin)` alignées sur l'époque UTC ; vides résumées ; première et dernière marquées partielles.
-- Sommes en décimal exact. `build_bars` (`observability/market_flow/trades.py`) sert de juge indépendant dans les tests.
+- Sommes en décimal exact. `build_bars` (`observability/market_flow/trades.py`) sert de juge indépendant dans les tests
+  seulement : ce paquet reste isolé, `market_data/` ne l'importe pas.
 - Absorption, balayage et murs : aucun seuil par défaut. Sans seuil, `THRESHOLD_NOT_CONFIGURED`, et les mesures
   descriptives continuent. Une détection est un `CANDIDATE`.
 - Un mur disparu est `undetermined` sauf carnet contigu, profondeur suffisante et transactions présentes. Même alors,

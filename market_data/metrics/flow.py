@@ -24,14 +24,40 @@ from __future__ import annotations
 import statistics
 from collections import deque
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import (
+    Clamped,
+    Context,
+    Decimal,
+    DivisionByZero,
+    Inexact,
+    InvalidOperation,
+    Overflow,
+    Rounded,
+    Subnormal,
+    Underflow,
+)
 from typing import Optional
 
 from market_data.models import NormalizedOrderBook, NormalizedTrade
-from observability.market_flow.exact import EXACT
 
 NO_THRESHOLD = "THRESHOLD_NOT_CONFIGURED"
 CANDIDATE = "CANDIDATE"
+# Un resultat est exact ou leve une exception : jamais arrondi en silence.
+EXACT = Context(
+    prec=1000,
+    Emax=999_999,
+    Emin=-999_999,
+    traps=[
+        Inexact,
+        Rounded,
+        InvalidOperation,
+        DivisionByZero,
+        Overflow,
+        Underflow,
+        Subnormal,
+        Clamped,
+    ],
+)
 _ZERO = Decimal(0)
 _BPS = Decimal(10_000)
 
