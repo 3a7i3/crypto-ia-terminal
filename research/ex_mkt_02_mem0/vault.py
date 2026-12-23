@@ -5,7 +5,7 @@ Layout of a vault root (created by ``init``, never a default path, never inside 
     objects/<hh>/<sha256>      exact bytes of every original (archive, bundle manifest, each file), mode 0400
     accessions/<seq>.json      one immutable record per accepted bundle, chained by ``predecessor_sha256``
     writer.lock                exclusive flock of the single writer
-    tmp/                       same-filesystem temporaries; a leftover is an orphan, never an object
+    tmp/                       same-filesystem temporaries; a leftover is an orphan, never an object nor an accession
 
 An accession is the only authority. Its ``t_known_ms`` (vault host wall clock at acceptance) is the knowledge
 time used by every as-of recompute: it is later than the real availability, never earlier. A bundle is accepted
@@ -27,6 +27,7 @@ import os
 import re
 import tarfile
 import time
+import uuid
 from pathlib import Path
 
 VAULT_SCHEMA = "cat-mem0-vault/1"
@@ -321,13 +322,24 @@ class Vault:
         if target.exists():
             self.read_object(digest)          # an existing proof is re-verified, never rewritten
             return digest
-        target.parent.mkdir(mode=0o700, exist_ok=True)
-        tmp = self.root / "tmp" / f"{digest}.{os.getpid()}"
-        _write_new(tmp, data, 0o400)
-        os.link(tmp, target)
-        tmp.unlink()
-        _fsync_dir(target.parent)
+        if not target.parent.is_dir():
+            target.parent.mkdir(mode=0o700, exist_ok=True)
+            _fsync_dir(target.parent.parent)
+        self._publish(target, data)
         return digest
+
+    def _publish(self, target, data):
+        """GPT-MEM1-04: a proof appears whole or not at all, and never replaces one. The bytes are written, set
+        read-only and synced under ``tmp/``, then linked: ``link`` refuses an existing name. A killed process leaves
+        at most an orphan in ``tmp/``, which nothing reads and nothing deletes."""
+        tmp = self.root / "tmp" / f"{target.name}.{uuid.uuid4().hex}"
+        tmp.parent.mkdir(mode=0o700, exist_ok=True)    # a vault restored from its mirror has none
+        _write_new(tmp, data, 0o400)
+        try:
+            os.link(tmp, target)
+        finally:
+            tmp.unlink()
+        _fsync_dir(target.parent)
 
     # accessions ---------------------------------------------------------------------------------------
     def accessions(self):
@@ -338,6 +350,8 @@ class Vault:
             if f.name != f"{i:08d}.json":
                 raise Refusal(CHAIN_BROKEN, f"SEQUENCE_GAP_AT:{i}")
             raw = f.read_bytes()
+            if incomplete(raw):
+                raise Refusal(CHAIN_BROKEN, f"ACCESSION_INCOMPLETE:{i}:{len(raw)}_BYTES")
             rec = strict_json(raw, CHAIN_BROKEN)
             if rec.get("schema") != ACCESSION_SCHEMA or rec.get("seq") != i:
                 raise Refusal(CHAIN_BROKEN, f"ACCESSION_HEADER:{i}")
@@ -407,8 +421,10 @@ class Vault:
                    "t_known_ms": t_known, "t_known_basis": T_KNOWN_BASIS, "nature": self.nature,
                    "bundle": bundle_ref, "items": plan, "unchanged": unchanged}
             raw = canonical(rec)
-            _write_new(self.root / "accessions" / f"{rec['seq']:08d}.json", raw, 0o400)
-            _fsync_dir(self.root / "accessions")
+            try:
+                self._publish(self.root / "accessions" / f"{rec['seq']:08d}.json", raw)
+            except FileExistsError:                # another writer despite the lock: its accession stays as it is
+                raise Refusal(WRITER_BUSY, f"ACCESSION_ALREADY_PUBLISHED:{rec['seq']}") from None
             return {"status": "ACCEPTED", "seq": rec["seq"], "sha256": sha256(raw), "t_known_ms": t_known,
                     "items": [(i["key"], i["change"]) for i in plan], "unchanged": unchanged}
 
@@ -550,17 +566,22 @@ def _named_objects(rec):
     return out + [it["sha256"] for it in rec["items"]]
 
 
+def incomplete(raw):
+    """Bytes that cannot be a whole accession: empty, or cut before the last brace of its canonical JSON."""
+    return not raw.endswith(b"}")
+
+
 def _write_new(path, data, mode):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
+            os.fchmod(f.fileno(), mode)            # before the sync: the read-only mode is as durable as the bytes
             os.fsync(f.fileno())
     except BaseException:
         Path(path).unlink(missing_ok=True)
         raise
-    os.chmod(path, mode)
 
 
 def _fsync_dir(path):

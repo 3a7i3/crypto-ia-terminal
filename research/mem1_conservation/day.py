@@ -171,6 +171,8 @@ def read_chain(store):
         raw = store.read(name)
         if name != accession_name(len(shas) + 1):
             return shas, records, "LINK_LOST"
+        if vlt.incomplete(raw):
+            return shas, records, "LINK_INCOMPLETE"
         try:
             rec = vlt.strict_json(raw, vlt.CHAIN_BROKEN)
         except Refusal:
