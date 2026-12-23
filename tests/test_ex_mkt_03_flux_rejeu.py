@@ -36,9 +36,18 @@ from tests.test_ex_mkt_03_flux_connecteur import (  # noqa: F401 (conn : fixture
 S0 = 1_700_000_000_000 - 1_700_000_000_000 % 60_000
 
 
+# Provenance d'une conversion prouvee : fiche de la source, recue avant l'evenement.
+SPEC = dict(
+    conversion="OK",
+    contract_size="0.0001",
+    contract_source="api",
+    contract_fetched_at_ms=S0 - 3_600_000,
+)
+
+
 def _t(ts, tid="", price=100.0, size=1.0, side="buy", **extra) -> dict:
     # Une ligne sans heure de reception n'est plus qualifiee : la dire recue.
-    extra.setdefault("received_ms", None if ts is None else S0 + ts)
+    extra = {**SPEC, "received_ms": None if ts is None else S0 + ts, **extra}
     trade = NormalizedTrade(
         extra.pop("exchange", "mexc"),
         extra.pop("symbol", "BTCUSDT"),

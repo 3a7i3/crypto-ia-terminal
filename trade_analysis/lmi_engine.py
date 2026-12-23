@@ -22,13 +22,24 @@ from __future__ import annotations
 from collections import deque
 from typing import AsyncGenerator, Callable, Iterator, Optional
 
-from market_data.exact import is_lossless
 from market_data.models import (
     MarketEvent,
     NormalizedCoverage,
     NormalizedOrderBook,
     NormalizedTrade,
     market_identity,
+)
+from market_data.quality import (
+    ORDER_BROKEN,
+    DoubtLog,
+    disqualifying,
+    family,
+    is_contradictory,
+    overall,
+    same_contract_size,
+    trade_doubts,
+    trade_fingerprint,
+    unavailable,
 )
 from trade_analysis.flow_analyzer import FlowAnalyzer
 from trade_analysis.liquidity_tracker import LiquidityTracker
@@ -46,6 +57,40 @@ from trade_analysis.resistance_meter import ResistanceMeter
 # Au-dela, la derniere mesure du carnet n'est plus celle du moment.
 MAX_LIQUIDITY_AGE_MS = 5_000
 _MEASURES = 512  # mesures gardees pour un repli, toutes plus jeunes que 5 s
+
+# Montants faux ou manquants : les seuils sont en USD, donc aucun etat.
+_NO_STATE = frozenset(
+    {
+        "CONVERSION_CONTRADICTION",
+        "TRADE_CONVERSION_DEGRADED",
+        "TRADE_PRECISION_LOSS",
+        "UNCONVERTED_TRADES",
+    }
+)
+# Meme regle pour un carnet refuse a cause de ses quantites.
+_BAD_BOOK = ("BOOK_CONVERSION_", "BOOK_PRECISION_LOSS")
+# Defauts de la collecte : ils touchent aussi la liquidite.
+_WIDE = frozenset(
+    {
+        "CONFLICTING_TRADES",
+        "TRADE_DISCONNECTED",
+        "TRADE_LOSS",
+        "UNTIMED_TRADES",  # peut appartenir a n'importe quel instant
+        ORDER_BROKEN,
+    }
+)
+
+
+def _state_family(families: dict[str, dict]) -> dict:
+    """Un etat combine toutes les autres mesures publiees."""
+    return family(
+        {
+            reason
+            for name, f in families.items()
+            if name != "state" and f["status"] != "UNAVAILABLE"
+            for reason in f["reasons"]
+        }
+    )
 
 
 class LMIEngine:
@@ -103,9 +148,11 @@ class LMIEngine:
         self._broken: Optional[tuple] = None  # (marche, epoque) rompus
         self._last_trade: Optional[NormalizedTrade] = None
         self._field_trade: Optional[NormalizedTrade] = None  # celle du dernier flux
-        self._doubts: dict[str, int] = {}  # motif -> derniere heure concernee
+        self._market: Optional[tuple] = None
+        self._log = DoubtLog()  # note a l'arrivee, jamais a la publication
+        self._seen: dict[str, tuple[bytes, int]] = {}  # identifiant -> faits, heure
+        self._previous_field_ms: Optional[int] = None  # base de l'acceleration
         self._received: Optional[int] = None
-        self._disorder_ms: Optional[int] = None
         self._last_resistance: Optional[MarketResistance] = None
         self._reference_price: Optional[float] = None
         self._current_price: Optional[float] = None
@@ -137,14 +184,19 @@ class LMIEngine:
         return None
 
     def _on_trade(self, trade: NormalizedTrade) -> Optional[PressureField]:
-        if trade.timestamp_ms is None or trade.size is None:
-            # Heure source ou conversion inconnue : comptee, jamais inventee.
-            self._skipped_trades += 1
-            return None
-        if self._last_trade is not None and (
-            market_identity(self._last_trade) != market_identity(trade)
-        ):
+        if self._market not in (None, market_identity(trade)):
             self._new_market()
+        self._market = market_identity(trade)
+        refusal = self._refusal(trade)
+        if refusal:
+            # Comptee, jamais inventee ; les mesures savent qu'il en manque une.
+            self._skipped_trades += 1
+            self._note(trade.timestamp_ms, refusal)
+            return None
+        if self._is_repeated(trade):
+            return None
+        if self._last_trade is None:
+            self._log.settle(trade.timestamp_ms)
         self._last_trade = trade
         self._on_reception(trade.received_ms, trade.timestamp_ms)
         # Garder la derniere mesure anterieure : son age dit pourquoi elle ne
@@ -152,13 +204,9 @@ class LMIEngine:
         oldest = trade.timestamp_ms - MAX_LIQUIDITY_AGE_MS
         while len(self._measures) > 1 and self._measures[1].timestamp_ms < oldest:
             self._measures.popleft()
-        if trade.conversion == "DEGRADED":
-            self._doubts["TRADE_CONVERSION_DEGRADED"] = trade.timestamp_ms
-        if not (
-            is_lossless(trade.price, trade.price_exact)
-            and is_lossless(trade.size, trade.size_exact)
-        ):
-            self._doubts["TRADE_PRECISION_LOSS"] = trade.timestamp_ms
+        doubts = trade_doubts(trade)
+        if doubts:
+            self._note(trade.timestamp_ms, *doubts)
         self._current_price = trade.price
         if self._reference_price is None:
             self._reference_price = trade.price
@@ -167,6 +215,8 @@ class LMIEngine:
 
         flow = self._flow.update(trade)
         if flow:
+            if self._last_flow is not None:
+                self._previous_field_ms = self._last_flow.timestamp_ms
             self._last_flow = flow
             self._field_trade = trade
 
@@ -181,12 +231,55 @@ class LMIEngine:
             return self._build_field(trade)
         return None
 
+    @staticmethod
+    def _refusal(trade: NormalizedTrade) -> str:
+        """Pourquoi une transaction n'entre dans aucune mesure, ou ""."""
+        if is_contradictory(trade):
+            return "CONVERSION_CONTRADICTION"
+        if trade.size is None:
+            return "UNCONVERTED_TRADES"
+        if trade.timestamp_ms is None:
+            return "UNTIMED_TRADES"
+        return ""
+
+    def _note(self, ts: Optional[int], *reasons: str) -> None:
+        """Inscrit un doute, date au plus tard de ce qu'il peut toucher."""
+        last = self._last_trade.timestamp_ms if self._last_trade else None
+        known = [t for t in (ts, last) if t is not None]
+        self._log.note(reasons, max(known, default=None))
+        if ts is None:
+            ts = last
+        if ts is not None:
+            self._liquidity.on_doubt(ts, reasons)
+
+    @property
+    def _horizon_ms(self) -> int:
+        return max(self._flow.window_ms, self._resistance.window_ms)
+
+    def _is_repeated(self, trade: NormalizedTrade) -> bool:
+        """Meme identifiant : deja comptee. D'autres faits sont un conflit."""
+        if not trade.trade_id:
+            return False
+        oldest = trade.timestamp_ms - self._horizon_ms
+        while self._seen:
+            first = next(iter(self._seen))
+            if self._seen[first][1] >= oldest:
+                break
+            del self._seen[first]
+        facts = trade_fingerprint(trade)
+        known = self._seen.setdefault(trade.trade_id, (facts, trade.timestamp_ms))[0]
+        if known is facts:
+            return False
+        if known != facts:
+            self._note(trade.timestamp_ms, "CONFLICTING_TRADES")
+        return True
+
     def _on_reception(self, received: Optional[int], ts: int) -> None:
         """Des donnees fournies hors de leur ordre de reception le disent."""
         if received is None:
             return
         if self._received is not None and received < self._received:
-            self._disorder_ms = ts
+            self._log.note([ORDER_BROKEN], ts)
         self._received = max(received, self._received or 0)
 
     def _new_market(self) -> None:
@@ -203,8 +296,9 @@ class LMIEngine:
         )
         self._liquidity.forget_trades()
         self._last_flow = self._last_resistance = self._field_trade = None
-        self._reference_price = None
-        self._doubts.clear()
+        self._reference_price = self._previous_field_ms = self._last_trade = None
+        self._log.clear()
+        self._seen.clear()
 
     def _invalidate(self, reason: str) -> None:
         """Rupture : la mesure, son historique et le carnet precedent tombent."""
@@ -229,8 +323,7 @@ class LMIEngine:
             self._book = None
             self._invalidate(f"{fact.kind}:{fact.reason}" if fact.reason else fact.kind)
         elif fact.channel == "trade" and fact.kind in ("LOSS", "DISCONNECTED"):
-            if self._last_trade is not None:
-                self._doubts[f"TRADE_{fact.kind}"] = self._last_trade.timestamp_ms
+            self._note(None, f"TRADE_{fact.kind}")
 
     def _on_book(self, book: NormalizedOrderBook) -> None:
         refusal = self._liquidity.refusal(book)
@@ -254,6 +347,9 @@ class LMIEngine:
                 and book.last_version <= before.last_version
             ):
                 return  # en retard ou deja vu : la mesure en cours reste
+            elif not same_contract_size(before, book):
+                # Les quantites des deux carnets ne sont pas dans la meme unite.
+                self._invalidate("CONTRACT_SIZE_CHANGED")
         self._book = book
         measure = self._liquidity.on_book(book)
         if measure is None:
@@ -288,42 +384,40 @@ class LMIEngine:
             return measure, "FALLBACK" if rank else "CURRENT", ""
         return None, "UNAVAILABLE", reason
 
-    def _doubts_at(self, ts: int) -> list[str]:
-        """Doutes sur les transactions encore presentes dans une fenetre."""
-        horizon = max(self._flow.window_ms, self._resistance.window_ms)
-        return sorted(r for r, seen in self._doubts.items() if seen >= ts - horizon)
+    def _families(self, ts: int, liq: Optional[LiquidityDynamics]) -> dict[str, dict]:
+        """Statut de chaque famille, selon les donnees dont elle depend encore."""
+        flow = self._log.since(ts - self._horizon_ms)
+        # L'acceleration compare au debit du champ precedent : sa fenetre aussi.
+        previous = ts if self._previous_field_ms is None else self._previous_field_ms
+        families = {
+            "flow": family(flow),
+            "acceleration": family(self._log.since(previous - self._horizon_ms)),
+        }
+        if liq is not None:
+            families["liquidity"] = family((flow & _WIDE).union(liq.doubts))
+        return families
 
     def _classify(
         self, trade: NormalizedTrade, price_change: float
     ) -> tuple[Optional[LiquidityDynamics], dict, tuple]:
         """Seul chemin vers un etat : champ emis et ``last_state`` le partagent."""
         liq, status, reason = self._liquidity_at(trade)
-        doubts = self._doubts_at(trade.timestamp_ms)
+        families = self._families(trade.timestamp_ms, liq)
         result = classify_state(
             self._last_flow, liq, self._last_resistance, price_change
         )
-        blocking = {"TRADE_CONVERSION_DEGRADED", "TRADE_PRECISION_LOSS"}
-        if blocking & set(doubts):
-            # Les seuils sont en USD : aucun etat sur des montants douteux.
+        doubts = {r for f in families.values() for r in f["reasons"]}
+        if doubts & _NO_STATE or reason.startswith(_BAD_BOOK):
             result = (None, None, result[2])
-        conversion = trade.conversion or "UNKNOWN"
-        if "TRADE_CONVERSION_DEGRADED" in doubts:
-            conversion = "DEGRADED"
-        if liq is not None and (liq.conversion or "UNKNOWN") != "OK":
-            doubts.append("BOOK_CONVERSION_UNKNOWN")
         if liq is None:
-            attested = trade.received_ms is not None
+            families["liquidity"] = unavailable(reason)
+        if result[0] is None:
+            families["state"] = unavailable(reason or "NO_STATE")
         else:
-            attested = None not in (trade.received_ms, liq.available_ms)
-        horizon = trade.timestamp_ms - self._flow.window_ms
-        if self._disorder_ms is not None and self._disorder_ms >= horizon:
-            attested = False
-        if doubts:
-            scientific = "NOT_QUALIFIED"
-        elif not attested or conversion != "OK":
-            scientific = "DESCRIPTIVE_ONLY"
-        else:
-            scientific = "QUALIFIED_WITH_RESERVATIONS"
+            families["state"] = _state_family(families)
+        conversion = trade.conversion or "UNKNOWN"
+        if "TRADE_CONVERSION_DEGRADED" in families["flow"]["reasons"]:
+            conversion = "DEGRADED"
         details = {
             "liquidity_status": status,
             "liquidity_reason": reason,
@@ -336,9 +430,8 @@ class LMIEngine:
                     "trades": conversion,
                     "book": None if liq is None else liq.conversion or "UNKNOWN",
                 },
-                "causality": "ATTESTED" if attested else "NOT_ATTESTED",
-                "scientific": scientific,
-                "reasons": doubts,
+                **overall(families),
+                "reasons": disqualifying(families),
             },
         }
         return liq, details, result

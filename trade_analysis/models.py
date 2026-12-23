@@ -139,6 +139,7 @@ class LiquidityDynamics:
     # utilises. None si une reception est inconnue.
     available_ms: Optional[int] = None
     conversion: str = ""  # la moins sure des deux conversions
+    doubts: tuple[str, ...] = ()  # carnets compares et transactions deduites
 
     def as_dict(self) -> dict:
         return {
@@ -148,6 +149,7 @@ class LiquidityDynamics:
             "epoch": self.epoch,
             "available_ms": self.available_ms,
             "conversion": self.conversion or "UNKNOWN",
+            "doubts": list(self.doubts),
             "timestamp_ms": self.timestamp_ms,
             "bid_added_usd": round(self.bid_added_usd, 2),
             "bid_removed_usd": round(self.bid_removed_usd, 2),

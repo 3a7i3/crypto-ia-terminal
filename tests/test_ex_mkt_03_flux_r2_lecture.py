@@ -34,16 +34,26 @@ from market_data.models import (
 from market_data.replay_engine import ReplayEngine
 
 H = 1_700_000_040_000
+# Provenance d'une conversion prouvee : fiche de la source, recue avant l'evenement.
+SPEC = dict(
+    conversion="OK",
+    contract_size="0.0001",
+    contract_source="api",
+    contract_fetched_at_ms=H - 3_600_000,
+)
+# Entrees de R2 : une conversion annoncee sans dire d'ou elle vient, ou tue.
+UNPROVEN = dict(contract_size=None, contract_source="", contract_fetched_at_ms=None)
+UNSAID = dict(UNPROVEN, conversion="")
 BIDS, ASKS = [(99.0, 1000.0), (98.0, 1.0)], [(101.0, 1.0), (102.0, 1.0)]
 
 
 def trade(ts, price=100.0, size=20.0, side="buy", **extra) -> NormalizedTrade:
-    extra.setdefault("received_ms", H + ts)
-    return NormalizedTrade("mexc", "BTCUSDT", H + ts, price, size, side, **extra)
+    fields = {**SPEC, "received_ms": H + ts, **extra}
+    return NormalizedTrade("mexc", "BTCUSDT", H + ts, price, size, side, **fields)
 
 
 def book(ts, bids=None, asks=None, **extra) -> NormalizedOrderBook:
-    fields = dict(status="VALID", epoch=1, conversion="OK", received_ms=H + ts)
+    fields = dict(SPEC, status="VALID", epoch=1, received_ms=H + ts)
     fields.update(extra)
     return NormalizedOrderBook(
         "mexc", "BTCUSDT", H + ts, bids or BIDS, asks or ASKS, **fields
@@ -157,7 +167,7 @@ def test_gpt03_lignes_aleatoires(replay):
         (dict(is_liquidation=False), dict(is_liquidation=True)),
         (dict(raw_unit="contracts"), dict(raw_unit="base")),
         (dict(side_basis="ATTESTED"), dict(side_basis="UNATTESTED")),
-        (dict(contract_source="api"), dict(contract_source="fallback")),
+        (dict(contract_source="api"), dict(contract_source="")),
     ],
 )
 def test_gpt03_identifiant_identique_mais_fait_contradictoire(replay, first, second):

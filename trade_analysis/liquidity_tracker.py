@@ -20,9 +20,10 @@ Strictement passif (ADR-0007).
 from __future__ import annotations
 
 from collections import deque
-from typing import Optional
+from typing import Iterable, Optional
 
 from market_data.models import NormalizedOrderBook, NormalizedTrade, market_identity
+from market_data.quality import book_doubts, is_contradictory
 from trade_analysis.models import LiquidityDynamics
 
 
@@ -52,6 +53,9 @@ class LiquidityTracker:
         self.trade_window_ms = trade_window_ms
         self._prev_book: Optional[NormalizedOrderBook] = None
         self._recent_trades: deque[NormalizedTrade] = deque()
+        # Doutes sur les executions de la meme duree, y compris celles qui n'ont
+        # pas pu etre comptees : la part consommee en depend.
+        self._recent_doubts: deque[tuple[int, tuple[str, ...]]] = deque()
 
     def reset(self) -> None:
         """Oublie le carnet precedent : aucune difference ne traverse une rupture."""
@@ -59,6 +63,11 @@ class LiquidityTracker:
 
     def forget_trades(self) -> None:
         self._recent_trades.clear()
+        self._recent_doubts.clear()
+
+    def on_doubt(self, timestamp_ms: int, doubts: Iterable[str]) -> None:
+        """Une execution de cet instant est douteuse ou n'a pas pu etre comptee."""
+        self._recent_doubts.append((timestamp_ms, tuple(doubts)))
 
     def on_trade(self, trade: NormalizedTrade) -> None:
         if trade.timestamp_ms is None or trade.size is None:
@@ -67,6 +76,8 @@ class LiquidityTracker:
         cutoff = trade.timestamp_ms - self.trade_window_ms
         while self._recent_trades and self._recent_trades[0].timestamp_ms < cutoff:
             self._recent_trades.popleft()
+        while self._recent_doubts and self._recent_doubts[0][0] < cutoff:
+            self._recent_doubts.popleft()
 
     @staticmethod
     def refusal(book: NormalizedOrderBook) -> str:
@@ -81,6 +92,8 @@ class LiquidityTracker:
             return "UNTIMED"
         if book.conversion == "DEGRADED" or book.conversion.startswith("REFUSED"):
             return "BOOK_CONVERSION_" + book.conversion.partition(":")[0]
+        if is_contradictory(book):
+            return "BOOK_CONVERSION_CONTRADICTION"
         if book.precision == "LOSSY":
             return "BOOK_PRECISION_LOSS"
         return ""
@@ -130,6 +143,11 @@ class LiquidityTracker:
             else:
                 unknown_consumed += val
 
+        doubts = {*book_doubts(previous), *book_doubts(book)}
+        for ts, reasons in self._recent_doubts:
+            if ts <= book.timestamp_ms:
+                doubts.update(reasons)
+
         bid_removed_net = max(0.0, bid_removed - bid_consumed)
         ask_removed_net = max(0.0, ask_removed - ask_consumed)
 
@@ -172,6 +190,7 @@ class LiquidityTracker:
             previous_timestamp_ms=previous.timestamp_ms,
             available_ms=None if None in received else max(received),
             conversion="OK" if previous.conversion == book.conversion == "OK" else "",
+            doubts=tuple(sorted(doubts)),
         )
 
     def _diff_side(

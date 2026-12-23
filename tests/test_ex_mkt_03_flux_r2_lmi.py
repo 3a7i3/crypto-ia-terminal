@@ -72,7 +72,12 @@ def test_gpt01_temoin_valide():
     assert row["assessment"] == {
         "structure": "VALID",
         "conversion": {"trades": "OK", "book": "OK"},
+        "families": {
+            name: {"status": "QUALIFIED_WITH_RESERVATIONS", "reasons": []}
+            for name in ("flow", "acceleration", "liquidity", "state")
+        },
         "causality": "ATTESTED",
+        "causality_reasons": [],
         "scientific": "QUALIFIED_WITH_RESERVATIONS",
         "reasons": [],
     }

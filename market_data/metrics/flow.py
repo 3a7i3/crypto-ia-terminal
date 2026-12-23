@@ -26,7 +26,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
-from typing import Optional
+from typing import Iterable, Optional
 
 from market_data.exact import EXACT
 from market_data.models import NormalizedOrderBook, NormalizedTrade
@@ -312,6 +312,7 @@ class FlowWindow:
     close: Optional[Decimal] = None
     last_trade_ms: Optional[int] = None
     coverage: str = ""
+    doubts: list[str] = field(default_factory=list)  # transactions de la fenetre
 
     @property
     def net_move_bps(self) -> Optional[float]:
@@ -345,6 +346,7 @@ class FlowWindow:
             "partial": self.partial,
             "partial_reason": self.partial_reason,
             "n_trades": self.n_trades,
+            "doubts": self.doubts,
             "coverage": self.coverage,
             "net_move_bps": move(self.net_move_bps),
             "excursion_bps": move(self.excursion_bps),
@@ -645,6 +647,7 @@ class WallLifecycle:
     replenished: float = 0.0  # quantite de base reapparue apres execution
     gaps: int = 0  # disparitions suivies d'un retour
     detected_at_ms: Optional[int] = None
+    doubts: list[str] = field(default_factory=list)  # carnets et transactions
 
 
 @dataclass
@@ -660,6 +663,7 @@ class _Wall:
     gone_ms: Optional[int] = None
     size_after: Optional[float] = None
     gone_reason: str = ""
+    doubts: set[str] = field(default_factory=set)  # carnets douteux traverses
 
     def filled(self, after_ms: int, until_ms: int) -> float:
         return sum(q for ts, q in self.fills if after_ms < ts <= until_ms)
@@ -707,6 +711,15 @@ class PersistenceTracker:
         """Murs disparus, dont on attend encore un retour."""
         return sum(1 for w in self._walls if w.gone_ms is not None)
 
+    @property
+    def doubts(self) -> set[str]:
+        """Doutes des carnets que les murs suivis ont traverses."""
+        return set().union(*(w.doubts for w in self._walls))
+
+    @property
+    def oldest_wall_ms(self) -> Optional[int]:
+        return min((w.first.timestamp_ms for w in self._walls), default=None)
+
     def on_trade(self, trade: NormalizedTrade) -> None:
         """Execution au prix d'un mur : agresseur oppose, ou sens inconnu."""
         if self.min_wall_usd is None or not _measurable(trade):
@@ -729,10 +742,14 @@ class PersistenceTracker:
     def update(
         self,
         book: NormalizedOrderBook,
+        doubts: Iterable[str] = (),
     ) -> list[WallLifecycle]:
         """
         Met a jour le tracker avec un nouveau snapshot.
         Retourne les murs qui viennent de fermer.
+
+        ``doubts`` : reserves sur ce carnet. Presence ou absence, il a compte
+        pour chaque mur suivi, qui les garde donc jusqu'a sa fermeture.
         """
         if self.min_wall_usd is None:
             return []
@@ -749,6 +766,9 @@ class PersistenceTracker:
         found = self._find_walls(book, ts)
         for side in ("bid", "ask"):
             self._match(side, [f for f in found if f[0].side == side], book, ts)
+        if doubts:
+            for wall in self._walls:
+                wall.doubts.update(doubts)
 
         kept: list[_Wall] = []
         for wall in self._walls:
@@ -900,6 +920,7 @@ class PersistenceTracker:
             replenished=wall.replenished,
             gaps=wall.gaps,
             detected_at_ms=ts,
+            doubts=sorted(wall.doubts),
         )
 
 
