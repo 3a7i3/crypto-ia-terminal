@@ -43,6 +43,7 @@ L'instant d'extraction (`extracted_at_ms`, horloge VPS non attestée) est gardé
 - Même contenu : `NO_OP`. Jour ouvert qui grandit : `EXTENSION`. Jour ouvert puis scellé avec le même préfixe : `SEAL`. Registre I1 prolongé : `EXTENSION`.
 - Contenu différent sans préfixe : `CONFLICT`, sauf correction déclarée par l'opérateur (`--correct CLÉ=motif`) → `CORRECTION`, nouvelle révision ; l'ancienne reste lisible et tout résultat antérieur reste reproductible bit à bit.
 - Jour scellé : `SEALED` du registre I1 au même SHA → `ledger_sealed=true` et `t_sealed` ; `SEALED` du même jour à un autre SHA → `SEALED_HASH_MISMATCH`.
+- Objet et accession : écrits sous `tmp/`, synchronisés, puis liés à leur nom, sans remplacement possible (GPT-MEM1-04). Un reste dans `tmp/` n'est ni lu ni effacé. Accession vide ou coupée : `CHAIN_BROKEN:ACCESSION_INCOMPLETE`.
 - Tranche Kraken : sceaux et SHA par trame (code de rejeu existant), nature cohérente, première réception dans les 20 min suivant l'identifiant de tranche (`SLICE_ID_TIME_MISMATCH`).
 
 ## 5. Rapport recalculé (GPT-MEM-01 et 03)
