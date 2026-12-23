@@ -1,4 +1,8 @@
-"""EX-MKT-03, lot 3 : rejeu, isolation, causalite et bout en bout (A4 a A6, F3 a F10, Q1 a Q4)."""
+"""
+EX-MKT-03, lot 3 : rejeu, isolation, causalite et bout en bout.
+
+References A4 a A6, F3 a F10 et Q1 a Q4 de docs/contracts/EX_MKT_03_FLUX.md.
+"""
 
 from __future__ import annotations
 

@@ -171,7 +171,6 @@ class TestMarketDataToReplay:
 class TestExecutionWithConstraints:
 
     def test_valid_order_fills(self):
-        rng = random.Random(SEED)
         sim = binance_usdt_futures_simulator(seed=SEED)
         info = get_symbol_info("BTCUSDT")
         validator = OrderValidator()
@@ -375,7 +374,6 @@ class TestDegradationInPipeline:
 
     def test_degrading_strategy_detected(self):
         """Strategie en degradation -> DegradationTracker signale."""
-        rng = random.Random(SEED)
         tracker = DegradationTracker(
             sharpe_z_warning=-1.0,
             sharpe_z_critical=-2.0,
