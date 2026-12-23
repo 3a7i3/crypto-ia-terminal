@@ -19,7 +19,6 @@ from typing import AsyncGenerator, Optional
 
 from market_data.exact import parse_json_float
 from market_data.models import (
-    MarketEvent,
     NormalizedCandle,
     NormalizedOrderBook,
     NormalizedTrade,
