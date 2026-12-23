@@ -33,6 +33,7 @@ Une valeur inconnue reste `null` et porte son motif. Elle ne devient ni 0, ni un
 | `scientific` | `QUALIFIED_WITH_RESERVATIONS`, `DESCRIPTIVE_ONLY` ou `NOT_QUALIFIED`. |
 
 `qualified` n'est vrai que dans le premier cas de `scientific`. Une bonne réponse à une question n'en remplace pas une autre.
+Sans carnet utilisable, `qualified` ne porte que sur les transactions : chaque mesure du carnet vaut `null` et `structure` dit pourquoi.
 
 ## 2. Carnet MEXC
 

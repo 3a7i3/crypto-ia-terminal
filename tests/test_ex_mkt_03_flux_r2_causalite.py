@@ -304,3 +304,21 @@ def test_un_carnet_arrondi_ferme_les_murs_sans_conclure(replay):  # noqa: F811
     assert [(w["fate"], w["reason"]) for w in closed] == [
         ("undetermined", "BOOK_PRECISION_LOSS")
     ]
+
+
+@pytest.mark.parametrize(
+    "items, status",
+    [([trade(100, conversion="OK")], "NO_BOOK")]
+    + [([book(50, WALL), trade(60_000, conversion="OK")], "STALE")],
+)
+def test_sans_carnet_seules_les_transactions_sont_qualifiees(
+    replay, items, status  # noqa: F811
+):
+    snap = replay(items, **OPTIONS)[1][-1]
+    assert snap["qualified"] is True and snap["volume_1m"]["total"] == "20.0"
+    assert snap["assessment"]["structure"] == snap["book_status"] == status
+    assert _walls(snap) == (status, None, None)
+    for name in ("book_imbalance", "book_pressure_imbalance", "spread_bps"):
+        assert snap[name] is None
+    assert snap["book_version"] is None
+    assert snap["assessment"]["conversion"]["book"] is None
