@@ -4,7 +4,7 @@
 aucun. Ne modifie ni P1, ni P2, ni PAPER, ni un collecteur actif. Aucune valeur prédictive n'est établie.
 
 Code : `market_data/connectors/mexc.py`, `mexc_book.py`, `market_data/exact.py`, `market_data/models.py`, `market_data/metrics/flow.py`,
-`coverage.py`, `market_data/replay_engine.py`. Lecteurs protégés : `trade_analysis/`,
+`coverage.py`, `market_data/quality.py`, `market_data/replay_engine.py`. Lecteurs protégés : `trade_analysis/`,
 `observability/market_microstructure_snapshot.py`, `scripts/dashboard_api.py`.
 Tests : `tests/test_ex_mkt_03_flux_*.py`. Jeux synthétiques : `tests/fixtures/ex_mkt_03_flux/` (`MANIFEST.json`).
 
@@ -30,10 +30,52 @@ Une valeur inconnue reste `null` et porte son motif. Elle ne devient ni 0, ni un
 | `structure` | Le carnet est-il continu et utilisable ? |
 | `conversion` | Les quantités viennent-elles d'une fiche de contrat réelle ? Absente = `UNKNOWN`, jamais `OK`. |
 | `causality` | L'ordre de connaissance est-il attesté ? `ATTESTED`, `NOT_ATTESTED` ou `RETROSPECTIVE`. |
-| `scientific` | `QUALIFIED_WITH_RESERVATIONS`, `DESCRIPTIVE_ONLY` ou `NOT_QUALIFIED`. |
+| `scientific` | `QUALIFIED_WITH_RESERVATIONS`, `DESCRIPTIVE_ONLY`, `NOT_QUALIFIED`, ou `UNAVAILABLE` si rien n'est publié. |
 
-`qualified` n'est vrai que dans le premier cas de `scientific`. Une bonne réponse à une question n'en remplace pas une autre.
-Sans carnet utilisable, `qualified` ne porte que sur les transactions : chaque mesure du carnet vaut `null` et `structure` dit pourquoi.
+Une bonne réponse à une question n'en remplace pas une autre.
+
+### Portée et familles
+
+`families` donne un statut et ses motifs à chaque famille de mesures. `scope` liste **toutes** celles qui sont publiées ; les
+autres sont `UNAVAILABLE` avec leur motif. `scientific` est le statut le moins sûr de la portée. `qualified` n'est vrai que si
+toutes les familles publiées sont qualifiées. Une portée vide n'est jamais qualifiée.
+
+| Rejeu | Dépend de |
+|---|---|
+| `trades_1m`, `trades_5m` | transactions des 60 et 300 dernières secondes |
+| `detectors` | transactions de la durée d'affichage d'une détection, plus la plus longue fenêtre de détection |
+| `book` | carnet du moment, et réception de la transaction qui date la coupure |
+| `walls` | tous les carnets que les murs encore suivis ont traversés |
+| `windows`, `wall_closures` | éléments rendus depuis 300 s ; chacun porte aussi ses propres `doubts` |
+
+| LMI | Dépend de |
+|---|---|
+| `flow` | transactions de la plus longue fenêtre (flux et résistance) |
+| `acceleration` | les mêmes, plus la fenêtre du champ précédent |
+| `liquidity` | les deux carnets comparés et les exécutions retranchées |
+| `state` | toutes les précédentes |
+
+`acceleration` compare au champ précédent : sa valeur, donc son statut et celui de `state`, dépendent par définition de la
+cadence. Aucune autre famille n'en dépend.
+
+### Ce qu'un doute retire (`market_data/quality.py`, règle unique du rejeu et du LMI)
+
+Une transaction est jugée **à son arrivée** ; un carnet, **quand il devient admissible** : un carnet encore inconnu à l'instant T
+ne change rien à la sortie de T. Une rupture connue agit tout de suite. Le doute dure tant que la mesure en dépend.
+
+| Doute | Transaction | Carnet |
+|---|---|---|
+| Réception inconnue | descriptif | descriptif |
+| Conversion inconnue, ou `OK` sans fiche | descriptif | non qualifié |
+| Fiche de contrat reçue après l'événement, ou non datée | descriptif | descriptif |
+| Multiplicateur de secours, quantité arrondie | non qualifié ; aucun état LMI | non qualifié ; aucune liquidité ni état LMI |
+| Transaction refusée, sans taille | non qualifié ; aucun état LMI | |
+| `REFUSED` avec une quantité, ou `OK` avec une autre source que l'API | ligne refusée (`CONVERSION_CONTRADICTION`), non qualifié | idem |
+
+Une fiche est disponible si `contract_fetched_at_ms <= received_ms`, égalité comprise. Un multiplicateur qui change ferme les
+murs (`CONTRACT_SIZE_CHANGED`) et ouvre une nouvelle continuité au LMI : deux quantités d'unités différentes ne se comparent pas.
+Au rejeu, une ligne contradictoire est comptée sous `CONVERSION_CONTRADICTION` dans `stats.fates` et signalée par
+`UNREADABLE_LINES`, comme toute ligne refusée.
 
 ## 2. Carnet MEXC
 
@@ -89,12 +131,13 @@ au plus 5 s. Quand une mesure plus récente est postérieure à la transaction, 
 (`liquidity_status = FALLBACK`) ; son âge, ses deux versions et son époque sont publiés.
 
 `BOOK_BROKEN`, la déconnexion du carnet, un carnet inutilisable ou une nouvelle époque effacent immédiatement la mesure,
-son historique et l'état déjà publié. Un carnet de l'époque rompue est refusé. Il faut deux nouveaux carnets. `run_live`
+son historique et l'état déjà publié, dont le verdict est refait sur ce qui reste. Un carnet de l'époque rompue est refusé. Il faut deux nouveaux carnets. `run_live`
 demande donc toujours les faits de collecte.
 
 Sans mesure : `liquidity = null`, `state = null` et un motif. Seul `quiet` reste possible, car il ne dépend que du volume.
-Une transaction convertie avec un multiplicateur de secours, ou arrondie, retire tout état, `quiet` compris, tant qu'elle est
-dans une fenêtre. Un carnet sans provenance (`UNKNOWN`) laisse un état, jamais qualifié. Sortie versionnée `lmi/2`.
+Une transaction convertie avec un multiplicateur de secours, arrondie ou sans quantité retire tout état, `quiet` compris, tant
+qu'elle est dans une fenêtre ; un carnet refusé pour ses quantités aussi. Un identifiant répété n'est compté qu'une fois ; avec
+d'autres faits, c'est un conflit, non qualifié. Un carnet sans provenance (`UNKNOWN`) laisse un état, jamais qualifié. Sortie versionnée `lmi/2`.
 
 ## 7. Rejeu
 
@@ -106,7 +149,10 @@ valeur mal formée est refusée avec un motif et le rejeu continue. Un identifia
 |---|---|---|
 | Ordre | celui du fichier, donc de la réception | heure source |
 | Usage | ce qui était connu à l'instant T | reconstruction après coup |
-| Qualification | possible | jamais ; le fichier entier est lu en mémoire |
+| Qualification | possible | jamais (motif `RETROSPECTIVE`) ; le fichier entier est lu en mémoire |
+
+Rejouer un enregistrement avec une fiche lue après lui contrôle l'arithmétique, pas ce qui était connu : ses transactions ne
+sont jamais qualifiées. Seule une fiche présente dans l'enregistrement à son heure de lecture permet d'en juger.
 
 Toutes les mesures du carnet suivent une seule horloge : un carnet attend qu'une transaction le rende antérieur et reçu.
 Sans carnet utilisable, déséquilibre, pression, écart et nombres de murs valent `null`, avec le motif. Une fermeture de mur
@@ -116,12 +162,14 @@ passée. Les lignes sans `schema_version` sont lues mais non qualifiées.
 
 ## 8. Limites connues
 
-- Hyperliquid : le flux ne dit pas si un carnet est complet, donc pas de liquidité LMI. Son heure absente et la clôture de
+- Hyperliquid n'écrit aucune conversion : ses transactions restent descriptives en attendant sa mission dédiée. Le flux ne dit
+  pas si un carnet est complet, donc pas de liquidité LMI. Son heure absente et la clôture de
   ses bougies ne sont pas corrigées ici.
 - Un balayage dont toutes les transactions portent la même milliseconde n'est pas relevé (comportement antérieur).
 - `LiquidityTracker` retranche 5 s de transactions à chaque différence de carnet (sauf celles postérieures au carnet) :
   changement de formule inscrit au backlog, EX-MKT-03-LMI-01. Cette formule et les seuils propres à
   `trade_analysis/` restent en place : décisions à part.
+- La fiche de contrat n'est lue qu'une fois par processus : un changement chez MEXC n'est vu qu'au redémarrage.
 - Les calculs du carnet restent en flottant ; un seuil atteint à l'arrondi près est refait en exact.
 - Les pertes sont datées par l'horloge locale, les transactions par la source.
 - Un fichier d'état LMI écrit par l'ancienne version garde ses zéros fabriqués jusqu'à sa réécriture.

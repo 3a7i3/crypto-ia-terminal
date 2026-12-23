@@ -11,10 +11,20 @@ transactions de la meme milliseconde sont deux coupures differentes.
 
 from __future__ import annotations
 
+import dataclasses
+from unittest.mock import patch
+
 import pytest
 
+import market_data.connectors.mexc as mexc
 from market_data import quality
 from market_data.metrics.flow import FlowSnapshot
+from market_data.models import MarketEvent
+from tests.test_ex_mkt_03_flux_connecteur import (  # noqa: F401 (conn : fixture)
+    T0,
+    _deal,
+    conn,
+)
 from tests.test_ex_mkt_03_flux_r2_lecture import (  # noqa: F401 (replay : fixture)
     UNPROVEN,
     UNSAID,
@@ -345,6 +355,29 @@ def test_gpt08_rejeu_retrospectif_sans_verdict_causal(replay):  # noqa: F811
     assert last["assessment"]["causality_reasons"] == []
     assert last["qualified"] is False
     assert {s for s in status(last).values()} == {D, OFF}
+
+
+@pytest.mark.parametrize("fetched, want", [(T0 - 1, Q), (T0 + 10**6, D)])
+def test_gpt08_vrai_connecteur_fiche_lue_avant_ou_apres(
+    replay, conn, fetched, want  # noqa: F811
+):
+    """
+    Forme reduite des 1 511 transactions rejouees avec une fiche lue apres elles :
+    les quantites sont les memes, le verdict non.
+    """
+    spec = conn._CONTRACT_SPECS["BTC_USDT"]
+    conn._CONTRACT_SPECS["BTC_USDT"] = dataclasses.replace(spec, fetched_at_ms=fetched)
+    deals = [_deal(i=str(n), t=T0 + n) for n in range(50)]
+    with patch.object(mexc, "_now_ms", return_value=T0 + 60):
+        trades = conn._trades_from_batch("BTC_USDT", deals, batch_seq=0, mode="x")[0]
+    events = [MarketEvent.from_trade(t) for t in trades]
+    snaps = replay([e.as_dict() for e in events])[1]
+    engine = LMIEngine(symbol="BTCUSDT", snapshot_interval_ms=0)
+    fields = [f for f in map(engine.process_event, events) if f]
+    assert len(snaps) == len(fields) == 50
+    assert snaps[-1]["volume_1m"]["total"] == "0.0250"
+    assert {s["assessment"]["scientific"] for s in snaps} == {want}
+    assert {f.assessment["scientific"] for f in fields} == {want}
 
 
 # --------------------------------------------------------------------------
