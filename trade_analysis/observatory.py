@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from trade_analysis.lmi_engine import LMIEngine
+from trade_analysis.lmi_engine import LMIEngine, without_liquidity
 from trade_analysis.models import LMI_CONTRACT, PressureField
 from trade_analysis.recorder import LMIRecorder
 from trade_analysis.selection import SymbolSelector
@@ -42,7 +42,9 @@ STALE_MS = 15_000
 
 def _resolve_live_state_file() -> Path:
     """Résolu à chaque appel — injectable par env, testable, jamais figé."""
-    return Path(os.getenv("LMI_DIR", "databases/trade_analysis")) / "lmi_live_state.json"
+    return (
+        Path(os.getenv("LMI_DIR", "databases/trade_analysis")) / "lmi_live_state.json"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -81,10 +83,7 @@ class LiveStateStore:
         # main une fois. Dès que la population streamable a été initialisée,
         # seule cette population peut alimenter l'état courant. ``None`` garde
         # la compatibilité des tests/dev qui injectent des états avant watchlist.
-        if (
-            self.stream_watchlist is not None
-            and pf.symbol not in self.stream_watchlist
-        ):
+        if self.stream_watchlist is not None and pf.symbol not in self.stream_watchlist:
             return
         self._states[pf.symbol] = pf.as_dict()
         self._event_count += 1
@@ -103,9 +102,12 @@ class LiveStateStore:
             "liquidity_status": "UNAVAILABLE",
             "liquidity_reason": reason,
             "liquidity_age_ms": None,
-            "assessment": {**state.get("assessment", {}), "structure": reason},
         }
-        if state.get("state") != "quiet":
+        quiet = state.get("state") == "quiet"
+        update["assessment"] = without_liquidity(
+            state.get("assessment", {}), reason, quiet
+        )
+        if not quiet:
             update.update(state=None, state_confidence=None)
         self._states[symbol] = {**state, **update}
 

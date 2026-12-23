@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from market_data import quality
+from market_data.metrics.flow import FlowSnapshot
 from tests.test_ex_mkt_03_flux_r2_lecture import (  # noqa: F401 (replay : fixture)
     UNPROVEN,
     UNSAID,
@@ -25,6 +26,7 @@ from tests.test_ex_mkt_03_flux_r2_lecture import (  # noqa: F401 (replay : fixtu
     trade,
 )
 from trade_analysis.lmi_engine import LMIEngine
+from trade_analysis.observatory import LiveStateStore
 
 Q, D, N = quality.QUALIFIED, quality.DESCRIPTIVE, quality.NOT_QUALIFIED
 OFF = quality.UNAVAILABLE
@@ -372,7 +374,7 @@ def test_duree_detecteurs(replay):  # noqa: F811
 def test_detecteurs_sans_seuil_hors_portee(replay):  # noqa: F811
     assessment = replay([trade(0)])[1][0]["assessment"]
     assert assessment["families"]["detectors"]["status"] == OFF
-    assert assessment["families"]["trades_5m"]["status"] == Q
+    assert assessment["scope"] == ["trades_1m", "trades_5m"]
 
 
 def test_r3a_mur_ne_d_un_carnet_douteux_jamais_requalifie(replay):  # noqa: F811
@@ -587,6 +589,61 @@ def test_r3d_lmi_aucune_liquidite_inventee():
     row = engine.process_event(event(trade(50))).as_dict()
     assert row["liquidity"]["bid_added_usd"] == 0.0
     assert row["state"] is not None
+
+
+# --------------------------------------------------------------------------
+# R3-GPT-B : portee
+# --------------------------------------------------------------------------
+
+
+def test_portee_vide_jamais_qualifiee():
+    families = {"a": quality.unavailable("NO_BOOK"), "b": quality.unavailable("X")}
+    for found in (quality.overall({}), quality.overall(families)):
+        assert found["scope"] == []
+        assert found["scientific"] == found["causality"] == OFF
+    assert FlowSnapshot(H, "BTCUSDT", *[None] * 9).qualified is False
+
+
+def test_portee_contient_chaque_famille_publiee(replay):  # noqa: F811
+    for snap in replay(stream(1_000), **OPTIONS)[1]:
+        assessment = snap["assessment"]
+        published = {"trades_1m", "trades_5m", "detectors"}
+        if snap["spread_bps"] is not None:
+            published.add("book")
+        if snap["active_wall_count"] is not None:
+            published.add("walls")
+        published.update(k for k in ("windows", "wall_closures") if snap[k])
+        assert published <= set(assessment["scope"])
+        found = {assessment["families"][k]["status"] for k in assessment["scope"]}
+        assert (snap["qualified"] is True) is (found == {Q})
+
+
+def test_portee_la_moins_sure_l_emporte():
+    good, weak, bad = (
+        quality.family(r) for r in ([], ["TRADE_RECEPTION_UNKNOWN"], ["X"])
+    )
+    assert quality.overall(dict(a=good))["scientific"] == Q
+    assert quality.overall(dict(a=good, b=weak))["scientific"] == D
+    assert quality.overall(dict(a=good, b=weak, c=bad))["scientific"] == N
+
+
+def test_portee_apres_une_rupture_en_direct(tmp_path):
+    """Le champ deja publie est requalifie sur ce qui lui reste."""
+    engine = LMIEngine(symbol="BTCUSDT", snapshot_interval_ms=0)
+    store = LiveStateStore(path=tmp_path / "live.json")
+    items = [trade(0, size=1.0), book(5, WALL, **UNSAID), book(8, WALL)]
+    for item in [*items, trade(10, size=1.0)]:
+        field = engine.process_event(event(item))
+        if field:
+            store.update(field)
+    before = store._states["BTCUSDT"]
+    assert before["state"] == "quiet"
+    assert before["assessment"]["scientific"] == N
+    store.invalidate("BTCUSDT", "BOOK_BROKEN")
+    after = store._states["BTCUSDT"]["assessment"]
+    assert after["scope"] == ["flow", "acceleration", "state"]
+    assert after["families"]["liquidity"] == quality.unavailable("BOOK_BROKEN")
+    assert (after["scientific"], after["reasons"]) == (Q, [])
 
 
 # --------------------------------------------------------------------------

@@ -93,6 +93,23 @@ def _state_family(families: dict[str, dict]) -> dict:
     )
 
 
+def without_liquidity(assessment: dict, reason: str, keep_state: bool) -> dict:
+    """Le meme verdict une fois la liquidite retiree d'un champ deja publie."""
+    families = {
+        **assessment.get("families", {}),
+        "liquidity": unavailable(reason),
+        "state": unavailable(reason),
+    }
+    if keep_state:
+        families["state"] = _state_family(families)
+    return {
+        **assessment,
+        "structure": reason,
+        **overall(families),
+        "reasons": disqualifying(families),
+    }
+
+
 class LMIEngine:
     """
     Moteur d'observation Live Market Interaction.

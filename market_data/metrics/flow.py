@@ -975,11 +975,11 @@ class FlowSnapshot:
     @property
     def qualified(self) -> bool:
         """
-        Faux des qu'une anomalie connue touche les mesures publiees, ou que
-        l'ordre de connaissance n'est pas atteste.
+        Faux des qu'une anomalie connue touche les mesures publiees, que l'ordre
+        de connaissance n'est pas atteste, ou que rien n'a ete evalue.
         """
-        if self.assessment is None:
-            return not self.quality_flags
+        if not self.assessment or not self.assessment.get("scope"):
+            return False
         return self.assessment["scientific"] == "QUALIFIED_WITH_RESERVATIONS"
 
     def as_dict(self) -> dict:

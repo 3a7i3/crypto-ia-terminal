@@ -167,20 +167,24 @@ def unavailable(reason: str) -> dict:
 
 def overall(families: dict[str, dict]) -> dict:
     """
-    Qualification d'ensemble : la moins sure des familles publiees l'emporte.
+    Portee et qualification d'ensemble. Toute famille publiee est dans la portee
+    et la moins sure l'emporte. Une portee vide n'est jamais qualifiee.
     """
     scope = [name for name, f in families.items() if f["status"] != UNAVAILABLE]
     reasons = {reason for name in scope for reason in families[name]["reasons"]}
     causal = sorted(reasons & CAUSAL_REASONS)
     if RETROSPECTIVE_REASON in reasons:
         causality = RETROSPECTIVE_REASON
+    elif not scope:
+        causality = UNAVAILABLE
     else:
         causality = "NOT_ATTESTED" if causal else "ATTESTED"
     return {
+        "scope": scope,
         "families": families,
         "causality": causality,
         "causality_reasons": causal,
-        "scientific": verdict(reasons),
+        "scientific": verdict(reasons) if scope else UNAVAILABLE,
     }
 
 
