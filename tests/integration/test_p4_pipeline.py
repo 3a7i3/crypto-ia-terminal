@@ -158,7 +158,9 @@ class TestMarketDataToReplay:
 
         engine = ReplayEngine(path)
         list(engine.replay())
-        assert engine.stats.trade_count == 2  # corrupted skipped
+        assert engine.stats.trade_count == 2
+        assert engine.stats.lines == 3
+        assert engine.stats.fates == {"ACCEPTED_LEGACY": 2, "INVALID_JSON": 1}
 
 
 # ---------------------------------------------------------------------------

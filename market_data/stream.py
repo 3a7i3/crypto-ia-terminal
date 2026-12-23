@@ -239,7 +239,6 @@ class MultiExchangeStream:
                 task = tasks.get(k)
                 task_done = bool(task.done()) if task else True
                 task_cancelled = bool(task.cancelled()) if task else False
-                exc_name = ""
                 if task and task.done() and not task_cancelled:
                     try:
                         exc = task.exception()
