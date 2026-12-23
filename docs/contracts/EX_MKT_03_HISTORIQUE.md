@@ -1,4 +1,4 @@
-# EX-MKT-03 · Contrat P1, lecture historique du marché
+# EX-MKT-03 · Contrat P1–P2, lecture historique du marché
 
 Laboratoire hors ligne (`research/ex_mkt_03`), nature RESEARCH. Il décrit ce que des bougies closes montrent
 entre D − W et D. Il ne prédit rien, ne donne aucun ordre et n'est relié à aucun service, à l'API, à PAPER,
@@ -63,3 +63,26 @@ Un instant sous 95 % de couverture est écarté et compté. L'univers reste celu
 
 Absorption, agression et flux ne se déduisent pas des bougies. ZigZag adaptatif reporté. Aucune interprétation
 prédictive d'un score, d'une impulsion ou d'un nombre d'observations I1.
+
+## 8. P2, structure des prix (`marche-structure/1`)
+
+- **Sommet** : plus haut strictement supérieur aux deux bougies closes précédentes, puis deux bougies closes
+  consécutives strictement plus basses. Une égalité prolonge le plateau : la première bougie date le niveau, le
+  décompte repart après la dernière. Creux symétrique. Un trou dans ce voisinage arrête le candidat et le compte.
+- **Confirmation** : clôture de la dernière bougie du décompte. Le sommet formé de 10 h à 11 h est connu à 13 h.
+  Avant, il est `PROVISOIRE`, sans zone ni visite.
+- **Zone** : prix × (1 ± b/2), b = médiane de (haut − bas)/clôture sur les 168 h **avant la confirmation**. Elle ne
+  bouge plus ensuite. Sans 95 % de couverture : `REFERENCE_INSUFFISANTE`.
+- **Visite** : le prix, venu d'un côté connu, touche la zone. Elle finit à la première clôture à plus de 1,5 b du
+  niveau : `REJET` du même côté, `FRANCHISSEMENT` de l'autre, `INTERROMPUE_PAR_UN_TROU` sinon.
+- **État** : `PROVISOIRE`, `REFERENCE_INSUFFISANTE`, `NON_TESTE`, `EN_VISITE`, `TENU`, `FRANCHI`, `INDETERMINE`,
+  d'après la dernière visite.
+- **Extrêmes** 24, 48, 72 et 168 h : confirmés après deux bougies de 1 h closes de plus. **Veille UTC** : connue à
+  00:00. `complet: false` signale qu'une bougie manque et qu'un prix plus éloigné a pu exister.
+- **Zone de réaction** : au moins deux pivots confirmés de la fenêtre dans la zone du premier confirmé.
+- **Distance** : prix du niveau / dernière clôture observée − 1.
+
+Un prix aléatoire produit aussi des niveaux tenus et des zones. Ces états décrivent le passé. Les bougies seules ne
+permettent jamais de conclure à une absorption : le champ `absorption` le dit dans chaque document.
+
+La page autonome (`page.html`) met en forme ces documents sans recalcul et sans requête réseau.
