@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lecture historique du marché</title>
+<meta name="claude:search" content="Page de lecture du marché crypto passé sur 24 h, 48 h, 72 h et 7 jours. On y consulte les mouvements récents, amples et inhabituels, les mouvements collectifs, les sommets, les creux et les zones de prix. Mise en page pour téléphone, avec courbe et bougies.">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f5f6f7,#111315);--card:light-dark(#fff,#1a1d20);--ink:light-dark(#191c1f,#edeff1);--mut:light-dark(#5b6268,#a3abb2);--line:light-dark(#dfe3e6,#30353a);--up:light-dark(#257de0,#338ced);--dn:light-dark(#ec4647,#eb6263);--sel:light-dark(#191c1f,#edeff1);--on:light-dark(#fff,#111315)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -55,6 +56,7 @@ const pc=(x,n=2,s=true)=>x==null?"inconnu":(x<0?"−":s&&x>0?"+":"")+fr(Math.abs
 const px=x=>x==null?"inconnu":x.toLocaleString("fr-FR",{maximumSignificantDigits:6});
 const h=ms=>{if(ms==null)return"en attente";const t=new Date(ms).toISOString();return t.slice(8,10)+"/"+t.slice(5,7)+" "+t.slice(11,16)};
 const ECH=["1m","5m","10m","15m","1h","4h","1d"];
+const ORDRE=["BTC","ETH","SOL","DOGE","SUI","ATOM"];
 const val=(x,n)=>E("span",{class:"v num "+(x>0?"up":x<0?"dn":"")},pc(x,n));
 const nom=i=>D.instruments[i].base;
 const PLACE={"MEXC:PERP:USDT":"MEXC perpétuel","KRAKEN:SPOT:USDT":"Kraken spot"};
@@ -127,7 +129,7 @@ const VUES={
   B.reference?E("p",{class:"warn"},"Référence insuffisante à cette échelle : rangs dans la fenêtre seulement."):null,
   carte(E("h2",{},"Plus fortes hausses médianes"),E("ul",{},B.hausses.map(li))),carte(E("h2",{},"Plus fortes baisses médianes"),E("ul",{},B.baisses.map(li))),E("p",{class:"mut"},"Heure de début, UTC. Chaque actif pèse autant qu'un autre.")]},
 "Structure"(){
-  const ids=Object.keys(D.structure).sort((a,b)=>(D.structure[a].panel===PRINCIPAL?0:1)-(D.structure[b].panel===PRINCIPAL?0:1));S.actif=S.actif||ids.find(i=>nom(i)==="BTC")||ids[0];
+  const rang=i=>(D.structure[i].panel===PRINCIPAL?0:100)+(ORDRE.indexOf(nom(i))+1||50),ids=Object.keys(D.structure).sort((a,b)=>rang(a)-rang(b));S.actif=S.actif||ids.find(i=>nom(i)==="BTC")||ids[0];
   const X=D.structure[S.actif],es=Object.keys(X.pivots);if(!es.includes(S.niv))S.niv="1h";const P=X.pivots[S.niv];
   const lab=i=>nom(i)+(X&&D.structure[i].panel!==PRINCIPAL?" Kraken":"");
   const niv=(t,x)=>E("li",{},E("div",{class:"l"},E("b",{},t),E("span",{class:"num"},px(x.prix))),E("div",{class:"l mut num"},E("span",{},"formé "+h(x.formation_ms)),E("span",{},"distance "+pc(x.distance))),E("div",{class:"l mut num"},E("span",{},x.confirmation_ms?"connu "+h(x.confirmation_ms):"pas encore confirmé"),E("span",{},NIV[x.etat])),x.visites?E("div",{class:"mut num"},`${x.visites} visite${x.visites>1?"s":""} : ${x.reactions.REJET} rejet${x.reactions.REJET>1?"s":""}, ${x.reactions.FRANCHISSEMENT} franchissement${x.reactions.FRANCHISSEMENT>1?"s":""}`):null);
