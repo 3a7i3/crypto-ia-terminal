@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Optional
 
-from market_data.models import NormalizedOrderBook, NormalizedTrade
+from market_data.models import NormalizedOrderBook, NormalizedTrade, market_identity
 from trade_analysis.models import LiquidityDynamics
 
 
@@ -57,6 +57,9 @@ class LiquidityTracker:
         """Oublie le carnet precedent : aucune difference ne traverse une rupture."""
         self._prev_book = None
 
+    def forget_trades(self) -> None:
+        self._recent_trades.clear()
+
     def on_trade(self, trade: NormalizedTrade) -> None:
         if trade.timestamp_ms is None or trade.size is None:
             return
@@ -65,11 +68,38 @@ class LiquidityTracker:
         while self._recent_trades and self._recent_trades[0].timestamp_ms < cutoff:
             self._recent_trades.popleft()
 
+    @staticmethod
+    def refusal(book: NormalizedOrderBook) -> str:
+        """Pourquoi un carnet ne peut entrer dans aucune difference, ou ""."""
+        if not book.is_snapshot:
+            return "NOT_A_FULL_BOOK"
+        if not book.is_usable:
+            return f"BOOK_{book.status}"
+        if not book.bids or not book.asks:
+            return "ONE_SIDED"
+        if book.timestamp_ms is None:
+            return "UNTIMED"
+        if book.conversion == "DEGRADED" or book.conversion.startswith("REFUSED"):
+            return "BOOK_CONVERSION_" + book.conversion.partition(":")[0]
+        if book.precision == "LOSSY":
+            return "BOOK_PRECISION_LOSS"
+        return ""
+
+    def _is_comparable(self, book: NormalizedOrderBook) -> bool:
+        """Meme marche, meme session, meme epoque, et bien posterieur."""
+        before = self._prev_book
+        if market_identity(before) != market_identity(book):
+            return False
+        if before.epoch != book.epoch or book.timestamp_ms < before.timestamp_ms:
+            return False
+        versions = (before.last_version, book.last_version)
+        return None in versions or versions[0] < versions[1]
+
     def on_book(self, book: NormalizedOrderBook) -> Optional[LiquidityDynamics]:
-        if not book.is_usable or not book.bids or not book.asks:
+        if self.refusal(book):
             self.reset()
             return None
-        if self._prev_book is not None and self._prev_book.epoch != book.epoch:
+        if self._prev_book is not None and not self._is_comparable(book):
             self.reset()
         if self._prev_book is None:
             self._prev_book = book
@@ -86,7 +116,12 @@ class LiquidityTracker:
         bid_consumed = 0.0
         ask_consumed = 0.0
         unknown_consumed = 0.0
+        previous = self._prev_book
+        received = [previous.received_ms, book.received_ms]
         for t in self._recent_trades:
+            if t.timestamp_ms > book.timestamp_ms:
+                continue  # posterieure au carnet : elle n'explique pas sa baisse
+            received.append(t.received_ms)
             val = t.price * t.size
             if t.side == "buy":
                 ask_consumed += val
@@ -130,6 +165,13 @@ class LiquidityTracker:
             cancellation_rate_ask=canc_ask,
             net_liquidity_change_usd=net_change,
             unknown_consumed_usd=unknown_consumed,
+            identity=market_identity(book),
+            epoch=book.epoch,
+            version=book.last_version,
+            previous_version=previous.last_version,
+            previous_timestamp_ms=previous.timestamp_ms,
+            available_ms=None if None in received else max(received),
+            conversion="OK" if previous.conversion == book.conversion == "OK" else "",
         )
 
     def _diff_side(

@@ -89,6 +89,26 @@ class LiveStateStore:
         self._states[pf.symbol] = pf.as_dict()
         self._event_count += 1
 
+    def invalidate(self, symbol: str, reason: str) -> None:
+        """
+        Le carnet n'est plus fiable : l'etat deja publie qui en dependait est
+        retire sans attendre la transaction suivante. "quiet" ne depend que du
+        volume et reste.
+        """
+        state = self._states.get(symbol)
+        if state is None or state.get("liquidity") is None:
+            return
+        update = {
+            "liquidity": None,
+            "liquidity_status": "UNAVAILABLE",
+            "liquidity_reason": reason,
+            "liquidity_age_ms": None,
+            "assessment": {**state.get("assessment", {}), "structure": reason},
+        }
+        if state.get("state") != "quiet":
+            update.update(state=None, state_confidence=None)
+        self._states[symbol] = {**state, **update}
+
     def set_watchlist(
         self,
         symbols: list[str],
@@ -305,6 +325,7 @@ class Observatory:
 
         engine = LMIEngine(symbol=symbol)
         self._engines[symbol] = engine
+        engine.on_break(lambda reason: self.store.invalidate(symbol, reason))
         stream = MultiExchangeStream()
         stream.add_connector(self._make_connector())
 
@@ -317,6 +338,8 @@ class Observatory:
             raise
         except Exception as exc:  # pragma: no cover - resilience live
             print(f"[Observatory] {symbol} stream error: {exc}")
+        finally:
+            self.store.invalidate(symbol, "STREAM_ENDED")
 
     async def _restart_dead_tasks(self) -> None:
         """Relance les tasks terminées pour les symboles encore dans la watchlist.

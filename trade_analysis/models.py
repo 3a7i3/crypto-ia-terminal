@@ -129,8 +129,25 @@ class LiquidityDynamics:
     net_liquidity_change_usd: float
     unknown_consumed_usd: float = 0.0  # executions dont le cote est inconnu
 
+    # Les deux carnets compares : meme marche, meme session, meme epoque.
+    identity: tuple = ()
+    epoch: int = 0
+    version: Optional[int] = None
+    previous_version: Optional[int] = None
+    previous_timestamp_ms: Optional[int] = None
+    # Instant ou la mesure etait calculable : reception du dernier des elements
+    # utilises. None si une reception est inconnue.
+    available_ms: Optional[int] = None
+    conversion: str = ""  # la moins sure des deux conversions
+
     def as_dict(self) -> dict:
         return {
+            "version": self.version,
+            "previous_version": self.previous_version,
+            "previous_timestamp_ms": self.previous_timestamp_ms,
+            "epoch": self.epoch,
+            "available_ms": self.available_ms,
+            "conversion": self.conversion or "UNKNOWN",
             "timestamp_ms": self.timestamp_ms,
             "bid_added_usd": round(self.bid_added_usd, 2),
             "bid_removed_usd": round(self.bid_removed_usd, 2),
@@ -186,6 +203,14 @@ class PressureField:
     state_confidence: Optional[float]
     state_components: dict = field(default_factory=dict)
 
+    # "CURRENT", "FALLBACK" (un carnet plus recent existe, mais il est posterieur
+    # a la transaction) ou "UNAVAILABLE", avec l'age de la mesure ou le motif.
+    liquidity_status: str = ""
+    liquidity_reason: str = ""
+    liquidity_age_ms: Optional[int] = None
+    # Structure, conversion, causalite et qualification, separees.
+    assessment: dict = field(default_factory=dict)
+
     def as_dict(self) -> dict:
         return {
             "contract": LMI_CONTRACT,
@@ -195,6 +220,10 @@ class PressureField:
             "price_change_bps": round(self.price_change_bps, 4),
             "flow": self.flow.as_dict(),
             "liquidity": self.liquidity.as_dict() if self.liquidity else None,
+            "liquidity_status": self.liquidity_status,
+            "liquidity_reason": self.liquidity_reason,
+            "liquidity_age_ms": self.liquidity_age_ms,
+            "assessment": self.assessment,
             "resistance": self.resistance.as_dict(),
             "state": self.state.value if self.state else None,
             "state_confidence": _round(self.state_confidence, 4),

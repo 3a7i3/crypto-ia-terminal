@@ -47,6 +47,18 @@ COVERAGE_KINDS = (
 BUY, SELL, UNKNOWN_SIDE = "buy", "sell", "unknown"
 
 
+def market_identity(item: object) -> tuple:
+    """Place, symbole, produit, cotation, reglement et session d'une donnee."""
+    return (
+        item.exchange,
+        item.symbol,
+        item.product_type,
+        item.quote,
+        item.settle,
+        item.session_id,
+    )
+
+
 def normalize_side(value: object) -> str:
     """Seuls "buy" et "sell" sont des sens connus ; tout le reste est inconnu."""
     return value if value in (BUY, SELL) else UNKNOWN_SIDE
