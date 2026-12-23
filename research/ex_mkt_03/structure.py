@@ -22,12 +22,14 @@ from research.ex_mkt_03.laboratoire import (
 from research.ex_mkt_03.mouvements import Parametres, Reference, fenetre, suffisante
 from research.ex_mkt_03.series import ECHELLES, HEURE, Grille, Serie
 
-SCHEMA = "marche-structure/1"
+SCHEMA = "marche-structure/2"
 JOUR = 24 * HEURE
 SOMMET, CREUX = "SOMMET", "CREUX"
 DESSOUS, DESSUS = "DESSOUS", "DESSUS"
 REJET, FRANCHISSEMENT = "REJET", "FRANCHISSEMENT"
 EN_COURS, INTERROMPUE = "EN_COURS", "INTERROMPUE_PAR_UN_TROU"
+SAUT_SANS_CONTACT, INDETERMINE = "SAUT_SANS_CONTACT", "INDETERMINE"
+ARRONDI = 1e-12  # un prix posé exactement sur la frontière la touche malgré le binaire
 
 
 @dataclass(frozen=True)
@@ -105,33 +107,67 @@ def bande(g: Grille, instant: int, p: Parametres) -> float | None:
     return median(valeurs) or None
 
 
-def visites(g: Grille, prix: float, b: float, depuis: int, sortie: float) -> list:
-    """Passages dans la zone prix × (1 ± b/2) après la confirmation, et leur issue.
+def passages(g: Grille, prix: float, b: float, depuis: int, sortie: float) -> list:
+    """Ce qui arrive à la zone prix × (1 ± b/2) après la confirmation, dans l'ordre.
 
-    Une visite commence quand le prix, venu d'un côté connu, touche la zone. Elle finit à la première clôture située à
-    plus de `sortie` bandes du niveau : du même côté c'est un rejet, de l'autre un franchissement.
+    Visite : une bougie touche la zone, frontière comprise, et le prix venait d'un côté connu. Elle finit à la première
+    clôture à plus de `sortie` bandes du niveau : du même côté c'est un rejet, de l'autre un franchissement.
+    Saut : le prix rouvre de l'autre côté de la bougie précédente sans qu'aucune bougie touche la zone.
+    Indéterminé : un trou cache le contact, ou le côté d'où venait le prix. Aucun des deux derniers n'est une visite.
     """
-    bas, haut = prix * (1 - b / 2), prix * (1 + b / 2)
+    bas = prix * (1 - b / 2) * (1 - ARRONDI)
+    haut = prix * (1 + b / 2) * (1 + ARRONDI)
     sous, sur = prix * (1 - sortie * b), prix * (1 + sortie * b)
+
+    def cote_de(x):
+        return DESSOUS if x < bas else DESSUS if x > haut else None
+
     out: list = []
-    cote = ouverte = None
+    cote = ouverte = avant_trou = None
+    trou_ms = 0
+
+    def sans_visite(issue, venu_de, contact, debut_ms, fin_ms):
+        out.append(
+            {
+                "debut_ms": debut_ms,
+                "venu_de": venu_de,
+                "depassement": None,
+                "contact": contact,
+                "fin_ms": fin_ms,
+                "issue": issue,
+            }
+        )
+
     for i in range(max(0, -((g.t0 - depuis) // g.pas)), len(g)):
         c = g.clot[i]
         if c is None:
             if ouverte:
                 out.append({**ouverte, "fin_ms": g.fin(i - 1), "issue": INTERROMPUE})
+            elif cote:
+                avant_trou, trou_ms = cote, g.fin(i - 1)
             cote = ouverte = None
             continue
         if ouverte is None:
+            debut_ms, ouvre = g.fin(i) - g.pas, cote_de(g.ouv[i])
             if cote is None:
-                cote = DESSOUS if c < bas else DESSUS if c > haut else None
-                continue
-            if g.haut[i] < bas if cote == DESSOUS else g.bas[i] > haut:
+                if avant_trou and ouvre is None:
+                    sans_visite(INDETERMINE, None, True, trou_ms, g.fin(i))
+                elif avant_trou and ouvre != avant_trou:
+                    sans_visite(INDETERMINE, avant_trou, None, trou_ms, g.fin(i))
+                cote, avant_trou = ouvre, None
+                if cote is None:  # déjà dans la zone : on attend que le prix en sorte
+                    cote = cote_de(c)
+                    continue
+            elif ouvre and ouvre != cote:
+                sans_visite(SAUT_SANS_CONTACT, cote, False, debut_ms, g.fin(i))
+                cote = ouvre
+            if g.haut[i] < bas or g.bas[i] > haut:
                 continue
             ouverte = {
-                "debut_ms": g.fin(i) - g.pas,
+                "debut_ms": debut_ms,
                 "venu_de": cote,
                 "depassement": 0.0,
+                "contact": True,
             }
         extreme = g.haut[i] / prix - 1 if cote == DESSOUS else 1 - g.bas[i] / prix
         ouverte["depassement"] = max(ouverte["depassement"], extreme)
@@ -145,19 +181,61 @@ def visites(g: Grille, prix: float, b: float, depuis: int, sortie: float) -> lis
     return out
 
 
-def etat_niveau(confirme: bool, b: float | None, vs: list) -> str:
+def ouvertures(g: Grille) -> dict:
+    """Une place qui recopie la clôture précédente comme ouverture rend tout saut invisible : la bougie le recouvre."""
+    paires = [i for i in range(1, len(g)) if g.continu(i - 1, i)]
+    reportees = sum(g.ouv[i] == g.clot[i - 1] for i in paires)
+    return {
+        "paires": len(paires),
+        "egales_a_la_cloture_precedente": reportees,
+        "sauts_observables": reportees < len(paires),
+    }
+
+
+def bilan(ps: list) -> dict:
+    """Visites observées d'un côté, sauts et cas indéterminés de l'autre : les seconds ne comptent jamais avec elles."""
+    n = {
+        k: sum(p["issue"] == k for p in ps)
+        for k in (
+            REJET,
+            FRANCHISSEMENT,
+            INTERROMPUE,
+            EN_COURS,
+            SAUT_SANS_CONTACT,
+            INDETERMINE,
+        )
+    }
+    sauts, indetermines = n.pop(SAUT_SANS_CONTACT), n.pop(INDETERMINE)
+    visites = sum(n.values())
+    del n[EN_COURS]
+    return {
+        "visites": visites,
+        "reactions": n,
+        "sauts_sans_contact": sauts,
+        "indetermines": indetermines,
+    }
+
+
+SANS_BILAN = dict.fromkeys(
+    ("visites", "reactions", "sauts_sans_contact", "indetermines")
+)
+
+
+def etat_niveau(confirme: bool, b: float | None, ps: list) -> str:
     if not confirme:
         return "PROVISOIRE"
     if b is None:
         return "REFERENCE_INSUFFISANTE"
-    if not vs:
+    if not ps:
         return "NON_TESTE"
     return {
         EN_COURS: "EN_VISITE",
         REJET: "TENU",
         FRANCHISSEMENT: "FRANCHI",
+        SAUT_SANS_CONTACT: "DEPASSE_SANS_CONTACT",
         INTERROMPUE: "INDETERMINE",
-    }[vs[-1]["issue"]]
+        INDETERMINE: "INDETERMINE",
+    }[ps[-1]["issue"]]
 
 
 class Lecteur:
@@ -169,13 +247,24 @@ class Lecteur:
         self.prix, self.prix_ms = s.base.clot[i], s.base.fin(i)
         self._cache: dict = {}
 
-    def niveau(self, genre, prix, formation_ms, confirmation_ms, echelle, **plus):
+    def extreme(self, prix: float, debut_ms: int, cloture_ms: int) -> dict | None:
+        """Première bougie élémentaire qui atteint le prix ; l'instant exact à l'intérieur reste inconnu."""
+        g = self.s.base
+        a, b = g.bornes(debut_ms, cloture_ms)
+        for i in range(max(a, 0), min(b, len(g))):
+            if prix in (g.haut[i], g.bas[i]):
+                return {"debut_ms": g.fin(i) - g.pas, "fin_ms": g.fin(i)}
+        return None
+
+    def niveau(
+        self, genre, prix, debut_ms, formation_ms, confirmation_ms, echelle, **plus
+    ):
         cle = (genre, prix, formation_ms, confirmation_ms, echelle)
         if cle not in self._cache:
             g = self.s.grille(echelle)
             b = bande(g, confirmation_ms, self.p) if g and confirmation_ms else None
-            vs = (
-                visites(self.s.base, prix, b, confirmation_ms, self.q.sortie_en_bandes)
+            ps = (
+                passages(self.s.base, prix, b, confirmation_ms, self.q.sortie_en_bandes)
                 if b
                 else []
             )
@@ -185,27 +274,30 @@ class Lecteur:
                 "echelle": echelle,
                 "prix": prix,
                 "zone": [prix * (1 - b / 2), prix * (1 + b / 2)] if b else None,
-                "formation_ms": formation_ms,
+                "extreme": self.extreme(prix, debut_ms, formation_ms),
+                "formation_ms": formation_ms,  # clôture de la bougie qui forme le niveau
                 "confirmation_ms": confirmation_ms,
-                "etat": etat_niveau(confirmation_ms is not None, b, vs),
+                "etat": etat_niveau(confirmation_ms is not None, b, ps),
                 "distance": prix / self.prix - 1,
-                "visites": len(vs) if b else None,
-                "reactions": (
-                    {
-                        k: sum(v["issue"] == k for v in vs)
-                        for k in (REJET, FRANCHISSEMENT, INTERROMPUE)
-                    }
-                    if b
-                    else None
-                ),
-                "derniere_visite": vs[-1] if vs else None,
+                **(bilan(ps) if b else SANS_BILAN),
+                "bougies_manquantes": self.manquantes(confirmation_ms),
+                "dernier_passage": ps[-1] if ps else None,
             }
         return {**self._cache[cle], **plus}
+
+    def manquantes(self, depuis_ms: int | None) -> int | None:
+        """Bougies inutilisables depuis la confirmation : un contact a pu y passer inaperçu."""
+        if depuis_ms is None:
+            return None
+        g = self.s.base
+        couv = g.couverture(depuis_ms, g.fin(len(g) - 1))
+        return couv["attendu"] - couv["observe"]
 
     def depuis_pivot(self, x: Pivot, echelle: str) -> dict:
         return self.niveau(
             x.genre,
             x.prix,
+            x.debut_ms,
             x.formation_ms,
             x.confirmation_ms,
             echelle,
@@ -257,6 +349,7 @@ class Lecteur:
                 self.niveau(
                     f"{prefixe}_{genre}",
                     prix,
+                    g.fin(i) - g.pas,
                     g.fin(i),
                     confirme if confirme <= g.fin(len(g) - 1) else None,
                     self.q.echelle_extremes,
@@ -317,6 +410,7 @@ def lire(
         "disponibilite": disponibilite(s, coupure_ms),
         "dernier_prix": x.prix,
         "dernier_prix_ms": x.prix_ms,
+        "ouvertures": ouvertures(s.base),
         "dynamique": dynamique,
         "pivots": {e: x.derniers(*trouves[e], e) for e in echelles},
         "veille": x.extremes(minuit - JOUR, minuit, "VEILLE", connu_ms=minuit),

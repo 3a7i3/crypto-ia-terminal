@@ -51,6 +51,7 @@ def donnees(historique: dict, structure: dict, series: list) -> dict:
             }
             panels[nom] = {
                 "episodes": p["episodes"],
+                "frequences": p["frequences_notables"],
                 "ancres": {i: p["mouvements"][i] for i in sorted(ancres)},
                 "impulsions": {
                     e: {**b, "hausses": b["hausses"][:5], "baisses": b["baisses"][:5]}
