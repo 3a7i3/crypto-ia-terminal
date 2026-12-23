@@ -22,7 +22,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import AsyncGenerator, Callable, Optional
 
 from market_data.connectors.base import BaseConnector
@@ -33,6 +33,14 @@ from market_data.connectors.mexc_book import (
     LevelRefusal,
     MexcDepthBook,
     source_time_ms,
+)
+from market_data.exact import (
+    EXACT,
+    LossyFloat,
+    exact_decimal,
+    exact_text,
+    parse_json_float,
+    to_float,
 )
 from market_data.models import (
     UNKNOWN_SIDE,
@@ -127,6 +135,23 @@ class ContractSpecification:
     fetched_at_ms: int
     quote: str = ""
     settle: str = ""
+    contract_size_text: str = ""  # nombre recu de l'API, sans arrondi
+
+    @property
+    def exact_size(self) -> Optional[Decimal]:
+        if self.contract_size is None:
+            return None
+        return Decimal(self.contract_size_text or str(self.contract_size))
+
+    def provenance(self) -> dict:
+        """Champs de conversion portes par une transaction ou un carnet."""
+        size = self.exact_size
+        return {
+            "conversion": self.conversion,
+            "contract_size": None if size is None else exact_text(size),
+            "contract_source": self.source,
+            "contract_fetched_at_ms": self.fetched_at_ms,
+        }
 
     @property
     def product_type(self) -> str:
@@ -164,21 +189,6 @@ class DealRefusal(ValueError):
 
 class SeriesRefusal(ValueError):
     """Serie de bougies incoherente : refusee entiere, avec son motif."""
-
-
-def _decimal(value: object) -> Optional[Decimal]:
-    """Decimal exact du texte recu, None s'il n'est pas un nombre fini."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        number = Decimal(str(value))
-    except InvalidOperation:
-        return None
-    return number if number.is_finite() else None
-
-
-def _text(value: Decimal) -> str:
-    return format(value, "f")
 
 
 class MEXCFuturesConnector(BaseConnector):
@@ -287,7 +297,7 @@ class MEXCFuturesConnector(BaseConnector):
             for c in data:
                 sym = c.get("symbol")
                 size = c.get("contractSize")
-                number = _decimal(size)
+                number = exact_decimal(size)
                 if sym and number is not None and number > 0:
                     specs[str(sym)] = ContractSpecification(
                         symbol=str(sym),
@@ -296,6 +306,7 @@ class MEXCFuturesConnector(BaseConnector):
                         fetched_at_ms=now,
                         quote=str(c.get("quoteCoin") or ""),
                         settle=str(c.get("settleCoin") or ""),
+                        contract_size_text=exact_text(number),
                     )
             if specs:
                 MEXCFuturesConnector._CONTRACT_SPECS = specs
@@ -344,7 +355,7 @@ class MEXCFuturesConnector(BaseConnector):
         return spec
 
     def _contract_to_base(
-        self, symbol_mexc: str, contracts: float, price: float
+        self, symbol_mexc: str, contracts: object, price: float
     ) -> Optional[float]:
         """
         Convertit un volume en contrats -> quantite BASE ASSET.
@@ -357,11 +368,19 @@ class MEXCFuturesConnector(BaseConnector):
         lineaire : un contrat inverse vaut un montant fixe de devise de
         cotation, cette formule ne s'y applique pas.
         """
+        exact = self._base_exact(symbol_mexc, contracts)
+        if exact is None:
+            return None
+        base = to_float(exact)
+        return LossyFloat(base) if isinstance(contracts, LossyFloat) else base
+
+    def _base_exact(self, symbol_mexc: str, contracts: object) -> Optional[Decimal]:
+        """La meme conversion, sans arrondi."""
         spec = self._spec_for(symbol_mexc)
-        number = _decimal(contracts)
+        number = exact_decimal(contracts)
         if spec.conversion.startswith("REFUSED") or number is None:
             return None
-        return float(number * Decimal(str(spec.contract_size)))
+        return EXACT.multiply(number, spec.exact_size)
 
     @classmethod
     def contract_provenance(cls) -> dict:
@@ -430,7 +449,7 @@ class MEXCFuturesConnector(BaseConnector):
         """Une transaction MEXC, sans rien inventer de ce qu'elle ne dit pas."""
         if not isinstance(deal, dict):
             raise DealRefusal("NOT_AN_OBJECT")
-        price, contracts = _decimal(deal.get("p")), _decimal(deal.get("v"))
+        price, contracts = exact_decimal(deal.get("p")), exact_decimal(deal.get("v"))
         if price is None or price <= 0:
             raise DealRefusal("INVALID_PRICE")
         if contracts is None or contracts <= 0:
@@ -438,25 +457,21 @@ class MEXCFuturesConnector(BaseConnector):
         spec = self._spec_for(sym)
         flag = None if deal.get("M") is None else str(deal["M"])
         native_id = deal.get("i")
+        base = self._base_exact(sym, contracts)
         return NormalizedTrade(
             exchange=self.exchange_name,
             symbol=self._normalize_symbol(sym),
             timestamp_ms=source_time_ms(deal.get("t")),
             price=float(price),
-            size=self._contract_to_base(sym, contracts, float(price)),
+            size=None if base is None else float(base),
             side=_SIDES.get(str(deal.get("T")), UNKNOWN_SIDE),
             trade_id="" if native_id is None else str(native_id),
             raw=deal,
-            raw_qty=_text(contracts),
+            raw_qty=exact_text(contracts),
             raw_unit="contracts",
-            conversion=spec.conversion,
-            contract_size=(
-                None
-                if spec.contract_size is None
-                else _text(Decimal(str(spec.contract_size)))
-            ),
-            contract_source=spec.source,
-            contract_fetched_at_ms=spec.fetched_at_ms,
+            **spec.provenance(),
+            price_text=exact_text(price),
+            size_text=None if base is None else exact_text(base),
             side_basis=_SIDE_BASIS,
             self_trade=_SELF_TRADE.get(flag) if flag is not None else None,
             self_trade_raw=flag,
@@ -544,12 +559,15 @@ class MEXCFuturesConnector(BaseConnector):
             status = "INSUFFICIENT_DEPTH"
         if status != "VALID":
             bids, asks = [], []
+        bids = [(p, self._contract_to_base(sym, q, p)) for p, q in bids]
+        asks = [(p, self._contract_to_base(sym, q, p)) for p, q in asks]
+        lossy = any(isinstance(size, LossyFloat) for _, size in bids + asks)
         return NormalizedOrderBook(
             exchange=self.exchange_name,
             symbol=self._normalize_symbol(sym),
             timestamp_ms=book.source_ms,
-            bids=[(p, self._contract_to_base(sym, q, p)) for p, q in bids],
-            asks=[(p, self._contract_to_base(sym, q, p)) for p, q in asks],
+            bids=bids,
+            asks=asks,
             sequence=book.version or 0,
             is_snapshot=True,
             status=status,
@@ -559,6 +577,8 @@ class MEXCFuturesConnector(BaseConnector):
             guaranteed_levels=min(len(bids), len(asks)),
             received_ms=received_ms,
             **self._identity(sym),
+            **spec.provenance(),
+            precision="LOSSY" if lossy else "EXACT",
         )
 
     def _fetch_depth(self, sym: str, limit: int) -> dict:
@@ -615,11 +635,11 @@ class MEXCFuturesConnector(BaseConnector):
         step = _TF_MS.get(timeframe, 60_000)
         candles = []
         for i in range(max(0, len(times) - limit), len(times)):
-            prices = [_decimal(klines[n][i]) for n in ("open", "high", "low", "close")]
-            volume = _decimal(klines["vol"][i])
+            prices = [exact_decimal(klines[n][i]) for n in ("open", "high", "low", "close")]
+            volume = exact_decimal(klines["vol"][i])
             if any(p is None or p <= 0 for p in prices) or volume is None or volume < 0:
                 raise SeriesRefusal(f"SERIES_VALUE_INVALID {sym}: index {i}")
-            buys = _decimal(klines["buyVol"][i]) if "buyVol" in lengths else None
+            buys = exact_decimal(klines["buyVol"][i]) if "buyVol" in lengths else None
             if buys is not None and not 0 <= buys <= volume:
                 buys = None
             closed = i + 1 < len(times) and times[i + 1] >= times[i] + step
@@ -643,7 +663,7 @@ class MEXCFuturesConnector(BaseConnector):
                         else self._contract_to_base(sym, volume - buys, 0.0)
                     ),
                     is_closed=True if closed else None,
-                    raw_volume=_text(volume),
+                    raw_volume=exact_text(volume),
                     raw_unit="contracts",
                     conversion=conversion,
                 )
@@ -894,7 +914,7 @@ class MEXCFuturesConnector(BaseConnector):
 def _load_message(msg: object) -> Optional[dict]:
     """Message JSON objet, None s'il est illisible."""
     try:
-        payload = json.loads(msg)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        payload = json.loads(msg, parse_float=parse_json_float)  # type: ignore[arg-type]
+    except (TypeError, ValueError, RecursionError):
         return None
     return payload if isinstance(payload, dict) else None

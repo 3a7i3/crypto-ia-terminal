@@ -24,40 +24,15 @@ from __future__ import annotations
 import statistics
 from collections import deque
 from dataclasses import dataclass, field
-from decimal import (
-    Clamped,
-    Context,
-    Decimal,
-    DivisionByZero,
-    Inexact,
-    InvalidOperation,
-    Overflow,
-    Rounded,
-    Subnormal,
-    Underflow,
-)
+from decimal import Decimal
+from fractions import Fraction
 from typing import Optional
 
+from market_data.exact import EXACT
 from market_data.models import NormalizedOrderBook, NormalizedTrade
 
 NO_THRESHOLD = "THRESHOLD_NOT_CONFIGURED"
 CANDIDATE = "CANDIDATE"
-# Un resultat est exact ou leve une exception : jamais arrondi en silence.
-EXACT = Context(
-    prec=1000,
-    Emax=999_999,
-    Emin=-999_999,
-    traps=[
-        Inexact,
-        Rounded,
-        InvalidOperation,
-        DivisionByZero,
-        Overflow,
-        Underflow,
-        Subnormal,
-        Clamped,
-    ],
-)
 _ZERO = Decimal(0)
 _BPS = Decimal(10_000)
 
@@ -69,6 +44,29 @@ def _text(value: Decimal) -> str:
 def _ratio(numerator: Decimal, denominator: Decimal) -> float:
     """Quotient pour l'affichage (contexte decimal ordinaire, 28 chiffres)."""
     return float(numerator / denominator)
+
+
+def _reaches(price: float, size: float, minimum: float) -> bool:
+    """prix x quantite >= seuil, sans laisser un arrondi trancher une egalite."""
+    value = price * size
+    if abs(value - minimum) > 1e-9 * abs(minimum):
+        return value > minimum
+    return EXACT.multiply(Decimal(str(price)), Decimal(str(size))) >= Decimal(
+        str(minimum)
+    )
+
+
+def _stands_out(index: int, values: list[float], levels: list[tuple]) -> bool:
+    """valeur > moyenne + ecart-type ; une quasi-egalite est refaite en exact."""
+    mean, stdev = statistics.fmean(values), statistics.stdev(values)
+    gap = values[index] - (mean + stdev)
+    if abs(gap) > 1e-9 * max(values):
+        return gap > 0
+    exact = [Fraction(str(p)) * Fraction(str(s)) for _, p, s in levels]
+    center = sum(exact) / len(exact)
+    variance = sum((v - center) ** 2 for v in exact) / (len(exact) - 1)
+    above = exact[index] - center
+    return variance == 0 or (above > 0 and above**2 > variance)
 
 
 def robust_side(buy, sell, unknown) -> str:
@@ -97,8 +95,8 @@ class VolumeSums:
         """Ajoute (sign=1) ou retire (sign=-1) une transaction convertie."""
         side = trade.side if trade.side in ("buy", "sell") else "unknown"
         key = (side, trade.self_trade)
-        size = Decimal(str(trade.size))
-        value = EXACT.multiply(Decimal(str(trade.price)), size)
+        size = trade.size_exact
+        value = EXACT.multiply(trade.price_exact, size)
         op = EXACT.add if sign > 0 else EXACT.subtract
         self.base[key] = op(self.base.get(key, _ZERO), size)
         self.notional[key] = op(self.notional.get(key, _ZERO), value)
@@ -397,7 +395,7 @@ class WindowGrid:
             if current is None and ts > start:
                 fresh.partial, fresh.partial_reason = True, "OPEN_AT_START"
             self._current = current = fresh
-        price = Decimal(str(trade.price))
+        price = trade.price_exact
         if current.n_trades == 0:
             current.open = current.high = current.low = price
         current.high = max(current.high, price)
@@ -485,10 +483,14 @@ class AbsorptionTracker:
         side = window.dominant_side
         if side not in ("buy", "sell"):
             return None
-        volume = float(window.sums.value(side))
-        excursion = window.excursion_bps
-        if volume < self.min_volume_usd or excursion > self.max_price_move_bps:
+        exact = window.sums.value(side)
+        # Seuils compares en decimal exact : un arrondi ne change pas la decision.
+        moved = EXACT.multiply(EXACT.subtract(window.high, window.low), _BPS)
+        allowed = EXACT.multiply(Decimal(str(self.max_price_move_bps)), window.open)
+        if exact < Decimal(str(self.min_volume_usd)) or moved > allowed:
             return None
+        volume = float(exact)
+        excursion = window.excursion_bps
         return AbsorptionEvent(
             timestamp_ms=window.last_trade_ms,
             side=side,
@@ -571,10 +573,14 @@ class SweepDetector:
         if duration_ms <= 0:
             return None
 
-        signed_bps = (trade.price - first.price) / first.price * 10_000.0
-        total_usd = float(self._sums.value())
-        if abs(signed_bps) < self.min_move_bps or total_usd < self.min_volume_usd:
+        total = self._sums.value()
+        start = first.price_exact
+        moved = EXACT.multiply(EXACT.subtract(trade.price_exact, start), _BPS)
+        needed = EXACT.multiply(Decimal(str(self.min_move_bps)), start)
+        if abs(moved) < needed or total < Decimal(str(self.min_volume_usd)):
             return None
+        signed_bps = _ratio(moved, start)
+        total_usd = float(total)
 
         side = robust_side(
             self._sums.value("buy"),
@@ -767,11 +773,10 @@ class PersistenceTracker:
         if len(levels) < 3:
             return []
         values = [p * s for _, p, s in levels]
-        mean, stdev = statistics.fmean(values), statistics.stdev(values)
         return [
             (WallSnapshot(ts, side, p, v), s)
-            for (side, p, s), v in zip(levels, values)
-            if v >= self.min_wall_usd and (stdev == 0 or v > mean + stdev)
+            for i, ((side, p, s), v) in enumerate(zip(levels, values))
+            if _reaches(p, s, self.min_wall_usd) and _stands_out(i, values, levels)
         ]
 
     def _match(

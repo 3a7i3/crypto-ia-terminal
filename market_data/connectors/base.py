@@ -17,6 +17,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import AsyncGenerator, Optional
 
+from market_data.exact import parse_json_float
 from market_data.models import (
     MarketEvent,
     NormalizedCandle,
@@ -108,7 +109,7 @@ class BaseConnector(ABC):
         req = Request(full_url, headers={"Accept": "application/json"})
         try:
             with urlopen(req, timeout=self.timeout_s) as resp:
-                return json.loads(resp.read().decode())
+                return json.loads(resp.read().decode(), parse_float=parse_json_float)
         except HTTPError as exc:
             self._log.error(
                 "HTTP %d on %s: %s", exc.code, full_url, exc.read().decode()[:200]

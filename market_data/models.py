@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Literal, Optional, Union
+
 
 # ---------------------------------------------------------------------------
 # Constantes
@@ -30,6 +32,17 @@ EventType = Literal["trade", "orderbook", "candle", "liquidity", "coverage"]
 # l'ancien connecteur y avait deja confondu "vente" et "sens inconnu", ces
 # lignes restent lisibles mais ne sont jamais qualifiees.
 SCHEMA_VERSION = 2
+
+COVERAGE_KINDS = (
+    "CONNECTED",
+    "SUBSCRIBED",
+    "SUBSCRIPTION_FAILED",
+    "ALIVE",
+    "BOOK_SYNCED",
+    "BOOK_BROKEN",
+    "LOSS",
+    "DISCONNECTED",
+)
 
 BUY, SELL, UNKNOWN_SIDE = "buy", "sell", "unknown"
 
@@ -90,6 +103,18 @@ class NormalizedTrade:
     batch_index: Optional[int] = None  # rang d'origine dans le message
     order_flag: str = ""  # "ID_TIME_DISAGREE" si l'identifiant contredit l'heure
 
+    # Texte decimal exact, None si le flottant est la seule valeur connue
+    price_text: Optional[str] = None
+    size_text: Optional[str] = None
+
+    @property
+    def price_exact(self) -> Decimal:
+        return Decimal(self.price_text or str(self.price))
+
+    @property
+    def size_exact(self) -> Optional[Decimal]:
+        return None if self.size is None else Decimal(self.size_text or str(self.size))
+
     @property
     def value_usd(self) -> Optional[float]:
         return None if self.size is None else self.price * self.size
@@ -139,6 +164,14 @@ class NormalizedOrderBook:
     quote: str = ""
     settle: str = ""
     session_id: str = ""
+
+    # Unites et precision, independantes de ``status`` qui ne parle que de la
+    # continuite. "" = inconnu, jamais "OK".
+    conversion: str = ""  # "OK" | "DEGRADED" | "REFUSED:<motif>" | ""
+    contract_size: Optional[str] = None
+    contract_source: str = ""
+    contract_fetched_at_ms: Optional[int] = None
+    precision: str = ""  # "EXACT" | "LOSSY" | ""
 
     @property
     def is_usable(self) -> bool:

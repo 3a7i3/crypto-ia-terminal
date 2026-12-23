@@ -27,6 +27,8 @@ import math
 from collections import OrderedDict, deque
 from typing import Optional
 
+from market_data.exact import LossyFloat, exact_decimal, to_float
+
 SNAPSHOT_LIMIT = 1000
 MAX_BUFFER = 2000
 _REMEMBERED = 256
@@ -47,20 +49,30 @@ class LevelRefusal(ValueError):
 def _number(value: object) -> float:
     if isinstance(value, bool):
         raise LevelRefusal("MALFORMED_LEVEL")
-    try:
-        number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        raise LevelRefusal("MALFORMED_LEVEL") from None
+    if isinstance(value, float) or (isinstance(value, int) and abs(value) < 2**53):
+        number = float(value)
+    else:
+        exact = exact_decimal(value)
+        if exact is None:
+            raise LevelRefusal("MALFORMED_LEVEL")
+        number = to_float(exact)
     if not math.isfinite(number) or number < 0:
         raise LevelRefusal("MALFORMED_LEVEL")
     return number
 
 
 def parse_levels(levels: object) -> list[tuple[float, float]]:
-    """[(prix, contrats)] ; leve LevelRefusal au premier niveau douteux."""
+    """
+    [(prix, contrats)] ; leve LevelRefusal au premier niveau douteux.
+
+    Un prix que le flottant ne redonne pas pourrait se confondre avec un prix
+    voisin : le carnet est refuse. Une quantite arrondie reste, marquee
+    ``LossyFloat``.
+    """
     if not isinstance(levels, list):
         raise LevelRefusal("MALFORMED_LEVEL")
     out = []
+    prices = set()
     for level in levels:
         if not isinstance(level, (list, tuple)) or len(level) < 3:
             raise LevelRefusal("MALFORMED_LEVEL")
@@ -69,6 +81,11 @@ def parse_levels(levels: object) -> list[tuple[float, float]]:
             raise LevelRefusal("MALFORMED_LEVEL")
         if orders > contracts:
             raise LevelRefusal("COLUMN_ORDER_VIOLATION")
+        if isinstance(price, LossyFloat):
+            raise LevelRefusal("PRICE_PRECISION_LOSS")
+        if price in prices:
+            raise LevelRefusal("PRICE_COLLISION")
+        prices.add(price)
         out.append((price, contracts))
     return out
 
@@ -161,7 +178,7 @@ class MexcDepthBook:
         except LevelRefusal as exc:
             return self.block(str(exc))
         assert self.version is not None
-        content = json.dumps([data.get("bids"), data.get("asks")])
+        content = json.dumps([data.get("bids"), data.get("asks")], default=str)
         if last <= self.version:
             known = self._seen.get((first, last))
             if known is not None and known != content:
