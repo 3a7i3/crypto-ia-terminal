@@ -57,7 +57,7 @@ def normalize_side(value: object) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)  # jusqu'a 60 000 gardees par fenetre de 5 minutes
 class NormalizedTrade:
     """
     Un echange (tape) sur le marche.

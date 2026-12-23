@@ -20,6 +20,10 @@ Format JSONL attendu :
   Sans schema_version, la ligne est lue comme version 1 : utilisable, mais ses
   resultats ne sont pas qualifies.
 
+Deux modes :
+  - CAUSAL (defaut) : le fichier est dans l'ordre de reception d'origine ;
+  - RETROSPECTIVE : relu par heure source, apres coup, jamais dit causal.
+
 Garanties :
   - chaque ligne lue recoit un sort et la somme des sorts egale les lignes lues ;
   - un etat par place, symbole, produit, cotation et session ;
@@ -29,6 +33,7 @@ Garanties :
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sys
@@ -74,10 +79,15 @@ from market_data.models import (
 MAX_BOOK_AGE_MS = 5_000  # au-dela, le carnet ne decrit plus l'instant
 EVENT_TTL_MS = 60_000  # duree d'affichage d'une detection
 ID_MEMORY = 50_000  # identifiants retenus par etat pour les doublons
-_BOOK_MEMORY = 64
+_PENDING_BOOKS = 2_048  # carnets recus, pas encore anterieurs a une transaction
 MAX_INTEGER = 2**63 - 1
 MAX_TIME_MS = 10**14  # au-dela, ce n'est pas une heure en millisecondes
 _FLAG_MEMORY_MS = 300_000  # plus longue fenetre publiee
+
+# CAUSAL : le fichier est dans l'ordre de reception ; une sortie n'utilise que ce
+# qui etait recu et anterieur. RETROSPECTIVE : reconstruction par heure source,
+# apres coup ; elle ne dit rien de ce qui etait connu a l'instant T.
+CAUSAL, RETROSPECTIVE = "CAUSAL", "RETROSPECTIVE"
 
 ACCEPTED = "ACCEPTED"
 ACCEPTED_LEGACY = "ACCEPTED_LEGACY"
@@ -312,21 +322,43 @@ class _Session:
         self.sweep = SweepDetector(min_volume_usd=engine.sweep_min_vol_usd)
         self.persistence = PersistenceTracker(min_wall_usd=engine.wall_min_usd)
         self.coverage = CoverageTracker()
-        self.books: deque[NormalizedOrderBook] = deque(maxlen=_BOOK_MEMORY)
+        # Une seule horloge de connaissance pour toutes les mesures du carnet :
+        # un carnet attend dans ``pending`` et ne devient ``book`` que lorsqu'une
+        # transaction le rend anterieur et recu.
+        self.last_book: Optional[NormalizedOrderBook] = None  # dernier recu
+        self.pending: deque[NormalizedOrderBook] = deque()
+        self.book: Optional[NormalizedOrderBook] = None
         self.book_block = ""
+        self.broken_epoch = 0  # epoque rompue : elle ne redevient jamais valide
+        self.received: Optional[int] = None  # derniere reception de la session
         self.clock: Optional[int] = None  # heure de la derniere transaction
         self.last_snapshot_ms: Optional[int] = None
         self.last_absorption: Optional[AbsorptionEvent] = None
         self.last_sweep: Optional[SweepEvent] = None
         self.windows: list[FlowWindow] = []
         self.closures: list[WallLifecycle] = []
-        self.ids: OrderedDict[str, tuple] = OrderedDict()
+        self.ids: OrderedDict[str, bytes] = OrderedDict()
         self.flags: dict[str, Optional[int]] = {}
+        self.causality: dict[str, Optional[int]] = {}  # doutes sur l'ordre
+        self.anomalies: Counter = Counter()  # total du fichier, sans expiration
         self.side_basis = ""
         self.excluded: dict[str, dict] = {}
 
     def flag(self, reason: str) -> None:
         self.flags[reason] = self.clock
+        self.anomalies[reason] += 1
+
+    def doubt(self, reason: str) -> None:
+        """L'ordre de connaissance n'est pas atteste."""
+        self.causality[reason] = self.clock
+        self.anomalies[reason] += 1
+
+    def on_reception(self, received: Optional[int]) -> None:
+        if received is None:
+            return
+        if self.received is not None and received < self.received:
+            self.doubt("RECEPTION_ORDER_BROKEN")
+        self.received = max(received, self.received or 0)
 
     def exclude(self, fate: str, trade: NormalizedTrade) -> None:
         """Garde le volume d'une transaction qui n'entre dans aucune fenetre."""
@@ -340,14 +372,13 @@ class _Session:
                 )
         self.flag(f"{fate}_TRADES")
 
-    def active_flags(self, now: int) -> list[str]:
-        """Anomalies qui touchent encore une fenetre publiee."""
-        for reason, seen in self.flags.items():
+    @staticmethod
+    def active(reasons: dict[str, Optional[int]], now: int) -> list[str]:
+        """Motifs qui touchent encore une fenetre publiee."""
+        for reason, seen in reasons.items():
             if seen is None:
-                self.flags[reason] = now
-        return sorted(
-            r for r, seen in self.flags.items() if seen > now - _FLAG_MEMORY_MS
-        )
+                reasons[reason] = now
+        return sorted(r for r, seen in reasons.items() if seen > now - _FLAG_MEMORY_MS)
 
 
 class ReplayEngine:
@@ -371,7 +402,11 @@ class ReplayEngine:
         absorption_min_vol_usd: Optional[float] = None,
         max_book_age_ms: int = MAX_BOOK_AGE_MS,
         event_ttl_ms: int = EVENT_TTL_MS,
+        mode: str = CAUSAL,
     ) -> None:
+        if mode not in (CAUSAL, RETROSPECTIVE):
+            raise ValueError(f"UNKNOWN_REPLAY_MODE: {mode}")
+        self.mode = mode
         self.source = Path(source)
         self.symbol = symbol
         self.snapshot_interval_ms = snapshot_interval_ms
@@ -475,6 +510,22 @@ class ReplayEngine:
 
         raise LineRefusal("UNSUPPORTED_TYPE")
 
+    def _iter_events(self) -> Iterator[tuple[Optional[MarketEvent], str]]:
+        """Ordre du fichier, ou ordre des heures source en mode retrospectif."""
+        if self.mode == CAUSAL:
+            yield from self._iter_lines()
+            return
+        # Tout le fichier est lu : une reconstruction connait la suite.
+        rows, last = [], 0
+        for event, fate in self._iter_lines():
+            if event is not None and event.timestamp_ms is not None:
+                last = event.timestamp_ms
+            is_trade = event is not None and event.event_type == "trade"
+            rows.append((last, is_trade, event, fate))
+        rows.sort(key=lambda row: row[:2])  # tri stable
+        for _, _, event, fate in rows:
+            yield event, fate
+
     # ------------------------------------------------------------------
     # Replay principal
     # ------------------------------------------------------------------
@@ -497,7 +548,7 @@ class ReplayEngine:
         self._unreadable = False
         self.tail = []
 
-        for event, fate in self._iter_lines():
+        for event, fate in self._iter_events():
             self.stats.lines += 1
             snapshot = None
             if event is None:
@@ -572,7 +623,11 @@ class ReplayEngine:
             self._block_book(session, fact.timestamp_ms, fact.reason or fact.kind)
 
     def _block_book(self, session: _Session, ts: Optional[int], reason: str) -> None:
-        session.books.clear()
+        """Rupture : rien de ce qui la precede ne peut plus servir."""
+        if session.last_book is not None:
+            session.broken_epoch = max(session.broken_epoch, session.last_book.epoch)
+        session.last_book = session.book = None
+        session.pending.clear()
         session.book_block = f"BLOCKED:{reason}"
         self._close_walls(
             session, session.persistence.break_sequence(ts, "SEQUENCE_LOSS")
@@ -583,12 +638,22 @@ class ReplayEngine:
         session.closures.extend(closed)
 
     def _process_book(self, book: NormalizedOrderBook, fate: str) -> str:
+        """Controle un carnet a sa reception ; son usage attend _advance_books."""
         session = self._session(book)
+        session.on_reception(book.received_ms)
         if book.timestamp_ms is None:
             return "UNTIMED"
-        last = session.books[-1] if session.books else None
-        if last is not None and book.last_version is not None:
-            if book.epoch == last.epoch and last.last_version is not None:
+        if book.epoch and book.epoch <= session.broken_epoch:
+            return "BROKEN_EPOCH"
+        last = session.last_book
+        if last is not None:
+            if book.epoch < last.epoch or book.timestamp_ms < last.timestamp_ms:
+                return "LATE"
+            if (
+                book.epoch == last.epoch
+                and book.last_version is not None
+                and last.last_version is not None
+            ):
                 if book.last_version == last.last_version:
                     if _book_facts(book) == _book_facts(last):
                         return "DUPLICATE"
@@ -596,25 +661,59 @@ class ReplayEngine:
                     return "CONFLICT"
                 if book.last_version < last.last_version:
                     return "LATE"
-        elif last is not None and book.timestamp_ms < last.timestamp_ms:
-            return "LATE"
         if not book.is_usable:
+            session.last_book = book
             reason = book.status if book.is_snapshot else "NOT_A_FULL_BOOK"
             self._block_book(session, book.timestamp_ms, reason)
         else:
-            session.book_block = ""
-            session.books.append(book)
-            self._close_walls(session, session.persistence.update(book))
+            session.last_book = book
+            session.pending.append(book)
+            if len(session.pending) > _PENDING_BOOKS:
+                # Sans transaction pour les dater, on ne garde pas tout : les
+                # murs perdent leur continuite et le disent.
+                session.pending.popleft()
+                session.flag("PENDING_BOOKS_DROPPED")
+                self._close_walls(
+                    session,
+                    session.persistence.break_sequence(
+                        session.clock, "PENDING_BOOKS_DROPPED"
+                    ),
+                )
         self.stats.orderbook_count += 1
         return fate
+
+    def _advance_books(self, session: _Session, trade: NormalizedTrade) -> None:
+        """Rend utilisables les carnets anterieurs a la transaction et deja recus."""
+        while session.pending:
+            book = session.pending[0]
+            if book.timestamp_ms > trade.timestamp_ms or not self._was_received(
+                book, trade
+            ):
+                return
+            session.book = session.pending.popleft()
+            session.book_block = ""  # la rupture dure jusqu'a un carnet utilisable
+            if book.precision == "LOSSY":
+                # Un seuil pourrait basculer sur un arrondi : aucun mur.
+                closed = session.persistence.break_sequence(
+                    book.timestamp_ms, "BOOK_PRECISION_LOSS"
+                )
+            else:
+                closed = session.persistence.update(book)
+            self._close_walls(session, closed)
+
+    def _was_received(self, book: NormalizedOrderBook, trade: NormalizedTrade) -> bool:
+        if self.mode == RETROSPECTIVE or None in (book.received_ms, trade.received_ms):
+            return True  # reception inconnue : dit par ``assessment.causality``
+        return book.received_ms <= trade.received_ms
 
     def _process_trade(
         self, trade: NormalizedTrade, fate: str
     ) -> tuple[str, Optional[FlowSnapshot]]:
         """Traite un trade et emet un snapshot si l'interval est depasse."""
         session = self._session(trade)
+        session.on_reception(trade.received_ms)
         if trade.trade_id:
-            payload = _trade_facts(trade)
+            payload = _fingerprint(_trade_facts(trade))
             known = session.ids.get(trade.trade_id)
             if known is not None:
                 if known == payload:
@@ -649,6 +748,7 @@ class ReplayEngine:
             session.flag("CONVERSION_DEGRADED")
         session.coverage.on_trade(ts)
         session.cvd.update(trade)
+        self._advance_books(session, trade)
         session.persistence.on_trade(trade)
 
         absorption = session.absorption.update(trade)
@@ -676,33 +776,71 @@ class ReplayEngine:
         return fate, None
 
     def _book_at(
-        self, session: _Session, ts: int, received: Optional[int]
+        self, session: _Session, trade: NormalizedTrade
     ) -> tuple[Optional[NormalizedOrderBook], str, Optional[int]]:
-        """Dernier carnet anterieur a ``ts`` et deja recu, avec son statut."""
+        """Dernier carnet anterieur a la transaction et deja recu, avec son statut."""
         if session.book_block:
             return None, session.book_block, None
-        for book in reversed(session.books):
-            if book.timestamp_ms > ts:
-                continue
-            if None not in (received, book.received_ms) and book.received_ms > received:
-                continue
-            age = ts - book.timestamp_ms
-            if age > self.max_book_age_ms:
-                return None, "STALE", age
-            if not book.bids or not book.asks:
-                return None, "ONE_SIDED", age
-            return book, book.status, age
-        return None, "NOT_YET_KNOWN" if session.books else "NO_BOOK", None
+        book = session.book
+        if book is None:
+            return None, "NOT_YET_KNOWN" if session.pending else "NO_BOOK", None
+        if not self._was_received(book, trade):
+            return None, "NOT_YET_KNOWN", None
+        age = trade.timestamp_ms - book.timestamp_ms
+        if age > self.max_book_age_ms:
+            return None, "STALE", age
+        if not book.bids or not book.asks:
+            return None, "ONE_SIDED", age
+        return book, book.status, age
+
+    def _assess(
+        self,
+        session: _Session,
+        trade: NormalizedTrade,
+        book: Optional[NormalizedOrderBook],
+        status: str,
+        flags: list[str],
+    ) -> dict:
+        """
+        Quatre questions separees : le carnet est-il continu, ses unites sont-elles
+        sures, l'ordre de connaissance est-il atteste, le resultat est-il qualifie.
+        """
+        if self.mode == RETROSPECTIVE:
+            causality, reasons = RETROSPECTIVE, []
+        else:
+            if trade.received_ms is None or (book and book.received_ms is None):
+                session.doubt("RECEPTION_UNKNOWN")
+            reasons = session.active(session.causality, trade.timestamp_ms)
+            causality = "NOT_ATTESTED" if reasons else "ATTESTED"
+        if flags:
+            scientific = "NOT_QUALIFIED"
+        elif causality != "ATTESTED":
+            scientific = "DESCRIPTIVE_ONLY"
+        else:
+            scientific = "QUALIFIED_WITH_RESERVATIONS"
+        return {
+            "structure": status,
+            "conversion": {
+                "trades": trade.conversion or "UNKNOWN",
+                "book": (book.conversion or "UNKNOWN") if book else None,
+            },
+            "precision": {"book": (book.precision or "UNKNOWN") if book else None},
+            "causality": causality,
+            "causality_reasons": reasons,
+            "scientific": scientific,
+        }
 
     def _build_snapshot(
         self, session: _Session, trade: NormalizedTrade
     ) -> FlowSnapshot:
         ts = trade.timestamp_ms
         cvd = session.cvd.snapshot()
-        book, status, age = self._book_at(session, ts, trade.received_ms)
+        book, status, age = self._book_at(session, trade)
         if book is not None:
             for reason in _book_doubts(book):
                 session.flag(reason)
+        flags = session.active(session.flags, ts)
+        assessment = self._assess(session, trade, book, status, flags)
         # L'age court depuis la fin de l'evenement : le savoir tard, faute de
         # transaction pour clore la fenetre, ne le rend pas recent.
         absorption, sweep = session.last_absorption, session.last_sweep
@@ -711,9 +849,17 @@ class ReplayEngine:
         if sweep and ts - sweep.timestamp_ms > self.event_ttl_ms:
             session.last_sweep = None
         walls = session.persistence
-        off = bool(walls.disabled_reason)
+        # Pas de carnet utilisable : aucun nombre de murs, avec le motif.
+        wall_status = walls.disabled_reason or ("" if book else status)
+        if not wall_status and book.precision == "LOSSY":
+            wall_status = "BOOK_PRECISION_LOSS"
+        off = bool(wall_status)
         windows, session.windows = session.windows, []
-        closures, session.closures = session.closures, []
+        # Une fermeture n'est publiee qu'a partir de l'instant qui la revele.
+        closures, later = [], []
+        for wall in session.closures:
+            (closures if (wall.detected_at_ms or 0) <= ts else later).append(wall)
+        session.closures = later
         reservations = ["TRADE_EXHAUSTIVENESS_NOT_ATTESTED"]
         if session.side_basis != "ATTESTED":
             reservations.append("SIDE_CONVENTION_NOT_ATTESTED")
@@ -745,7 +891,13 @@ class ReplayEngine:
             wall_closures=closures,
             detectors=self._detectors(session),
             side_basis=session.side_basis,
-            quality_flags=session.active_flags(ts),
+            quality_flags=flags,
+            wall_status=wall_status or "OBSERVED",
+            book_version=book.last_version if book else None,
+            book_epoch=book.epoch if book else None,
+            book_timestamp_ms=book.timestamp_ms if book else None,
+            replay_mode=self.mode,
+            assessment=assessment,
             reservations=reservations,
         )
 
@@ -804,6 +956,8 @@ class ReplayEngine:
             "wall_closures": [vars(w) for w in session.closures],
             "coverage": session.coverage.as_dict(session.clock),
             "detectors": self._detectors(session),
+            "replay_mode": self.mode,
+            "anomalies": dict(session.anomalies),
         }
 
     # ------------------------------------------------------------------
@@ -919,6 +1073,15 @@ def _trade_facts(trade: NormalizedTrade) -> tuple:
         trade.self_trade_raw,
         trade.granularity,
     )
+
+
+def _fingerprint(facts: tuple) -> bytes:
+    """Empreinte des faits : 1 et 1.0 sont le meme nombre, pas 1 et 1.00001."""
+    parts = (
+        str(EXACT.normalize(fact)) if isinstance(fact, Decimal) else repr(fact)
+        for fact in facts
+    )
+    return hashlib.blake2b("|".join(parts).encode(), digest_size=16).digest()
 
 
 def _book_doubts(book: NormalizedOrderBook) -> list[str]:

@@ -37,6 +37,8 @@ S0 = 1_700_000_000_000 - 1_700_000_000_000 % 60_000
 
 
 def _t(ts, tid="", price=100.0, size=1.0, side="buy", **extra) -> dict:
+    # Une ligne sans heure de reception n'est plus qualifiee : la dire recue.
+    extra.setdefault("received_ms", None if ts is None else S0 + ts)
     trade = NormalizedTrade(
         extra.pop("exchange", "mexc"),
         extra.pop("symbol", "BTCUSDT"),
@@ -401,7 +403,8 @@ def _capture(conn):  # noqa: F811
 def test_q1_bout_en_bout_egal_au_calcul_manuel(conn, replay):  # noqa: F811
     lines, trades, books = _capture(conn)
     for line in lines:  # reception fixe : seule l'heure source compte ici
-        line["data"]["received_ms"] = None
+        line["data"]["received_ms"] = line["timestamp_ms"]
+    lines.sort(key=lambda line: line["timestamp_ms"])  # stable : ordre de reception
     engine, snaps = replay(lines, symbol="BTCUSDT")
     assert engine.stats.fates == {"ACCEPTED": len(lines)}
     assert engine.stats.trade_count == 4

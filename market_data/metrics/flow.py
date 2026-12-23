@@ -943,11 +943,23 @@ class FlowSnapshot:
     side_basis: str = ""
     quality_flags: list[str] = field(default_factory=list)
     reservations: list[str] = field(default_factory=list)
+    wall_status: str = ""  # "OBSERVED", ou pourquoi les murs valent None
+    book_version: Optional[int] = None
+    book_epoch: Optional[int] = None
+    book_timestamp_ms: Optional[int] = None
+    replay_mode: str = ""
+    # Validite structurelle, conversion, causalite et qualification, separees.
+    assessment: Optional[dict] = None
 
     @property
     def qualified(self) -> bool:
-        """Faux des qu'une anomalie connue touche les mesures publiees."""
-        return not self.quality_flags
+        """
+        Faux des qu'une anomalie connue touche les mesures publiees, ou que
+        l'ordre de connaissance n'est pas atteste.
+        """
+        if self.assessment is None:
+            return not self.quality_flags
+        return self.assessment["scientific"] == "QUALIFIED_WITH_RESERVATIONS"
 
     def as_dict(self) -> dict:
         def r(value: Optional[float], digits: int) -> Optional[float]:
@@ -971,6 +983,10 @@ class FlowSnapshot:
             "spread_bps": r(self.spread_bps, 4),
             "book_status": self.book_status,
             "book_age_ms": self.book_age_ms,
+            "book_timestamp_ms": self.book_timestamp_ms,
+            "book_version": self.book_version,
+            "book_epoch": self.book_epoch,
+            "wall_status": self.wall_status,
             "active_wall_count": self.active_wall_count,
             "pending_wall_count": self.pending_wall_count,
             "coverage": self.coverage,
@@ -980,6 +996,8 @@ class FlowSnapshot:
             "qualified": self.qualified,
             "quality_flags": self.quality_flags,
             "reservations": self.reservations,
+            "replay_mode": self.replay_mode,
+            "assessment": self.assessment,
         }
         if self.last_absorption:
             d["absorption_score"] = round(self.last_absorption.absorption_score, 2)
