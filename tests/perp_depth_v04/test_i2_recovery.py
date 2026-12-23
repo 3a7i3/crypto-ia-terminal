@@ -2,24 +2,29 @@
 
 Scenarios A1–A9 of the I2 plan: a venue that comes back is resumed without the 6 h rotation, an isolated
 failure never cuts the other pairs, no book_ref is reissued, no late book is published, attempts are bounded.
-Delays are shortened by monkeypatch; the random source is seeded.
+Delays are shortened by monkeypatch; the random source is seeded; time is simulated (simulated_time.py), so the
+speed of the runner plays no part.
 """
 import asyncio
 import json
 import random
+import time
+from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
 from observability import perp_depth as pd
+from tests.perp_depth_v04 import fakes
 from tests.perp_depth_v04.fakes import Feeds, Script
+from tests.perp_depth_v04.simulated_time import simulated
 
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
     monkeypatch.setattr(pd, "CONNECT_DELAYS", (0.02, 0.04))
     monkeypatch.setattr(pd, "RETRY_DELAY", 0.02)
-    # Generous by default: a loaded or coverage-instrumented runner must not turn into spurious stalls. Tests that
-    # need a stall shorten it themselves (stall()).
+    # Tests that need a stall shorten it themselves (stall()).
     monkeypatch.setattr(pd, "WATCH_TIMEOUT", 5.0)
     monkeypatch.setattr(pd, "BACKOFF_BASE", 0.05)
     monkeypatch.setattr(pd, "BACKOFF_CAP", 0.2)
@@ -38,11 +43,23 @@ def plan(**special):
 
 
 async def run(path, scripts, seconds, *, during=None, sample=0.01, until=None):
-    """Collector on fakes. Returns raw books samples and the last recovery document."""
-    samples = []
-    task = asyncio.create_task(pd.collect(path, 0, feeds=Feeds(scripts), foreign_wait=0.01, period=0.02,
-                                          rng=random.Random(7)))
+    """Collector on fakes, for simulated seconds. Returns raw books samples and the last recovery document."""
     loop = asyncio.get_running_loop()
+    epoch_ms = pd.now_ms()
+
+    def clock():
+        return epoch_ms + round(loop.time() * 1000)
+
+    # The fakes stamp their books with the same clock, otherwise simulated time would make them look lagged.
+    with mock.patch.object(fakes, "time", SimpleNamespace(time_ns=lambda: clock() * 1_000_000)):
+        return await _run(path, scripts, seconds, during, sample, until, clock)
+
+
+async def _run(path, scripts, seconds, during, sample, until, clock):
+    samples = []
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(pd.collect(path, 0, feeds=Feeds(scripts), foreign_wait=0.01, period=0.02,
+                                          rng=random.Random(7), clock=clock, mono=loop.time))
     start = loop.time()
     while loop.time() - start < seconds:
         await asyncio.sleep(sample)
@@ -52,7 +69,7 @@ async def run(path, scripts, seconds, *, during=None, sample=0.01, until=None):
         try:
             samples.append(json.loads(path.read_text()))
             if until and until(json.loads(path.with_name("recovery.json").read_text())):
-                break                                   # condition reached: no dependence on runner speed
+                break                                   # condition reached
         except (FileNotFoundError, ValueError):
             pass
     recovery = json.loads(path.with_name("recovery.json").read_text())
@@ -82,6 +99,7 @@ def no_reissue(rs):
 
 # ── A1: more failures than the startup burst, then the venue comes back ──
 
+@simulated
 async def test_a1_venue_resumes_after_the_startup_burst(tmp_path):
     scripts = plan(okx=Script(period=0.02, load_failures=4))
     samples, rec = await run(tmp_path / "books.json", scripts, 1.5)
@@ -95,6 +113,7 @@ async def test_a1_venue_resumes_after_the_startup_burst(tmp_path):
         assert v["pairs"][a]["time_to_first_fresh_ms"] is not None
 
 
+@simulated
 async def test_a1_main_before_i2_would_have_given_up(tmp_path):
     """Before/after reference: three failures were final. Now the fourth attempt happens."""
     scripts = plan(okx=Script(period=0.02, load_failures=3))
@@ -124,6 +143,7 @@ def test_a2_attempts_bounded_in_every_sliding_hour_with_real_constants(monkeypat
     assert len([t for t in attempts if t >= 2 * 3600 and t < 3 * 3600]) <= 12
 
 
+@simulated
 async def test_a2_window_holds_even_with_tiny_delays(tmp_path, monkeypatch):
     monkeypatch.setattr(pd, "ATTEMPTS_PER_HOUR", 4)
     monkeypatch.setattr(pd, "ATTEMPT_WINDOW", 0.6)
@@ -136,6 +156,7 @@ async def test_a2_window_holds_even_with_tiny_delays(tmp_path, monkeypatch):
 
 # ── A3: market absent, then listed again: one shared catalogue check per venue ──
 
+@simulated
 async def test_a3_reappeared_market_is_resumed_by_the_shared_catalogue_check(tmp_path, monkeypatch):
     monkeypatch.setattr(pd, "CATALOG_PERIOD", 0.3)
     script = Script(period=0.02, absent={"SUI", "DOGE"})
@@ -150,6 +171,7 @@ async def test_a3_reappeared_market_is_resumed_by_the_shared_catalogue_check(tmp
 
 # ── A4: one silent asset; healthy pairs undisturbed ──
 
+@simulated
 async def test_a4_one_stalled_pair_is_resubscribed_alone(tmp_path, monkeypatch):
     stall(monkeypatch)
     scripts = plan(okx=Script(period=0.02, hang_symbols={"SUI"}, hang_after=5))
@@ -164,6 +186,19 @@ async def test_a4_one_stalled_pair_is_resubscribed_alone(tmp_path, monkeypatch):
         no_reissue(refs(samples, a, "okx"))
 
 
+@simulated
+async def test_a4_a_frozen_runner_is_not_a_stall(tmp_path, monkeypatch):
+    """The process is really blocked for longer than WATCH_TIMEOUT: no healthy pair is blamed."""
+    stall(monkeypatch)
+    samples, rec = await run(tmp_path / "books.json", plan(), 1.0, during=(0.5, lambda: time.sleep(0.7)))
+    for v in pd.VENUES:
+        assert rec["venues"][v]["client_recreations"] == 0
+        for a in pd.ASSETS:
+            assert samples[-1]["assets"][a][v]["status"] == "ok"
+            assert rec["venues"][v]["pairs"][a]["attempts"] == 0
+
+
+@simulated
 async def test_a4_venue_without_unwatch_recreates_at_most_once_per_window(tmp_path, monkeypatch):
     stall(monkeypatch)
     monkeypatch.setattr(pd, "RECREATE_WINDOW", 30.0)
@@ -183,6 +218,7 @@ async def test_a4_venue_without_unwatch_recreates_at_most_once_per_window(tmp_pa
 
 # ── A5: a lagged source is a state, never a reconnection ──
 
+@simulated
 async def test_a5_lagged_source_triggers_nothing(tmp_path, monkeypatch):
     scripts = plan(htx=Script(period=0.02, lag_ms=3000))
     samples, rec = await run(tmp_path / "books.json", scripts, 0.8)
@@ -194,6 +230,7 @@ async def test_a5_lagged_source_triggers_nothing(tmp_path, monkeypatch):
 
 # ── A6 / A7: late deliveries during the replacement (GPT-I2-02) and repeated rotations ──
 
+@simulated
 async def test_a6_a7_late_books_of_a_replaced_client_are_never_published(tmp_path, monkeypatch):
     stall(monkeypatch)
     monkeypatch.setattr(pd, "RECREATE_WINDOW", 0.0)            # rotate as often as the stall allows
@@ -214,6 +251,7 @@ async def test_a6_a7_late_books_of_a_replaced_client_are_never_published(tmp_pat
 
 # ── A8: stop while waiting for the next attempt ──
 
+@simulated
 async def test_a8_stop_during_backoff_is_prompt_and_clean(tmp_path, monkeypatch):
     monkeypatch.setattr(pd, "BACKOFF_BASE", 30.0)
     monkeypatch.setattr(pd, "BACKOFF_CAP", 300.0)
@@ -225,6 +263,7 @@ async def test_a8_stop_during_backoff_is_prompt_and_clean(tmp_path, monkeypatch)
 
 # ── A9: a neighbour's failure never touches healthy pairs ──
 
+@simulated
 async def test_a9_healthy_pairs_unaffected_by_neighbour_failures(tmp_path):
     scripts = plan(okx=Script(period=0.02, load_failures=10**6),
                    gate=Script(period=0.02, break_after=3, break_count=10**6))
@@ -247,6 +286,7 @@ def test_recovery_document_is_strict_json_and_separate(tmp_path):
 
 # ── GPT-I2-03: an instrument that disappears from the catalogue never stops the supervisor ──
 
+@simulated
 async def test_gpt_i2_03_inactive_then_delisted_then_relisted(tmp_path, monkeypatch):
     monkeypatch.setattr(pd, "CATALOG_PERIOD", 0.2)
     script = Script(period=0.02, absent={"SUI"})
@@ -262,6 +302,7 @@ async def test_gpt_i2_03_inactive_then_delisted_then_relisted(tmp_path, monkeypa
     no_reissue(refs(samples, "BTC", "okx"))
 
 
+@simulated
 async def test_gpt_i2_03_absence_kept_then_reappearance(tmp_path, monkeypatch):
     monkeypatch.setattr(pd, "CATALOG_PERIOD", 0.2)
     script = Script(period=0.02, delisted={"SUI"})                         # missing from the start
