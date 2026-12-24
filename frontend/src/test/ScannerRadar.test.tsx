@@ -1,5 +1,6 @@
 // EX-MKT-04 : comportement du Scanner Radar et de Microstructure sur les fixtures de démonstration.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { useState } from "react";
@@ -9,7 +10,7 @@ import { demoSources, RADAR_DEMO } from "../demo/marketDemo";
 import { AssetLogo, LOGOS } from "../market/AssetLogo";
 import { hourTicks, niceStep } from "../market/CandleChart";
 import { multiple, nativeDecimal, shortAmount, signedAmount, signedPct } from "../market/format";
-import { freshness } from "../market/Freshness";
+import { priceFreshness, rankingFreshness } from "../market/Freshness";
 import { LONG_PRESS_MS } from "../market/longPress";
 import type { RadarDoc, RadarState } from "../market/radarContract";
 import { createRadarStore, parseRadar, RADAR_REFRESH_MS } from "../market/radarClient";
@@ -163,7 +164,7 @@ describe("Scanner Radar, lecture réelle", () => {
     expect(screen.getByRole("button", { name: "Hors classement (1)" })).toHaveAttribute("aria-expanded", "false");
     expect(card("A0_USDT")).toHaveTextContent(`Volume 15 min 900${S}k${S}USDT`.replaceAll(S, " "));
     const period = screen.getByText("14:15–14:30 UTC");
-    expect(period.parentElement!.textContent).toBe(`2${S}classés · 3${S}analysésÀ jour14:15–14:30 UTCprix lus à 14:30`);
+    expect(period.parentElement!.textContent).toBe(`2${S}classés · 3${S}analysésClassement complet14:15–14:30 UTCpublié à 14:30Prix à jour2/2 récents`);
     expect(period.compareDocumentPosition(card("A0_USDT")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // au-dessus des cartes
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/DÉMO|simulées/)).toBeNull();
@@ -294,17 +295,63 @@ describe("Scanner Radar, améliorations validées le 24/12", () => {
     expect(volume("A1_USDT")).toBe(`0${S}USDT`);
   });
 
-  it("dit l'état de la lecture en toutes lettres, avec ses seuils exacts", () => {
-    const doc = served() as unknown as RadarDoc, base = { kind: "ready" as const, doc, late: false };
-    const label = (over: object) => freshness({ ...base, asOf: END, ...over }).label;
-    expect(label({ asOf: END + 180_000 })).toBe("À jour");
-    expect(label({ asOf: END + 180_001 })).toBe("Prix anciens");
-    expect(label({ late: true, asOf: END + 180_001 })).toBe("Classement en retard");
-    expect(label({ late: true, interrupted: "dernière à 14:30" })).toBe("Lecture interrompue");
-    // Le prix le plus récent décide ; sans aucun prix, rien n'est dit à jour.
-    const aged = { ...doc, rows: doc.rows.map((r, i) => i ? { ...r, price: { value: "1", observed_ms: END - 600_000 } } : r) };
-    expect(label({ doc: aged })).toBe("À jour");
-    expect(freshness({ ...base, asOf: END, doc: { ...doc, rows: doc.rows.map(r => ({ ...r, price: null })) } })).toEqual({ label: "Prix indisponibles", detail: "aucun prix lu", ok: false });
+  const base = (over: object = {}) => ({ kind: "ready" as const, doc: served({}, 59) as unknown as RadarDoc, late: false, asOf: END, ...over });
+  /** Âge en ms du prix de chaque actif classé ; `null` = prix absent. L'actif hors classement garde un prix récent. */
+  const aged = (ages: (number | null)[], asOf = END) => {
+    const doc = served({}, ages.length) as unknown as RadarDoc;
+    return base({ asOf, doc: { ...doc, rows: doc.rows.map((r, i) => ({ ...r, price: i < ages.length && ages[i] === null ? null : { value: "1", observed_ms: asOf - (ages[i] ?? 0) } })) } });
+  };
+
+  it("ne dit les prix à jour que si tous les actifs classés ont un prix récent (RADAR-02)", () => {
+    const n = (count: number, age: number | null) => Array<number | null>(count).fill(age);
+    for (const [ages, label, tone, recent, old, missing] of [
+      [n(59, 180_000), "Prix à jour", "ok", 59, 0, 0],
+      [[...n(58, 0), 180_001], `1${S}prix ancien ou absent`, "warn", 58, 1, 0],
+      [[...n(52, 0), ...n(4, 600_000), ...n(3, null)], `7${S}prix anciens ou absents`, "warn", 52, 4, 3],
+      [n(59, 600_000), "Aucun prix récent", "bad", 0, 59, 0], // le cas reproduit : un prix récent hors classement
+      [n(59, null), "Aucun prix récent", "bad", 0, 0, 59],
+      [[], "Aucun actif classé", "none", 0, 0, 0],
+    ] as const) expect(priceFreshness(aged([...ages]))).toEqual({ label, tone, recent, old, missing });
+  });
+
+  it("dit l'état du classement à part, du plus grave au plus léger", () => {
+    const partial = served({ coverage: { contracts: 60, read: 40, ranked: 59, unclassified: 0 } }, 59) as unknown as RadarDoc;
+    const label = (over: object) => rankingFreshness(base(over)).label;
+    expect(rankingFreshness(base())).toEqual({ label: "Classement complet", detail: "publié à 14:30", tone: "ok" });
+    expect(label({ doc: partial })).toBe("Classement partiel");
+    expect(label({ doc: partial, late: true })).toBe("Classement en retard");
+    expect(rankingFreshness(base({ doc: partial, late: true, interrupted: "dernière à 14:30" }))).toEqual({ label: "Lecture interrompue", detail: "dernière à 14:30", tone: "bad" });
+  });
+
+  it("montre les deux états et les trois nombres au-dessus des cartes", () => {
+    const { doc } = aged([...Array(52).fill(0), ...Array(4).fill(600_000), null, null, null]);
+    live(doc);
+    expect([...document.querySelectorAll(".mk-fresh p")].map(p => p.textContent)).toEqual([`59${S}classés · 60${S}analysés`, "Classement complet", "14:15–14:30 UTC",
+      "publié à 14:30", `7${S}prix anciens ou absents`, "52/59 récents", `4${S}anciens (plus de 3 min) · 3${S}absents`]);
+    cleanup();
+    live(served({ coverage: { contracts: 1, read: 1, ranked: 0, unclassified: 0 } }, 0));
+    expect(screen.getByText("Aucun actif classé")).toHaveAttribute("data-tone", "none");
+    expect(screen.queryByText(/récents/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Hors classement (1)" })).toBeInTheDocument();
+  });
+
+  it("laisse les prix vieillir pendant une coupure du réseau", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const answer = vi.fn(async () => reply(served()));
+      vi.stubGlobal("fetch", answer);
+      const store = createRadarStore();
+      const seen = () => { const s = store.get(); if (s.kind !== "ready") throw new Error(s.kind); return [rankingFreshness(s).label, priceFreshness(s).label]; };
+      await store.refresh();
+      expect(seen()).toEqual(["Classement complet", "Prix à jour"]);
+      answer.mockImplementation(async () => { throw new TypeError("réseau"); });
+      vi.setSystemTime(Date.now() + 150_000); // 30 s à la lecture + 150 s : 180 000 ms
+      await store.refresh();
+      expect(seen()).toEqual(["Lecture interrompue", "Prix à jour"]);
+      vi.setSystemTime(Date.now() + 1);
+      await store.refresh();
+      expect(seen()).toEqual(["Lecture interrompue", "Aucun prix récent"]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("replie les actifs hors classement, les compte par motif, les filtre et les cherche", () => {
@@ -341,7 +388,17 @@ describe("Scanner Radar, améliorations validées le 24/12", () => {
       expect(svg, f).not.toMatch(/<script|<image|<foreignObject|\son\w+=|href="(?!#)|url\((?!#)/i);
     }
     // Homonymes : le logo disponible est celui d'un autre projet.
-    for (const base of ["LIT", "EDEN", "CAT", "PI", "MOVE", "LAYER"]) expect(LOGOS.has(base)).toBe(false);
+    for (const base of ["LIT", "EDEN", "CAT", "PI", "MOVE", "LAYER", "FRAX"]) expect(LOGOS.has(base)).toBe(false);
+    // Traçabilité : une ligne par fichier, avec sa ressource exacte et la preuve qui la relie au contrat.
+    const trace = JSON.parse(readFileSync(join(process.cwd(), "src/market/assets/logos.json"), "utf8")) as Record<string, Record<string, string | boolean | null>>;
+    expect(Object.keys(trace).sort()).toEqual([...LOGOS.keys()].sort());
+    for (const [base, line] of Object.entries(trace)) {
+      expect(line.contrat).toBe(`${base}_USDT`);
+      expect(line.sha256, base).toBe(createHash("sha256").update(readFileSync(join(process.cwd(), "src/market/assets/logos", `${base}.svg`))).digest("hex"));
+      if (base !== "ETH") expect(line.ressource, base).toMatch(line.origine === "réseau" ? /^networks\/background\// : /^tokens\/background\//);
+      expect(line.methode === "adresse" ? line.reseau_adresse && line.adresse : line.methode === "prix du projet" ? line.coingecko : line.methode === "nom" && line.projet_mexc, base).toBeTruthy();
+    }
+    expect([trace.CTR, trace.KAT].map(t => [t.nom_ressource, t.origine])).toEqual([["Citrea", "réseau"], ["Katana", "réseau"]]);
     const { container, rerender } = render(<AssetLogo base="AVAX" />);
     expect(container.querySelector("img")).toHaveAttribute("loading", "lazy");
     fireEvent.error(container.querySelector("img")!);

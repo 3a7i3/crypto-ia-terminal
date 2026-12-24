@@ -135,7 +135,7 @@ export const ScannerRadar: React.FC = () => {
       ? <><ul className="mk-cards" aria-label="Actifs classés par activité inhabituelle">{rows.slice(0, limit).map(row =>
         <Card key={row.symbol} row={row} asOf={asOf} selected={row.symbol === selected} onSelect={() => select(row.symbol)} />)}</ul>
         {more > 0 && <button type="button" className="mk-more" onClick={showMore}>Afficher la suite des classés ({more})</button>}</>
-      : <p className="mk-state" role="status">Aucun actif classé</p>)}
+      : <p className="mk-state" role="status">Aucun actif ne remplit les conditions du classement.</p>)}
     {excluded.length > 0 && <Excluded rows={excluded} />}
     {doc && demo && <div className="mk-notes">
       {doc.rows.some(row => row.observation?.kind === "large_trades") && <p>Grosse exécution : top 1 % de l’actif sur 7 j</p>}

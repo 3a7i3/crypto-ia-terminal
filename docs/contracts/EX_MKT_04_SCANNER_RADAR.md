@@ -45,16 +45,27 @@ Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne v
 
 ## Affichage
 
-- **En haut** : actifs classés et analysés (`coverage.ranked`, `coverage.read`), période UTC, état de la lecture et
-  heure du prix le plus récent. Un avertissement s'ajoute si des contrats n'ont pas été lus.
+- **En haut** : actifs classés et analysés (`coverage.ranked`, `coverage.read`), période UTC, heure de publication
+  (`generated_ms`), puis deux états séparés. Un avertissement s'ajoute si des contrats n'ont pas été lus.
 
-| État, du plus grave au plus léger | Condition |
+| Classement, du plus grave au plus léger | Condition |
 | --- | --- |
 | Lecture interrompue | la dernière lecture a échoué ; heure de la dernière réponse affichée |
 | Classement en retard | `late` : quart d'heure suivant absent 20 min après la fin de la période |
-| Prix indisponibles | aucun prix publié |
-| Prix anciens | prix le plus récent vieux de plus de 3 min à l'heure du serveur |
-| À jour | aucun des cas précédents |
+| Classement partiel | `coverage.read` < `coverage.contracts` |
+| Classement complet | aucun des cas précédents |
+
+Les prix sont comptés **sur les seuls actifs classés** (RADAR-02) : un prix récent hors classement ne compte pas.
+Récent = 180 000 ms au plus, à l'heure du serveur ; pendant une coupure, les prix continuent de vieillir.
+
+| Prix | Condition |
+| --- | --- |
+| Prix à jour | tous récents |
+| N prix anciens ou absents | au moins un récent ; nombres d'anciens et d'absents affichés |
+| Aucun prix récent | aucun récent |
+| Aucun actif classé | classement vide |
+
+Ce seuil de 3 min convient à l'observation. Il est à réévaluer avant tout usage pour une décision d'exécution rapide.
 
 - **Carte** : `volume_usdt` abrégé ; un appui long montre la valeur publiée. Un prix de plus de 3 min porte son heure.
 - **Hors classement** : section repliée, nombre d'actifs par motif, filtre et recherche. L'ordre publié est gardé.

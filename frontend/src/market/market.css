@@ -100,9 +100,12 @@ body:has(.mk-frame) .demo-banner { display: none; } /* le badge DÃ‰MO de l'en-tÃ
 .mk-fresh { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; margin: 9px 8px 0; color: #d3e1ef; font-size: 14px; line-height: 20px; }
 .mk-fresh p:nth-child(even) { text-align: right; }
 .mk-fresh b { font-weight: 640; color: var(--mk-text); }
-.mk-fresh-state { color: var(--mk-amber); font-weight: 560; }
+.mk-frame .mk-fresh-state { color: var(--mk-soft); font-weight: 560; }
 .mk-fresh-state::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: currentColor; }
-.mk-frame .mk-fresh-state[data-ok] { color: var(--mk-up); }
+.mk-frame .mk-fresh-state[data-tone="ok"] { color: var(--mk-up); }
+.mk-frame .mk-fresh-state[data-tone="warn"] { color: var(--mk-amber); }
+.mk-frame .mk-fresh-state[data-tone="bad"] { color: var(--mk-down); }
+.mk-frame .mk-fresh .mk-fresh-counts { grid-column: 1 / -1; text-align: left; }
 .mk-partial { display: flex; align-items: center; gap: 10px; margin: 8px 4px 0; padding: 9px 12px; border: 1.3px solid var(--mk-amber); border-radius: 8px; background: #3a2c0a; color: #ffe2a0; font-size: 14px; line-height: 19px; }
 .mk-partial .mk-icon { flex: none; color: var(--mk-amber); }
 .mk-partial strong { display: block; color: #fff; }
