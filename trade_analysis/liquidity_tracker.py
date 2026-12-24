@@ -55,7 +55,8 @@ class LiquidityTracker:
         self._recent_trades: deque[NormalizedTrade] = deque()
         # Doutes sur les executions de la meme duree, y compris celles qui n'ont
         # pas pu etre comptees : la part consommee en depend.
-        self._recent_doubts: deque[tuple[int, tuple[str, ...]]] = deque()
+        self._recent_doubts: set[tuple[int, str]] = set()
+        self._purged_ms = 0
 
     def reset(self) -> None:
         """Oublie le carnet precedent : aucune difference ne traverse une rupture."""
@@ -64,20 +65,31 @@ class LiquidityTracker:
     def forget_trades(self) -> None:
         self._recent_trades.clear()
         self._recent_doubts.clear()
+        self._purged_ms = 0
 
     def on_doubt(self, timestamp_ms: int, doubts: Iterable[str]) -> None:
         """Une execution de cet instant est douteuse ou n'a pas pu etre comptee."""
-        self._recent_doubts.append((timestamp_ms, tuple(doubts)))
+        if timestamp_ms >= self._oldest_ms:
+            self._recent_doubts.update((timestamp_ms, doubt) for doubt in doubts)
+
+    @property
+    def _oldest_ms(self) -> int:
+        """Debut de la duree d'execution qu'un carnet peut encore retrancher."""
+        if not self._recent_trades:
+            return 0
+        return self._recent_trades[-1].timestamp_ms - self.trade_window_ms
 
     def on_trade(self, trade: NormalizedTrade) -> None:
         if trade.timestamp_ms is None or trade.size is None:
             return
         self._recent_trades.append(trade)
-        cutoff = trade.timestamp_ms - self.trade_window_ms
+        cutoff = self._oldest_ms
         while self._recent_trades and self._recent_trades[0].timestamp_ms < cutoff:
             self._recent_trades.popleft()
-        while self._recent_doubts and self._recent_doubts[0][0] < cutoff:
-            self._recent_doubts.popleft()
+        if cutoff >= self._purged_ms + self.trade_window_ms:
+            # Sans ordre garanti : tout est relu, mais une fois par duree seulement.
+            self._recent_doubts = {d for d in self._recent_doubts if d[0] >= cutoff}
+            self._purged_ms = cutoff
 
     @staticmethod
     def refusal(book: NormalizedOrderBook) -> str:
@@ -144,9 +156,12 @@ class LiquidityTracker:
                 unknown_consumed += val
 
         doubts = {*book_doubts(previous), *book_doubts(book)}
-        for ts, reasons in self._recent_doubts:
-            if ts <= book.timestamp_ms:
-                doubts.update(reasons)
+        oldest = self._oldest_ms
+        doubts.update(
+            doubt
+            for ts, doubt in self._recent_doubts
+            if oldest <= ts <= book.timestamp_ms
+        )
 
         bid_removed_net = max(0.0, bid_removed - bid_consumed)
         ask_removed_net = max(0.0, ask_removed - ask_consumed)

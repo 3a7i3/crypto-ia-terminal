@@ -62,6 +62,7 @@ _MEASURES = 512  # mesures gardees pour un repli, toutes plus jeunes que 5 s
 _NO_STATE = frozenset(
     {
         "CONVERSION_CONTRADICTION",
+        "LATE_TRADES",
         "TRADE_CONVERSION_DEGRADED",
         "TRADE_PRECISION_LOSS",
         "UNCONVERTED_TRADES",
@@ -166,8 +167,12 @@ class LMIEngine:
         self._last_trade: Optional[NormalizedTrade] = None
         self._field_trade: Optional[NormalizedTrade] = None  # celle du dernier flux
         self._market: Optional[tuple] = None
+        # Transactions refusees d'un autre marche : motif -> derniere heure.
+        self._elsewhere: dict[str, Optional[int]] = {}
         self._log = DoubtLog()  # note a l'arrivee, jamais a la publication
-        self._seen: dict[str, tuple[bytes, int]] = {}  # identifiant -> faits, heure
+        # Identifiant -> faits, heure. Transactions comptees seulement, donc dans
+        # l'ordre des heures : une rejetee n'y entre pas et n'en chasse aucune.
+        self._seen: dict[str, tuple[bytes, int]] = {}
         self._previous_field_ms: Optional[int] = None  # base de l'acceleration
         self._received: Optional[int] = None
         self._last_resistance: Optional[MarketResistance] = None
@@ -201,17 +206,16 @@ class LMIEngine:
         return None
 
     def _on_trade(self, trade: NormalizedTrade) -> Optional[PressureField]:
+        refusal = self._refusal(trade)
+        if refusal:
+            self._refuse(trade, refusal)
+            return None
         if self._market not in (None, market_identity(trade)):
             self._new_market()
         self._market = market_identity(trade)
-        refusal = self._refusal(trade)
-        if refusal:
-            # Comptee, jamais inventee ; les mesures savent qu'il en manque une.
-            self._skipped_trades += 1
-            self._note(trade.timestamp_ms, refusal)
+        if self._is_repeated(trade) or self._is_late(trade):
             return None
-        if self._is_repeated(trade):
-            return None
+        self._remember(trade)
         if self._last_trade is None:
             self._log.settle(trade.timestamp_ms)
         self._last_trade = trade
@@ -248,6 +252,19 @@ class LMIEngine:
             return self._build_field(trade)
         return None
 
+    def _refuse(self, trade: NormalizedTrade, reason: str) -> None:
+        """Comptee, jamais inventee ; les mesures savent qu'il en manque une."""
+        self._skipped_trades += 1
+        identity, ts = market_identity(trade), trade.timestamp_ms
+        if self._market in (None, identity):
+            self._market = identity
+            self._note(ts, reason)
+            return
+        # Une refusee ne ferme pas le marche en cours : son doute attend l'ouverture
+        # du suivant, ou sa date le perime.
+        known = (self._elsewhere.get(reason), ts)
+        self._elsewhere[reason] = max((t for t in known if t is not None), default=None)
+
     @staticmethod
     def _refusal(trade: NormalizedTrade) -> str:
         """Pourquoi une transaction n'entre dans aucune mesure, ou ""."""
@@ -275,21 +292,38 @@ class LMIEngine:
 
     def _is_repeated(self, trade: NormalizedTrade) -> bool:
         """Meme identifiant : deja comptee. D'autres faits sont un conflit."""
-        if not trade.trade_id:
+        known = self._seen.get(trade.trade_id) if trade.trade_id else None
+        if known is None or known[1] < trade.timestamp_ms - self._horizon_ms:
+            return False  # jamais comptee, ou sortie de toutes les fenetres
+        if known[0] != trade_fingerprint(trade):
+            self._note(trade.timestamp_ms, "CONFLICTING_TRADES")
+        return True
+
+    def _is_late(self, trade: NormalizedTrade) -> bool:
+        """
+        Plus ancienne que la derniere comptee : comme au rejeu, elle n'entre dans
+        aucune mesure. Le doute porte sa date, donc seules les fenetres qui
+        auraient du la contenir le disent.
+        """
+        ts, last = trade.timestamp_ms, self._last_trade
+        if last is None or ts >= last.timestamp_ms:
             return False
+        self._skipped_trades += 1
+        self._log.note(["LATE_TRADES"], ts)
+        self._liquidity.on_doubt(ts, ["LATE_TRADES"])
+        return True
+
+    def _remember(self, trade: NormalizedTrade) -> None:
+        """Retient une transaction comptee, et oublie celles d'avant l'horizon."""
+        if not trade.trade_id:
+            return
         oldest = trade.timestamp_ms - self._horizon_ms
         while self._seen:
             first = next(iter(self._seen))
             if self._seen[first][1] >= oldest:
                 break
             del self._seen[first]
-        facts = trade_fingerprint(trade)
-        known = self._seen.setdefault(trade.trade_id, (facts, trade.timestamp_ms))[0]
-        if known is facts:
-            return False
-        if known != facts:
-            self._note(trade.timestamp_ms, "CONFLICTING_TRADES")
-        return True
+        self._seen[trade.trade_id] = (trade_fingerprint(trade), trade.timestamp_ms)
 
     def _on_reception(self, received: Optional[int], ts: int) -> None:
         """Des donnees fournies hors de leur ordre de reception le disent."""
@@ -316,6 +350,8 @@ class LMIEngine:
         self._reference_price = self._previous_field_ms = self._last_trade = None
         self._log.clear()
         self._seen.clear()
+        for reason, ts in self._elsewhere.items():
+            self._note(ts, reason)
 
     def _invalidate(self, reason: str) -> None:
         """Rupture : la mesure, son historique et le carnet precedent tombent."""
@@ -527,7 +563,7 @@ class LMIEngine:
 
     @property
     def skipped_trades(self) -> int:
-        """Transactions sans heure source ou sans taille convertible."""
+        """Transactions refusees : contradictoires, sans taille, sans heure, en retard."""
         return self._skipped_trades
 
     @property
