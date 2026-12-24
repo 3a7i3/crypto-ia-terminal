@@ -346,14 +346,15 @@ class LMIEngine:
     ) -> None:
         """Doute sur une execution, pour les carnets a venir et les mesures prises."""
         self._liquidity.on_doubt(ts, reasons, market)
-        window = self._liquidity.trade_window_ms
+        window, known = self._liquidity.trade_window_ms, set(reasons)
         for rank, measure in enumerate(self._measures):
             if (
                 isinstance(measure, LiquidityDynamics)
                 and market in (None, measure.identity)
                 and (ts is None or 0 <= measure.timestamp_ms - ts <= window)
+                and not known.issubset(measure.doubts)  # une copie par motif
             ):
-                doubts = tuple(sorted({*measure.doubts, *reasons}))
+                doubts = tuple(sorted(known.union(measure.doubts)))
                 self._measures[rank] = replace(measure, doubts=doubts)
 
     @property
