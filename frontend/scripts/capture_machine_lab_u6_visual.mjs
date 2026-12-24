@@ -75,11 +75,13 @@ try {
         await page.waitForURL(/\/paper-live\/market$/);
         assert(await page.getByTestId("module-home").count() === 0 && await page.getByTestId("market-view").count() === 0, `${name}: withdrawn view mounted`);
       }
-      if(width === 390) await page.getByRole("button",{name:"Ouvrir les modules"}).click();
+      // EX-MKT-04: the Market screen keeps its modules in a drawer at every width.
+      const drawer = width === 390 || testid === "market-workspace";
+      if(drawer) await page.getByRole("button",{name:"Ouvrir les modules"}).click();
       const modules=page.getByRole("navigation",{name:"Modules de la machine"});
       // 2026-12-09: Accueil, Marché, Pilote, Positions, Wallet, Système (Laboratoire out of the menu).
       assert(await modules.getByRole("link").count()===6,"Missing module navigation");
-      if(width === 390) await page.keyboard.press("Escape");
+      if(drawer) await page.keyboard.press("Escape");
       assert(
         await page.evaluate(
           () =>

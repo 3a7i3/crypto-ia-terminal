@@ -31,7 +31,7 @@ function stages(links: ChainLink[] | null, s: PiloteState | null, now: number): 
   const orders24 = s ? (s.recent_orders ?? []).filter(o => (o.intent === "OPEN" || o.intent === "PLACE") && o.ts_ms >= now - DAY).length : null;
   const pending = s?.pending_orders?.length ?? 0;
   return [
-    { key: "observe", title: "Observer", verb: "MEO lit le marché", to: "/paper-live/market",
+    { key: "observe", title: "Observer", verb: "MEO lit le marché", to: "/paper-live/market/meo",
       status: links ? worst(meo) : "UNKNOWN",
       fact: links ? `${meo.filter(l => l.status === "OK").length} / ${meo.length} flux à l'heure` : "Chaîne illisible" },
     { key: "decide", title: "Décider", verb: "le Pilote choisit", to: "/paper-live/pilote",

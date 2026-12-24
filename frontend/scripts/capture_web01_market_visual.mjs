@@ -131,12 +131,12 @@ try {
   await assertNoPageOverflow(page, "phone");
   await page.screenshot({ path: mobilePath, fullPage: true });
 
-  // Application shell on the actual Market route (perpetuals by asset): the
+  // Application shell on the MEO diagnostic (perpetuals by asset; EX-MKT-04 moved it to /meo): the
   // Market module tab keeps usable spacing and the phone navigation fits.
   const app = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  const appResponse = await app.goto(`${baseUrl}/paper-live/market`, { waitUntil: "domcontentloaded" });
+  const appResponse = await app.goto(`${baseUrl}/paper-live/market/meo`, { waitUntil: "domcontentloaded" });
   assert(appResponse?.ok(), "application Market navigation failed");
-  await app.waitForURL(/\/paper-live\/market$/);
+  await app.waitForURL(/\/paper-live\/market\/meo$/);
   await app.getByTestId("market-workspace").waitFor();
   assert(await app.getByTestId("market-view").count() === 0, "CryptoRadar historique mounted in the application");
   const market = app.getByRole("region", {name: "Marché par actif"});

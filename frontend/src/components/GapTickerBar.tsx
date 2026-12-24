@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { fetchSpotOverview, formatSignedBp, type SpotRow } from "../lib/meoSpot";
-import { MARKET_HOME_PATH } from "../lib/moduleNavigation";
+import { MARKET_MEO_PATH } from "../lib/moduleNavigation";
 import { tickerRows } from "../views/MeoSpotOverview";
 
 export const TICKER_REFRESH_MS = 15_000;
@@ -54,7 +54,7 @@ export function GapTickerBar({ load = fetchSpotOverview, refreshMs = TICKER_REFR
     </span>;
   };
   return createPortal(<div className="gap-bar" data-testid="gap-bar" role="region" aria-label="Écarts de prix Kraken / MEXC">
-    <Link className="gap-bar-label" to={MARKET_HOME_PATH}>KRAKEN · MEXC</Link>
+    <Link className="gap-bar-label" to={MARKET_MEO_PATH}>KRAKEN · MEXC</Link>
     <div className="gap-bar-window">
       {items === null ? <span className="gap-bar-chip is-muted">Écarts indisponibles pour l’instant</span>
         : !items.length ? <span className="gap-bar-chip is-muted">Prix alignés entre Kraken et MEXC</span>

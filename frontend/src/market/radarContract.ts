@@ -1,0 +1,48 @@
+/** EX-MKT-04 · contrat de lecture du Scanner Radar.
+ *  Le producteur calcule, classe et motive ; l'interface formate et garde l'ordre publié. */
+export type Observation =
+  | { kind: "price_range"; pct: number }
+  | { kind: "large_trades"; side: "buy" | "sell"; count: number }
+  | { kind: "aggressor_share"; side: "buy" | "sell"; pct: number };
+
+export interface RadarRow {
+  /** Identité stable de la carte : la sélection la suit, jamais le rang. */
+  symbol: string;
+  base: string;
+  quote: string;
+  rank: number | null;
+  multiple: number | null;
+  /** Chaîne native de la source : aucune décimale n'est ajoutée ni retirée. */
+  price: { value: string; observed_ms: number } | null;
+  change_pct: number | null;
+  /** Clôtures 1 min de la fenêtre ; `null` = minute absente, jamais zéro. */
+  closes: (number | null)[];
+  observation: Observation | null;
+  status: "RANKED" | "EXCLUDED";
+  reason: string | null;
+}
+
+export interface RadarDoc {
+  schema: "market-radar/1";
+  venue: "MEXC";
+  product: "PERP";
+  window: { start_ms: number; end_ms: number; minutes: 15 };
+  reference_windows: 672;
+  rows: RadarRow[];
+}
+
+export type RadarState =
+  | { kind: "loading" }
+  | { kind: "unavailable"; title: string; detail: string }
+  /** `interrupted` : dernière lecture valide gardée à l'écran, avec le motif de la coupure. */
+  | { kind: "ready"; doc: RadarDoc; interrupted?: string };
+
+const REASONS: Record<string, string> = {
+  FEED_INTERRUPTED: "Flux interrompu",
+  HISTORY_SHORT: "Historique de 7 jours incomplet",
+  WINDOW_INCOMPLETE: "Fenêtre incomplète",
+  MEDIAN_ZERO: "Médiane nulle",
+  UNIT_UNKNOWN: "Unité de volume inconnue",
+  BELOW_FLOOR: "Volume habituel trop faible",
+};
+export const reasonLabel = (code: string | null) => (code && REASONS[code]) || "Donnée indisponible";

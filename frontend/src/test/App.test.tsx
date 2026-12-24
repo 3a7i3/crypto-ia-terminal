@@ -1,6 +1,6 @@
 import { runtimeServiceFixture } from "./runtimeServiceFixtures";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import App from "../App";
 import { baseSnapshot } from "./fixtures";
 
@@ -141,16 +141,19 @@ describe("App", () => {
   // because its client reads headers and a byte stream.
   const urls = () => fetchMock.mock.calls.map((call) => new URL(String(call[0]), "http://127.0.0.1").pathname);
 
-  // 2026-12-08 (décision Mathieu) : Marché = le Terminal MEO seul. Préservé : Marché ne lit
-  // que ses propres sources (familles /meo/*), jamais le snapshot Advisor ni /burn-in, et
-  // ne lit plus Scanner ni Microstructure (retirés de l'écran, code gardé en ARCHIVE).
-  it("loads MARKET alone as the Terminal MEO, without Scanner or Microstructure", async () => {
+  // EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar ; le Terminal MEO est
+  // un diagnostic à /meo. Préservé : chaque vue ne lit que ses propres sources, jamais Advisor ni /burn-in.
+  it("loads MARKET alone, and the MEO diagnostic alone at its own address", async () => {
     window.history.replaceState({}, "", "/paper-live/market");
     render(<App />);
+    expect(await screen.findByTestId("scanner-radar")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "MEO" })).toBeNull();
+    expect(urls().some((u) => u.includes("/meo/") || u.includes("snapshot"))).toBe(false);
+    cleanup();
+    window.history.replaceState({}, "", "/paper-live/market/meo");
+    render(<App />);
     expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/paper-live/market");
-    expect(screen.queryByRole("tab", { name: "Microstructure" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Scanner" })).toBeNull();
+    expect(screen.queryByTestId("scanner-radar")).toBeNull();
     await waitFor(() => expect(urls().length).toBeGreaterThan(0));
     expect(urls().every((u) => u.startsWith("/api/operator/v1/meo/"))).toBe(true);
   });
@@ -160,7 +163,7 @@ describe("App", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("snapshot-status-api-error")).toHaveTextContent("SNAPSHOT_MISSING"));
     fireEvent.click(screen.getByTestId("tab-market"));
-    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
+    expect(await screen.findByTestId("scanner-radar")).toBeInTheDocument();
     expect(screen.queryByTestId("snapshot-status-api-error")).toBeNull();
     expect(screen.queryByTestId("market-canonical-context")).toBeNull();
     expect(urls().some((u) => u.includes("burn-in") || u.includes("spot-radar") || u.includes("market-microstructure"))).toBe(false);

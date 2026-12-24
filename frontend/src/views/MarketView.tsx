@@ -9,16 +9,19 @@ import { ScannerUniverse, useScannerUniverse } from "./ScannerUniverse";
 import { admittedMexcSpot, admittedKeys, mexcSpotAssets } from "../lib/scannerUniverseClient";
 import { normalizeQuery, parseCoverage, withAssetSearch } from "../lib/scannerAssetSearch";
 import React, { useEffect, useState } from "react";
-import { MemoryRouter, Navigate, Route, Routes, useInRouterContext, useSearchParams } from "react-router-dom";
+import { Link, MemoryRouter, Navigate, Route, Routes, useInRouterContext, useSearchParams } from "react-router-dom";
 import { MeoTerminalRoute } from "./MeoTerminalView";
 import { MARKET_BASE } from "../lib/moduleNavigation";
+import { Microstructure } from "../market/Microstructure";
+import { DEFAULT_PAIR, MEO_PATH, microPath } from "../market/paths";
+import { ScannerRadar } from "../market/ScannerRadar";
 import "../market-catalogue.css";
 import "../market-venues.css";
 import "../market-navigation.css";
 
-// 2026-12-08 (décision Mathieu) : le domaine Marché est un seul bloc, le Terminal MEO.
-// Les anciennes vues (Scanner, Microstructure, adresse /meo) renvoient vers ce bloc.
-export const RETIRED_MARKET_SLUGS = ["radar", "lmi", "meo", "venues", "flow"] as const;
+// EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec Microstructure en
+// second onglet. Remplace le choix du 2026-12-08 (Terminal MEO seul) : MEO reste joignable à /meo, en diagnostic.
+// Une seule vue est montée à la fois : la collecte MEO ne tourne que lorsque son diagnostic est ouvert.
 
 export type MarketProduct = "spot" | "spot-radar" | "signals-demo";
 // Scanner refonte (2026-11-23): Bulles Intraday is retired. An old bookmark
@@ -85,14 +88,24 @@ export const RadarPanel: React.FC = () => {
   </>;
 };
 
+const MeoDiagnostic: React.FC = () => <>
+  <Link className="module-secondary-link" to={MARKET_BASE}>← Scanner Radar</Link>
+  <MeoTerminalRoute />
+</>;
+
+const Panel: React.FC<{ view: string; children: React.ReactNode }> = ({ view, children }) =>
+  <div id="market-panel" data-testid="market-panel" data-market-view={view}>{children}</div>;
+
 const MarketWorkspace: React.FC = () => <div className="market-workspace" data-testid="market-workspace">
-  <div id="market-panel" data-testid="market-panel" data-market-view="meo">
-    <Routes>
-      <Route index element={<MeoTerminalRoute />} />
-      {RETIRED_MARKET_SLUGS.map(slug => <Route key={slug} path={slug + "/*"} element={<Navigate to={MARKET_BASE} replace />} />)}
-      <Route path="*" element={<Navigate to={MARKET_BASE} replace />} />
-    </Routes>
-  </div>
+  <Routes>
+    <Route index element={<Panel view="scanner"><ScannerRadar /></Panel>} />
+    <Route path="microstructure/:symbol" element={<Panel view="microstructure"><Microstructure /></Panel>} />
+    <Route path="microstructure" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
+    <Route path="lmi/*" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
+    <Route path="meo" element={<Panel view="meo"><MeoDiagnostic /></Panel>} />
+    {["meo/*", "venues/*", "flow/*"].map(path => <Route key={path} path={path} element={<Navigate to={MEO_PATH} replace />} />)}
+    <Route path="*" element={<Navigate to={MARKET_BASE} replace />} />
+  </Routes>
 </div>;
 
 // Inside the application the workspace uses the app router. Rendered alone

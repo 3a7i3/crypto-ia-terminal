@@ -65,14 +65,13 @@ describe("U3b LMI presentation", () => {
   // 2026-12-08 (décision Mathieu) : Marché = le Terminal MEO seul ; l'onglet Microstructure
   // est retiré de l'écran (vue gardée en ARCHIVE, testée ci-dessus en isolation). Préservé :
   // l'ancienne adresse ne casse pas et ne lit jamais la source Microstructure.
-  it("sends the retired /paper-live/market/lmi to the Terminal MEO without reading LMI", async () => {
+  it("sends the retired /paper-live/market/lmi to Microstructure without reading the old LMI source", async () => {
     window.history.replaceState({}, "", "/paper-live/market/lmi");
     const fetchMock = vi.fn((_url: RequestInfo | URL) => Promise.resolve(new Response(JSON.stringify({ error_code: "SOURCE_NOT_DEPLOYED" }), { status: 503, headers: { "content-type": "application/json" } })));
     vi.stubGlobal("fetch", fetchMock);
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
-    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/market"));
-    expect(screen.queryByRole("tab", { name: "Microstructure" })).toBeNull();
+    expect(await screen.findByTestId("microstructure")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe("/paper-live/market/microstructure/BTC_USDT"));
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("market-microstructure"))).toBe(false);
   });
 

@@ -3,8 +3,9 @@ import type { IconName } from "../components/AppIcon";
 // M1-C1 (EO-022): Market deep routes. Kept in this style-free module so that the
 // shell can link to them without changing the stylesheet order of the bundle.
 export const MARKET_BASE = "/paper-live/market";
-export const MARKET_RADAR_PATH = MARKET_BASE + "/radar"; // retiré : redirige vers MARKET_BASE
-// 2026-12-08 : le domaine Marché est un seul bloc (Terminal MEO) ; c'est l'accueil de l'app.
+export const MARKET_RADAR_PATH = MARKET_BASE + "/radar"; // ancien lien : redirige vers MARKET_BASE
+// EX-MKT-04 (2026-12-24) : Marché s'ouvre sur le Scanner Radar ; le Terminal MEO devient un diagnostic secondaire.
+export const MARKET_MEO_PATH = MARKET_BASE + "/meo";
 export const MARKET_HOME_PATH = MARKET_BASE;
 // 2026-12-09 (simplification) : l'Accueil est la vue « la machine en un coup d'œil ».
 export const HOME_PATH = "/paper-live/overview";
@@ -28,7 +29,7 @@ export const MODULES: {
   {
     to: "/paper-live/market",
     label: "Marché",
-    description: "Terminal MEO · BTC/USDT Kraken",
+    description: "Scanner Radar et Microstructure · perpétuels MEXC",
     icon: "market",
     testId: "tab-market",
   },
