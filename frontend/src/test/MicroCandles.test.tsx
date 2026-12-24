@@ -12,8 +12,10 @@ type Row = [number, string, string, string, string, string, boolean];
 const row = (i: number): Row => [END - (199 - i) * STEP, `${100 + i}.10`, `${101 + i}.50`, `${99 + i}.00`, `${101 + i}.00`, `${1000 + i}.12345`, i < 199];
 const body = (over: object = {}) => ({
   schema: "market-candles/1", venue: "MEXC", product: "PERP", symbol: "BTC_USDT", interval: "5m", step_ms: STEP, read_ms: READ, served_ms: READ + 1000,
-  late: false, price: "300.00", change_24h_pct: 2.5, rows: Array.from({ length: 200 }, (_, i) => row(i)), ...over,
+  late: false, price_minute_ms: END + 60_000, price_until_ms: READ, price_late: false, price: "300.00", change_24h_pct: 2.5, rows: Array.from({ length: 200 }, (_, i) => row(i)), ...over,
 });
+/** Dernière minute publiée : 09:39, finie 90 s avant la lecture. */
+const oldPrice = () => ({ price_minute_ms: END - 60_000, price_until_ms: END });
 const answer = (json: unknown, status = 200) => new Response(JSON.stringify(json), { status });
 
 describe("Fenêtre du graphique", () => {
@@ -59,7 +61,8 @@ describe("Contrat des bougies", () => {
   });
   it.each<[string, object]>([
     ["schéma", { schema: "market-candles/2" }], ["autre actif", { symbol: "ETH_USDT" }], ["autre unité", { interval: "1m" }], ["pas", { step_ms: 60_000 }],
-    ["prix en nombre", { price: 300 }], ["retard absent", { late: undefined }], ["ordre", { rows: [row(5), row(4)] }], ["doublon", { rows: [row(5), row(5)] }],
+    ["prix en nombre", { price: 300 }], ["retard absent", { late: undefined }], ["retard du prix absent", { price_late: undefined }], ["minute du prix absente", { price_minute_ms: undefined }],
+    ["prix plus récent que la lecture", { price_until_ms: READ + 1 }], ["prix à l'heure de lecture d'une minute finie", { price_minute_ms: END }], ["ordre", { rows: [row(5), row(4)] }], ["doublon", { rows: [row(5), row(5)] }],
     ["heure décalée", { rows: [[END + 1, ...row(5).slice(1)]] }], ["valeur en nombre", { rows: [[END, 1, "2", "1", "2", "3", true]] }],
     ["plus haut trop bas", { rows: [[END, "10", "9", "8", "9", "3", true]] }], ["prix nul", { rows: [[END, "0", "9", "0", "9", "3", true]] }],
   ])("refuse : %s", (_, over) => { expect(() => parse(over)).toThrow("CONTRACT"); });
@@ -82,20 +85,31 @@ describe("Lecture répétée", () => {
   const kinds = (store: ReturnType<typeof createCandlesStore>) => { const s = store.get(); return s.kind === "ready" ? s.freshness : s; };
   it("coupure : garde les bougies avec leur heure, les fait vieillir, puis les retire après deux heures", async () => {
     vi.useFakeTimers({ now: 0 });
+    const price = { price_minute_ms: END + 60_000, price_late: false };
     fetchMock.mockResolvedValueOnce(answer(body()));
     const store = createCandlesStore("BTC_USDT", "5m");
     await store.refresh();
-    expect(kinds(store)).toEqual({ read_ms: READ, late: false, interrupted: false });
+    expect(kinds(store)).toEqual({ read_ms: READ, late: false, interrupted: false, ...price });
     fetchMock.mockRejectedValue(new TypeError("réseau"));
     vi.setSystemTime(179_000); await store.refresh();
-    expect(kinds(store)).toEqual({ read_ms: READ, late: false, interrupted: true });
+    expect(kinds(store)).toEqual({ read_ms: READ, late: false, interrupted: true, ...price });
     vi.setSystemTime(179_001); await store.refresh();
-    expect(kinds(store)).toEqual({ read_ms: READ, late: true, interrupted: true });
+    expect(kinds(store)).toEqual({ read_ms: READ, late: true, interrupted: true, ...price, price_late: true });
     vi.setSystemTime(7_199_001); await store.refresh();
     expect(store.get().kind).toBe("unavailable");
   });
+  it("coupure : le prix vieillit depuis la fin de sa minute, avant la lecture", async () => {
+    vi.useFakeTimers({ now: 0 });
+    fetchMock.mockResolvedValueOnce(answer(body(oldPrice()))).mockRejectedValue(new TypeError("réseau"));
+    const store = createCandlesStore("BTC_USDT", "5m");
+    await store.refresh();
+    for (const [at, late] of [[88_999, false], [89_000, false], [89_001, true]] as const) {
+      vi.setSystemTime(at); await store.refresh();
+      expect(kinds(store)).toEqual({ read_ms: READ, late: false, interrupted: true, price_minute_ms: END - 60_000, price_late: late });
+    }
+  });
   it("ignore une publication plus ancienne que celle affichée", async () => {
-    fetchMock.mockResolvedValueOnce(answer(body())).mockResolvedValueOnce(answer(body({ read_ms: READ - 60_000, price: "1.00" })));
+    fetchMock.mockResolvedValueOnce(answer(body())).mockResolvedValueOnce(answer(body({ read_ms: READ - 60_000, price_until_ms: READ - 60_000, price_minute_ms: END, price: "1.00" })));
     const store = createCandlesStore("BTC_USDT", "5m");
     await store.refresh(); await store.refresh();
     const state = store.get();
@@ -109,7 +123,8 @@ describe("Lecture répétée", () => {
     expect(state.kind === "unavailable" && state.detail).toMatch(text);
   });
   it("écrit l'état en toutes lettres", () => {
-    const at = { read_ms: READ, late: false, interrupted: false };
+    const at = { read_ms: READ, late: false, interrupted: false, price_minute_ms: END - 60_000, price_late: false };
+    expect(candlesFreshness({ ...at, price_late: true })).toEqual({ text: "Lues à 09:41 UTC · prix de 09:39", warn: true });
     expect(candlesFreshness(at)).toEqual({ text: "Lues à 09:41 UTC", warn: false });
     expect(candlesFreshness({ ...at, late: true })).toEqual({ text: "En retard · lues à 09:41 UTC", warn: true });
     expect(candlesFreshness({ ...at, late: true, interrupted: true }).text).toBe("Lecture interrompue · bougies de 09:41 UTC");
@@ -207,7 +222,7 @@ describe("Écran Microstructure réel", () => {
   });
 
   it("retard : l'heure du prix remplace la variation", async () => {
-    served = () => answer(body({ late: true }));
+    served = () => answer(body({ late: true, price_late: true }));
     await open();
     const text = screen.getByTestId("microstructure").textContent!;
     expect(text).toContain("prix de 09:41 UTC");
@@ -215,12 +230,29 @@ describe("Écran Microstructure réel", () => {
     expect(text).not.toContain("sur 24 h");
   });
 
+  it("lecture récente mais prix ancien : la minute du prix remplace la variation, le graphique reste, puis tout revient", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    served = () => answer(body({ ...oldPrice(), served_ms: READ + 120_000, price_late: true }));
+    await open();
+    const text = () => screen.getByTestId("microstructure").textContent!;
+    expect(text()).toContain("300,00");
+    expect(text()).toContain("prix de 09:39 UTC");
+    expect(text()).toContain("Lues à 09:41 UTC · prix de 09:39");
+    expect(text()).not.toContain("prix de 09:41");
+    expect(text()).not.toContain("sur 24 h");
+    expect(bars()).toBe(60);
+    served = () => answer(body({ read_ms: READ + 60_000, price_until_ms: READ + 60_000, price_minute_ms: END + 120_000 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(CANDLES_REFRESH_MS + 100); });
+    expect(text()).toContain("sur 24 h");
+    expect(text()).not.toContain("prix de");
+  });
+
   it("une vue déplacée ne bouge pas quand une bougie arrive", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await open();
     touch("pointerDown", 100); touch("pointerMove", 200); touch("pointerUp", 200);
     const before = first();
-    served = () => answer(body({ read_ms: READ + STEP, rows: [...body().rows.slice(1), [END + STEP, "300", "301", "299", "300", "1", false]] }));
+    served = () => answer(body({ read_ms: READ + STEP, price_until_ms: READ + STEP, price_minute_ms: END + STEP + 60_000, rows: [...body().rows.slice(1), [END + STEP, "300", "301", "299", "300", "1", false]] }));
     await act(async () => { await vi.advanceTimersByTimeAsync(CANDLES_REFRESH_MS + 100); });
     expect(screen.getByTestId("microstructure").textContent).toContain("Lues à 09:46 UTC");
     expect(first()).toBe(before);

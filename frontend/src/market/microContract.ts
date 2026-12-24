@@ -34,14 +34,17 @@ export interface LargeTrade { index: number; side: Side; volume_usdt: number }
 
 export interface MicroDoc {
   symbol: string;
-  price: { value: string; observed_ms: number } | null;
+  /** `minute_ms` : minute dont ce prix est la clôture. L'heure exacte du dernier échange n'est pas publiée. */
+  price: { value: string; minute_ms?: number } | null;
   change_24h_pct: Sourced<number>;
   candles: Sourced<CandleBlock>;
   flow: Sourced<FlowBlock>;
   zones: Sourced<ZoneBlock>;
   largeTrades: Sourced<LargeTrade[]>;
 }
+/** Lecture et prix ont chacun leur heure et leur retard. */
+export interface MicroFreshness { read_ms: number; late: boolean; interrupted: boolean; price_minute_ms: number; price_late: boolean }
 export type MicroState =
   | { kind: "loading" }
   | { kind: "unavailable"; title: string; detail: string }
-  | { kind: "ready"; doc: MicroDoc; freshness?: { read_ms: number; late: boolean; interrupted: boolean } };
+  | { kind: "ready"; doc: MicroDoc; freshness?: MicroFreshness };

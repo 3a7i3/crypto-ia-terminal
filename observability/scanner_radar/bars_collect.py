@@ -1,7 +1,8 @@
 """Lecture des bougies des actifs classés : un appel par contrat et par minute, un fichier par contrat.
 
 Appelé par ``collect`` avec le même client, donc sous la même limite de débit. La première lecture, ou une
-reprise après un long arrêt, relit tout en deux appels. Ensuite seules les dernières minutes sont lues ; leur
+reprise après un long arrêt, relit tout en deux appels. Ensuite seules les dernières minutes sont lues, ou
+toutes depuis la plus ancienne minute manquante : une minute rendue plus tard par MEXC est donc reprise. Le
 recouvrement avec le fichier précédent doit être identique, sinon tout est relu.
 """
 
@@ -33,14 +34,26 @@ def _bars(data) -> dict:
     return {at: (*c[:4], c[5]) for at, c in compute.candles(data).items()}
 
 
+def _start(known: dict, oldest: int) -> int:
+    last = max(known)
+    missing = next((at for at in range(oldest, last, 60) if at not in known), last)
+    return max(oldest, min(missing, last) - OVERLAP_S)
+
+
+def _native_needed(previous: dict, oldest: int) -> bool:
+    """Un quart d'heure troué vient de quitter la couverture des minutes : sa valeur native redevient la règle."""
+    before = bars.covered_from(previous["read_ms"])
+    quarters = bars.held(previous, "15m")
+    return any(at not in quarters for at in range(-(-before // 900) * 900, oldest, 900))
+
+
 def read_symbol(client, symbol: str, previous: dict | None, now_ms) -> dict:
     read_ms = now_ms()
-    read_s = read_ms // 1000
-    oldest = read_s // 60 * 60 - (bars.KEEP["1m"] - 1) * 60
+    read_s, oldest = read_ms // 1000, bars.covered_from(read_ms)
     if previous is not None and previous["read_ms"] <= read_ms:
-        known = {at: bar for at, bar in bars.held(previous, "1m").items() if at >= oldest}
-        if known:
-            fresh = _minutes(client, symbol, max(known) - OVERLAP_S, read_ms)
+        known = bars.held(previous, "1m")
+        if known and not _native_needed(previous, oldest):
+            fresh = _minutes(client, symbol, _start(known, oldest), read_ms)
             common = known.keys() & fresh.keys()
             if common and all(known[at] == fresh[at] for at in common):
                 return bars.document(symbol, {**known, **fresh}, bars.held(previous, "15m"), read_ms)

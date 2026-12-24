@@ -69,7 +69,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
           onChange={pair => { if (pair !== symbol) navigate(`${microPath(pair)}?${INTERVAL_PARAM}=${interval}`, { replace: true }); }} />
         <small>MEXC · Perpétuel</small></div>
       <div className="mk-micro-price"><strong>{doc?.price ? nativeDecimal(doc.price.value) : "—"}</strong>
-        <small>{fresh && freshLine?.warn ? <span className="mk-old-price">prix de {utcTime(fresh.read_ms)} UTC</span> : day === undefined ? "24 h indisponible" : <><Signed text={signedPct(day)} /> <span data-dir={toneOf(signedPct(day))} className="mk-change">sur 24 h</span></>}</small></div>
+        <small>{fresh && freshLine?.warn ? <span className="mk-old-price">prix de {utcTime(fresh.price_minute_ms)} UTC</span> : day === undefined ? "24 h indisponible" : <><Signed text={signedPct(day)} /> <span data-dir={toneOf(signedPct(day))} className="mk-change">sur 24 h</span></>}</small></div>
     </div>
     <section className="mk-block mk-chart-block" aria-label="Bougies">
       <div className="mk-intervals" role="group" aria-label="Intervalle des bougies">{INTERVALS.map(item =>

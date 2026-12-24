@@ -168,6 +168,64 @@ def test_a_corrected_history_or_a_long_stop_is_fully_read_again():
     assert len(later.paths) == 2
 
 
+# ── Minute passée absente : même fichier à froid et en continu (MICRO-01) ───
+
+
+def after(steps, lost, found_at=None):
+    """Lectures successives aux minutes ``steps`` ; la minute perdue revient à partir de ``found_at``."""
+    doc = None
+    for step in steps:
+        mexc = Mexc(NOW + step * 60_000)
+        mexc.lost = set() if found_at is not None and step >= found_at else lost
+        doc = read(mexc, doc)
+    return doc, mexc
+
+
+@pytest.mark.parametrize(
+    "gap",
+    [HOUR + 60, HOUR - 60, HOUR - 86_400, HOUR + 60 * 33, HOUR + 60 * 40 - 1499 * 60],
+    ids=["heure en cours", "heure close", "veille", "quart en cours", "première minute gardée"],
+)
+def test_a_lost_minute_gives_the_same_file_cold_and_incremental(gap):
+    for steps in ([0, 1], [0, 1, 2], [-30, 0, 1, 7], [-120, 0, 65]):
+        doc, mexc = after(steps, {gap})
+        cold = Mexc(mexc.now)
+        cold.lost = {gap}
+        assert doc == read(cold)
+        kept = gap < bars.covered_from(mexc.now)
+        for name, step in bars.STEP_S.items():
+            start = gap // step * step
+            if name in ("5m", "15m", "1h") and not kept:
+                assert start not in opens(doc, name)
+                assert start - step in opens(doc, name) or start - step < opens(doc, name)[0]
+
+
+def test_a_native_quarter_older_than_the_minutes_is_kept_and_comes_back():
+    first = bars.covered_from(NOW)
+    gap = -(-first // 900) * 900 + 60  # premier quart d'heure entièrement couvert par les minutes
+    quarter = gap // 900 * 900
+    doc, _ = after([0], {gap})
+    assert quarter not in opens(doc, "15m") and quarter - 900 in opens(doc, "15m")
+    seen = [False]
+    for step in range(1, (quarter - first) // 60 + 3):
+        mexc, cold = Mexc(NOW + step * 60_000), Mexc(NOW + step * 60_000)
+        mexc.lost = cold.lost = {gap}
+        doc = read(mexc, doc)
+        seen.append(quarter in opens(doc, "15m"))
+        assert doc == read(cold)
+    assert seen[0] is False and seen[-1] is True and seen == sorted(seen)
+    row = next(r for r in doc["series"]["15m"] if r[0] == quarter * 1000)
+    assert tuple(map(D, row[1:6])) == merged(quarter, 900)
+
+
+@pytest.mark.parametrize("gap", [HOUR + 60, HOUR - 7200])
+def test_a_minute_given_back_by_the_source_restores_every_bar(gap):
+    doc, mexc = after([0, 1, 20], {gap}, found_at=20)
+    assert len(mexc.paths) == 1
+    assert doc == read(Mexc(mexc.now))
+    assert all(gap // step * step in opens(doc, name) for name, step in bars.STEP_S.items())
+
+
 # ── Contrat ─────────────────────────────────────────────────────────────────
 
 
@@ -316,3 +374,43 @@ def test_route_refuses_a_broken_or_misnamed_file_and_a_missing_setting(served, m
     assert http.get(URL, params=params).json()["error_code"] == "CANDLES_INVALID"
     monkeypatch.delenv(reader.PATH_ENV)
     assert http.get(URL, params=params).json()["error_code"] == "CANDLES_NOT_CONFIGURED"
+
+
+# ── Heure de lecture et heure du prix (MICRO-02) ────────────────────────────
+
+
+def serve(tmp_path, monkeypatch, lost=()):
+    mexc = Mexc()
+    mexc.lost = set(lost)
+    doc = read(mexc)
+    collect.write(tmp_path / f"{SYMBOL}.json", doc, bars.MAX_BYTES)
+    monkeypatch.setenv(reader.PATH_ENV, str(tmp_path))
+    return doc
+
+
+def test_the_price_never_borrows_the_reading_time(tmp_path, monkeypatch):
+    serve(tmp_path, monkeypatch, [HOUR + 60 * 39, HOUR + 60 * 40])
+    body = reader.read(SYMBOL, "5m", NOW + 120_000)
+    assert (body["read_ms"], body["late"]) == (NOW, False)
+    assert (body["price_minute_ms"], body["price_until_ms"]) == ((HOUR + 60 * 38) * 1000, NOW - 90_000)
+    assert body["price"] == format(minute(HOUR + 60 * 38)[3], "f") and body["price_late"] is True
+
+
+@pytest.mark.parametrize("lost, behind", [((), 0), ((40,), 30_000), ((39, 40), 90_000)])
+@pytest.mark.parametrize("age, late", [(180_000, False), (180_001, True)])
+def test_price_and_reading_each_have_their_own_limit(tmp_path, monkeypatch, lost, behind, age, late):
+    serve(tmp_path, monkeypatch, [HOUR + 60 * m for m in lost])
+    assert reader.read(SYMBOL, "1h", NOW - behind + age)["price_late"] is late
+    assert reader.read(SYMBOL, "1h", NOW + age)["late"] is late
+    if behind:
+        early = reader.read(SYMBOL, "1h", NOW - behind + 180_001)
+        assert (early["late"], early["price_late"]) == (False, True) and early["rows"]
+
+
+def test_the_price_recovers_with_the_next_minute(tmp_path, monkeypatch):
+    doc = serve(tmp_path, monkeypatch, [HOUR + 60 * 39, HOUR + 60 * 40])
+    assert reader.read(SYMBOL, "1m", NOW + 91_000)["price_late"] is True
+    mexc = Mexc(NOW + 60_000)
+    collect.write(tmp_path / f"{SYMBOL}.json", read(mexc, doc), bars.MAX_BYTES)
+    body = reader.read(SYMBOL, "1m", NOW + 91_000)
+    assert (body["price_late"], body["price_until_ms"]) == (False, mexc.now)

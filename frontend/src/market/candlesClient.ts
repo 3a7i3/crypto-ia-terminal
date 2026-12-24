@@ -1,14 +1,14 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { utcTime } from "./format";
-import { INTERVALS, type Interval, type MicroDoc, type MicroState, type PerpCandle } from "./microContract";
+import { INTERVALS, type Interval, type MicroDoc, type MicroFreshness, type MicroState, type PerpCandle } from "./microContract";
 
 /** Bougies d'un actif classé, recopiées par l'API depuis la publication MEXC. */
 export const CANDLES_URL = "/api/operator/v1/market/candles";
 export const CANDLES_REFRESH_MS = 30_000;
-const TIMEOUT_MS = 15_000, LATE_AFTER_MS = 180_000, REFUSE_AFTER_MS = 2 * 3_600_000;
+const MINUTE_MS = 60_000, TIMEOUT_MS = 15_000, LATE_AFTER_MS = 180_000, REFUSE_AFTER_MS = 2 * 3_600_000;
 const STEP_MS: Record<Interval, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000 };
 
-interface Served { doc: MicroDoc; read_ms: number; served_ms: number; late: boolean }
+interface Served { doc: MicroDoc; read_ms: number; served_ms: number; late: boolean; price_minute_ms: number; price_until_ms: number; price_late: boolean }
 class CandlesError extends Error { constructor(readonly code: string) { super(code); } }
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -30,15 +30,18 @@ export function parseCandles(body: unknown, symbol: string, interval: Interval):
   const step = STEP_MS[interval];
   const ok = !!raw && raw.schema === "market-candles/1" && raw.venue === "MEXC" && raw.product === "PERP" && raw.symbol === symbol
     && raw.interval === interval && INTERVALS.includes(interval) && raw.step_ms === step && finite(raw.read_ms) && finite(raw.served_ms)
-    && typeof raw.late === "boolean" && decimal(raw.price) && (raw.change_24h_pct === null || finite(raw.change_24h_pct)) && Array.isArray(raw.rows);
+    && typeof raw.late === "boolean" && decimal(raw.price) && (raw.change_24h_pct === null || finite(raw.change_24h_pct)) && Array.isArray(raw.rows)
+    && typeof raw.price_late === "boolean" && finite(raw.price_minute_ms) && raw.price_minute_ms % MINUTE_MS === 0
+    && raw.price_until_ms === Math.min(raw.price_minute_ms + MINUTE_MS, raw.read_ms) && raw.price_until_ms >= raw.price_minute_ms;
   if (!ok) throw new CandlesError("CONTRACT");
   const rows = (raw.rows as unknown[]).map(row => candle(row, step));
   if (rows.some((row, i) => i > 0 && row.open_ms <= rows[i - 1].open_ms)) throw new CandlesError("CONTRACT");
-  const read_ms = raw.read_ms as number, change = raw.change_24h_pct as number | null;
+  const read_ms = raw.read_ms as number, price_minute_ms = raw.price_minute_ms as number, change = raw.change_24h_pct as number | null;
   return {
     read_ms, served_ms: raw.served_ms as number, late: raw.late as boolean,
+    price_minute_ms, price_until_ms: raw.price_until_ms as number, price_late: raw.price_late as boolean,
     doc: {
-      symbol, price: { value: raw.price as string, observed_ms: read_ms },
+      symbol, price: { value: raw.price as string, minute_ms: price_minute_ms },
       change_24h_pct: change === null ? { ok: false, reason: "minute de la veille absente" } : { ok: true, value: change },
       candles: rows.length ? { ok: true, value: { rows, step_ms: step, aggressorColours: false } } : { ok: false, reason: "aucune bougie complète publiée" },
       flow: { ok: false, reason: NO_TRADES }, zones: { ok: false, reason: NO_TRADES }, largeTrades: { ok: false, reason: NO_TRADES },
@@ -79,17 +82,19 @@ export function createCandlesStore(symbol: string, interval: Interval) {
       if (id < answered || (held && served.read_ms < held.read_ms)) return;
       answered = id;
       held = { ...served, receivedAt: Date.now() };
-      publish({ kind: "ready", doc: served.doc, freshness: { read_ms: served.read_ms, late: served.late, interrupted: false } });
+      publish({ kind: "ready", doc: served.doc, freshness: { read_ms: served.read_ms, late: served.late, interrupted: false, price_minute_ms: served.price_minute_ms, price_late: served.price_late } });
     } catch (error) {
       if (id < answered) return;
       answered = id;
       const code = error instanceof CandlesError ? error.code : "NETWORK";
       // Pendant une coupure, l'âge continue de courir depuis la dernière heure du serveur.
-      const age = held ? held.served_ms + Date.now() - held.receivedAt - held.read_ms : Infinity;
+      const now = held ? held.served_ms + Date.now() - held.receivedAt : 0;
+      const age = held ? now - held.read_ms : Infinity;
       if (!held || code === "CANDLES_TOO_OLD" || age > REFUSE_AFTER_MS) {
         held = null;
         publish({ kind: "unavailable", title: "Bougies indisponibles", detail: DETAIL[code] ?? "La lecture a échoué. Nouvel essai automatique." });
-      } else publish({ kind: "ready", doc: held.doc, freshness: { read_ms: held.read_ms, late: age > LATE_AFTER_MS, interrupted: true } });
+      } else publish({ kind: "ready", doc: held.doc, freshness: { read_ms: held.read_ms, late: age > LATE_AFTER_MS, interrupted: true,
+        price_minute_ms: held.price_minute_ms, price_late: now - held.price_until_ms > LATE_AFTER_MS } });
     } finally { clearTimeout(timeout); }
   };
   const visible = () => { if (document.visibilityState === "visible") void refresh(); };
@@ -118,8 +123,9 @@ export function useLiveMicro(symbol: string, interval: Interval): MicroState {
   return useSyncExternalStore(store.subscribe, store.get);
 }
 /** Texte et ton de la ligne de fraîcheur sous le graphique. */
-export function candlesFreshness({ read_ms, late, interrupted }: { read_ms: number; late: boolean; interrupted: boolean }): { text: string; warn: boolean } {
+export function candlesFreshness({ read_ms, late, interrupted, price_minute_ms, price_late }: MicroFreshness): { text: string; warn: boolean } {
   const at = `${utcTime(read_ms)} UTC`;
   if (interrupted) return { text: `Lecture interrompue · bougies de ${at}`, warn: true };
+  if (price_late && !late) return { text: `Lues à ${at} · prix de ${utcTime(price_minute_ms)}`, warn: true };
   return late ? { text: `En retard · lues à ${at}`, warn: true } : { text: `Lues à ${at}`, warn: false };
 }

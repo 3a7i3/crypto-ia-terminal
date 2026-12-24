@@ -52,13 +52,23 @@ def _same(a: tuple, b: tuple) -> bool:
     return a[:4] == b[:4] and abs(a[4] - b[4]) <= max(a[4], b[4]) * _TOLERANCE
 
 
+def covered_from(read_ms: int) -> int:
+    """Plus ancienne minute demandée à MEXC. Elle ne dépend pas des minutes reçues : une absence reste un trou."""
+    return read_ms // 60_000 * 60 - (KEEP["1m"] - 1) * 60
+
+
 def document(symbol: str, minutes: dict, quarters: dict, read_ms: int) -> dict:
-    """Publication d'un contrat. ``quarters`` : quarts d'heure clos déjà connus, contrôlés par les minutes."""
+    """Publication d'un contrat. ``quarters`` : quarts d'heure clos déjà connus, contrôlés par les minutes.
+
+    Un quart d'heure entièrement couvert par les minutes n'est publié que si ses 15 minutes sont là, à la
+    première lecture comme aux suivantes (MICRO-01). Plus ancien, il garde sa valeur native.
+    """
     derived = aggregate(minutes, 60, 900, read_ms)
     for at in derived.keys() & quarters.keys():
         if not _same(derived[at], quarters[at]):
             raise SourceInvalid("minutes et quart d'heure en désaccord")
-    quarters = {**derived, **quarters}
+    first = covered_from(read_ms)
+    quarters = {**derived, **{at: bar for at, bar in quarters.items() if at < first or at in derived}}
     hours = aggregate(quarters, 900, 3600, read_ms)
     running = read_ms // 900_000 * 900
     if running not in quarters and max(minutes) >= running:
@@ -86,7 +96,13 @@ def document(symbol: str, minutes: dict, quarters: dict, read_ms: int) -> dict:
 
 
 def _rows(bars: dict, step: int, keep: int, read_ms: int) -> list:
-    return [[at * 1000, *(format(v, "f") for v in bars[at]), closed(at, step, read_ms)] for at in sorted(bars)[-keep:]]
+    # Limite en heure et non en nombre : un trou ne fait pas remonter une bougie plus ancienne.
+    first = read_ms // 1000 // step * step - (keep - 1) * step
+    return [
+        [at * 1000, *(format(v, "f") for v in bars[at]), closed(at, step, read_ms)]
+        for at in sorted(bars)
+        if at >= first
+    ]
 
 
 def held(doc: dict, name: str) -> dict:
