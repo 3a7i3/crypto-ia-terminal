@@ -12,9 +12,14 @@ export interface RadarRow {
   quote: string;
   rank: number | null;
   multiple: number | null;
+  /** Volume de la fenêtre et médiane de référence, en USDT, chaînes exactes : le rang en découle. */
+  volume_usdt: string | null;
+  median_usdt: string | null;
   /** Chaîne native de la source : aucune décimale n'est ajoutée ni retirée. */
   price: { value: string; observed_ms: number } | null;
   change_pct: number | null;
+  /** Ouverture de la fenêtre : premier point de la mini-courbe, comme pour la variation. */
+  open: number | null;
   /** Clôtures 1 min de la fenêtre ; `null` = minute absente, jamais zéro. */
   closes: (number | null)[];
   observation: Observation | null;
@@ -23,7 +28,7 @@ export interface RadarRow {
 }
 
 export interface RadarDoc {
-  schema: "market-radar/1";
+  schema: "market-radar/2";
   venue: "MEXC";
   product: "PERP";
   window: { start_ms: number; end_ms: number; minutes: 15 };

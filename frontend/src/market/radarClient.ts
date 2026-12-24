@@ -23,13 +23,13 @@ function validRow(row: RadarRow, index: number): boolean {
   // Seule l'amplitude est qualifiée en réel : toute autre observation est refusée.
   if (row.observation !== null && !(row.observation?.kind === "price_range" && finite(row.observation.pct))) return false;
   return row.status === "RANKED"
-    ? row.rank === index + 1 && finite(row.multiple) && row.reason === null
+    ? row.rank === index + 1 && finite(row.multiple) && finite(row.open) && text(row.volume_usdt) && text(row.median_usdt) && row.reason === null
     : row.status === "EXCLUDED" && row.rank === null && row.multiple === null && text(row.reason);
 }
 
 export function parseRadar(body: unknown): Served {
   const doc = body as Served;
-  const ok = !!doc && doc.schema === "market-radar/1" && doc.venue === "MEXC" && doc.product === "PERP"
+  const ok = !!doc && doc.schema === "market-radar/2" && doc.venue === "MEXC" && doc.product === "PERP"
     && doc.reference_windows === 672 && doc.window?.minutes === 15 && finite(doc.window.start_ms) && finite(doc.window.end_ms)
     && finite(doc.generated_ms) && finite(doc.served_ms) && typeof doc.late === "boolean"
     && finite(doc.coverage?.contracts) && finite(doc.coverage.read) && finite(doc.coverage.ranked)

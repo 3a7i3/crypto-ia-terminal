@@ -9,11 +9,12 @@ const END = Date.UTC(2026, 11, 23, 14, 30);
 const at = { observed_ms: END };
 const row = (symbol: string, rank: number | null, multiple: number | null, price: string, change: number | null,
   closes: number[], observation: RadarRow["observation"]): RadarRow => ({
-  symbol, base: symbol.split("_")[0], quote: "USDT", rank, multiple, price: { value: price, ...at }, change_pct: change, closes, observation,
+  symbol, base: symbol.split("_")[0], quote: "USDT", rank, multiple, price: { value: price, ...at }, change_pct: change,
+  volume_usdt: null, median_usdt: null, open: closes[0] ?? null, closes, observation,
   status: rank === null ? "EXCLUDED" : "RANKED", reason: rank === null ? "FEED_INTERRUPTED" : null,
 });
 export const RADAR_DEMO: RadarDoc = {
-  schema: "market-radar/1", venue: "MEXC", product: "PERP",
+  schema: "market-radar/2", venue: "MEXC", product: "PERP",
   window: { start_ms: END - 15 * 60_000, end_ms: END, minutes: 15 }, reference_windows: 672, generated_ms: END,
   coverage: { contracts: 5, read: 4, ranked: 4, unclassified: 0 },
   rows: [

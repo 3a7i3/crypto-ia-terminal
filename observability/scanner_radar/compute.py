@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 from statistics import median
 
-from .contract import FLOOR_USDT, REFERENCE_WINDOWS, SCHEMA, WINDOW_MINUTES, WINDOW_MS, coverage, sort_key
+from .contract import FLOOR_USDT, REFERENCE_WINDOWS, SCHEMA, WINDOW_MINUTES, WINDOW_MS, coverage, ratio, sort_key
 
 WINDOW_S = WINDOW_MS // 1000
 SETTLE_MS = 15_000  # délai laissé à MEXC pour publier la bougie qui vient de fermer
@@ -83,7 +83,7 @@ def _is_usdt(candle: tuple, size) -> bool:
 
 
 def assess(quarters: dict, start_ms: int, contract_size) -> tuple[Decimal | None, str | None]:
-    """``(multiple exact, None)`` ou ``(None, motif)``. Une fenêtre absente n'est jamais un volume nul."""
+    """``(médiane des 672 fenêtres, None)`` ou ``(None, motif)``. Une fenêtre absente n'est jamais un volume nul."""
     start = start_ms // 1000
     observed = quarters.get(start)
     if observed is None:
@@ -102,20 +102,24 @@ def assess(quarters: dict, start_ms: int, contract_size) -> tuple[Decimal | None
         return None, "MEDIAN_ZERO"
     if usual < FLOOR_USDT:
         return None, "BELOW_FLOOR"
-    return observed[5] / usual, None
+    return usual, None
 
 
 def minute_closes(minutes: dict, start_ms: int, observed: tuple) -> tuple[list, bool]:
-    """Quinze clôtures (``None`` = minute absente) et la preuve qu'elles couvrent bien le quart d'heure."""
+    """Quinze clôtures (``None`` = minute absente) et la preuve qu'elles redonnent le quart d'heure :
+    même volume, même ouverture, même plus haut, même plus bas, même clôture."""
     rows = [minutes.get(start_ms // 1000 + 60 * i) for i in range(WINDOW_MINUTES)]
     closes = [None if r is None else float(r[3]) for r in rows]
     if None in rows:
+        return closes, False
+    drawn = (rows[0][0], max(r[1] for r in rows), min(r[2] for r in rows), rows[-1][3])
+    if drawn != observed[:4]:
         return closes, False
     gap = abs(sum(r[5] for r in rows) - observed[5])
     return closes, gap <= observed[5] * _TOLERANCE
 
 
-def row(symbol: str, reason: str | None = None, *, multiple=None, observed=None, closes=()) -> dict:
+def row(symbol: str, reason: str | None = None, *, usual=None, observed=None, closes=()) -> dict:
     """Ligne publiée. Variation = clôture / ouverture − 1 ; amplitude = plus haut / plus bas − 1."""
     base, quote = symbol.split("_")
     change = spread = None
@@ -123,19 +127,24 @@ def row(symbol: str, reason: str | None = None, *, multiple=None, observed=None,
         o, high, low, c = observed[:4]
         change = float((c / o - 1) * 100)
         spread = {"kind": "price_range", "pct": float((high / low - 1) * 100)}
-    return {
+    ranked = reason is None
+    out = {
         "symbol": symbol,
         "base": base,
         "quote": quote,
         "rank": None,
-        "multiple": None if reason else float(multiple),
+        "multiple": None,
+        "volume_usdt": format(observed[5], "f") if ranked else None,
+        "median_usdt": format(usual, "f") if ranked else None,
         "price": None,
         "change_pct": change,
+        "open": float(observed[0]) if ranked else None,
         "closes": list(closes),
         "observation": spread,
         "status": "EXCLUDED" if reason else "RANKED",
         "reason": reason,
     }
+    return {**out, "multiple": float(ratio(out))} if ranked else out
 
 
 def prices(tickers, now_ms: int) -> dict:

@@ -1,4 +1,4 @@
-# EX-MKT-04 · Scanner Radar : contrat `market-radar/1`
+# EX-MKT-04 · Scanner Radar : contrat `market-radar/2`
 
 Classement des perpétuels MEXC par activité inhabituelle. Observation seulement :
 ni signal, ni ordre, ni lien avec PAPER. Règles validées par Mathieu le
@@ -10,12 +10,13 @@ ni signal, ni ordre, ni lien avec PAPER. Règles validées par Mathieu le
 | --- | --- |
 | Univers | contrats MEXC ouverts, cotés et réglés en USDT, sans l'étiquette TradFi (`conceptPlate`). Sans champ d'étiquettes, le contrat est compté dans `coverage.unclassified`. |
 | Volume | `amount` des bougies 15 min, en USDT. Admis seulement s'il tient entre `vol × contractSize × low` et `× high`, pour les 673 bougies. |
-| Multiple | dernier quart d'heure UTC clos ÷ médiane des 672 précédents, sans recouvrement. |
+| Multiple | dernier quart d'heure UTC clos ÷ médiane des 672 précédents, sans recouvrement. `volume_usdt` et `median_usdt` sont publiés en chaînes exactes ; `multiple` est leur rapport arrondi au flottant, pour l'affichage. |
 | Plancher | médiane ≥ 10 000 USDT ; en dessous, l'actif reste visible hors classement. |
-| Ordre | multiple non arrondi décroissant, puis symbole. |
+| Ordre | rapport exact `volume_usdt ÷ median_usdt` décroissant, puis symbole. Deux rapports distincts restent ordonnés même si leurs flottants sont égaux. |
 | Variation | (clôture ÷ ouverture − 1) × 100 du même quart d'heure. |
 | Amplitude | (plus haut ÷ plus bas − 1) × 100. Seule observation publiée : grosses exécutions et agressivité attendent P3. |
-| Mini-courbe | 15 clôtures d'une minute, dont les volumes doivent redonner celui du quart d'heure. |
+| Mini-courbe | `open`, puis 15 clôtures d'une minute : 16 points, du même prix de départ que la variation (RADAR-01). Le contrat refuse une courbe qui ne redonne pas la variation. |
+| Accord des minutes | les 15 minutes doivent redonner le volume, l'ouverture, le plus haut, le plus bas et la clôture du quart d'heure ; sinon `WINDOW_INCOMPLETE`. |
 | Prix | dernier prix, en chaîne native, avec l'heure donnée par MEXC. |
 
 Exemple de contrôle : 672 volumes de 100 et un volume de 480 donnent ×4,8.
@@ -40,7 +41,8 @@ Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne v
    ajoute `served_ms` et `late`. Retard : 20 min après la fin de la fenêtre. Refus (503) : au-delà
    de 2 h, fichier absent, invalide, futur ou route non configurée.
 4. L'interface fait une seule lecture partagée, toutes les 30 s. Elle ignore une réponse plus ancienne
-   que celle affichée, date un prix de plus de 3 min et ne recalcule ni valeur ni ordre.
+   que celle affichée, montre au-dessus des cartes le quart d'heure observé et un avertissement si
+   des contrats n'ont pas été lus, date un prix de plus de 3 min et ne recalcule ni valeur ni ordre.
    Elle ne bascule jamais vers la démo.
 
 ## Limites

@@ -1,11 +1,12 @@
-"""Contrat ``market-radar/1`` : validé par le producteur avant écriture et par l'API avant service."""
+"""Contrat ``market-radar/2`` : validé par le producteur avant écriture et par l'API avant service."""
 
 from __future__ import annotations
 
 import math
 import re
+from fractions import Fraction
 
-SCHEMA = "market-radar/1"
+SCHEMA = "market-radar/2"
 MINUTE_MS = 60_000
 WINDOW_MINUTES = 15
 WINDOW_MS = WINDOW_MINUTES * MINUTE_MS
@@ -22,14 +23,14 @@ REASONS = (
     "BELOW_FLOOR",
 )
 SYMBOL = re.compile(r"[A-Z0-9]{1,24}_USDT")
-_PRICE = re.compile(r"\d{1,20}(\.\d{1,20})?")
+_DECIMAL = re.compile(r"\d{1,20}(\.\d{1,20})?")
 _DOC = {
     "schema", "venue", "product", "window", "reference_windows", "floor_usdt",
     "generated_ms", "coverage", "rows",
 }  # fmt: skip
 _ROW = {
-    "symbol", "base", "quote", "rank", "multiple", "price", "change_pct",
-    "closes", "observation", "status", "reason",
+    "symbol", "base", "quote", "rank", "multiple", "volume_usdt", "median_usdt",
+    "price", "change_pct", "open", "closes", "observation", "status", "reason",
 }  # fmt: skip
 
 
@@ -50,6 +51,26 @@ def _instant(value) -> bool:
     return type(value) is int and value > 0
 
 
+def ratio(row: dict) -> Fraction:
+    """Multiple exact : volume du quart d'heure ÷ médiane, sans passage par un nombre flottant."""
+    return Fraction(row["volume_usdt"]) / Fraction(row["median_usdt"])
+
+
+def _ranked(row: dict) -> None:
+    _need(row["reason"] is None and type(row["rank"]) is int, "ranked.rank")
+    for name in ("volume_usdt", "median_usdt"):
+        _need(isinstance(row[name], str) and _DECIMAL.fullmatch(row[name]) is not None, f"ranked.{name}")
+    _need(Fraction(row["median_usdt"]) >= FLOOR_USDT, "ranked.median_usdt")
+    _need(type(row["multiple"]) is float and row["multiple"] == float(ratio(row)), "ranked.multiple")
+    _need(row["change_pct"] is not None and row["observation"] is not None, "ranked.facts")
+    closes = row["closes"]
+    _need(len(closes) == WINDOW_MINUTES and None not in closes, "ranked.closes")
+    _need(_number(row["open"]) and row["open"] > 0, "ranked.open")
+    # La courbe et la variation partent du même prix et finissent au même prix.
+    drawn = (closes[-1] / row["open"] - 1) * 100
+    _need(abs(drawn - row["change_pct"]) <= 1e-9, "ranked.change")
+
+
 def _row(row, seen: set) -> None:
     _need(isinstance(row, dict) and set(row) == _ROW, "row.fields")
     symbol = row["symbol"]
@@ -60,7 +81,7 @@ def _row(row, seen: set) -> None:
     price = row["price"]
     if price is not None:
         _need(isinstance(price, dict) and set(price) == {"value", "observed_ms"}, "row.price")
-        _need(isinstance(price["value"], str) and _PRICE.fullmatch(price["value"]) is not None, "price.value")
+        _need(isinstance(price["value"], str) and _DECIMAL.fullmatch(price["value"]) is not None, "price.value")
         _need(float(price["value"]) > 0 and _instant(price["observed_ms"]), "price.value")
     _need(row["change_pct"] is None or _number(row["change_pct"]), "row.change_pct")
     closes = row["closes"]
@@ -72,19 +93,17 @@ def _row(row, seen: set) -> None:
         _need(seen_range["kind"] == "price_range", "observation.kind")
         _need(_number(seen_range["pct"]) and seen_range["pct"] >= 0, "observation.pct")
     if row["status"] == "RANKED":
-        _need(row["reason"] is None and type(row["rank"]) is int, "ranked.rank")
-        _need(_number(row["multiple"]) and row["multiple"] >= 0, "ranked.multiple")
-        _need(row["change_pct"] is not None and seen_range is not None, "ranked.facts")
-        _need(len(closes) == WINDOW_MINUTES and None not in closes, "ranked.closes")
+        _ranked(row)
     else:
         _need(row["status"] == "EXCLUDED" and row["reason"] in REASONS, "excluded.reason")
-        _need(row["rank"] is None and row["multiple"] is None, "excluded.rank")
+        unranked = ("rank", "multiple", "volume_usdt", "median_usdt", "open")
+        _need(all(row[name] is None for name in unranked), "excluded.rank")
 
 
 def sort_key(row: dict) -> tuple:
-    """Multiple non arrondi décroissant, puis symbole ; les motifs d'exclusion suivent ``REASONS``."""
+    """Multiple exact décroissant, puis symbole ; les motifs d'exclusion suivent ``REASONS``."""
     if row["status"] == "RANKED":
-        return (0, -row["multiple"], row["symbol"])
+        return (0, -ratio(row), row["symbol"])
     return (1, REASONS.index(row["reason"]), row["symbol"])
 
 

@@ -81,7 +81,7 @@ def read_contract(client: Client, symbol: str, size, start_ms: int) -> dict:
     try:
         quarters = compute.candles(client.data(f"kline/{symbol}?interval=Min15&start={first}&end={start}"))
         observed = quarters.get(start)
-        multiple, reason = compute.assess(quarters, start_ms, size)
+        usual, reason = compute.assess(quarters, start_ms, size)
         if reason:
             return compute.row(symbol, reason, observed=observed)
         end = start + compute.WINDOW_S - 60
@@ -90,7 +90,7 @@ def read_contract(client: Client, symbol: str, size, start_ms: int) -> dict:
         return compute.row(symbol, "FEED_INTERRUPTED")
     closes, complete = compute.minute_closes(minutes, start_ms, observed)
     reason = None if complete else "WINDOW_INCOMPLETE"
-    return compute.row(symbol, reason, multiple=multiple, observed=observed, closes=closes)
+    return compute.row(symbol, reason, usual=usual, observed=observed, closes=closes)
 
 
 def run_pass(client: Client, previous: dict | None, now_ms=lambda: time.time_ns() // 1_000_000) -> dict:

@@ -49,7 +49,7 @@ const Card: React.FC<{ row: RadarRow; selected: boolean; onSelect: () => void; a
       {row.status === "EXCLUDED"
         ? <span className="mk-reason"><Icon name="warning" size={18} />{reasonLabel(row.reason)} · hors classement</span>
         : <span className="mk-facts">
-          <Sparkline closes={row.closes} tone={tone} />
+          <Sparkline open={row.open} closes={row.closes} tone={tone} />
           <span className="mk-change" data-dir={tone}>{text}</span>
           <span className="mk-observation">{observationText(row.observation)}</span>
         </span>}
@@ -124,6 +124,9 @@ export const ScannerRadar: React.FC = () => {
     {state.kind === "loading" && <p className="mk-state" role="status">Lecture du classement…</p>}
     {state.kind === "unavailable" && <div className="mk-state" role="status"><strong>{state.title}</strong><p>{state.detail}</p></div>}
     {state.kind === "ready" && state.interrupted && <p className="mk-interrupted" role="status"><Icon name="warning" size={18} />{state.interrupted}</p>}
+    {doc && !demo && <p className="mk-period">Quart d’heure observé : <b>{utcTime(doc.window.start_ms)}–{utcTime(doc.window.end_ms)} UTC</b></p>}
+    {doc && !demo && doc.coverage.read < doc.coverage.contracts && <div className="mk-partial" role="alert">
+      <Icon name="warning" size={20} /><p><strong>Classement partiel</strong> {doc.coverage.read} contrats lus sur {doc.coverage.contracts}. Des actifs plus actifs peuvent manquer.</p></div>}
     {doc && (rows.length
       ? <><ul className="mk-cards" aria-label="Actifs classés par activité inhabituelle">{rows.slice(0, limit).map(row =>
         <Card key={row.symbol} row={row} asOf={asOf} selected={row.symbol === selected} onSelect={() => select(row.symbol)} />)}</ul>
@@ -132,8 +135,7 @@ export const ScannerRadar: React.FC = () => {
     {doc && <div className="mk-notes">
       {doc.rows.some(row => row.observation?.kind === "large_trades") && <p>Grosse exécution : top 1 % de l’actif sur 7 j</p>}
       {!demo && <p>{plural(doc.coverage.ranked, "actif classé", "actifs classés")} sur {doc.coverage.contracts} contrats crypto en USDT</p>}
-      {!demo && doc.coverage.read < doc.coverage.contracts && <p className="mk-partial">Lecture partielle : {doc.coverage.read} contrats lus sur {doc.coverage.contracts}</p>}
-      <p className="mk-info"><Icon name="info" size={16} />{demo ? "Données simulées · " : `Fenêtre ${utcTime(doc.window.start_ms)}–`}{utcTime(doc.window.end_ms)} UTC</p>
+      {demo && <p className="mk-info"><Icon name="info" size={16} />Données simulées · {utcTime(doc.window.end_ms)} UTC</p>}
     </div>}
     {doc && selected && <button type="button" className="mk-cta" onClick={() => { select(selected); navigate(microPath(selected)); }}>
       Voir {baseOf(selected)} en microstructure <Icon name="arrow" size={16} stroke={2.4} /><span className="mk-sr"> ({pairLabel(selected)})</span></button>}

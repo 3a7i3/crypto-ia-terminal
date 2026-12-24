@@ -33,19 +33,23 @@ def history(now=480, usual=100, scale=1000):
 
 
 def test_mandate_example_672_windows_of_100_and_480_now():
-    assert compute.assess(history(), START, 1) == (D("4.8"), None)
+    assert compute.assess(history(), START, 1) == (D(100_000), None)
+    row = compute.row("A_USDT", usual=D(100), observed=candle(480), closes=[10.0] * 15)
+    assert (row["volume_usdt"], row["median_usdt"], row["multiple"]) == ("480", "100", 4.8)
 
 
 def test_observed_window_is_not_in_its_own_reference():
     quarters = history(now=10**6)
-    assert compute.assess(quarters, START, 1)[0] == D(10**4)
+    assert compute.assess(quarters, START, 1)[0] == D(100_000)
     del quarters[S - 900 * 672]  # la plus ancienne compte
     quarters[S - 900 * 673] = candle(100_000)  # hors des 7 jours : ne la remplace pas
     assert compute.assess(quarters, START, 1) == (None, "HISTORY_SHORT")
 
 
 def test_zero_observed_volume_is_a_ranked_zero():
-    assert compute.assess(history(now=0), START, 1) == (D(0), None)
+    assert compute.assess(history(now=0), START, 1) == (D(100_000), None)
+    row = compute.row("A_USDT", usual=D(100_000), observed=candle(0), closes=[10.0] * 15)
+    assert (row["status"], row["multiple"]) == ("RANKED", 0.0)
 
 
 @pytest.mark.parametrize(
@@ -66,7 +70,7 @@ def test_reasons(change, reason):
 
 def test_floor_is_inclusive():
     quarters = {**{k: candle(10_000) for k in history()}, S: candle(20_000)}
-    assert compute.assess(quarters, START, 1) == (D(2), None)
+    assert compute.assess(quarters, START, 1) == (D(10_000), None)
 
 
 @pytest.mark.parametrize("size", [None, 0, 10, D("0.1"), "1"])
@@ -94,14 +98,23 @@ def test_only_a_closed_window_is_observed(now, end):
 
 
 def test_minutes_missing_or_not_matching_the_quarter():
-    observed = candle(1500)
     full = {S + 60 * i: candle(100, 10 + i) for i in range(15)}
+    observed = (D(10), D(24), D(10), D(24), D(1), D(1500))
     closes, complete = compute.minute_closes(full, START, observed)
     assert complete and closes == [float(10 + i) for i in range(15)]
     hole = {k: v for k, v in full.items() if k != S + 180}
     closes, complete = compute.minute_closes(hole, START, observed)
     assert not complete and closes[3] is None and len(closes) == 15
     assert compute.minute_closes({**full, S: candle(101)}, START, observed)[1] is False
+
+
+@pytest.mark.parametrize("field", range(4))
+def test_minutes_must_give_the_same_open_high_low_close(field):
+    full = {S + 60 * i: candle(100, 10 + i) for i in range(15)}
+    observed = [D(10), D(24), D(10), D(24), D(1), D(1500)]
+    assert compute.minute_closes(full, START, tuple(observed))[1] is True
+    observed[field] += D("0.0001")
+    assert compute.minute_closes(full, START, tuple(observed))[1] is False
 
 
 def raw_candles(rows):
@@ -170,8 +183,36 @@ def test_prices_are_native_and_timestamped():
 
 
 def ranked(symbol, multiple):
-    observed = (D(100), D(103), D(99), D("101.5"), D(1), D(1))
-    return compute.row(symbol, multiple=D(multiple), observed=observed, closes=[1.0] * 15)
+    observed = (D(100), D(103), D(99), D("101.5"), D(1), D(multiple) * 100_000)
+    closes = [100.5] * 14 + [101.5]
+    return compute.row(symbol, usual=D(100_000), observed=observed, closes=closes)
+
+
+def test_multiples_equal_as_floats_are_still_ranked_exactly():
+    rows = [ranked("A_USDT", "4.8"), ranked("B_USDT", "4.80000000000000000001")]
+    doc = contract.validate(compute.publication(rows, {}, START, NOW, 0))
+    assert doc["rows"][0]["multiple"] == doc["rows"][1]["multiple"] == 4.8
+    assert [r["symbol"] for r in doc["rows"]] == ["B_USDT", "A_USDT"]
+    # Une passe suivante repart du fichier : l'ordre exact y survit.
+    again = compute.publication(json.loads(json.dumps(doc))["rows"][::-1], {}, START, NOW, 0)
+    assert [r["symbol"] for r in again["rows"]] == ["B_USDT", "A_USDT"]
+    doc["rows"].reverse()
+    doc["rows"][0]["rank"], doc["rows"][1]["rank"] = 1, 2
+    with pytest.raises(contract.ContractError, match="rows.order"):
+        contract.validate(doc)
+
+
+def test_curve_cannot_contradict_the_change():
+    """RADAR-01 : la hausse entre l'ouverture et la première minute manquait à la courbe."""
+    observed = (D(100), D(103), D(99), D("101.5"), D(1), D(10**6))
+    closes = [102.0] * 14 + [101.5]  # descend entre les clôtures, monte depuis l'ouverture
+    row = compute.row("A_USDT", usual=D(100_000), observed=observed, closes=closes)
+    assert row["closes"][-1] < row["closes"][0] and row["change_pct"] > 0
+    assert row["open"] == 100.0 and row["closes"][-1] > row["open"]
+    doc = contract.validate(compute.publication([row], {}, START, NOW, 0))
+    doc["rows"][0]["open"] = 102.0
+    with pytest.raises(contract.ContractError, match="ranked.change"):
+        contract.validate(doc)
 
 
 def test_order_uses_the_exact_multiple_then_the_symbol():
@@ -206,6 +247,11 @@ BREAKS = {
     "minute à zéro": lambda d: d["rows"][0]["closes"].__setitem__(4, 0),
     "champ inventé": lambda d: d["rows"][0].update(baleine=True),
     "gros achats": lambda d: d["rows"][0].update(observation={"kind": "large_trades", "count": 3}),
+    "volume": lambda d: d["rows"][0].update(volume_usdt="1"),
+    "volume flottant": lambda d: d["rows"][0].update(volume_usdt=300_000.0),
+    "sous le plancher": lambda d: d["rows"][0].update(volume_usdt="3", median_usdt="1"),
+    "ouverture absente": lambda d: d["rows"][0].update(open=None),
+    "volume d'un exclu": lambda d: d["rows"][2].update(volume_usdt="1"),
     "infini": lambda d: d["rows"][0].update(multiple=float("inf")),
     "prix sans heure": lambda d: d["rows"][0].update(price={"value": "1"}),
     "prix nul": lambda d: d["rows"][0].update(price={"value": "0", "observed_ms": NOW}),

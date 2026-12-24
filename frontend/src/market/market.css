@@ -94,7 +94,11 @@ body:has(.mk-frame) .demo-banner { display: none; } /* le badge DÃ‰MO de l'en-tÃ
 .mk-frame .mk-cta:disabled { cursor: not-allowed; opacity: .62; }
 .mk-cta-reason { margin-top: 6px; text-align: center; font-size: 14px; color: var(--mk-soft); }
 .mk-frame .mk-more { box-sizing: border-box; width: calc(100% - 8px); min-height: 44px; margin: 8px 4px 0; border: 1px solid var(--mk-line); border-radius: 7px; background: var(--mk-card); font-size: 15px; text-align: center; }
-.mk-partial { color: var(--mk-amber); }
+.mk-period { margin: 8px 8px 0; color: #d3e1ef; font-size: 14px; line-height: 20px; }
+.mk-period b { font-weight: 640; }
+.mk-partial { display: flex; align-items: center; gap: 10px; margin: 8px 4px 0; padding: 9px 12px; border: 1.3px solid var(--mk-amber); border-radius: 8px; background: #3a2c0a; color: #ffe2a0; font-size: 14px; line-height: 19px; }
+.mk-partial .mk-icon { flex: none; color: var(--mk-amber); }
+.mk-partial strong { display: block; color: #fff; }
 .mk-state { margin: 14px 8px; font-size: 15px; color: #c9d8ea; }
 .mk-state strong { display: block; margin-bottom: 4px; color: var(--mk-text); font-size: 16px; }
 .mk-interrupted { display: flex; align-items: center; gap: 8px; margin: 10px 8px 0; color: var(--mk-amber); font-size: 14px; font-weight: 500; }

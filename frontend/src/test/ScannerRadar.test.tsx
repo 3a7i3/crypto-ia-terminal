@@ -135,7 +135,7 @@ describe("Scanner Radar, source pilotée", () => {
   });
 
   it("affiche un tiret pour un prix ou une observation absents, jamais zéro", () => {
-    const row = { ...RADAR_DEMO.rows[0], price: null, change_pct: null, observation: null, closes: Array(15).fill(null) };
+    const row = { ...RADAR_DEMO.rows[0], price: null, change_pct: null, observation: null, open: null, closes: Array(15).fill(null) };
     show(sourced({ kind: "ready", doc: { ...RADAR_DEMO, rows: [row] }, asOf: END }).sources);
     expect(card("SOL_USDT").textContent).toBe("SOL/USDTUSDT—×4,8———");
   });
@@ -144,8 +144,8 @@ describe("Scanner Radar, source pilotée", () => {
 /** Publication réelle simulée : `count` actifs classés, puis un actif sous le plancher. */
 const served = (over: Record<string, unknown> = {}, count = 2) => {
   const base = RADAR_DEMO.rows[1];
-  const rows = Array.from({ length: count }, (_, i) => ({ ...base, symbol: `A${i}_USDT`, base: `A${i}`, rank: i + 1, multiple: 9 - i / 10, price: { value: "1.50", observed_ms: END }, observation: { kind: "price_range", pct: 0.62 } }));
-  const out = { ...base, symbol: "BAS_USDT", base: "BAS", rank: null, multiple: null, closes: [], observation: null, status: "EXCLUDED", reason: "BELOW_FLOOR" };
+  const rows = Array.from({ length: count }, (_, i) => ({ ...base, symbol: `A${i}_USDT`, base: `A${i}`, rank: i + 1, multiple: 9 - i / 10, price: { value: "1.50", observed_ms: END }, observation: { kind: "price_range", pct: 0.62 }, volume_usdt: "900000", median_usdt: "100000" }));
+  const out = { ...base, symbol: "BAS_USDT", base: "BAS", rank: null, multiple: null, open: null, closes: [], observation: null, status: "EXCLUDED", reason: "BELOW_FLOOR" };
   return { ...RADAR_DEMO, generated_ms: END + 20_000, served_ms: END + 30_000, late: false,
     coverage: { contracts: count + 1, read: count + 1, ranked: count, unclassified: 0 }, rows: [...rows, out], ...over };
 };
@@ -161,7 +161,10 @@ describe("Scanner Radar, lecture réelle", () => {
     expect(card("A0_USDT").textContent).toContain(`Amplitude 0,62${S}%`);
     expect(card("BAS_USDT")).toHaveTextContent("Volume habituel trop faible · hors classement");
     expect(screen.getByText("2 actifs classés sur 3 contrats crypto en USDT")).toBeInTheDocument();
-    expect(screen.getByText("Fenêtre 14:15–14:30 UTC")).toBeInTheDocument();
+    const period = screen.getByText(/Quart d’heure observé/);
+    expect(period).toHaveTextContent("Quart d’heure observé : 14:15–14:30 UTC");
+    expect(period.compareDocumentPosition(card("A0_USDT")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // au-dessus des cartes
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/DÉMO|simulées/)).toBeNull();
   });
 
@@ -180,15 +183,31 @@ describe("Scanner Radar, lecture réelle", () => {
   it("dit quand la lecture est partielle", () => {
     const doc = served({ coverage: { contracts: 541, read: 300, ranked: 2, unclassified: 0 } }) as unknown as RadarDoc;
     show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc, asOf: END }) });
-    expect(screen.getByText("Lecture partielle : 300 contrats lus sur 541")).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Classement partiel 300 contrats lus sur 541. Des actifs plus actifs peuvent manquer.");
+    expect(alert.compareDocumentPosition(card("A0_USDT")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  // RADAR-01 : cartes contredites relevées dans les publications réelles du 24/12, formes réduites.
+  it.each([[100, 100.4, 100.13, "up"], [100, 99.7, 99.84, "down"]])("trace la courbe depuis l'ouverture, comme la variation (%s → %s → %s)", (open, first, last, tone) => {
+    const change = (last / open - 1) * 100;
+    expect((last - first) * change).toBeLessThan(0); // sans l'ouverture, la courbe dirait l'inverse
+    const row = { ...RADAR_DEMO.rows[0], change_pct: change, open, closes: [...Array(14).fill(first), last] };
+    show({ ...demo(), useRadar: () => ({ kind: "ready", doc: { ...RADAR_DEMO, rows: [row] }, asOf: END }) });
+    const spark = within(card("SOL_USDT")).getByRole("img", { name: "Ouverture puis clôtures à la minute" });
+    expect(spark).toHaveAttribute("data-dir", tone);
+    const points = segments([open, ...row.closes])[0];
+    expect(points).toHaveLength(16);
+    expect((points[0].y - points[15].y) * change).toBeGreaterThan(0); // y descend quand le prix monte
+    expect(spark.querySelectorAll("path")[1].getAttribute("d")).toMatch(/^M1\.0 .*L83\.0 /);
   });
 
   it("n'admet que le contrat : ordre, observation qualifiée, motif et doublons", () => {
     const doc = served();
     expect(parseRadar(doc).rows).toHaveLength(3);
     const change = (i: number, over: object) => ({ ...doc, rows: doc.rows.map((r, j) => j === i ? { ...r, ...over } : r) });
-    for (const bad of [null, {}, { ...doc, schema: "market-radar/2" }, { ...doc, rows: [] }, { ...doc, rows: [...doc.rows].reverse() }, { ...doc, served_ms: undefined },
-      change(0, { observation: { kind: "large_trades", side: "buy", count: 3 } }), change(1, { symbol: "A0_USDT" }), change(0, { multiple: null }),
+    for (const bad of [null, {}, { ...doc, schema: "market-radar/1" }, { ...doc, rows: [] }, { ...doc, rows: [...doc.rows].reverse() }, { ...doc, served_ms: undefined },
+      change(0, { observation: { kind: "large_trades", side: "buy", count: 3 } }), change(1, { symbol: "A0_USDT" }), change(0, { multiple: null }), change(0, { open: null }), change(0, { volume_usdt: 900_000 }),
       change(0, { price: { value: 1.5, observed_ms: END } }), change(2, { reason: null }), change(2, { multiple: 1 })]) expect(() => parseRadar(bad)).toThrow();
   });
 
