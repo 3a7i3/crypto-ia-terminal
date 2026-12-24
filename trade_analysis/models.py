@@ -140,6 +140,9 @@ class LiquidityDynamics:
     available_ms: Optional[int] = None
     conversion: str = ""  # la moins sure des deux conversions
     doubts: tuple[str, ...] = ()  # carnets compares et transactions deduites
+    # Une transaction comptee depuis aurait du y etre retranchee. Les montants ne
+    # sont pas refaits : c'est la publication qui le dit, dans son verdict.
+    incomplete: bool = False
 
     def as_dict(self) -> dict:
         return {

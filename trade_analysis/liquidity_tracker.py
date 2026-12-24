@@ -104,7 +104,7 @@ class LiquidityTracker:
                 self._undated[market, doubt] = None
                 for _, old in self._crowded(self._undated):
                     self._undated[None, old] = None
-            elif market == self._market and timestamp_ms >= self._oldest_ms:
+            elif market and market == self._market and timestamp_ms >= self._oldest_ms:
                 self._recent_doubts.add((timestamp_ms, doubt))
             else:
                 self._span(market, doubt, timestamp_ms)

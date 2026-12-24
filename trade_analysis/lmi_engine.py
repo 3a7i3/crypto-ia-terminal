@@ -60,6 +60,9 @@ MAX_LIQUIDITY_AGE_MS = 5_000
 _WAITING_MARKETS = 64  # marches dont un refus attend l'ouverture
 _MEASURES = 512  # mesures gardees pour un repli, toutes plus jeunes que 5 s
 
+# Une execution connue a la publication manque dans la mesure de carnet publiee.
+INCOMPLETE = "EXECUTIONS_AFTER_MEASURE"
+
 # Montants faux ou manquants : les seuils sont en USD, donc aucun etat.
 _NO_STATE = frozenset(
     {
@@ -73,12 +76,11 @@ _NO_STATE = frozenset(
 )
 # Meme regle pour un carnet refuse a cause de ses quantites.
 _BAD_BOOK = ("BOOK_CONVERSION_", "BOOK_PRECISION_LOSS")
-# Defauts de la collecte : ils touchent aussi la liquidite.
+# Defauts de la collecte : ils touchent aussi la liquidite. Une perte la touche
+# par ses propres doutes, dates du carnet.
 _WIDE = frozenset(
     {
         "CONFLICTING_TRADES",
-        "TRADE_DISCONNECTED",
-        "TRADE_LOSS",
         "UNTIMED_TRADES",  # peut appartenir a n'importe quel instant
         ORDER_BROKEN,
     }
@@ -93,6 +95,11 @@ class _NoMeasure:
     available_ms: Optional[int]
     identity: tuple
     reason: str
+
+
+def _may_be(lost: tuple, identity: tuple) -> bool:
+    """Une perte peut toucher ce marche : rien de ce qu'on en sait ne l'exclut."""
+    return all(a == b or not a or not b for a, b in zip(lost, identity))
 
 
 def _state_family(families: dict[str, dict]) -> dict:
@@ -188,6 +195,10 @@ class LMIEngine:
         # marche -> (motif, sans heure source) -> derniere heure.
         self._elsewhere: dict[tuple, dict[tuple[str, bool], Optional[int]]] = {}
         self._overflow: dict[tuple[str, bool], Optional[int]] = {}  # au-dela de 64
+        # Pertes annoncees, en attente de la prochaine transaction comptee de leur
+        # session (flux), ou du premier carnet d'une session encore inconnue.
+        self._lost: dict[tuple, set[str]] = {}
+        self._unheard: dict[tuple, set[str]] = {}
         self._log = DoubtLog()  # note a l'arrivee, jamais a la publication
         # Identifiant -> faits, heure. Transactions comptees seulement, donc dans
         # l'ordre des heures : une rejetee n'y entre pas et n'en chasse aucune.
@@ -238,6 +249,9 @@ class LMIEngine:
         if self._is_repeated(trade) or self._is_late(trade):
             return None
         self._remember(trade)
+        self._miss(trade, identity)
+        if self._lost or self._unheard:
+            self._claim_losses(identity, trade.timestamp_ms)
         if self._last_trade is None:
             self._log.settle(trade.timestamp_ms)
         self._last_trade = trade
@@ -326,22 +340,85 @@ class LMIEngine:
         return ""
 
     def _note(self, ts: Optional[int], *reasons: str) -> None:
-        """Inscrit un doute sur les executions du marche en cours."""
-        self._note_on(self._market, ts, *reasons)
-
-    def _note_on(
-        self, market: Optional[tuple], ts: Optional[int], *reasons: str
-    ) -> None:
         """
-        Inscrit un doute, date au plus tard de ce qu'il peut toucher. Marche None :
-        les executions de n'importe quel marche peuvent etre touchees.
+        Inscrit un doute sur les executions du marche en cours, date au plus tard
+        de ce qu'il peut toucher.
         """
         last = self._last_trade.timestamp_ms if self._last_trade else None
         known = [t for t in (ts, last) if t is not None]
         self._log.note(reasons, max(known, default=None))
         if ts is None and last is not None:
-            self._liquidity.on_doubt(last, reasons, market)
-        self._doubt_executions(market, ts, *reasons)
+            self._liquidity.on_doubt(last, reasons, self._market)
+        self._doubt_executions(self._market, ts, *reasons)
+
+    def _lose(self, fact: NormalizedCoverage) -> None:
+        """
+        Transactions perdues, ou connexion fermee. L'heure du fait est locale : elle
+        ne date rien. Les transactions manquantes precedent au plus tard la
+        prochaine comptee de leur session, donc le doute l'attend.
+        """
+        key, reason = market_identity(fact), f"TRADE_{fact.kind}"
+        self._wait(self._lost, key, reason)
+        if fact.session_id:
+            seen = [market_identity(x) for x in (self._book, self._last_trade) if x]
+            markets = {m for m in seen if _may_be(key, m)}
+        else:
+            markets = {None}  # n'importe lequel
+        if not markets:
+            self._wait(self._unheard, key, reason)
+        for market in markets:
+            if self._last_trade and market in (None, self._market):
+                last = self._last_trade.timestamp_ms
+                self._liquidity.on_doubt(last, [reason], market)
+            self._doubt_executions(market, None, reason)
+
+    @staticmethod
+    def _wait(store: dict[tuple, set[str]], key: tuple, reason: str) -> None:
+        store.setdefault(key, set()).add(reason)
+        if len(store) > _WAITING_MARKETS:
+            # Memoire bornee : la plus ancienne perd son nom, pas son doute.
+            forgotten = store.pop(next(k for k in store if any(k)))
+            store.setdefault(("",) * len(key), set()).update(forgotten)
+
+    @staticmethod
+    def _claim(store: dict[tuple, set[str]], identity: tuple) -> dict[tuple, set[str]]:
+        """Retire les pertes qui peuvent toucher ce marche."""
+        return {k: store.pop(k) for k in list(store) if _may_be(k, identity)}
+
+    def _claim_losses(self, identity: tuple, ts: int) -> None:
+        """La premiere transaction comptee apres une perte la date, une fois."""
+        for key, reasons in self._claim(self._lost, identity).items():
+            self._log.note(reasons, ts)
+            if not key[-1]:
+                # Sans session, elle peut aussi etre celle d'un marche a venir.
+                for reason in reasons:
+                    self._keep_latest(self._overflow, (reason, True), ts)
+        self._claim_unheard(identity, ts)
+
+    def _claim_unheard(self, identity: tuple, ts: Optional[int] = None) -> None:
+        """Une perte d'une session alors inconnue date, elle aussi, du carnet."""
+        for reasons in self._claim(self._unheard, identity).values():
+            self._liquidity.on_doubt(None, reasons, identity)
+            if ts is not None:
+                self._liquidity.on_doubt(ts, reasons, identity)
+
+    def _miss(self, trade: NormalizedTrade, identity: tuple) -> None:
+        """
+        Les mesures deja prises qui auraient du retrancher cette transaction. Les
+        transactions comptees se suivent : une mesure deja marquee arrete la
+        recherche, les precedentes le sont aussi.
+        """
+        window = self._liquidity.trade_window_ms
+        for rank in range(len(self._measures) - 1, -1, -1):
+            measure = self._measures[rank]
+            ahead = measure.timestamp_ms - trade.timestamp_ms
+            if ahead < 0:
+                return
+            if isinstance(measure, LiquidityDynamics):
+                if measure.incomplete or measure.identity != identity:
+                    return
+                if ahead <= window:
+                    self._measures[rank] = replace(measure, incomplete=True)
 
     def _doubt_executions(
         self, market: Optional[tuple], ts: Optional[int], *reasons: str
@@ -436,6 +513,10 @@ class LMIEngine:
     def _on_coverage(self, fact: NormalizedCoverage) -> None:
         if fact.symbol != self.symbol and self.symbol:
             return
+        if fact.channel == "trade":
+            if fact.kind in ("LOSS", "DISCONNECTED"):
+                self._lose(fact)
+            return
         known = self._book or self._last_trade
         if known and fact.session_id and known.session_id:
             if fact.session_id != known.session_id:
@@ -445,11 +526,6 @@ class LMIEngine:
                 self._broken = (market_identity(self._book), self._book.epoch)
             self._book = None
             self._invalidate(f"{fact.kind}:{fact.reason}" if fact.reason else fact.kind)
-        elif fact.channel == "trade" and fact.kind in ("LOSS", "DISCONNECTED"):
-            # Sans session des deux cotes, la perte peut toucher tout marche.
-            named = known and fact.session_id and known.session_id
-            market = market_identity(known) if named else None
-            self._note_on(market, None, f"TRADE_{fact.kind}")
 
     def _on_book(self, book: NormalizedOrderBook) -> None:
         refusal = self._liquidity.refusal(book)
@@ -479,6 +555,8 @@ class LMIEngine:
                 # Les quantites des deux carnets ne sont pas dans la meme unite.
                 self._liquidity.reset()
         self._book = book
+        if self._unheard:
+            self._claim_unheard(identity)
         # Un carnet refuse pour lui-meme n'agit, lui aussi, qu'une fois admis.
         self._measures.append(
             self._liquidity.on_book(book)
@@ -536,6 +614,8 @@ class LMIEngine:
         }
         if liq is not None:
             doubts = (flow & _WIDE).union(liq.doubts)
+            if liq.incomplete:
+                doubts.add(INCOMPLETE)
             if trade.received_ms is None:
                 # Rien ne dit que cette mesure etait connue a cette coupure.
                 doubts.add("TRADE_RECEPTION_UNKNOWN")
@@ -548,8 +628,11 @@ class LMIEngine:
         """Seul chemin vers un etat : champ emis et ``last_state`` le partagent."""
         liq, status, reason = self._liquidity_at(trade)
         families = self._families(trade, liq)
+        # Une mesure incomplete ne fonde aucun etat : comme sans carnet, seul
+        # ``quiet`` reste possible.
+        usable = None if liq is None or liq.incomplete else liq
         result = classify_state(
-            self._last_flow, liq, self._last_resistance, price_change
+            self._last_flow, usable, self._last_resistance, price_change
         )
         doubts = {r for f in families.values() for r in f["reasons"]}
         if doubts & _NO_STATE or reason.startswith(_BAD_BOOK):
@@ -557,7 +640,9 @@ class LMIEngine:
         if liq is None:
             families["liquidity"] = unavailable(reason)
         if result[0] is None:
-            families["state"] = unavailable(reason or "NO_STATE")
+            incomplete = liq is not None and usable is None
+            why = INCOMPLETE if incomplete else "NO_STATE"
+            families["state"] = unavailable(reason or why)
         else:
             families["state"] = _state_family(families)
         conversion = trade.conversion or "UNKNOWN"

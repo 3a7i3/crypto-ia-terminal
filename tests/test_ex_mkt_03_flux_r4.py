@@ -922,6 +922,233 @@ def test_gpt14_changer_souvent_de_session_reste_borne():
 
 
 # --------------------------------------------------------------------------
+# GPT-15 : une execution connue a la publication manque dans la mesure
+# --------------------------------------------------------------------------
+
+AFTER = "EXECUTIONS_AFTER_MEASURE"
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize(
+    "ts, missed", [(-4_801, False), (-4_800, True), (150, True), (200, True), (201, 0)]
+)
+def test_gpt15_une_execution_apprise_apres_la_mesure_le_dit(ts, missed, side):
+    """Les montants restent ceux du carnet ; seul le verdict change."""
+    alone, _ = seen(pair(200), 300)
+    items = [*pair(200), on(ts, "B", side=side, received_ms=H + 250)]
+    measure, found = seen(items, 300)
+    assert measure == alone and measure["ask_consumed_usd"] == 0.0
+    assert found["reasons"] == ([AFTER] if missed else [])
+    assert found["status"] == (N if missed else Q)
+
+
+def test_gpt15_a_la_meme_milliseconde_le_rang_d_arrivee_decide():
+    """Meme heure et meme reception : comptee avant le carnet, ou apres."""
+    first, second = pair(200)
+    same = on(200, "B")
+    before, clean = seen([first, same, second], 300)
+    after, missed = seen([first, second, same], 300)
+    assert (before["ask_consumed_usd"], clean["reasons"]) == (100.0, [])
+    assert (after["ask_consumed_usd"], missed["reasons"]) == (0.0, [AFTER])
+
+
+def test_gpt15_la_transaction_publiee_compte_elle_meme():
+    row = lmi([*pair(200), on(200, "B")])[1][-1]
+    assert reasons(row, "liquidity") == [AFTER] and reasons(row, "flow") == []
+
+
+@pytest.mark.parametrize("other", FOREIGN)
+def test_gpt15_une_execution_d_un_autre_marche_n_y_manque_pas(other):
+    items = [on(0, "B"), *pair(200), tr(150, side="buy", **other)]
+    engine, _ = lmi(items)
+    assert not engine._measures[-1].incomplete
+
+
+def test_gpt15_la_mesure_suivante_l_integre():
+    items = [*pair(200), on(150, "B", received_ms=H + 250)]
+    measure, found = seen([*items, pair(400, first=2)[1]], 500)
+    assert measure["ask_consumed_usd"] == 100.0 and found["reasons"] == []
+
+
+def test_gpt15_toutes_les_mesures_en_avance_sont_marquees():
+    """Une transaction plus ancienne que plusieurs carnets manque dans chacun."""
+    books = [bk(ts, i + 1, session_id="B") for i, ts in enumerate((100, 200, 300))]
+    engine, _ = lmi([*books, on(150, "B"), on(150, "B", trade_id="x")])
+    assert [getattr(m, "incomplete", None) for m in engine._measures] == [
+        None,
+        True,
+        True,
+    ]
+    feed(engine, [bk(400, 4, session_id="B"), on(350, "B")])
+    assert [m.incomplete for m in list(engine._measures)[1:]] == [True, True, True]
+
+
+@pytest.mark.parametrize("received, known", [(150, True), (250, False)])
+def test_gpt15_aucun_etat_sur_une_mesure_incomplete(received, known):
+    """Temoin : a temps, la meme transaction laisse un etat."""
+    first, second = pair(200)
+    big = tr(150, 500_000.0, session_id="B", received_ms=H + received)
+    items = [first, big, second] if known else [first, second, big]
+    row = lmi([*items, tr(300, 500_000.0, session_id="B")])[1][-1]
+    assert (row["state"] is not None) == known
+    assert row["assessment"]["families"]["flow"]["status"] == Q
+    state = row["assessment"]["families"]["state"]
+    assert known or state == {"status": OFF, "reasons": [AFTER]}
+
+
+def test_gpt15_quiet_reste_possible_mais_pas_qualifie():
+    row = lmi([*pair(200), on(150, "B"), on(300, "B")])[1][-1]
+    assert row["state"] == "quiet"
+    assert row["assessment"]["families"]["state"]["status"] == N
+
+
+def test_gpt15_rien_n_est_refait():
+    """Une sortie passee ne change pas ; un prefixe rejoue donne la meme."""
+    items = [on(0, "B"), *pair(200), on(210, "B")]
+    fields = []
+    engine = LMIEngine(symbol="BTCUSDT", snapshot_interval_ms=0)
+    engine.on_field(fields.append)
+    feed(engine, items)
+    before = [f.as_dict() for f in fields]
+    # 210 vient apres le carnet de 200 ; celui de 400 precede une execution de 390.
+    feed(
+        engine, [pair(400, first=2)[1], on(390, "B", received_ms=H + 410), on(500, "B")]
+    )
+    assert [f.as_dict() for f in fields[: len(before)]] == before
+    assert lmi(items)[1] == before
+    assert reasons(before[-1], "liquidity") == []
+    assert reasons(fields[-1].as_dict(), "liquidity") == [AFTER]
+
+
+# --------------------------------------------------------------------------
+# GPT-16 : une perte apres un silence touche le flux qui reprend
+# --------------------------------------------------------------------------
+
+HOUR = 3_600_000
+KINDS = {"LOSS": ["TRADE_LOSS"], "DISCONNECTED": ["TRADE_DISCONNECTED"]}
+
+
+def gone(session, kind="LOSS", ts=HOUR):
+    return replace(fact(ts, kind, channel="trade"), session_id=session)
+
+
+@pytest.mark.parametrize("books", [False, True])
+@pytest.mark.parametrize("session", ["A", ""])
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("silence", [100, 10_000, 10_001, HOUR])
+def test_gpt16_une_perte_apres_un_silence_touche_le_flux(silence, kind, session, books):
+    last = HOUR + 200
+    quiet = pair(last, "A") if books else []
+    items = [on(last - silence, "A"), gone(session, kind), *quiet]
+    items += [on(ts, "A") for ts in (last, last + 10_000, last + 10_001)]
+    assert flows(items) == [NONE, KINDS[kind], KINDS[kind], NONE]
+    row = lmi(items)[1][1]
+    assert row["assessment"]["families"]["flow"]["status"] == N
+    assert row["assessment"]["families"]["state"]["status"] == N
+
+
+def test_gpt16_sans_perte_le_silence_seul_ne_touche_rien():
+    items = [on(0, "A"), *pair(HOUR, "A"), on(HOUR + 100, "A")]
+    assert flows(items) == [NONE, NONE]
+
+
+def test_gpt16_l_heure_locale_du_fait_ne_date_rien():
+    """L'horloge de reception peut avancer ou retarder sur la source."""
+    for ts in (0, 10 * HOUR):
+        items = [on(0, "A"), gone("A", ts=ts), on(HOUR, "A"), on(HOUR + 10_001, "A")]
+        assert flows(items) == [NONE, KINDS["LOSS"], NONE]
+
+
+def test_gpt16_la_perte_d_une_session_attend_la_reprise_de_la_sienne():
+    items = [on(0, "A"), gone("B"), on(HOUR, "A"), on(HOUR + 10, "B")]
+    assert flows(items) == [NONE, NONE, KINDS["LOSS"]]
+    # Une seule fois : ni une autre session, ni la sienne plus tard.
+    items += [on(HOUR + 20, "C"), on(HOUR + 30, "B")]
+    assert flows(items) == [NONE, NONE, KINDS["LOSS"], NONE, NONE]
+
+
+def test_gpt16_une_deconnexion_ne_touche_pas_la_session_suivante():
+    items = [on(0, "A"), gone("A", "DISCONNECTED"), *pair(HOUR + 100)]
+    engine, rows = lmi([*items, on(HOUR + 200, "B")])
+    assert [reasons(row, "flow") for row in rows] == [NONE, NONE]
+    assert reasons(rows[-1], "liquidity") == []
+
+
+def test_gpt16_un_carnet_d_une_autre_session_ne_cache_pas_la_perte():
+    """Le carnet courant est a B, le flux courant a A."""
+    items = [on(0, "A"), *pair(HOUR - 100), gone("A"), on(HOUR + 100, "A")]
+    assert flows(items) == [NONE, KINDS["LOSS"]]
+
+
+def test_gpt16_sans_session_la_perte_touche_aussi_un_marche_qui_ouvre():
+    items = [on(0, "A"), gone(""), on(HOUR, "A"), on(HOUR + 10, "B")]
+    items += [on(HOUR + 10_000, "C"), on(HOUR + 10_001, "D")]
+    lost_ = KINDS["LOSS"]
+    assert flows(items) == [NONE, lost_, lost_, lost_, NONE]
+
+
+def test_gpt16_un_autre_symbole_ne_touche_rien():
+    engine, _ = lmi([on(0, "A")])
+    feed(engine, [replace(gone("A"), symbol="ETHUSDT")])
+    engine.symbol = ""  # un moteur sans symbole recoit tout
+    feed(engine, [replace(gone(""), symbol="ETHUSDT")])
+    assert reasons(feed(engine, [on(HOUR, "A")])[-1], "flow") == []
+
+
+@pytest.mark.parametrize("ts, tainted", [(5_000, True), (5_001, False)])
+@pytest.mark.parametrize("known", [False, True])
+def test_gpt16_la_liquidite_d_une_session_encore_inconnue(known, ts, tainted):
+    """La perte date du premier carnet de sa session, meme avant son flux."""
+    first = [on(HOUR - 5, "B"), on(HOUR - 4, "A")] if known else [on(HOUR, "A")]
+    books = [pair(HOUR + 100)[0], *pair(HOUR + ts, first=2)]
+    engine, _ = lmi([*first, gone("B"), *books])
+    want = ("TRADE_LOSS",) if tainted else ()
+    got = [d for d in engine._measures[-1].doubts if d == "TRADE_LOSS"]
+    assert tuple(got) == want
+
+
+@pytest.mark.parametrize("ts, tainted", [(5_000, True), (5_001, False)])
+def test_gpt16_un_carnet_en_retard_n_avance_pas_la_borne(ts, tainted):
+    """Session encore inconnue : son premier carnet precede sa transaction."""
+    first = pair(HOUR - 2_900, received_ms=H + HOUR + 10)
+    items = [on(HOUR - 10, "A"), gone("B"), on(HOUR, "B"), *first]
+    engine, _ = lmi([*items, bk(HOUR + ts, 3, session_id="B")])
+    assert ("TRADE_LOSS" in engine._measures[-1].doubts) == tainted
+
+
+@pytest.mark.parametrize("kind", ["CONNECTED", "HEARTBEAT"])
+def test_gpt16_une_reprise_n_est_pas_une_perte(kind):
+    items = [on(0, "A"), gone("A", kind), *pair(HOUR, "A"), on(HOUR + 100, "A")]
+    engine, rows = lmi(items)
+    assert [reasons(row, "flow") for row in rows] == [NONE, NONE]
+    assert engine._measures[-1].doubts == () and not engine._lost
+
+
+def test_gpt16_une_perte_sans_session_avant_tout_flux_touche_les_carnets():
+    engine, _ = lmi([gone(""), *pair(HOUR)])
+    assert engine._measures[-1].doubts == ("TRADE_LOSS",)
+
+
+def test_gpt16_une_mesure_posterieure_a_la_perte_ne_la_porte_pas():
+    """Le flux de 10 s la porte encore ; la mesure de 5 s, non."""
+    items = [on(0, "B"), gone("B"), *pair(HOUR), on(HOUR + 10, "B")]
+    row = lmi([*items, *pair(HOUR + 6_000, first=3), on(HOUR + 6_100, "B")])[1][-1]
+    assert reasons(row, "flow") == KINDS["LOSS"]
+    assert reasons(row, "liquidity") == []
+
+
+def test_gpt16_la_memoire_des_pertes_reste_bornee():
+    engine, _ = lmi([on(0, "A")])
+    for i in range(500):
+        feed(engine, [gone(f"S{i}")])
+    assert len(engine._lost) == len(engine._unheard) == 65
+    # Le nom oublie, le doute reste, pour la prochaine transaction comptee.
+    assert reasons(feed(engine, [on(HOUR, "Z")])[-1], "flow") == KINDS["LOSS"]
+    assert len(engine._lost) == 64
+    assert reasons(feed(engine, [on(HOUR + 10_001, "Z")])[-1], "flow") == []
+
+
+# --------------------------------------------------------------------------
 # GPT-11 : le verdict de la coupure et celui du lot
 # --------------------------------------------------------------------------
 

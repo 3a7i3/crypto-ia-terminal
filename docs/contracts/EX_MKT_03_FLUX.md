@@ -154,6 +154,19 @@ marché. Sans heure source, un doute date du premier carnet de son marché qui l
 ne garde que sa première et sa dernière heure par motif : il peut couvrir un peu trop, jamais trop peu. Au plus 64 marchés
 gardent leur nom ; au-delà, le doute du plus ancien touche tout marché, jusqu'à sa péremption.
 
+Une exécution comptée peut arriver après une mesure qui aurait dû la retrancher : même marché, même session, heure source dans
+les cinq secondes du carnet, bornes comprises. À la même milliseconde, le rang d'arrivée décide. À partir de cette transaction,
+elle comprise, chaque publication de cette mesure porte `EXECUTIONS_AFTER_MEASURE` : `liquidity` n'est pas qualifiée et aucun
+état n'en dépend (`quiet` reste possible, non qualifié). `flow` garde son verdict. Les montants de la mesure restent ceux du
+carnet, les sorties déjà publiées ne changent pas et rien n'attend une transaction future. La mesure suivante l'intègre.
+
+Une perte de transactions ou une déconnexion (`TRADE_LOSS`, `TRADE_DISCONNECTED`) porte une heure locale, qui ne date rien. Les
+transactions manquantes sont tenues pour antérieures à la prochaine comptée de leur session : c'est elle qui date le doute, une
+fois, quelle que soit la durée du silence et avec ou sans carnet. `flow` le porte de cette transaction à 10 000 ms plus tard,
+borne comprise. Les autres sessions n'en portent rien, sauf si la perte ne nomme pas la sienne. Pour la liquidité, elle suit la
+règle des doutes ci-dessus et date du carnet. Au plus 64 sessions attendent ; au-delà, la perte la plus ancienne perd son nom,
+pas son doute, et touche la prochaine transaction comptée.
+
 Un carnet refusé pour lui-même (multiplicateur de secours, contradiction, conversion refusée, quantité arrondie, un seul côté)
 ou d'un autre multiplicateur ne change rien avant d'être admissible : la dernière mesure valable sert encore. Dès qu'il est
 admis, il la remplace par son motif, `last_state` compris. Plus ancien que le carnet courant, il est ignoré.
@@ -210,7 +223,14 @@ passée. Les lignes sans `schema_version` sont lues mais non qualifiées.
   `trade_analysis/` restent en place : décisions à part.
 - La fiche de contrat n'est lue qu'une fois par processus : un changement chez MEXC n'est vu qu'au redémarrage.
 - Les calculs du carnet restent en flottant ; un seuil atteint à l'arrondi près est refait en exact.
-- Les pertes sont datées par l'horloge locale, les transactions par la source.
+- Une perte est annoncée à l'heure locale. Avant la reprise de sa session, les sorties ne la disent pas : elles ont déjà été
+  publiées. Une transaction perdue plus récente que la première reçue ensuite échappe à cette borne ; son doute couvre
+  néanmoins les 10 s qui suivent cette première transaction.
+- Une session perdue qui ne revient jamais reste parmi les 64 en attente. À partir de la 65e, chaque nouvelle perte fait donc
+  douter 10 s de `flow` dans une session saine : précaution, jamais silence. Le connecteur MEXC garde une seule session par
+  processus.
+- Un refus sans heure source, dans la session en cours, date de la dernière transaction comptée. Après plus de 10 s de silence,
+  `flow` ne le dit donc plus. Défaut voisin du précédent, non corrigé, à classer.
 - Un fichier d'état LMI écrit par l'ancienne version garde ses zéros fabriqués jusqu'à sa réécriture.
 - Un identifiant sorti de la mémoire du LMI et réutilisé avec une heure récente est une nouvelle transaction : le conflit ne se
   voit plus.
