@@ -104,6 +104,7 @@ _SESSION_WIDE = frozenset(
     {
         "UNREADABLE_LINES",
         "CONFLICTING_TRADES",
+        "CONVERSION_CONTRADICTION",
         "LEGACY_SCHEMA",
         "PENDING_BOOKS_DROPPED",
         LOSS,
@@ -357,6 +358,9 @@ class _Session:
         # transaction le rend anterieur et recu.
         self.last_book: Optional[NormalizedOrderBook] = None  # dernier recu
         self.pending: deque[NormalizedOrderBook] = deque()
+        # Carnets de conversion contradictoire : jamais lus, mais leur absence
+        # compte des l'instant ou ils auraient ete admis.
+        self.refused: list[NormalizedOrderBook] = []
         self.book: Optional[NormalizedOrderBook] = None
         self.book_doubts: tuple[str, ...] = ()  # du carnet admis, ``book``
         self.contract_size: Optional[NormalizedOrderBook] = None  # dernier connu
@@ -665,6 +669,7 @@ class ReplayEngine:
         session.last_book = session.book = None
         session.book_doubts = ()
         session.pending.clear()
+        session.refused.clear()
         session.book_block = f"BLOCKED:{reason}"
         self._close_walls(
             session, session.persistence.break_sequence(ts, "SEQUENCE_LOSS")
@@ -684,6 +689,12 @@ class ReplayEngine:
         session.on_reception(book.received_ms)
         if book.timestamp_ms is None:
             return "UNTIMED"
+        if is_contradictory(book):
+            session.refused.append(book)
+            if len(session.refused) > _PENDING_BOOKS:
+                session.refused.pop(0)
+                session.note("PENDING_BOOKS_DROPPED")
+            return "CONVERSION_CONTRADICTION"
         if book.epoch and book.epoch <= session.broken_epoch:
             return "BROKEN_EPOCH"
         last = session.last_book
@@ -725,12 +736,13 @@ class ReplayEngine:
 
     def _advance_books(self, session: _Session, trade: NormalizedTrade) -> None:
         """Rend utilisables les carnets anterieurs a la transaction et deja recus."""
-        while session.pending:
+        missing = [b for b in session.refused if self._is_admissible(b, trade)]
+        if missing:
+            session.refused = [b for b in session.refused if b not in missing]
+            session.anomalies["BOOK_CONVERSION_CONTRADICTION"] += len(missing)
+            session.persistence.add_doubt("BOOK_CONVERSION_CONTRADICTION")
+        while session.pending and self._is_admissible(session.pending[0], trade):
             book = session.pending[0]
-            if book.timestamp_ms > trade.timestamp_ms or not self._was_received(
-                book, trade
-            ):
-                return
             session.book = session.pending.popleft()
             session.book_block = ""  # la rupture dure jusqu'a un carnet utilisable
             session.book_doubts = doubts = book_doubts(book)
@@ -753,6 +765,17 @@ class ReplayEngine:
             else:
                 closed = session.persistence.update(book, doubts)
             self._close_walls(session, closed)
+        if missing:
+            session.persistence.add_doubt("BOOK_CONVERSION_CONTRADICTION")
+            latest = max(b.timestamp_ms for b in missing)
+            if session.book is not None and latest >= session.book.timestamp_ms:
+                session.book_doubts += ("BOOK_CONVERSION_CONTRADICTION",)
+
+    def _is_admissible(self, book: NormalizedOrderBook, trade: NormalizedTrade) -> bool:
+        """Anterieur a la transaction chez la source, et deja recu."""
+        return book.timestamp_ms <= trade.timestamp_ms and self._was_received(
+            book, trade
+        )
 
     def _was_received(self, book: NormalizedOrderBook, trade: NormalizedTrade) -> bool:
         if self.mode == RETROSPECTIVE or None in (book.received_ms, trade.received_ms):
@@ -765,6 +788,9 @@ class ReplayEngine:
         """Traite un trade et emet un snapshot si l'interval est depasse."""
         session = self._session(trade)
         session.on_reception(trade.received_ms)
+        if is_contradictory(trade):
+            session.note("CONVERSION_CONTRADICTION", ts=trade.timestamp_ms)
+            return "CONVERSION_CONTRADICTION", None
         if trade.trade_id:
             payload = trade_fingerprint(trade)
             known = session.ids.get(trade.trade_id)
@@ -1101,8 +1127,6 @@ def _read_trade(head: dict, d: dict) -> NormalizedTrade:
         trade_id=trade_id,
         **known,
     )
-    if is_contradictory(trade):
-        raise LineRefusal("CONVERSION_CONTRADICTION")
     trade.price_text = _exact_field(d, "price", trade.price_text)
     if trade.size is None:
         trade.size_text = None
@@ -1134,8 +1158,6 @@ def _read_book(head: dict, d: dict) -> NormalizedOrderBook:
         sequence=_count(d.get("sequence", 0)),
         **known,
     )
-    if is_contradictory(book):
-        raise LineRefusal("CONVERSION_CONTRADICTION")
     versions = (book.first_version, book.last_version)
     if None not in versions and versions[0] > versions[1]:
         raise LineRefusal("INVALID_FIELD")

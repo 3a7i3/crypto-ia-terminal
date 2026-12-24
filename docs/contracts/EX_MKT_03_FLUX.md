@@ -74,8 +74,8 @@ ne change rien à la sortie de T. Une rupture connue agit tout de suite. Le dout
 
 Une fiche est disponible si `contract_fetched_at_ms <= received_ms`, égalité comprise. Un multiplicateur qui change ferme les
 murs (`CONTRACT_SIZE_CHANGED`) et ouvre une nouvelle continuité au LMI : deux quantités d'unités différentes ne se comparent pas.
-Au rejeu, une ligne contradictoire est comptée sous `CONVERSION_CONTRADICTION` dans `stats.fates` et signalée par
-`UNREADABLE_LINES`, comme toute ligne refusée.
+Au rejeu, une ligne contradictoire est comptée sous `CONVERSION_CONTRADICTION` dans `stats.fates` et ne touche que son marché.
+Une transaction refusée ainsi touche toutes les mesures ; un carnet, seulement le carnet et ses murs, dès qu'il aurait été admis.
 
 ## 2. Carnet MEXC
 

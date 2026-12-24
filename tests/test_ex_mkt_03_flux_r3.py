@@ -232,7 +232,7 @@ def test_gpt07_conversion_contradictoire_refusee(replay, change):  # noqa: F811
     engine, snaps = replay(items, **OPTIONS)
     assert engine.stats.fates["CONVERSION_CONTRADICTION"] == 1
     assert snaps[-1]["volume_1m"]["total"] == "40.0"
-    assert snaps[-1]["quality_flags"] == ["UNREADABLE_LINES"]
+    assert snaps[-1]["quality_flags"] == ["CONVERSION_CONTRADICTION"]
     for family in ("trades_1m", "trades_5m", "detectors", "book", "walls"):
         assert status(snaps[-1])[family] == N
     moteur, rows = lmi(items)
@@ -248,7 +248,13 @@ def test_gpt07_carnet_contradictoire_refuse(replay, change):  # noqa: F811
     engine, snaps = replay(items, **OPTIONS)
     assert engine.stats.fates["CONVERSION_CONTRADICTION"] == 1
     assert snaps[-1]["book_timestamp_ms"] == H + 5
-    assert snaps[-1]["quality_flags"] == ["UNREADABLE_LINES"]
+    assert snaps[-1]["quality_flags"] == ["BOOK_CONVERSION_CONTRADICTION"]
+    # Le carnet manquant touche le carnet et ses murs, pas les transactions.
+    assert (status(snaps[-1])["book"], status(snaps[-1])["walls"]) == (N, N)
+    assert status(snaps[-1])["trades_1m"] == status(snaps[-1])["detectors"] == Q
+    # Le carnet suivant repare le carnet du moment ; le mur a traverse le trou.
+    snaps = replay([*items, book(20, WALL), trade(30)], **OPTIONS)[1]
+    assert (status(snaps[-1])["book"], status(snaps[-1])["walls"]) == (Q, N)
     row = lmi([*items[:2], book(5, WALL, last_version=2), *items[2:]])[1][-1]
     assert row["liquidity"] is None and row["state"] is None
     assert row["liquidity_reason"].startswith("BOOK_CONVERSION_")
@@ -313,6 +319,42 @@ def test_carnet_douteux_cache_entre_deux_carnets_admis(replay):  # noqa: F811
     assert last["book_timestamp_ms"] == H + 7
     assert status(last)["book"] == Q  # le carnet du moment est sain
     assert status(last)["walls"] == N  # le mur a traverse l'autre
+
+
+def test_gpt07_carnet_contradictoire_encore_inconnu_ou_depasse(replay):  # noqa: F811
+    """Meme horloge que les autres carnets, meme quand la ligne est refusee."""
+    late = book(6, FLAT, received_ms=H + 900, **REFUSED)
+    items = [book(5, WALL), trade(10), late]
+    engine, snaps = replay(items, **OPTIONS)
+    assert snaps[0]["qualified"] is True
+    assert "BOOK_CONVERSION_CONTRADICTION" not in engine.tail[0]["anomalies"]
+    ahead = book(500, FLAT, received_ms=H + 6, **REFUSED)
+    snaps = replay([book(5, WALL), ahead, trade(10), trade(600)], **OPTIONS)[1]
+    assert [status(s)["book"] for s in snaps] == [Q, N]
+    # Un carnet plus recent est admis avec lui : seul le mur garde le trou.
+    items += [book(950, WALL), trade(1_000)]
+    last = replay(items, **OPTIONS)[1][-1]
+    assert (status(last)["book"], status(last)["walls"]) == (Q, N)
+
+
+def test_gpt07_trop_de_carnets_refuses_le_dit(replay):  # noqa: F811
+    items = [trade(0)] + [book(5, FLAT, **REFUSED) for _ in range(3)] + [trade(10)]
+    with patch("market_data.replay_engine._PENDING_BOOKS", 2):
+        assert replay(items)[1][-1]["quality_flags"] == ["PENDING_BOOKS_DROPPED"]
+    assert replay(items)[1][-1]["quality_flags"] == []  # aucun carnet publie
+
+
+def test_gpt07_autre_marche_epargne(replay):  # noqa: F811
+    """Le marche d'une ligne contradictoire est connu : les autres n'y sont pour rien."""
+    bad = trade(10, session_id="A", **REFUSED)
+    items = [trade(0, session_id="A"), bad, trade(20, session_id="B")]
+    assert replay(items)[1][-1]["qualified"] is True
+
+
+def test_gpt07_rupture_oublie_les_carnets_refuses(replay):  # noqa: F811
+    items = [book(5, WALL), book(6, FLAT, **REFUSED), fact(7, "BOOK_BROKEN")]
+    items += [book(8, WALL, epoch=2), trade(10)]
+    assert replay(items, **OPTIONS)[1][-1]["qualified"] is True
 
 
 # --------------------------------------------------------------------------

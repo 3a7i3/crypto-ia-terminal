@@ -716,6 +716,11 @@ class PersistenceTracker:
         """Doutes des carnets que les murs suivis ont traverses."""
         return set().union(*(w.doubts for w in self._walls))
 
+    def add_doubt(self, reason: str) -> None:
+        """Un carnet que les murs suivis auraient du traverser n'a pas ete lu."""
+        for wall in self._walls:
+            wall.doubts.add(reason)
+
     @property
     def oldest_wall_ms(self) -> Optional[int]:
         return min((w.first.timestamp_ms for w in self._walls), default=None)
