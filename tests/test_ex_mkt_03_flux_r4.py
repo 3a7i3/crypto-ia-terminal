@@ -368,6 +368,13 @@ def test_gpt13_un_refus_avant_toute_transaction_attend_sa_session():
     assert flows([lost(50, "B"), on(100, "B"), on(10_051, "B")]) == [LOST, NONE]
 
 
+def test_gpt13_une_perte_avant_toute_transaction_se_perime():
+    """Sans heure connue, elle date de la premiere transaction."""
+    loss = fact(0, "LOSS", channel="trade")
+    items = [loss, tr(100), tr(10_100), tr(10_101)]
+    assert flows(items) == [["TRADE_LOSS"], ["TRADE_LOSS"], NONE]
+
+
 def test_gpt13_le_dernier_refus_de_chaque_motif_compte():
     items = [on(0, "A"), lost(9_000, "B"), lost(50, "B"), on(10_100, "B")]
     assert flows(items) == [NONE, LOST]
