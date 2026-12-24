@@ -1308,7 +1308,7 @@ def spans(row):
 
 @pytest.mark.parametrize("name", GAPS)
 @pytest.mark.parametrize("silence", [200, MINUTE + 1, FIVE + 1, HOUR])
-def test_gpt17_rejeu_un_manque_touche_la_reprise(replay, silence, name):
+def test_gpt17_rejeu_un_manque_touche_la_reprise(replay, silence, name):  # noqa: F811
     gap, reason = GAPS[name]
     last, said = silence + 100, [reason]
     ends = [last, last + MINUTE - 1, last + MINUTE, last + FIVE - 1, last + FIVE]
@@ -1330,25 +1330,25 @@ def test_gpt17_rejeu_un_manque_touche_la_reprise(replay, silence, name):
             assert row[field] == clean[field]
 
 
-def test_gpt17_rejeu_sans_manque_le_silence_ne_touche_rien(replay):
+def test_gpt17_rejeu_sans_manque_le_silence_ne_touche_rien(replay):  # noqa: F811
     row = replay([on(0, "A"), on(HOUR, "A")])[1][-1]
     assert spans(row) == ([], []) and row["assessment"]["cut"]["scientific"] == Q
 
 
-def test_gpt17_rejeu_une_autre_session_ne_porte_ni_ne_consomme(replay):
+def test_gpt17_rejeu_une_autre_session_ne_porte_ni_ne_consomme(replay):  # noqa: F811
     items = [on(0, "A"), on(1, "B"), bare(HOUR), on(HOUR + 10, "B"), on(HOUR + 20, "A")]
     rows = replay([*items, on(HOUR + 20 + FIVE, "A")])[1]
     assert [spans(row)[1] for row in rows] == [[], [], [], UNTIMED, []]
 
 
 @pytest.mark.parametrize("name", GAPS)
-def test_gpt17_rejeu_sans_reprise_la_fin_du_fichier_le_dit(replay, name):
+def test_gpt17_rejeu_sans_reprise_la_fin_du_fichier_le_dit(replay, name):  # noqa: F811
     gap, reason = GAPS[name]
     engine, _ = replay([on(0, "A"), gap(HOUR)])
     assert engine.tail[0]["windows"][-1]["doubts"] == [reason]
 
 
-def test_gpt17_rejeu_un_retard_ne_consomme_pas_le_doute(replay):
+def test_gpt17_rejeu_un_retard_ne_consomme_pas_le_doute(replay):  # noqa: F811
     old = late(-5, HOUR + 10, session_id="A")
     rows = replay([on(0, "A"), bare(HOUR), old, on(HOUR + 100, "A")])[1]
     assert spans(rows[-1])[0] == UNTIMED
