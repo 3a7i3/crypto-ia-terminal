@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../App";
 import { RuntimeServiceCard, RuntimeServiceView } from "../views/RuntimeServiceView";
 import { runtimeServiceFixture } from "./runtimeServiceFixtures";
@@ -38,6 +38,9 @@ describe("U2b independent host runtime presentation", () => {
     window.history.replaceState({}, "", "/paper-live/system");
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url) => Promise.resolve(String(url).endsWith("/runtime-service") ? response(runtimeServiceFixture()) : response({ error_code: "SNAPSHOT_MISSING" }, 503))));
     render(<App />);
+    // SYS-04: the tools placard mounts its views only once opened.
+    const placard = await screen.findByTestId("fold-services");
+    placard.setAttribute("open", ""); fireEvent(placard, new Event("toggle"));
     await waitFor(() => expect(screen.getByTestId("runtime-service-view")).toHaveTextContent("ÉTAT OBSERVÉ · active"));
     expect(screen.queryByTestId("no-snapshot")).toBeNull();
     expect(fetch).not.toHaveBeenCalledWith("/api/operator/v1/snapshot", expect.anything());

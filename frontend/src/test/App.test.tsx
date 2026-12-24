@@ -118,6 +118,10 @@ describe("App", () => {
     expect(screen.getByTestId("decisions-view")).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(call => call[0] === "/api/operator/v1/snapshot")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("tab-system"));
+    // SYS-04: the tools placard mounts (and reads) only once opened.
+    const placard = await screen.findByTestId("fold-services");
+    expect(screen.queryByTestId("runtime-service-view")).toBeNull();
+    placard.setAttribute("open", ""); fireEvent(placard, new Event("toggle"));
     await waitFor(() => expect(screen.getByTestId("runtime-service-view")).toHaveTextContent("ÉTAT OBSERVÉ · active"));
     expect(fetchMock.mock.calls.filter(call => call[0] === "/api/operator/v1/snapshot")).toHaveLength(1);
     expect(fetchMock.mock.calls.filter(call => call[0] === "/api/operator/v1/runtime-service")).toHaveLength(1);
