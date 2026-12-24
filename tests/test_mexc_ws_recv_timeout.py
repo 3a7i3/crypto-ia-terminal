@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -41,12 +42,29 @@ def _make_depth_msg(symbol: str = "BTC_USDT", ts: int = 1_788_000_000_000) -> st
             "channel": "push.depth",
             "symbol": symbol,
             "data": {
-                "bids": [["78000", "5"]],
-                "asks": [["78001", "3"]],
-                "timestamp": ts,
+                "bids": [[78000, 5, 1]],
+                "asks": [[78001, 3, 1]],
+                "begin": 11,
+                "end": 11,
+                "version": 11,
+                "cts": ts,
             },
         }
     )
+
+
+_SNAPSHOT = {
+    "bids": [[78000, 9, 2]],
+    "asks": [[78001, 9, 2]],
+    "version": 10,
+    "timestamp": 1_788_000_000_000,
+}
+
+
+def _slow_depth(*_args, **_kwargs) -> dict:
+    """Instantane qui n'arrive qu'apres la fin du test, sans reseau."""
+    time.sleep(0.5)
+    return _SNAPSHOT
 
 
 class _FakeWS:
@@ -88,7 +106,7 @@ async def test_stream_trades_recv_timeout_terminates_cleanly():
     asyncio.wait_for lève TimeoutError et stream_trades() doit
     terminer proprement (return, pas exception non capturée).
     """
-    from market_data.connectors.mexc import MEXCFuturesConnector, _RECV_TIMEOUT_S
+    from market_data.connectors.mexc import MEXCFuturesConnector
 
     conn = MEXCFuturesConnector()
     conn._log = MagicMock()
@@ -145,6 +163,7 @@ async def test_stream_orderbook_recv_timeout_terminates_cleanly():
     with (
         patch("market_data.connectors.mexc._RECV_TIMEOUT_S", 0.1),
         patch("websockets.connect", return_value=ws),
+        patch.object(conn, "_fetch_depth", side_effect=_slow_depth),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
         books = []
@@ -175,9 +194,12 @@ async def test_stream_trades_valid_message_before_timeout():
     conn._log = MagicMock()
     # Forcer la spec contrat sans appel réseau
     from market_data.connectors.mexc import ContractSpecification
+
     conn._CONTRACT_SPECS["BTC_USDT"] = ContractSpecification(
-        symbol="BTC_USDT", contract_size=0.0001, source="api",
-        fetched_at_ms=1_000_000_000
+        symbol="BTC_USDT",
+        contract_size=0.0001,
+        source="api",
+        fetched_at_ms=1_000_000_000,
     )
     conn._CONTRACT_API_LOADED = True  # type: ignore[attr-defined]
 
@@ -222,8 +244,10 @@ async def test_stream_orderbook_valid_message_before_timeout():
     conn = MEXCFuturesConnector()
     conn._log = MagicMock()
     conn._CONTRACT_SPECS["BTC_USDT"] = ContractSpecification(
-        symbol="BTC_USDT", contract_size=0.0001, source="api",
-        fetched_at_ms=1_000_000_000
+        symbol="BTC_USDT",
+        contract_size=0.0001,
+        source="api",
+        fetched_at_ms=1_000_000_000,
     )
     conn._CONTRACT_API_LOADED = True  # type: ignore[attr-defined]
 
@@ -244,19 +268,23 @@ async def test_stream_orderbook_valid_message_before_timeout():
     with (
         patch("market_data.connectors.mexc._RECV_TIMEOUT_S", 0.15),
         patch("websockets.connect", return_value=ws),
+        patch.object(conn, "_fetch_depth", return_value=_SNAPSHOT),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
         books = []
         async for b in conn.stream_orderbook("BTCUSDT"):
             books.append(b)
-            break
+            if b.last_version == 11:
+                break
 
-    assert len(books) == 1
+    # Le carnet publie est l'instantane complete par l'increment.
+    books = books[-1:]
+    assert books[0].status == "VALID"
     assert books[0].symbol == "BTCUSDT"
     assert books[0].exchange == "mexc"
     assert books[0].timestamp_ms == 1_788_073_125_000
     assert len(books[0].bids) == 1
-    assert books[0].bids[0][0] == 78000.0
+    assert books[0].bids[0] == (78000.0, pytest.approx(0.0005))
 
 
 # ---------------------------------------------------------------------------
@@ -287,6 +315,7 @@ async def test_stream_trades_cancellation_propagates():
         patch("websockets.connect", return_value=ws),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
+
         async def _run():
             async for _ in conn.stream_trades("BTCUSDT"):
                 pass  # pragma: no cover
@@ -316,8 +345,10 @@ async def test_stream_orderbook_cancellation_propagates():
     with (
         patch("market_data.connectors.mexc._RECV_TIMEOUT_S", 10.0),
         patch("websockets.connect", return_value=ws),
+        patch.object(conn, "_fetch_depth", side_effect=_slow_depth),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
+
         async def _run():
             async for _ in conn.stream_orderbook("BTCUSDT"):
                 pass  # pragma: no cover
@@ -370,7 +401,7 @@ async def test_reconcile_recreates_done_task():
     obs._tasks["BTCUSDT"] = done_task
 
     # _run_symbol est patché pour ne pas faire de vrai WebSocket
-    with patch.object(obs, "_run_symbol", new_callable=AsyncMock) as mock_run:
+    with patch.object(obs, "_run_symbol", new_callable=AsyncMock):
         await obs._restart_dead_tasks()
 
     # La task done a été retirée et une nouvelle a été créée
@@ -489,7 +520,9 @@ async def test_reconcile_repeated_no_duplicate(monkeypatch):
     assert not task_btc.done()
     assert not task_eth.done()
 
-    with patch.object(obs, "_run_symbol", side_effect=lambda s: _long_running_coro()) as mock_run:
+    with patch.object(
+        obs, "_run_symbol", side_effect=lambda s: _long_running_coro()
+    ) as mock_run:
         # Premier reconcile : tasks vivantes → pas de recréation
         await obs._reconcile()
         assert obs._tasks["BTCUSDT"] is task_btc
@@ -546,7 +579,9 @@ async def test_stream_live_trade_dead_orderbook_alive_raises_pipeline_error():
         def fetch_orderbook(self, symbol, depth=20):
             return NormalizedOrderBook("mock_partial", symbol, 0, [], [])
 
-        def fetch_candles(self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None):
+        def fetch_candles(
+            self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None
+        ):
             return []
 
         async def stream_trades(self, symbol: str):
@@ -588,7 +623,11 @@ async def test_stream_live_orderbook_dead_trade_alive_raises_pipeline_error():
     La StreamPipelineError doit également être levée (cohérence de politique).
     """
     from market_data.stream import MultiExchangeStream, StreamPipelineError
-    from market_data.connectors.base import BaseConnector, NormalizedTrade, NormalizedOrderBook
+    from market_data.connectors.base import (
+        BaseConnector,
+        NormalizedTrade,
+        NormalizedOrderBook,
+    )
 
     class _OBDeadTradeAliveConnector(BaseConnector):
         @property
@@ -601,7 +640,9 @@ async def test_stream_live_orderbook_dead_trade_alive_raises_pipeline_error():
         def fetch_orderbook(self, symbol, depth=20):
             return NormalizedOrderBook("mock_ob_dead", symbol, 0, [], [])
 
-        def fetch_candles(self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None):
+        def fetch_candles(
+            self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None
+        ):
             return []
 
         async def stream_trades(self, symbol: str):
@@ -662,7 +703,9 @@ async def test_stream_live_connection_closed_terminates_trade_feeder():
         def fetch_orderbook(self, symbol, depth=20):
             return NormalizedOrderBook("mock_cc", symbol, 0, [], [])
 
-        def fetch_candles(self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None):
+        def fetch_candles(
+            self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None
+        ):
             return []
 
         async def stream_trades(self, symbol: str):

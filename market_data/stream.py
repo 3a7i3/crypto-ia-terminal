@@ -28,9 +28,7 @@ from typing import AsyncGenerator, Callable, Optional
 from market_data.connectors.base import BaseConnector
 from market_data.models import (
     MarketEvent,
-    NormalizedCandle,
-    NormalizedOrderBook,
-    NormalizedTrade,
+    NormalizedCoverage,
 )
 from observability.json_logger import get_logger
 
@@ -39,6 +37,11 @@ _log = get_logger("market_data.stream")
 
 class StreamPipelineError(RuntimeError):
     """Erreur de pipeline live quand tous les feeders requis sont morts."""
+
+
+def _by_time(event: MarketEvent) -> tuple[bool, int]:
+    """Ordre temporel ; un evenement sans heure source vient en dernier."""
+    return (event.timestamp_ms is None, event.timestamp_ms or 0)
 
 
 class MultiExchangeStream:
@@ -56,6 +59,7 @@ class MultiExchangeStream:
             "orderbook": [],
             "candle": [],
             "liquidity": [],
+            "coverage": [],
         }
         self._last_stream_health: dict = {}
 
@@ -86,7 +90,7 @@ class MultiExchangeStream:
                 events.extend(MarketEvent.from_trade(t) for t in trades)
             except Exception as exc:
                 _log.warning("[%s] fetch_trades failed: %s", conn.exchange_name, exc)
-        return sorted(events, key=lambda e: e.timestamp_ms)
+        return sorted(events, key=_by_time)
 
     def fetch_orderbooks(self, symbol: str, depth: int = 20) -> list[MarketEvent]:
         """Fetch orderbooks depuis tous les connecteurs."""
@@ -113,7 +117,7 @@ class MultiExchangeStream:
                 events.extend(MarketEvent.from_candle(c) for c in candles)
             except Exception as exc:
                 _log.warning("[%s] fetch_candles failed: %s", conn.exchange_name, exc)
-        return sorted(events, key=lambda e: e.timestamp_ms)
+        return sorted(events, key=_by_time)
 
     def fetch_all(
         self,
@@ -130,7 +134,7 @@ class MultiExchangeStream:
             events.extend(self.fetch_orderbooks(symbol))
         if "candle" in types:
             events.extend(self.fetch_candles(symbol, limit=limit))
-        return sorted(events, key=lambda e: e.timestamp_ms)
+        return sorted(events, key=_by_time)
 
     # ------------------------------------------------------------------
     # Streaming asynchrone (WebSocket)
@@ -146,6 +150,9 @@ class MultiExchangeStream:
         """
         Stream unifie de tous les connecteurs.
         Merge plusieurs streams asyncio en un seul via asyncio.Queue.
+
+        Avec "coverage" dans event_types, les faits de collecte (abonnement,
+        ping, rupture, perte) des connecteurs qui en publient sont ajoutes.
         """
         types = set(["trade", "orderbook"] if event_types is None else event_types)
         health_check_interval_s = max(0.2, float(health_check_interval_s))
@@ -232,14 +239,12 @@ class MultiExchangeStream:
                 task = tasks.get(k)
                 task_done = bool(task.done()) if task else True
                 task_cancelled = bool(task.cancelled()) if task else False
-                exc_name = ""
                 if task and task.done() and not task_cancelled:
                     try:
                         exc = task.exception()
                     except asyncio.CancelledError:
                         exc = None
                     if exc:
-                        exc_name = type(exc).__name__
                         if not feeder.get("last_error"):
                             feeder["last_error"] = f"{type(exc).__name__}: {exc}"
                             feeder["error_count"] = int(feeder.get("error_count", 0)) + 1
@@ -291,6 +296,14 @@ class MultiExchangeStream:
                 _log.warning("[%s] stream_orderbook error: %s", conn.exchange_name, exc)
             finally:
                 feeder["feeder_alive"] = False
+
+        def _put_coverage(fact: NormalizedCoverage) -> None:
+            queue.put_nowait(MarketEvent.from_coverage(fact))
+
+        if "coverage" in types:
+            for conn in self._connectors:
+                if hasattr(conn, "coverage_sink"):
+                    conn.coverage_sink = _put_coverage
 
         for conn in self._connectors:
             if "trade" in types:
@@ -376,8 +389,11 @@ class MultiExchangeStream:
                 # Un flux orderbook actif peut empêcher l'expiration de queue.get()
                 # et donc masquer la mort définitive du flux trade.
                 _check_required_feeders()
-                last_event_monotonic = loop.time()
-                last_event_timestamp_ms = event.timestamp_ms
+                if event.event_type != "coverage":
+                    # Un ping n'est pas une activite de marche.
+                    last_event_monotonic = loop.time()
+                    if event.timestamp_ms is not None:
+                        last_event_timestamp_ms = event.timestamp_ms
                 _publish_health("healthy")
                 # Dispatcher les handlers enregistres
                 for handler in self._handlers.get(event.event_type, []):

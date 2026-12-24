@@ -21,10 +21,20 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from market_data.connectors.base import BaseConnector
-from market_data.models import NormalizedCandle, NormalizedOrderBook, NormalizedTrade
+from market_data.models import (
+    BUY,
+    SELL,
+    UNKNOWN_SIDE,
+    NormalizedCandle,
+    NormalizedOrderBook,
+    NormalizedTrade,
+)
 
 _BASE = "https://api.hyperliquid.xyz/info"
 _WS = "wss://api.hyperliquid.xyz/ws"
+
+# Tout autre code est inconnu, jamais une vente par defaut.
+_SIDES = {"B": BUY, "buy": BUY, "A": SELL, "sell": SELL}
 
 # Map timeframe unifie -> interval Hyperliquid
 _TF_MAP = {
@@ -77,7 +87,7 @@ class HyperliquidConnector(BaseConnector):
         trades = []
         for t in data[:limit]:
             # Hyperliquid: {"time": ms, "px": "price", "sz": "size", "side": "B"/"A"}
-            side = "buy" if t.get("side") in ("B", "buy") else "sell"
+            side = _SIDES.get(t.get("side"), UNKNOWN_SIDE)
             trades.append(
                 NormalizedTrade(
                     exchange=self.exchange_name,
@@ -156,9 +166,8 @@ class HyperliquidConnector(BaseConnector):
         candles = []
         for k in data:
             volume = float(k.get("v", 0))
-            buy_vol = float(
-                k.get("vb", 0)
-            )  # Hyperliquid: "vb" = buy volume si disponible
+            # "vb" = buy volume si disponible ; absent, la repartition est inconnue
+            buy_vol = None if k.get("vb") is None else float(k["vb"])
             candles.append(
                 NormalizedCandle(
                     exchange=self.exchange_name,
@@ -171,7 +180,7 @@ class HyperliquidConnector(BaseConnector):
                     close=float(k.get("c", 0)),
                     volume=volume,
                     buy_volume=buy_vol,
-                    sell_volume=volume - buy_vol,
+                    sell_volume=None if buy_vol is None else volume - buy_vol,
                     trade_count=int(k.get("n", 0)),
                     is_closed=True,
                 )
@@ -198,7 +207,7 @@ class HyperliquidConnector(BaseConnector):
                 if payload.get("channel") != "trades":
                     continue
                 for t in payload.get("data", []):
-                    side = "buy" if t.get("side") in ("B", "buy") else "sell"
+                    side = _SIDES.get(t.get("side"), UNKNOWN_SIDE)
                     yield NormalizedTrade(
                         exchange=self.exchange_name,
                         symbol=self.normalize_symbol(symbol),
