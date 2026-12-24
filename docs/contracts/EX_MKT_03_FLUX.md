@@ -211,6 +211,11 @@ valeur mal formée est refusée avec un motif et le rejeu continue. Un identifia
 Rejouer un enregistrement avec une fiche lue après lui contrôle l'arithmétique, pas ce qui était connu : ses transactions ne
 sont jamais qualifiées. Seule une fiche présente dans l'enregistrement à son heure de lecture permet d'en juger.
 
+Une transaction refusée sans heure source, une perte, une déconnexion ou une ligne illisible touche tout de suite les fenêtres
+de sa session, puis attend sa prochaine transaction comptée et date d'elle, une fois, comme au LMI (§ 6). Après un silence plus
+long que ces fenêtres, les volumes d'une et cinq minutes et le verdict de coupure le disent donc encore. L'heure de la reprise
+ne sert qu'au doute : volumes et heures ne changent pas. Une ligne illisible touche toutes les sessions du fichier.
+
 Toutes les mesures du carnet suivent une seule horloge : un carnet attend qu'une transaction le rende antérieur et reçu.
 Sans carnet utilisable, déséquilibre, pression, écart et nombres de murs valent `null`, avec le motif. Une fermeture de mur
 n'est publiée qu'à partir de son heure de détection. Au plus 2 048 carnets attendent ; au-delà,

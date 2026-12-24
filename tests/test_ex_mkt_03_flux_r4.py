@@ -1287,6 +1287,73 @@ def test_gpt17_memoire_bornee():
     assert len(engine._elsewhere) <= 64
 
 
+MINUTE, FIVE = 60_000, 300_000
+GAPS = {  # ce qui manque pendant le silence, et son motif au rejeu
+    "sans heure": (lambda at: bare(at), "UNTIMED_TRADES"),
+    "contradictoire": (
+        lambda at: bare(at, contract_source="static"),
+        "CONVERSION_CONTRADICTION",
+    ),
+    "conflit": (lambda at: bare(at, trade_id="i0"), "CONFLICTING_TRADES"),
+    "perte": (lambda at: gone("A", ts=at), "LOSS_DEMONSTRATED"),
+    "deconnexion": (lambda at: gone("A", "DISCONNECTED", at), "CONNECTION_LOST"),
+    "illisible": (lambda at: "{", "UNREADABLE_LINES"),
+}
+
+
+def spans(row):
+    families = row["assessment"]["families"]
+    return families["trades_1m"]["reasons"], families["trades_5m"]["reasons"]
+
+
+@pytest.mark.parametrize("name", GAPS)
+@pytest.mark.parametrize("silence", [200, MINUTE + 1, FIVE + 1, HOUR])
+def test_gpt17_rejeu_un_manque_touche_la_reprise(replay, silence, name):
+    gap, reason = GAPS[name]
+    last, said = silence + 100, [reason]
+    ends = [last, last + MINUTE - 1, last + MINUTE, last + FIVE - 1, last + FIVE]
+    flow = [on(ts, "A") for ts in ends]
+    rows = replay([on(0, "A"), gap(silence), *flow])[1]
+    assert [spans(row) for row in rows[1:]] == [
+        (said, said),
+        (said, said),
+        ([], said),
+        ([], said),
+        ([], []),
+    ]
+    for row in rows[1:5]:
+        assert row["assessment"]["cut"]["scientific"] == N
+        assert row["qualified"] is False
+    witness = replay([on(0, "A"), *flow])[1]
+    for row, clean in zip(rows, witness):
+        for field in ("timestamp_ms", "volume_1m", "volume_5m", "delta_5m"):
+            assert row[field] == clean[field]
+
+
+def test_gpt17_rejeu_sans_manque_le_silence_ne_touche_rien(replay):
+    row = replay([on(0, "A"), on(HOUR, "A")])[1][-1]
+    assert spans(row) == ([], []) and row["assessment"]["cut"]["scientific"] == Q
+
+
+def test_gpt17_rejeu_une_autre_session_ne_porte_ni_ne_consomme(replay):
+    items = [on(0, "A"), on(1, "B"), bare(HOUR), on(HOUR + 10, "B"), on(HOUR + 20, "A")]
+    rows = replay([*items, on(HOUR + 20 + FIVE, "A")])[1]
+    assert [spans(row)[1] for row in rows] == [[], [], [], UNTIMED, []]
+
+
+@pytest.mark.parametrize("name", GAPS)
+def test_gpt17_rejeu_sans_reprise_la_fin_du_fichier_le_dit(replay, name):
+    gap, reason = GAPS[name]
+    engine, _ = replay([on(0, "A"), gap(HOUR)])
+    assert engine.tail[0]["windows"][-1]["doubts"] == [reason]
+
+
+def test_gpt17_rejeu_un_retard_ne_consomme_pas_le_doute(replay):
+    old = late(-5, HOUR + 10, session_id="A")
+    rows = replay([on(0, "A"), bare(HOUR), old, on(HOUR + 100, "A")])[1]
+    assert spans(rows[-1])[0] == UNTIMED
+
+
 # --------------------------------------------------------------------------
 # GPT-11 : le verdict de la coupure et celui du lot
 # --------------------------------------------------------------------------

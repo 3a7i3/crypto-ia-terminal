@@ -377,6 +377,8 @@ class _Session:
         self.closing: list[WallLifecycle] = []  # detectees apres ``clock``
         self.ids: OrderedDict[str, bytes] = OrderedDict()
         self.log = DoubtLog()  # transactions et collecte, notes a l'arrivee
+        # Doutes sans heure source, en attente de la prochaine transaction comptee.
+        self.undated: set[str] = set()
         # Fenetres et fermetures rendues : leurs doutes durent autant que la plus
         # longue fenetre, pour que le verdict ne depende pas de la cadence.
         self.item_log = {"windows": DoubtLog(), "wall_closures": DoubtLog()}
@@ -389,6 +391,25 @@ class _Session:
         known = [t for t in (ts, self.clock) if t is not None]
         self.log.note(reasons, max(known, default=None))
         self.anomalies.update(reasons)
+
+    def note_undated(self, *reasons: str) -> None:
+        """
+        Transactions manquantes, sans heure source : elles ont pu avoir lieu jusqu'a
+        la prochaine comptee. Le doute agit tout de suite, puis date aussi d'elle.
+        """
+        self.note(*reasons)
+        self.undated.update(reasons)
+
+    def refuse(self, reason: str, trade: NormalizedTrade) -> None:
+        if trade.timestamp_ms is None:
+            self.note_undated(reason)
+        else:
+            self.note(reason, ts=trade.timestamp_ms)
+
+    def resume(self, ts: int) -> None:
+        """Une transaction comptee date, une fois, les doutes qui l'attendaient."""
+        self.log.note(self.undated, ts)
+        self.undated.clear()
 
     def on_reception(self, received: Optional[int]) -> None:
         if received is None:
@@ -407,7 +428,7 @@ class _Session:
                 sums[trade.side] = EXACT.add(
                     sums.get(trade.side, Decimal(0)), Decimal(value)
                 )
-        self.note(f"{fate}_TRADES", ts=trade.timestamp_ms)
+        self.refuse(f"{fate}_TRADES", trade)
 
     def reveal_closures(self) -> None:
         """Une fermeture n'est connue qu'a partir de l'instant qui la revele."""
@@ -597,7 +618,7 @@ class ReplayEngine:
                     self._unreadable = True
                     # Impossible de savoir a quel marche la ligne appartenait.
                     for session in self._sessions.values():
-                        session.note("UNREADABLE_LINES")
+                        session.note_undated("UNREADABLE_LINES")
             else:
                 fate, snapshot = self._process(event, fate)
             self.stats.fates[fate] += 1
@@ -653,9 +674,9 @@ class ReplayEngine:
         session = self._session(fact)
         session.coverage.on_fact(fact)
         if fact.kind == "LOSS":
-            session.note(LOSS)
+            session.note_undated(LOSS)
         elif fact.kind == "DISCONNECTED" and fact.channel != "orderbook":
-            session.note(NOT_COVERED)
+            session.note_undated(NOT_COVERED)
         if fact.kind == "BOOK_SYNCED":
             session.book_block = ""
         elif fact.kind == "BOOK_BROKEN" or (
@@ -790,7 +811,7 @@ class ReplayEngine:
         session = self._session(trade)
         session.on_reception(trade.received_ms)
         if is_contradictory(trade):
-            session.note("CONVERSION_CONTRADICTION", ts=trade.timestamp_ms)
+            session.refuse("CONVERSION_CONTRADICTION", trade)
             return "CONVERSION_CONTRADICTION", None
         if trade.trade_id:
             payload = trade_fingerprint(trade)
@@ -798,7 +819,7 @@ class ReplayEngine:
             if known is not None:
                 if known == payload:
                     return "DUPLICATE", None
-                session.note("CONFLICTING_TRADES", ts=trade.timestamp_ms)
+                session.refuse("CONFLICTING_TRADES", trade)
                 return "CONFLICT", None
             session.ids[trade.trade_id] = payload
             if len(session.ids) > ID_MEMORY:
@@ -822,6 +843,7 @@ class ReplayEngine:
         self.stats.trade_count += 1
         if session.clock is None:
             session.log.settle(ts)
+        session.resume(ts)
         session.clock = ts
         session.side_basis = trade.side_basis or "UNKNOWN"
         session.coverage.on_trade(ts)
