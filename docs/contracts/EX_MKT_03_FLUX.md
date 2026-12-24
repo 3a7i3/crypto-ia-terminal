@@ -40,23 +40,34 @@ Une bonne réponse à une question n'en remplace pas une autre.
 autres sont `UNAVAILABLE` avec leur motif. `scientific` est le statut le moins sûr de la portée. `qualified` n'est vrai que si
 toutes les familles publiées sont qualifiées. Une portée vide n'est jamais qualifiée.
 
+Le rejeu répond à deux questions distinctes :
+
+| Champ | Porte sur | Cadence |
+|---|---|---|
+| `assessment.cut` | les mesures à la coupure : tout sauf `windows` et `wall_closures` | n'en dépend pas |
+| `qualified`, `scientific`, `scope` | **tout le lot livré**, y compris les fenêtres et les murs fermés rendus depuis la publication précédente | peut en dépendre après un silence |
+
+Exemple : une fenêtre douteuse close il y a plus de 300 s, encore jamais livrée, déqualifie le lot lent qui la rend et pas le
+lot rapide qui l'a déjà rendue. Les lots diffèrent ; `cut` est identique. Un vieil élément n'est ni blanchi ni supprimé : chacun
+garde ses `doubts`. Qui lit seulement les mesures du moment lit `cut` ; qui lit les éléments lit `qualified`, ou les `doubts` de chacun.
+
 | Rejeu | Dépend de |
 |---|---|
 | `trades_1m`, `trades_5m` | transactions des 60 et 300 dernières secondes |
 | `detectors` | transactions de la durée d'affichage d'une détection, plus la plus longue fenêtre de détection |
 | `book` | carnet du moment, et réception de la transaction qui date la coupure |
 | `walls` | tous les carnets que les murs encore suivis ont traversés |
-| `windows`, `wall_closures` | éléments rendus depuis 300 s ; chacun porte aussi ses propres `doubts` |
+| `windows`, `wall_closures` | éléments du lot, et ceux rendus (fenêtres) ou détectés (murs) depuis moins de 300 s ; chacun porte aussi ses propres `doubts` |
 
 | LMI | Dépend de |
 |---|---|
 | `flow` | transactions de la plus longue fenêtre (flux et résistance) |
 | `acceleration` | les mêmes, plus la fenêtre du champ précédent |
-| `liquidity` | les deux carnets comparés et les exécutions retranchées |
+| `liquidity` | les deux carnets comparés, les exécutions retranchées, et la réception de la transaction qui date la coupure |
 | `state` | toutes les précédentes |
 
-`acceleration` compare au champ précédent : sa valeur, donc son statut et celui de `state`, dépendent par définition de la
-cadence. Aucune autre famille n'en dépend.
+`acceleration` est le débit de la fenêtre moins celui du **champ précédent publié** : sa base est donc l'heure de ce champ, et
+sa valeur, son statut et celui de `state` dépendent par définition de la cadence. Aucune autre famille n'en dépend.
 
 ### Ce qu'un doute retire (`market_data/quality.py`, règle unique du rejeu et du LMI)
 
@@ -70,10 +81,11 @@ ne change rien à la sortie de T. Une rupture connue agit tout de suite. Le dout
 | Fiche de contrat reçue après l'événement, ou non datée | descriptif | descriptif |
 | Multiplicateur de secours, quantité arrondie | non qualifié ; aucun état LMI | non qualifié ; aucune liquidité ni état LMI |
 | Transaction refusée, sans taille | non qualifié ; aucun état LMI | |
+| Transaction en retard (`LATE_TRADES`) | comptée dans aucune mesure ; non qualifié ; aucun état LMI | |
 | `REFUSED` avec une quantité, ou `OK` avec une autre source que l'API | ligne refusée (`CONVERSION_CONTRADICTION`), non qualifié | idem |
 
 Une fiche est disponible si `contract_fetched_at_ms <= received_ms`, égalité comprise. Un multiplicateur qui change ferme les
-murs (`CONTRACT_SIZE_CHANGED`) et ouvre une nouvelle continuité au LMI : deux quantités d'unités différentes ne se comparent pas.
+murs (`CONTRACT_SIZE_CHANGED`) et interdit toute différence au LMI : deux quantités d'unités différentes ne se comparent pas.
 Au rejeu, une ligne contradictoire est comptée sous `CONVERSION_CONTRADICTION` dans `stats.fates` et ne touche que son marché.
 Une transaction refusée ainsi touche toutes les mesures ; un carnet, seulement le carnet et ses murs, dès qu'il aurait été admis.
 
@@ -130,14 +142,26 @@ sert à une transaction que si son heure source est antérieure ou égale, si to
 au plus 5 s. Quand une mesure plus récente est postérieure à la transaction, la dernière mesure antérieure sert
 (`liquidity_status = FALLBACK`) ; son âge, ses deux versions et son époque sont publiés.
 
-`BOOK_BROKEN`, la déconnexion du carnet, un carnet inutilisable ou une nouvelle époque effacent immédiatement la mesure,
+Un carnet refusé pour lui-même (multiplicateur de secours, contradiction, conversion refusée, quantité arrondie, un seul côté)
+ou d'un autre multiplicateur ne change rien avant d'être admissible : la dernière mesure valable sert encore. Dès qu'il est
+admis, il la remplace par son motif, `last_state` compris. Plus ancien que le carnet courant, il est ignoré.
+
+À une transaction sans heure de réception, rien ne dit que la mesure était déjà connue : `liquidity` est descriptive à cette
+coupure, et à elle seule.
+
+`BOOK_BROKEN`, la déconnexion du carnet, un carnet de statut inutilisable, un incrément seul, un carnet sans heure ou une nouvelle époque effacent immédiatement la mesure,
 son historique et l'état déjà publié, dont le verdict est refait sur ce qui reste. Un carnet de l'époque rompue est refusé. Il faut deux nouveaux carnets. `run_live`
 demande donc toujours les faits de collecte.
 
 Sans mesure : `liquidity = null`, `state = null` et un motif. Seul `quiet` reste possible, car il ne dépend que du volume.
 Une transaction convertie avec un multiplicateur de secours, arrondie ou sans quantité retire tout état, `quiet` compris, tant
 qu'elle est dans une fenêtre ; un carnet refusé pour ses quantités aussi. Un identifiant répété n'est compté qu'une fois ; avec
-d'autres faits, c'est un conflit, non qualifié. Un carnet sans provenance (`UNKNOWN`) laisse un état, jamais qualifié. Sortie versionnée `lmi/2`.
+d'autres faits, c'est un conflit, non qualifié. Une transaction d'heure source antérieure à la dernière comptée est en retard :
+comme au rejeu, elle n'entre dans aucun volume, prix, résistance ni exécution. Son doute porte sa propre date : seules les
+fenêtres qui auraient dû la contenir, bornes comprises, le disent. La même milliseconde n'est pas un retard. Seules les
+transactions comptées sont retenues par identifiant, le temps de la plus longue fenêtre : une transaction rejetée n'occupe pas
+la mémoire et ne change le sort d'aucune autre. Refusée et d'un autre marché ou d'une autre session, elle ne ferme pas les
+fenêtres en cours : son doute attend le prochain marché ouvert. Un carnet sans provenance (`UNKNOWN`) laisse un état, jamais qualifié. Sortie versionnée `lmi/2`.
 
 ## 7. Rejeu
 
@@ -173,3 +197,17 @@ passée. Les lignes sans `schema_version` sont lues mais non qualifiées.
 - Les calculs du carnet restent en flottant ; un seuil atteint à l'arrondi près est refait en exact.
 - Les pertes sont datées par l'horloge locale, les transactions par la source.
 - Un fichier d'état LMI écrit par l'ancienne version garde ses zéros fabriqués jusqu'à sa réécriture.
+- Un identifiant sorti de la mémoire du LMI et réutilisé avec une heure récente est une nouvelle transaction : le conflit ne se
+  voit plus.
+- Une transaction acceptable d'une autre session ouvre de nouvelles fenêtres au LMI, même si elle vient d'une session plus
+  ancienne : le moteur ne connaît pas l'ordre des sessions. Un connecteur n'en a qu'une à la fois.
+
+## 9. Backlog
+
+Constaté en R4, non corrigé sur décision (R4-d). Aucun de ces cas n'a été observé dans les relevés.
+
+| Référence | Constat | Pourquoi plus tard |
+|---|---|---|
+| EX-MKT-03-LMI-02 | Après un carnet de statut inutilisable sans fait `BOOK_BROKEN`, le LMI accepte de nouveau la même époque. Le rejeu répond `BROKEN_EPOCH`. | Le connecteur MEXC ferme le flux au lieu de poursuivre cette époque. |
+| EX-MKT-03-LMI-03 | Même version, autre contenu : le LMI ignore le second carnet. Le rejeu bloque (`VERSION_CONFLICT`). | Le connecteur MEXC n'émet que des versions croissantes. |
+| EX-MKT-03-LMI-04 | Une transaction datée à tort dans le futur devient la référence : toutes les suivantes sont en retard, et ni le LMI ni le rejeu ne publient plus avant cette heure. | Il faut une tolérance entre heure source et réception, donc un seuil à décider. |

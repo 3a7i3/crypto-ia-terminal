@@ -96,6 +96,7 @@ _PENDING_BOOKS = 2_048  # carnets recus, pas encore anterieurs a une transaction
 MAX_INTEGER = 2**63 - 1
 MAX_TIME_MS = 10**14  # au-dela, ce n'est pas une heure en millisecondes
 _MINUTE_MS = 60_000
+_DELIVERED = frozenset({"windows", "wall_closures"})  # elements d'un lot
 _LONGEST_MS = 300_000  # plus longue fenetre publiee
 
 # Defauts de la collecte : ils touchent toutes les mesures, carnet compris. Les
@@ -942,6 +943,12 @@ class ReplayEngine:
             **{name: unavailable(reason) for name, reason in missing.items()},
         }
 
+    @staticmethod
+    def _cut_verdict(families: dict[str, dict]) -> dict:
+        """Verdict des seules mesures a la coupure, sans les elements livres."""
+        cut = overall({n: f for n, f in families.items() if n not in _DELIVERED})
+        return {name: cut[name] for name in ("scope", "causality", "scientific")}
+
     def _build_snapshot(
         self, session: _Session, trade: NormalizedTrade
     ) -> FlowSnapshot:
@@ -970,6 +977,7 @@ class ReplayEngine:
             },
             "precision": {"book": (book.precision or "UNKNOWN") if book else None},
             **overall(families),
+            "cut": self._cut_verdict(families),
         }
         windows, session.windows = session.windows, []
         closures, session.closures = session.closures, []

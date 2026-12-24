@@ -981,7 +981,9 @@ class FlowSnapshot:
     def qualified(self) -> bool:
         """
         Faux des qu'une anomalie connue touche les mesures publiees, que l'ordre
-        de connaissance n'est pas atteste, ou que rien n'a ete evalue.
+        de connaissance n'est pas atteste, ou que rien n'a ete evalue. Les fenetres
+        et les murs fermes livres comptent : ce verdict est celui du lot, et depend
+        donc de la cadence. Celui des mesures du moment est ``assessment["cut"]``.
         """
         if not self.assessment or not self.assessment.get("scope"):
             return False

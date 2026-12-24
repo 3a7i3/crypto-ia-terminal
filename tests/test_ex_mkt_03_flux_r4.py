@@ -19,7 +19,18 @@ from tests.test_ex_mkt_03_flux_r2_lecture import (  # noqa: F401 (replay : fixtu
     replay,
     trade,
 )
-from tests.test_ex_mkt_03_flux_r3 import DEGRADED, REFUSED, lmi, reasons, status
+from tests.test_ex_mkt_03_flux_r3 import (
+    CADENCES,
+    DEGRADED,
+    HIDDEN,
+    OPTIONS,
+    REFUSED,
+    WALL,
+    _hidden,
+    lmi,
+    reasons,
+    status,
+)
 from trade_analysis.lmi_engine import LMIEngine
 from trade_analysis.observatory import LiveStateStore
 
@@ -493,3 +504,88 @@ def test_sans_reception_la_liquidite_n_est_descriptive_qu_a_cette_coupure():
     assert [status(r)["flow"] for r in rows] == [Q, D, D]
     assert reasons(rows[1], "liquidity") == ["TRADE_RECEPTION_UNKNOWN"]
     assert rows[0]["liquidity"] == rows[1]["liquidity"] == rows[2]["liquidity"]
+
+
+# --------------------------------------------------------------------------
+# GPT-11 : le verdict de la coupure et celui du lot
+# --------------------------------------------------------------------------
+
+MEASURED = {"trades_1m", "trades_5m", "detectors", "book", "walls"}
+
+
+def at(rows, ts):
+    return next(r for r in rows if r["timestamp_ms"] == H + ts)
+
+
+@pytest.mark.parametrize("end", [309_999, 310_000, 310_001])
+def test_gpt11_fenetre_livree_apres_un_silence(replay, end):  # noqa: F811
+    """La fenetre douteuse est connue a 10 000 ; la cadence lente la rend a la fin."""
+    items = [tr(0), tr(5_001, **DEGRADED), tr(10_000), tr(end)]
+    runs = {c: at(replay(items, snapshot_interval_ms=c)[1], end) for c in CADENCES}
+    for cadence, row in runs.items():
+        slow = cadence == 5_000
+        assert row["qualified"] is (end >= 310_000 and not slow)
+        assert status(row)["windows"] == (Q if row["qualified"] else N)
+        # Jamais supprimee ni blanchie : l'element porte son propre doute.
+        doubts = [w["doubts"] for w in row["windows"]]
+        assert doubts == ([["TRADE_CONVERSION_DEGRADED"]] if slow else []) + [[], []]
+        assert row["assessment"]["cut"] == {
+            "scope": ["trades_1m", "trades_5m"],
+            "causality": "ATTESTED",
+            "scientific": Q,
+        }
+
+
+@pytest.mark.parametrize("end", [309_989, 309_990, 309_991])
+def test_gpt11_mur_ferme_livre_apres_un_silence(replay, end):  # noqa: F811
+    """Pour un mur, les 300 s partent de sa detection, ici 9 990."""
+    last = bk(9_990, 2, contract_size="0.001", bids=WALL)
+    items = [tr(0), bk(100, 1, bids=WALL), tr(200), tr(5_001, **DEGRADED), last]
+    items += [tr(10_000), tr(end)]
+    options = dict(OPTIONS, absorption_min_vol_usd=None, sweep_min_vol_usd=None)
+    runs = {
+        c: at(replay(items, snapshot_interval_ms=c, **options)[1], end)
+        for c in CADENCES
+    }
+    for cadence, row in runs.items():
+        slow = cadence == 5_000
+        assert len(row["wall_closures"]) == slow
+        assert status(row)["wall_closures"] == (N if slow or end == 309_989 else OFF)
+        assert row["assessment"]["cut"] == runs[0]["assessment"]["cut"]
+        assert row["assessment"]["cut"]["scientific"] == Q
+
+
+@pytest.mark.parametrize("kind, name", HIDDEN)
+def test_gpt11_la_coupure_ne_depend_jamais_de_la_cadence(
+    replay, kind, name  # noqa: F811
+):
+    items = _hidden(kind, name)
+    runs = {}
+    for cadence in CADENCES:
+        ranks: list = []
+        engine, _ = replay(items, snapshot_interval_ms=cadence, **OPTIONS)
+        for snap in engine.replay(on_event=ranks.append):
+            runs.setdefault(len(ranks), {})[cadence] = snap.as_dict()["assessment"]
+    compared = [found for found in runs.values() if len(found) > 1]
+    assert compared
+    for found in compared:
+        assert len({repr(a["cut"]) for a in found.values()}) == 1
+    for found in runs.values():
+        for a in found.values():
+            assert a["cut"]["scope"] == [f for f in a["scope"] if f in MEASURED]
+
+
+@pytest.mark.parametrize("kind, name", HIDDEN)
+def test_gpt11_la_coupure_voit_les_doutes_des_mesures(replay, kind, name):  # noqa: F811
+    """Une anomalie encore dans une mesure n'est jamais cachee par ``cut``."""
+    for row in replay(_hidden(kind, name), **OPTIONS)[1]:
+        found = [status(row)[f] for f in row["assessment"]["cut"]["scope"]]
+        want = N if N in found else D if D in found else Q
+        assert row["assessment"]["cut"]["scientific"] == want
+        assert row["qualified"] is False or want == Q
+
+
+def test_gpt11_retrospectif_jamais_qualifie_a_la_coupure(replay):  # noqa: F811
+    row = replay([tr(0), tr(100)], mode="RETROSPECTIVE")[1][-1]
+    assert row["assessment"]["cut"]["scientific"] == D
+    assert row["assessment"]["cut"]["causality"] == "RETROSPECTIVE"
