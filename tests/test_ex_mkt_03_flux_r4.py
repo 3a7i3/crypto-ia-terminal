@@ -19,9 +19,12 @@ from tests.test_ex_mkt_03_flux_r2_lecture import (  # noqa: F401 (replay : fixtu
     replay,
     trade,
 )
-from tests.test_ex_mkt_03_flux_r3 import REFUSED, lmi, reasons, status
+from tests.test_ex_mkt_03_flux_r3 import DEGRADED, REFUSED, lmi, reasons, status
+from trade_analysis.lmi_engine import LMIEngine
+from trade_analysis.observatory import LiveStateStore
 
-Q, N = quality.QUALIFIED, quality.NOT_QUALIFIED
+Q, D, N = quality.QUALIFIED, quality.DESCRIPTIVE, quality.NOT_QUALIFIED
+OFF = quality.UNAVAILABLE
 MASS = 20_000
 
 
@@ -285,3 +288,208 @@ def test_gpt12_une_refusee_sans_heure_d_ailleurs_se_date_a_l_ouverture():
     engine, _ = lmi([tr(0), lost, tr(30, session_id="s2")])
     later = [tr(ts, session_id="s2") for ts in (10_030, 10_031)]
     assert [status(r)["flow"] for r in feed(engine, later)] == [N, Q]
+
+
+# --------------------------------------------------------------------------
+# GPT-10 : un carnet refuse pour lui-meme n'agit qu'une fois admis
+# --------------------------------------------------------------------------
+
+OWN = {  # defaut propre au carnet : motif a l'admission
+    "secours": (DEGRADED, "BOOK_CONVERSION_DEGRADED"),
+    "arrondi": (dict(precision="LOSSY"), "BOOK_PRECISION_LOSS"),
+    "contradiction": (dict(contract_source="static"), "BOOK_CONVERSION_CONTRADICTION"),
+    "refuse": (REFUSED, "BOOK_CONVERSION_REFUSED"),
+    "un seul cote": (dict(one_sided=True), "ONE_SIDED"),
+    "multiplicateur": (dict(contract_size="0.001"), "ONLY_ONE_BOOK"),
+}
+BROKEN = {  # continuite perdue : effet immediat, inchange
+    "statut": (dict(status="SEQUENCE_GAP"), "BOOK_SEQUENCE_GAP"),
+    "increment": (dict(is_snapshot=False), "NOT_A_FULL_BOOK"),
+    "epoque": (dict(epoch=2), "ONLY_ONE_BOOK"),
+    "sans heure": (dict(untimed=True), "UNTIMED"),
+}
+
+
+def bk(ts, version, **extra):
+    one_sided, untimed = extra.pop("one_sided", False), extra.pop("untimed", False)
+    found = book(ts, last_version=version, **{"precision": "EXACT", **extra})
+    if one_sided:
+        found.asks = []
+    if untimed:
+        found.timestamp_ms = None
+    return found
+
+
+def busy():
+    """80 achats puis deux carnets : liquidite de version 2, etat d'absorption."""
+    return [*[tr(i * 10) for i in range(80)], bk(800, 1), bk(810, 2)]
+
+
+def ahead(extra, ts=1_000, at=840):
+    return bk(ts, 3, received_ms=H + at, **extra)
+
+
+def facts(row):
+    """Ce que la liquidite et l'etat disent, sans le rang de la mesure."""
+    return (
+        row["liquidity"],
+        row["state"],
+        row["state_confidence"],
+        row["liquidity_reason"],
+        status(row),
+    )
+
+
+def tracked():
+    engine = LMIEngine(symbol="BTCUSDT", snapshot_interval_ms=0)
+    broken: list = []
+    engine.on_break(broken.append)
+    return engine, broken
+
+
+@pytest.mark.parametrize("name", OWN)
+def test_gpt10_avant_l_admission_rien_ne_change(name):
+    plain = lmi([*busy(), tr(900)])[1][-1]
+    assert plain["state"] == "absorption_buy" and status(plain)["liquidity"] == Q
+    engine, broken = tracked()
+    row = feed(engine, [*busy(), ahead(OWN[name][0]), tr(900)])[-1]
+    assert facts(row) == facts(plain) and row["liquidity_status"] == "FALLBACK"
+    assert engine.last_state.value == plain["state"] and broken == []
+
+
+@pytest.mark.parametrize("name", OWN)
+@pytest.mark.parametrize("ts, admitted", [(999, False), (1_000, True), (6_500, True)])
+def test_gpt10_le_motif_agit_des_l_admission_et_y_reste(name, ts, admitted):
+    extra, why = OWN[name]
+    engine, broken = tracked()
+    row = feed(engine, [*busy(), ahead(extra), tr(900), tr(ts)])[-1]
+    if admitted:
+        assert (row["liquidity"], row["state"]) == (None, None)
+        assert row["liquidity_reason"] == why and engine.last_state is None
+        assert status(row)["liquidity"] == status(row)["state"] == OFF
+    else:
+        assert row["liquidity"]["version"] == 2 and row["state"] == "absorption_buy"
+    assert broken == [] and status(row)["flow"] == Q
+
+
+@pytest.mark.parametrize("name", OWN)
+def test_gpt10_un_carnet_recu_apres_la_transaction_attend(name):
+    """Anterieur a la source, mais recu a 950 : inconnu de la transaction de 900."""
+    items = [*busy(), tr(900), ahead(OWN[name][0], 850, 950)]
+    engine, rows = lmi(items)
+    assert engine.last_state.value == rows[-1]["state"] == "absorption_buy"
+    row = feed(engine, [tr(960)])[-1]
+    assert row["liquidity"] is None and row["liquidity_reason"] == OWN[name][1]
+
+
+@pytest.mark.parametrize("name", BROKEN)
+def test_gpt10_une_rupture_agit_a_la_reception(name):
+    extra, why = BROKEN[name]
+    engine, broken = tracked()
+    feed(engine, [*busy(), tr(890)])
+    assert engine.last_state is not None
+    feed(engine, [ahead(extra)])
+    assert engine.last_state is None and len(broken) == 1
+    row = feed(engine, [tr(900)])[-1]
+    assert row["liquidity"] is None and row["liquidity_reason"] == why
+
+
+@pytest.mark.parametrize("name", OWN)
+def test_gpt10_reprise_sur_deux_carnets_valables(name):
+    engine, _ = tracked()
+    feed(engine, [*busy(), ahead(OWN[name][0]), tr(900), bk(1_010, 4)])
+    row = feed(engine, [tr(1_020)])[-1]
+    assert (row["liquidity"], row["liquidity_reason"]) == (None, "ONLY_ONE_BOOK")
+    row = feed(engine, [bk(1_030, 5), tr(1_040)])[-1]
+    assert (row["liquidity"]["previous_version"], row["liquidity"]["version"]) == (4, 5)
+    assert row["state"] == "absorption_buy" and row["assessment"]["scientific"] == Q
+
+
+@pytest.mark.parametrize(
+    "name", ["secours", "arrondi", "contradiction", "un seul cote"]
+)
+def test_gpt10_un_vieux_carnet_refuse_ne_touche_pas_le_courant(name):
+    row = lmi([*busy(), bk(805, 1, received_ms=H + 840, **OWN[name][0]), tr(900)])[1]
+    assert facts(row[-1]) == facts(lmi([*busy(), tr(900)])[1][-1])
+
+
+def test_gpt10_l_etat_calme_ne_depend_pas_d_un_carnet_a_venir():
+    first = bk(500, 1, received_ms=H + 50, **DEGRADED)
+    row = lmi([tr(0), first, tr(100)])[1][-1]
+    assert (row["state"], row["liquidity_reason"]) == ("quiet", "NOT_YET_KNOWN")
+    row = lmi([tr(0), first, tr(100), tr(500)])[1][-1]
+    assert row["state"] is None
+
+
+def test_gpt10_l_epoque_d_un_carnet_refuse_ne_revient_pas_apres_rupture():
+    items = [*busy(), bk(820, 3, **DEGRADED), fact(830, "BOOK_BROKEN")]
+    row = lmi([*items, bk(840, 4), bk(850, 5), tr(900)])[1][-1]
+    assert row["liquidity"] is None and row["state"] is None
+    assert row["liquidity_reason"] == "BOOK_BROKEN:VERSION_GAP"
+    row = lmi([*items, bk(840, 4, epoch=2), bk(850, 5, epoch=2), tr(900)])[1][-1]
+    assert row["liquidity"]["version"] == 5
+
+
+def test_gpt10_une_rupture_sans_mesure_n_annonce_rien():
+    engine, broken = tracked()
+    feed(engine, [tr(0), bk(10, 1), fact(20, "BOOK_BROKEN")])
+    assert broken == []
+
+
+def test_gpt10_le_motif_de_rupture_dure_jusqu_au_carnet_admis():
+    """Reprise : premier carnet a 840, second en avance a 1 000."""
+    start = [*busy(), fact(830, "BOOK_BROKEN"), bk(840, 1, epoch=2)]
+    items = [*start, bk(1_000, 2, epoch=2, received_ms=H + 845)]
+    rows = lmi([*items, tr(835), tr(900), tr(1_000)])[1][-3:]
+    assert [r["liquidity_reason"] for r in rows] == [
+        "BOOK_BROKEN:VERSION_GAP",
+        "NOT_YET_KNOWN",
+        "",
+    ]
+
+
+def test_gpt10_aucune_difference_ne_traverse_un_carnet_refuse():
+    items = [*busy(), bk(820, 3, **DEGRADED), bk(830, 4), bk(840, 5), tr(900)]
+    assert lmi(items)[1][-1]["liquidity"]["previous_version"] == 4
+
+
+def test_gpt10_la_reception_d_un_carnet_refuse_compte_dans_l_ordre():
+    row = lmi([*busy(), ahead(DEGRADED, 850, 950), tr(900)])[1][-1]
+    assert reasons(row, "flow") == ["RECEPTION_ORDER_BROKEN"]
+
+
+def test_gpt10_sortie_directe(tmp_path):
+    """Le fichier d'etat garde la coupure de 900 jusqu'a la suivante."""
+    store = LiveStateStore(path=tmp_path / "etat.json")
+    engine, _ = tracked()
+    engine.on_field(store.update)
+    engine.on_break(lambda why: store.invalidate("BTCUSDT", why))
+
+    def shown():
+        state = store.snapshot()["symbols"]["BTCUSDT"]
+        return state["state"], state["liquidity"] and state["liquidity"]["version"]
+
+    feed(engine, [*busy(), tr(900), ahead(DEGRADED, 1_000, 905)])
+    assert shown() == ("absorption_buy", 2)
+    feed(engine, [tr(950)])
+    assert shown() == ("absorption_buy", 2)
+    feed(engine, [tr(1_000)])
+    assert shown() == (None, None)
+    feed(engine, [bk(1_010, 4), bk(1_020, 5), tr(1_030)])
+    assert shown() == ("absorption_buy", 5)
+    feed(engine, [fact(1_035, "BOOK_BROKEN")])
+    assert shown() == (None, None)
+
+
+# --------------------------------------------------------------------------
+# Transaction sans reception : le rattachement n'est pas atteste
+# --------------------------------------------------------------------------
+
+
+def test_sans_reception_la_liquidite_n_est_descriptive_qu_a_cette_coupure():
+    engine, _ = tracked()
+    rows = feed(engine, [*busy(), tr(890), tr(900, received_ms=None), tr(910)])[-3:]
+    assert [status(r)["liquidity"] for r in rows] == [Q, D, Q]
+    assert [status(r)["flow"] for r in rows] == [Q, D, D]
+    assert reasons(rows[1], "liquidity") == ["TRADE_RECEPTION_UNKNOWN"]
+    assert rows[0]["liquidity"] == rows[1]["liquidity"] == rows[2]["liquidity"]

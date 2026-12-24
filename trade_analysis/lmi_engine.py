@@ -20,7 +20,8 @@ Strictement passif (ADR-0007) — aucune influence sur les decisions.
 from __future__ import annotations
 
 from collections import deque
-from typing import AsyncGenerator, Callable, Iterator, Optional
+from dataclasses import dataclass
+from typing import AsyncGenerator, Callable, Iterator, Optional, Union
 
 from market_data.models import (
     MarketEvent,
@@ -80,6 +81,16 @@ _WIDE = frozenset(
         ORDER_BROKEN,
     }
 )
+
+
+@dataclass(frozen=True)
+class _NoMeasure:
+    """Carnet sans mesure : une fois admis, il remplace les mesures anterieures."""
+
+    timestamp_ms: int
+    available_ms: Optional[int]
+    identity: tuple
+    reason: str
 
 
 def _state_family(families: dict[str, dict]) -> dict:
@@ -160,8 +171,10 @@ class LMIEngine:
         self._skipped_trades: int = 0
         self._last_flow: Optional[AggressiveFlow] = None
         # Mesures de la continuite en cours, de la plus ancienne a la plus recente.
-        self._measures: deque[LiquidityDynamics] = deque(maxlen=_MEASURES)
-        self._no_liquidity = "NO_BOOK"  # motif quand aucune mesure n'existe
+        self._measures: deque[Union[LiquidityDynamics, _NoMeasure]] = deque(
+            maxlen=_MEASURES
+        )
+        self._rupture = ""  # motif de la derniere continuite perdue
         self._book: Optional[NormalizedOrderBook] = None  # dernier carnet accepte
         self._broken: Optional[tuple] = None  # (marche, epoque) rompus
         self._last_trade: Optional[NormalizedTrade] = None
@@ -355,10 +368,10 @@ class LMIEngine:
 
     def _invalidate(self, reason: str) -> None:
         """Rupture : la mesure, son historique et le carnet precedent tombent."""
-        had_measure = bool(self._measures)
+        had_measure = any(isinstance(m, LiquidityDynamics) for m in self._measures)
         self._measures.clear()
         self._liquidity.reset()
-        self._no_liquidity = reason
+        self._rupture = reason
         if had_measure:
             for callback in self._on_break:
                 callback(reason)
@@ -380,7 +393,8 @@ class LMIEngine:
 
     def _on_book(self, book: NormalizedOrderBook) -> None:
         refusal = self._liquidity.refusal(book)
-        if refusal:
+        if refusal and (not book.is_usable or book.timestamp_ms is None):
+            # Continuite perdue, ou carnet impossible a dater : effet immediat.
             self._book = None
             self._invalidate(refusal)
             return
@@ -395,6 +409,7 @@ class LMIEngine:
                 return  # une epoque passee ne revient pas
             if market_identity(before) != identity or before.epoch != book.epoch:
                 self._invalidate("NEW_CONTINUITY")
+                self._rupture = "ONLY_ONE_BOOK"
             elif book.timestamp_ms < before.timestamp_ms or (
                 None not in (book.last_version, before.last_version)
                 and book.last_version <= before.last_version
@@ -402,13 +417,18 @@ class LMIEngine:
                 return  # en retard ou deja vu : la mesure en cours reste
             elif not same_contract_size(before, book):
                 # Les quantites des deux carnets ne sont pas dans la meme unite.
-                self._invalidate("CONTRACT_SIZE_CHANGED")
+                self._liquidity.reset()
         self._book = book
-        measure = self._liquidity.on_book(book)
-        if measure is None:
-            self._no_liquidity = "ONLY_ONE_BOOK"
-            return
-        self._measures.append(measure)
+        # Un carnet refuse pour lui-meme n'agit, lui aussi, qu'une fois admis.
+        self._measures.append(
+            self._liquidity.on_book(book)
+            or _NoMeasure(
+                book.timestamp_ms,
+                book.received_ms,
+                identity,
+                refusal or "ONLY_ONE_BOOK",
+            )
+        )
 
     def _liquidity_at(
         self, trade: NormalizedTrade
@@ -418,8 +438,8 @@ class LMIEngine:
         la transaction, disponible a sa reception et agee d'au plus 5 s.
         """
         if not self._measures:
-            return None, "UNAVAILABLE", self._no_liquidity
-        reason = "NOT_YET_KNOWN"
+            return None, "UNAVAILABLE", self._rupture or "NO_BOOK"
+        reason = self._rupture or "NOT_YET_KNOWN"
         for rank, measure in enumerate(reversed(self._measures)):
             if measure.identity != market_identity(trade):
                 return None, "UNAVAILABLE", "OTHER_MARKET_OR_SESSION"
@@ -431,14 +451,22 @@ class LMIEngine:
                 and measure.available_ms > trade.received_ms
             ):
                 continue
+            if isinstance(measure, _NoMeasure):
+                if rank and measure.reason == "ONLY_ONE_BOOK":
+                    reason = "NOT_YET_KNOWN"  # la mesure suivante existe deja
+                    break
+                return None, "UNAVAILABLE", measure.reason
             if age > MAX_LIQUIDITY_AGE_MS:
                 reason = "STALE"
                 break
             return measure, "FALLBACK" if rank else "CURRENT", ""
         return None, "UNAVAILABLE", reason
 
-    def _families(self, ts: int, liq: Optional[LiquidityDynamics]) -> dict[str, dict]:
+    def _families(
+        self, trade: NormalizedTrade, liq: Optional[LiquidityDynamics]
+    ) -> dict[str, dict]:
         """Statut de chaque famille, selon les donnees dont elle depend encore."""
+        ts = trade.timestamp_ms
         flow = self._log.since(ts - self._horizon_ms)
         # L'acceleration compare au debit du champ precedent : sa fenetre aussi.
         previous = ts if self._previous_field_ms is None else self._previous_field_ms
@@ -447,7 +475,11 @@ class LMIEngine:
             "acceleration": family(self._log.since(previous - self._horizon_ms)),
         }
         if liq is not None:
-            families["liquidity"] = family((flow & _WIDE).union(liq.doubts))
+            doubts = (flow & _WIDE).union(liq.doubts)
+            if trade.received_ms is None:
+                # Rien ne dit que cette mesure etait connue a cette coupure.
+                doubts.add("TRADE_RECEPTION_UNKNOWN")
+            families["liquidity"] = family(doubts)
         return families
 
     def _classify(
@@ -455,7 +487,7 @@ class LMIEngine:
     ) -> tuple[Optional[LiquidityDynamics], dict, tuple]:
         """Seul chemin vers un etat : champ emis et ``last_state`` le partagent."""
         liq, status, reason = self._liquidity_at(trade)
-        families = self._families(trade.timestamp_ms, liq)
+        families = self._families(trade, liq)
         result = classify_state(
             self._last_flow, liq, self._last_resistance, price_change
         )

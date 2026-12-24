@@ -654,9 +654,13 @@ def test_r3d_lmi_aucune_liquidite_inventee():
     broken = []
     engine.on_break(broken.append)
     engine.process_event(event(book(20, grown, **TENFOLD)))
-    assert broken == ["CONTRACT_SIZE_CHANGED"]
+    # R4 (GPT-10) : a sa reception, rien ne change ; l'effet attend l'admission.
+    assert broken == [] and engine.last_state.value == rows[-1]["state"]
+    row = engine.process_event(event(trade(19))).as_dict()
+    assert row["liquidity"] == rows[-1]["liquidity"] and row["state"] is not None
     row = engine.process_event(event(trade(30))).as_dict()
     assert row["liquidity"] is None and row["state"] is None
+    assert row["liquidity_reason"] == "ONLY_ONE_BOOK" and engine.last_state is None
     engine.process_event(event(book(40, grown, **TENFOLD)))
     row = engine.process_event(event(trade(50))).as_dict()
     assert row["liquidity"]["bid_added_usd"] == 0.0
