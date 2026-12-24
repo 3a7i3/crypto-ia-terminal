@@ -20,7 +20,7 @@ Strictement passif (ADR-0007) — aucune influence sur les decisions.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import AsyncGenerator, Callable, Iterator, Optional, Union
 
 from market_data.models import (
@@ -57,6 +57,7 @@ from trade_analysis.resistance_meter import ResistanceMeter
 
 # Au-dela, la derniere mesure du carnet n'est plus celle du moment.
 MAX_LIQUIDITY_AGE_MS = 5_000
+_WAITING_MARKETS = 64  # marches dont un refus attend l'ouverture
 _MEASURES = 512  # mesures gardees pour un repli, toutes plus jeunes que 5 s
 
 # Montants faux ou manquants : les seuils sont en USD, donc aucun etat.
@@ -180,8 +181,10 @@ class LMIEngine:
         self._last_trade: Optional[NormalizedTrade] = None
         self._field_trade: Optional[NormalizedTrade] = None  # celle du dernier flux
         self._market: Optional[tuple] = None
-        # Transactions refusees d'un autre marche : motif -> derniere heure.
-        self._elsewhere: dict[str, Optional[int]] = {}
+        # Refus en attente de l'ouverture de leur propre marche :
+        # marche -> (motif, sans heure source) -> derniere heure.
+        self._elsewhere: dict[tuple, dict[tuple[str, bool], Optional[int]]] = {}
+        self._overflow: dict[tuple[str, bool], Optional[int]] = {}  # au-dela de 64
         self._log = DoubtLog()  # note a l'arrivee, jamais a la publication
         # Identifiant -> faits, heure. Transactions comptees seulement, donc dans
         # l'ordre des heures : une rejetee n'y entre pas et n'en chasse aucune.
@@ -223,9 +226,12 @@ class LMIEngine:
         if refusal:
             self._refuse(trade, refusal)
             return None
-        if self._market not in (None, market_identity(trade)):
-            self._new_market()
-        self._market = market_identity(trade)
+        identity = market_identity(trade)
+        if self._market != identity:
+            if self._market is not None:
+                self._new_market()
+            self._market = identity
+            self._claim_refusals(identity, trade.timestamp_ms)
         if self._is_repeated(trade) or self._is_late(trade):
             return None
         self._remember(trade)
@@ -269,14 +275,53 @@ class LMIEngine:
         """Comptee, jamais inventee ; les mesures savent qu'il en manque une."""
         self._skipped_trades += 1
         identity, ts = market_identity(trade), trade.timestamp_ms
-        if self._market in (None, identity):
-            self._market = identity
+        if self._market == identity:
             self._note(ts, reason)
             return
-        # Une refusee ne ferme pas le marche en cours : son doute attend l'ouverture
-        # du suivant, ou sa date le perime.
-        known = (self._elsewhere.get(reason), ts)
-        self._elsewhere[reason] = max((t for t in known if t is not None), default=None)
+        # Une refusee n'ouvre ni ne ferme aucun marche : son doute attend le sien.
+        waiting = self._elsewhere.pop(identity, {})
+        self._keep_latest(waiting, (reason, ts is None), ts)
+        self._elsewhere[identity] = waiting  # le plus recent en dernier
+        if len(self._elsewhere) > _WAITING_MARKETS:
+            # Memoire bornee : le plus ancien perd son nom, pas son doute.
+            forgotten = self._elsewhere.pop(next(iter(self._elsewhere)))
+            for key, last in forgotten.items():
+                self._keep_latest(self._overflow, key, last)
+
+    @staticmethod
+    def _keep_latest(doubts: dict, key: tuple[str, bool], ts: Optional[int]) -> None:
+        known = [t for t in (doubts.get(key), ts) if t is not None]
+        doubts[key] = max(known, default=None)
+
+    def _claim_refusals(self, identity: tuple, ts: int) -> None:
+        """
+        A l'ouverture d'un marche, ses refus en attente servent une seule fois.
+        Le journal ignore ceux d'avant la fenetre ; un refus sans heure date de cette
+        ouverture. Un refus dont le marche a ete oublie touche toute ouverture,
+        jusqu'a sa peremption.
+        """
+        oldest = ts - self._horizon_ms
+        dated = {k: ts if t is None else min(t, ts) for k, t in self._overflow.items()}
+        self._overflow = {k: t for k, t in dated.items() if t >= oldest}
+        claimed = self._elsewhere.pop(identity, {})
+        for (reason, undated), last in (*claimed.items(), *self._overflow.items()):
+            last = ts if last is None else last
+            self._note(last, reason)
+            self._doubt_measures(identity, last, reason, undated)
+
+    def _doubt_measures(
+        self, identity: tuple, ts: int, reason: str, undated: bool
+    ) -> None:
+        """Les mesures du carnet deja prises ignoraient ce refus de leur marche."""
+        window = self._liquidity.trade_window_ms
+        for rank, measure in enumerate(self._measures):
+            if (
+                isinstance(measure, LiquidityDynamics)
+                and measure.identity == identity
+                and (undated or 0 <= measure.timestamp_ms - ts <= window)
+            ):
+                doubts = tuple(sorted({*measure.doubts, reason}))
+                self._measures[rank] = replace(measure, doubts=doubts)
 
     @staticmethod
     def _refusal(trade: NormalizedTrade) -> str:
@@ -363,8 +408,6 @@ class LMIEngine:
         self._reference_price = self._previous_field_ms = self._last_trade = None
         self._log.clear()
         self._seen.clear()
-        for reason, ts in self._elsewhere.items():
-            self._note(ts, reason)
 
     def _invalidate(self, reason: str) -> None:
         """Rupture : la mesure, son historique et le carnet precedent tombent."""

@@ -161,7 +161,10 @@ comme au rejeu, elle n'entre dans aucun volume, prix, résistance ni exécution.
 fenêtres qui auraient dû la contenir, bornes comprises, le disent. La même milliseconde n'est pas un retard. Seules les
 transactions comptées sont retenues par identifiant, le temps de la plus longue fenêtre : une transaction rejetée n'occupe pas
 la mémoire et ne change le sort d'aucune autre. Refusée et d'un autre marché ou d'une autre session, elle ne ferme pas les
-fenêtres en cours : son doute attend le prochain marché ouvert. Un carnet sans provenance (`UNKNOWN`) laisse un état, jamais qualifié. Sortie versionnée `lmi/2`.
+fenêtres en cours : son doute attend l'ouverture de son propre marché et n'en touche aucun autre. Il y sert une seule fois,
+aux volumes comme aux mesures de carnet déjà prises, s'il est encore dans la fenêtre ; sans heure source, il prend l'heure de
+cette ouverture. Au plus 64 marchés attendent ; au-delà, le doute du plus ancien perd son nom et touche les ouvertures
+suivantes jusqu'à sa péremption, au plus une fenêtre après la première. Un carnet sans provenance (`UNKNOWN`) laisse un état, jamais qualifié. Sortie versionnée `lmi/2`.
 
 ## 7. Rejeu
 

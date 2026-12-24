@@ -3,7 +3,8 @@ EX-MKT-03 R4 : ce qui arrive trop tard, ce qui arrive trop tot, et la coupure.
 
 References GPT-09 (transaction en retard dans un volume LMI qualifie), GPT-10
 (carnet futur refuse qui efface une liquidite valable), GPT-11 (verdict de la
-coupure confondu avec celui du lot) et GPT-12 (memoire des transactions rejetees).
+coupure confondu avec celui du lot), GPT-12 (memoire des transactions rejetees)
+et GPT-13 (refus d'une autre session).
 """
 
 from __future__ import annotations
@@ -283,7 +284,7 @@ def test_gpt12_une_refusee_d_ailleurs_ne_ferme_pas_le_marche_en_cours(other):
 
 
 def test_gpt12_le_doute_d_ailleurs_n_est_jamais_perdu():
-    """Deux autres sessions : le prochain marche ouvert le dit, a tort ou non."""
+    """Deux autres sessions : chacune garde le sien jusqu'a son ouverture."""
     refused = dict(REFUSED, size=None)
     items = [tr(0), trade(10, session_id="s2", **refused)]
     items += [trade(5, session_id="s3", **refused), tr(30, session_id="s2")]
@@ -299,6 +300,161 @@ def test_gpt12_une_refusee_sans_heure_d_ailleurs_se_date_a_l_ouverture():
     engine, _ = lmi([tr(0), lost, tr(30, session_id="s2")])
     later = [tr(ts, session_id="s2") for ts in (10_030, 10_031)]
     assert [status(r)["flow"] for r in feed(engine, later)] == [N, Q]
+
+
+# --------------------------------------------------------------------------
+# GPT-13 : un refus etranger ne touche que son propre marche, une seule fois
+# --------------------------------------------------------------------------
+
+
+def lost(ts, session, *, undated=False, **extra):
+    """Transaction refusee d'une session, avec ou sans heure source."""
+    item = trade(ts, session_id=session, **{**REFUSED, "size": None, **extra})
+    if undated:
+        item.timestamp_ms = None
+    return item
+
+
+def on(ts, session, **extra):
+    return tr(ts, session_id=session, **extra)
+
+
+def flows(items):
+    return [reasons(row, "flow") for row in lmi(items)[1]]
+
+
+NONE, LOST = [], ["UNCONVERTED_TRADES"]
+
+
+@pytest.mark.parametrize("undated", [False, True])
+def test_gpt13_un_refus_ne_touche_pas_une_autre_session(undated):
+    items = [on(0, "A"), lost(50, "B", undated=undated), on(100, "C"), on(200, "B")]
+    assert flows(items) == [NONE, NONE, LOST]
+
+
+@pytest.mark.parametrize("undated", [False, True])
+def test_gpt13_un_refus_ne_sert_qu_une_fois(undated):
+    items = [on(0, "A"), lost(50, "B", undated=undated), on(100, "B")]
+    items += [on(200, "C"), on(300, "B"), on(400, "A")]
+    assert flows(items) == [NONE, LOST, NONE, NONE, NONE]
+
+
+def test_gpt13_deux_refus_de_deux_sessions_ne_se_melangent_pas():
+    bad = dict(contract_source="static", size=1.0, conversion="OK")
+    items = [on(0, "A"), lost(10, "B"), lost(9_000, "C", **bad)]
+    engine, rows = lmi([*items, on(9_500, "B"), on(10_011, "B"), on(10_020, "C")])
+    got = [reasons(row, "flow") for row in rows]
+    assert got == [NONE, LOST, NONE, ["CONVERSION_CONTRADICTION"]]
+    assert engine.skipped_trades == 2 and not engine._elsewhere
+
+
+@pytest.mark.parametrize("gap, want", [(9_999, LOST), (10_000, LOST), (10_001, NONE)])
+def test_gpt13_un_refus_perime_avant_l_ouverture(gap, want):
+    assert flows([on(0, "A"), lost(50, "B"), on(50 + gap, "B")]) == [NONE, want]
+
+
+def test_gpt13_un_refus_perime_ne_dure_pas_apres_l_ouverture():
+    items = [on(0, "A"), lost(50, "B"), on(100, "B"), on(10_050, "B"), on(10_051, "B")]
+    assert flows(items) == [NONE, LOST, LOST, NONE]
+
+
+def test_gpt13_une_heure_future_ne_sort_pas_de_sa_session():
+    items = [on(0, "A"), lost(3_600_000, "B"), on(100, "C"), on(50_000, "C")]
+    assert flows(items) == [NONE, NONE, NONE]
+
+
+def test_gpt13_un_refus_avant_toute_transaction_attend_sa_session():
+    assert flows([lost(50, "B"), on(100, "A"), on(200, "B")]) == [NONE, LOST]
+    assert flows([lost(50, "B"), on(100, "B"), on(10_051, "B")]) == [LOST, NONE]
+
+
+def test_gpt13_le_dernier_refus_de_chaque_motif_compte():
+    items = [on(0, "A"), lost(9_000, "B"), lost(50, "B"), on(10_100, "B")]
+    assert flows(items) == [NONE, LOST]
+
+
+@pytest.mark.parametrize("order", [(True, False), (False, True)])
+def test_gpt13_un_refus_date_ne_cache_pas_un_refus_sans_heure(order):
+    waiting = [lost(50, "B", undated=undated) for undated in order]
+    assert flows([on(0, "A"), *waiting, on(60_000, "B")]) == [NONE, LOST]
+
+
+def test_gpt13_la_memoire_reste_bornee():
+    engine, _ = lmi([on(0, "A")])
+    for i in range(2_000):
+        feed(engine, [lost(i, f"S{i}"), lost(i, f"S{i}", undated=True)])
+    assert len(engine._elsewhere) == 64 and len(engine._overflow) == 2
+    assert len(engine._seen) == 1
+    assert engine._log.since(0) == set() and not engine._liquidity._recent_doubts
+    row = feed(engine, [on(2_100, "A")])[-1]
+    assert bought(row) == 200.0 and status(row)["flow"] == Q
+
+
+def test_gpt13_le_plus_ancien_en_attente_est_oublie_mais_pas_son_doute():
+    items = [on(0, "A"), lost(1, "S0"), *(lost(2, f"S{i}") for i in range(1, 64))]
+    items += [lost(3, "S0"), lost(4, "S64")]  # S0 revient : S1 est le plus ancien
+    engine, _ = lmi(items)
+    assert "S1" not in {key[-1] for key in engine._elsewhere}
+    assert "S0" in {key[-1] for key in engine._elsewhere}
+    # Sans nom, le doute touche toute ouverture, puis se perime.
+    rows = feed(engine, [on(100, "S1"), on(200, "Z"), on(10_003, "Y"), on(10_004, "Z")])
+    assert [reasons(row, "flow") for row in rows] == [LOST, LOST, NONE, NONE]
+
+
+@pytest.mark.parametrize("last", [dict(), dict(undated=True)])
+def test_gpt13_un_doute_sans_nom_se_perime_toujours(last):
+    """Meme date d'une heure future, ou sans heure."""
+    items = [on(0, "A"), lost(3_600_000, "S", **last)]
+    items += [lost(1, f"S{i}") for i in range(64)]
+    items += [on(100, "Y"), on(10_100, "Z"), on(10_101, "Y"), on(10_102, "Z")]
+    assert flows(items) == [NONE, LOST, LOST, NONE, NONE]
+
+
+@pytest.mark.parametrize(
+    "refused, want",
+    [
+        (lost(250, "B"), LOST),
+        (lost(400, "B"), NONE),  # posterieur aux carnets
+        (lost(400, "B", undated=True), LOST),
+        (lost(250, "C"), NONE),
+    ],
+)
+def test_gpt13_le_carnet_deja_mesure_apprend_le_refus_de_sa_session(refused, want):
+    books = [book(ts, last_version=v, session_id="B") for v, ts in ((1, 200), (2, 300))]
+    rows = lmi([on(0, "A"), books[0], refused, books[1], on(500, "B")])[1]
+    assert rows[-1]["liquidity"] is not None
+    assert reasons(rows[-1], "liquidity") == want
+
+
+def test_gpt13_un_doute_sans_nom_perime_ne_revient_pas():
+    """Meme si un marche plus ancien s'ouvre ensuite."""
+    items = [on(0, "A"), *(lost(1, f"S{i}") for i in range(65))]
+    items += [on(20_000, "Y"), on(5_000, "Z", received_ms=H + 20_010)]
+    assert flows(items) == [NONE, NONE, NONE]
+
+
+def test_gpt13_le_refus_d_une_session_epargne_le_carnet_d_une_autre():
+    books = [book(ts, last_version=ts, session_id="B") for ts in (200, 300)]
+    items = [on(0, "C"), lost(250, "A"), *books, on(400, "A"), on(500, "B")]
+    rows = lmi(items)[1]
+    assert reasons(rows[1], "flow") == LOST
+    assert reasons(rows[2], "liquidity") == NONE
+
+
+def test_gpt13_le_carnet_deja_mesure_garde_ses_autres_doutes():
+    extra = dict(session_id="B", received_ms=None)
+    books = [book(ts, last_version=ts, **extra) for ts in (200, 300)]
+    row = lmi([on(0, "A"), lost(250, "B"), *books, on(500, "B")])[1][-1]
+    assert reasons(row, "liquidity") == ["BOOK_RECEPTION_UNKNOWN", *LOST]
+
+
+@pytest.mark.parametrize("age, want", [(5_000, LOST), (5_001, NONE)])
+def test_gpt13_le_carnet_deja_mesure_garde_sa_duree(age, want):
+    books = [
+        book(ts, last_version=v, session_id="B") for v, ts in ((1, 5_900), (2, 6_000))
+    ]
+    items = [on(0, "A"), lost(6_000 - age, "B"), *books, on(6_100, "B")]
+    assert reasons(lmi(items)[1][-1], "liquidity") == want
 
 
 # --------------------------------------------------------------------------
