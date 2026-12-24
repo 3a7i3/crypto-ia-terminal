@@ -9,6 +9,7 @@ passe suivante reconstruit tout depuis MEXC.
 
 Une seule passe à la fois : la passe du quart d'heure dure plus d'une minute. Un lancement qui trouve une passe
 en cours s'arrête aussitôt, sans appel réseau ni écriture, avec le code 0 ; le lancement suivant reprend.
+Une destination invalide (dossier de bougies absent, verrou inutilisable) refuse la passe avec le code 2.
 """
 
 from __future__ import annotations
@@ -48,6 +49,10 @@ class PassFailed(RuntimeError):
 
 class PassRunning(RuntimeError):
     """Une autre passe tient déjà le verrou."""
+
+
+class DestinationInvalid(RuntimeError):
+    """Destination demandée sans verrou possible : aucune passe ne commence."""
 
 
 def http_get(path: str):
@@ -183,13 +188,18 @@ def write(path: Path, doc: dict, limit: int | None = None) -> None:
 
 
 def _lock(path: Path) -> int:
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError as exc:
+        raise DestinationInvalid(f"verrou inutilisable : {path} ({exc.strerror})") from exc
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BaseException as exc:
         os.close(fd)
         if isinstance(exc, BlockingIOError):
             raise PassRunning(path.name) from None
+        if isinstance(exc, OSError):
+            raise DestinationInvalid(f"verrou inutilisable : {path} ({exc.strerror})") from exc
         raise
     return fd
 
@@ -197,9 +207,14 @@ def _lock(path: Path) -> int:
 @contextmanager
 def single_pass(output: Path, candles: Path | None):
     """Verrou du noyau sur chaque destination, rendu même après un arrêt brutal. Le fichier de verrou reste
-    en place : le supprimer laisserait deux passes verrouiller deux fichiers différents."""
+    en place : le supprimer laisserait deux passes verrouiller deux fichiers différents. Un dossier de bougies
+    demandé est toujours verrouillé : absent ou inutilisable, il refuse la passe (INT-02)."""
     paths = [output.with_name(f".{output.name}.lock")]
-    if candles is not None and candles.is_dir():
+    if candles is not None:
+        if not os.path.isdir(candles):
+            raise DestinationInvalid(f"dossier de bougies absent ou invalide : {candles}")
+        if not os.access(candles, os.W_OK | os.X_OK):
+            raise DestinationInvalid(f"dossier de bougies non accessible en écriture : {candles}")
         paths.append(candles / ".lock")
     held: list = []
     try:
@@ -227,6 +242,9 @@ def main(argv=None, client: Client | None = None) -> int:
     except PassRunning:
         print("RADAR_PASS_SKIPPED une passe est déjà en cours", file=sys.stderr)
         return 0
+    except DestinationInvalid as exc:
+        print(f"RADAR_CONFIG_INVALID {exc}", file=sys.stderr)
+        return 2
 
 
 def _run(args, client: Client) -> int:

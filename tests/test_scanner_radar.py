@@ -1,6 +1,7 @@
 """EX-MKT-04 : calcul, passe et route du Scanner Radar, sans réseau."""
 
 import copy
+import errno
 import json
 import os
 import runpy
@@ -414,6 +415,9 @@ def free(path) -> bool:
         return False
 
 
+real_free = free
+
+
 @pytest.mark.parametrize("busy", ["radar", "candles"])
 def test_a_second_pass_stops_before_any_call_or_write(tmp_path, monkeypatch, capsys, busy):
     monkeypatch.setattr(collect.bars_collect, "publish", lambda *_: {"written": 0, "failed": []})
@@ -476,12 +480,112 @@ def test_a_killed_pass_does_not_block_the_next_one(tmp_path):
     assert lock.exists() and free(lock)
 
 
-def test_an_unusable_lock_stops_the_pass_instead_of_running_unprotected(tmp_path, monkeypatch):
-    (tmp_path / ".radar.json.lock").symlink_to(tmp_path / "ailleurs")
-    monkeypatch.setattr(collect, "_run", lambda *_: pytest.fail("passe sans verrou"))
-    with pytest.raises(OSError):
-        one_pass(tmp_path, monkeypatch)
+# ── INT-02 : aucune passe sans le verrou de chaque destination demandée ──────
+
+
+def refused(tmp_path, monkeypatch, capsys, *more):
+    """Une configuration invalide : code 2, diagnostic, aucun appel, rien de publié. Renvoie le diagnostic."""
+    monkeypatch.setattr(collect, "_run", lambda *_: pytest.fail("passe admise sans verrou"))
+    code, calls = one_pass(tmp_path, monkeypatch, *more)
+    err = capsys.readouterr().err
+    assert (code, calls) == (2, []) and err.startswith("RADAR_CONFIG_INVALID ") and "Traceback" not in err
+    assert not (tmp_path / "radar.json").exists() and not list(tmp_path.rglob("*_USDT.json"))
+    assert free(tmp_path / ".radar.json.lock")
+    return err
+
+
+def test_int02_a_folder_created_during_a_pass_never_admits_two_passes(tmp_path, monkeypatch, capsys):
+    folder, admitted = tmp_path / "bougies", []
+
+    def launch(name):
+        return collect.main(["--output", str(tmp_path / name), "--candles", str(folder)], client=object())
+
+    def working(args, client):
+        admitted.append(args.output.name)
+        folder.mkdir(exist_ok=True)
+        if args.output.name == "a.json":
+            launch("b.json")  # la seconde collecte arrive pendant la première
+        return 0
+
+    monkeypatch.setattr(collect, "_run", working)
+    assert launch("a.json") == 2 and admitted == []
+    folder.mkdir()
+    assert launch("a.json") == 0 and admitted == ["a.json"]  # dossier créé : une passe, la seconde sautée
+    assert "RADAR_PASS_SKIPPED" in capsys.readouterr().err
+    assert launch("b.json") == 0 and admitted == ["a.json", "b.json"]
+
+
+@pytest.mark.parametrize("kind", ["absent", "fichier", "lien mort"])
+def test_an_absent_or_invalid_candle_folder_is_refused(tmp_path, monkeypatch, capsys, kind):
+    folder = tmp_path / "bougies"
+    if kind == "fichier":
+        folder.write_text("pas un dossier")
+    elif kind == "lien mort":
+        folder.symlink_to(tmp_path / "ailleurs")
+    assert f"absent ou invalide : {folder}" in refused(tmp_path, monkeypatch, capsys, "--candles", str(folder))
+    assert kind != "absent" or not folder.exists()
+
+
+def test_a_read_only_candle_folder_is_refused(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "bougies"
+    folder.mkdir()
+    monkeypatch.setattr(collect.os, "access", lambda path, mode: not mode & os.W_OK)  # root écrit partout
+    assert "écriture" in refused(tmp_path, monkeypatch, capsys, "--candles", str(folder))
+
+
+@pytest.mark.parametrize("which", ["radar", "candles"])
+@pytest.mark.parametrize("kind", ["lien", "dossier"])
+def test_an_unusable_lock_is_refused(tmp_path, monkeypatch, capsys, which, kind):
+    folder = tmp_path / "bougies"
+    folder.mkdir()
+    lock = {"radar": tmp_path / ".radar.json.lock", "candles": folder / ".lock"}[which]
+    lock.symlink_to(tmp_path / "ailleurs") if kind == "lien" else lock.mkdir()
+    monkeypatch.setattr(sys.modules[__name__], "free", lambda path: path == lock or real_free(path))
+    assert str(lock) in refused(tmp_path, monkeypatch, capsys, "--candles", str(folder))
     assert not (tmp_path / "ailleurs").exists()
+
+
+def test_a_refused_system_lock_is_a_configuration_error(tmp_path, monkeypatch, capsys):
+    def no_lock(*_):
+        raise OSError(errno.ENOLCK, "verrous indisponibles")
+
+    monkeypatch.setattr(collect.fcntl, "flock", no_lock)
+    monkeypatch.setattr(sys.modules[__name__], "free", lambda path: True)
+    assert "indisponibles" in refused(tmp_path, monkeypatch, capsys)
+
+
+def test_a_failure_on_the_second_lock_releases_the_first(tmp_path, monkeypatch, capsys):
+    folder, taken, real = tmp_path / "bougies", [], collect._lock
+    folder.mkdir()
+
+    def vanish(path):
+        taken.append(path.name)
+        if path.name == ".lock":
+            folder.rmdir()  # le dossier disparaît entre la vérification et son verrou
+        return real(path)
+
+    monkeypatch.setattr(collect, "_lock", vanish)
+    opened = len(os.listdir("/proc/self/fd"))
+    refused(tmp_path, monkeypatch, capsys, "--candles", str(folder))
+    assert taken[:2] == [".radar.json.lock", ".lock"] and len(os.listdir("/proc/self/fd")) == opened
+
+
+@pytest.mark.parametrize("shared", ["bougies", "classement"])
+def test_sharing_one_destination_is_enough_to_skip(tmp_path, monkeypatch, capsys, shared):
+    folders = [tmp_path / "un", tmp_path / "deux"]
+    [folder.mkdir() for folder in folders]
+    outputs = [tmp_path / "a.json", tmp_path / ("b.json" if shared == "bougies" else "a.json")]
+    second = folders[0] if shared == "bougies" else folders[1]
+    monkeypatch.setattr(collect, "_run", lambda *_: pytest.fail("deux passes admises"))
+    with collect.single_pass(outputs[0], folders[0]):
+        assert collect.main(["--output", str(outputs[1]), "--candles", str(second)], client=object()) == 0
+    assert "RADAR_PASS_SKIPPED" in capsys.readouterr().err
+
+
+def test_without_candles_nothing_is_required_nor_created_for_them(tmp_path, monkeypatch):
+    code, calls = one_pass(tmp_path, monkeypatch)
+    assert code == 0 and calls
+    assert {p.name for p in tmp_path.iterdir()} == {"radar.json", ".radar.json.lock"}
 
 
 def test_the_command_has_a_hard_stop_beyond_the_pass_budget(monkeypatch):
