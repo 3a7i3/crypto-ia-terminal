@@ -24,7 +24,7 @@ const admitAll = () => universeFixture(scanner.rows.map(r => [r.base_asset, r.qu
 const MARKER = "M1C1_LOCAL_TEST_FIXTURE_NOT_CONFIGURED";
 const RADAR = "/paper-live/market/radar";
 const MARKET = "/paper-live/market";
-const MEO_FAMILIES = ["meo"];
+const RADAR_API = "/api/operator/v1/market/scanner-radar";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const serve = (url: string): Response => {
@@ -67,8 +67,8 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(target));
     expect(window.history.length).toBe(before);
     await settle();
-    expect(families()).toEqual(view === "meo" ? MEO_FAMILIES : []);
-    if (view === "meo") expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth?contract=3", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
+    if (view !== "meo") expect([...new Set(urls())]).toEqual([RADAR_API]); // une seule collecte pour les deux écrans
+    else expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth?contract=3", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
   });
 
   it("shows two tabs, one mounted view and no demo value without a source", async () => {
@@ -76,14 +76,15 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     render(<App />);
     const tabs = within(screen.getByRole("navigation", { name: "Vues du marché" }));
     expect(tabs.getByRole("link", { name: "Scanner Radar" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("Scanner pas encore branché")).toBeInTheDocument();
+    expect(await screen.findByText("Classement indisponible")).toBeInTheDocument();
     expect(screen.queryByText("DÉMO")).toBeNull();
     expect(screen.queryByText(/USDT$/)).toBeNull();
     fireEvent.click(tabs.getByRole("link", { name: "Microstructure" }));
     await waitFor(() => expect(window.location.pathname).toBe(MICRO));
     expect(screen.queryByTestId("scanner-radar")).toBeNull();
     expect(screen.getByText("Microstructure pas encore branchée")).toBeInTheDocument();
-    expect(urls()).toEqual([]);
+    await settle();
+    expect([...new Set(urls())]).toEqual([RADAR_API]);
   });
 
   it("stops the MEO collection when its diagnostic is left", async () => {

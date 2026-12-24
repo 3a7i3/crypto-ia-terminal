@@ -9,10 +9,12 @@ import { demoSources, RADAR_DEMO } from "../demo/marketDemo";
 import { hourTicks, niceStep } from "../market/CandleChart";
 import { multiple, nativeDecimal, shortAmount, signedAmount, signedPct } from "../market/format";
 import type { RadarDoc, RadarState } from "../market/radarContract";
-import { MarketSourcesContext, type MarketSources } from "../market/sources";
+import { createRadarStore, parseRadar, RADAR_REFRESH_MS } from "../market/radarClient";
+import { LIVE_SOURCES, MarketSourcesContext, type MarketSources } from "../market/sources";
 import { segments } from "../market/Sparkline";
 
 const S = "\u00a0", M = "\u2212";
+const END = RADAR_DEMO.window.end_ms;
 const MARKET = "/paper-live/market";
 const show = (sources: MarketSources, path = MARKET) => {
   window.history.replaceState({}, "", path);
@@ -115,28 +117,133 @@ describe("Scanner Radar, source pilotée", () => {
     const { sources, push } = sourced({ kind: "loading" });
     show(sources);
     expect(screen.getByText("Lecture du classement…")).toBeInTheDocument();
-    push({ kind: "ready", doc: RADAR_DEMO });
+    push({ kind: "ready", doc: RADAR_DEMO, asOf: END });
     expect(selected()).toContain("SOL/USDT");
-    push({ kind: "ready", doc: reversed });
+    push({ kind: "ready", doc: reversed, asOf: END });
     expect(order()[0]).toBe("SUI_USDT");
     expect(selected()).toContain("SOL/USDT");
   });
 
   it("garde la dernière lecture avec le motif de coupure, date un prix ancien, puis récupère", () => {
-    const { sources, push } = sourced({ kind: "ready", doc: RADAR_DEMO, interrupted: "Lecture interrompue" });
+    const { sources, push } = sourced({ kind: "ready", doc: RADAR_DEMO, asOf: END + 4 * 60_000, interrupted: "Lecture interrompue" });
     show(sources);
     expect(screen.getByText("Lecture interrompue")).toBeInTheDocument();
     expect(card("SOL_USDT")).toHaveTextContent("à 14:30");
-    const now = Date.now();
-    push({ kind: "ready", doc: { ...RADAR_DEMO, rows: RADAR_DEMO.rows.map(r => ({ ...r, price: r.price && { ...r.price, observed_ms: now } })) } });
+    push({ kind: "ready", doc: RADAR_DEMO, asOf: END + 3 * 60_000 });
     expect(screen.queryByText("Lecture interrompue")).toBeNull();
     expect(card("SOL_USDT")).not.toHaveTextContent(/à \d\d:\d\d/);
   });
 
   it("affiche un tiret pour un prix ou une observation absents, jamais zéro", () => {
     const row = { ...RADAR_DEMO.rows[0], price: null, change_pct: null, observation: null, closes: Array(15).fill(null) };
-    show(sourced({ kind: "ready", doc: { ...RADAR_DEMO, rows: [row] } }).sources);
+    show(sourced({ kind: "ready", doc: { ...RADAR_DEMO, rows: [row] }, asOf: END }).sources);
     expect(card("SOL_USDT").textContent).toBe("SOL/USDTUSDT—×4,8———");
+  });
+});
+
+/** Publication réelle simulée : `count` actifs classés, puis un actif sous le plancher. */
+const served = (over: Record<string, unknown> = {}, count = 2) => {
+  const base = RADAR_DEMO.rows[1];
+  const rows = Array.from({ length: count }, (_, i) => ({ ...base, symbol: `A${i}_USDT`, base: `A${i}`, rank: i + 1, multiple: 9 - i / 10, price: { value: "1.50", observed_ms: END }, observation: { kind: "price_range", pct: 0.62 } }));
+  const out = { ...base, symbol: "BAS_USDT", base: "BAS", rank: null, multiple: null, closes: [], observation: null, status: "EXCLUDED", reason: "BELOW_FLOOR" };
+  return { ...RADAR_DEMO, generated_ms: END + 20_000, served_ms: END + 30_000, late: false,
+    coverage: { contracts: count + 1, read: count + 1, ranked: count, unclassified: 0 }, rows: [...rows, out], ...over };
+};
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+describe("Scanner Radar, lecture réelle", () => {
+  it("affiche le classement publié avec l'amplitude du prix, sans marque de démo", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply(served())));
+    show(LIVE_SOURCES);
+    await screen.findByTestId("radar-card-A0_USDT");
+    expect(order()).toEqual(["A0_USDT", "A1_USDT", "BAS_USDT"]);
+    expect(card("A0_USDT")).toHaveTextContent("×9,0");
+    expect(card("A0_USDT").textContent).toContain(`Amplitude 0,62${S}%`);
+    expect(card("BAS_USDT")).toHaveTextContent("Volume habituel trop faible · hors classement");
+    expect(screen.getByText("2 actifs classés sur 3 contrats crypto en USDT")).toBeInTheDocument();
+    expect(screen.getByText("Fenêtre 14:15–14:30 UTC")).toBeInTheDocument();
+    expect(screen.queryByText(/DÉMO|simulées/)).toBeNull();
+  });
+
+  it("ouvre la suite du classement à la demande et la garde au retour", () => {
+    const sources: MarketSources = { ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc: served({}, 30) as unknown as RadarDoc, asOf: END }) };
+    show(sources);
+    expect(order()).toHaveLength(20);
+    fireEvent.click(screen.getByRole("button", { name: "Afficher la suite (11)" }));
+    expect(order()).toHaveLength(31);
+    expect(screen.queryByRole("button", { name: /Afficher la suite/ })).toBeNull();
+    cleanup();
+    show(sources);
+    expect(order()).toHaveLength(31);
+  });
+
+  it("dit quand la lecture est partielle", () => {
+    const doc = served({ coverage: { contracts: 541, read: 300, ranked: 2, unclassified: 0 } }) as unknown as RadarDoc;
+    show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc, asOf: END }) });
+    expect(screen.getByText("Lecture partielle : 300 contrats lus sur 541")).toBeInTheDocument();
+  });
+
+  it("n'admet que le contrat : ordre, observation qualifiée, motif et doublons", () => {
+    const doc = served();
+    expect(parseRadar(doc).rows).toHaveLength(3);
+    const change = (i: number, over: object) => ({ ...doc, rows: doc.rows.map((r, j) => j === i ? { ...r, ...over } : r) });
+    for (const bad of [null, {}, { ...doc, schema: "market-radar/2" }, { ...doc, rows: [] }, { ...doc, rows: [...doc.rows].reverse() }, { ...doc, served_ms: undefined },
+      change(0, { observation: { kind: "large_trades", side: "buy", count: 3 } }), change(1, { symbol: "A0_USDT" }), change(0, { multiple: null }),
+      change(0, { price: { value: 1.5, observed_ms: END } }), change(2, { reason: null }), change(2, { multiple: 1 })]) expect(() => parseRadar(bad)).toThrow();
+  });
+
+  it("ignore une réponse plus ancienne que celle affichée, même arrivée après", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => answers.push(resolve))));
+    const store = createRadarStore();
+    const generated = () => { const s = store.get(); return s.kind === "ready" ? s.doc.generated_ms - END : s.kind; };
+    const [first, second, third] = [store.refresh(), store.refresh(), store.refresh()];
+    answers[1](reply(served({ generated_ms: END + 60_000 }))); await second;
+    expect(generated()).toBe(60_000);
+    answers[0](reply({}, 503)); await first; // ancienne panne : ne coupe pas la lecture suivante
+    expect(store.get()).not.toHaveProperty("interrupted");
+    answers[2](reply(served({ generated_ms: END + 20_000 }))); await third;
+    expect(generated()).toBe(60_000);
+  });
+
+  it("garde la dernière lecture pendant une panne, la retire après deux heures, puis reprend", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const answer = vi.fn(async () => reply(served()));
+      vi.stubGlobal("fetch", answer);
+      const store = createRadarStore();
+      await store.refresh();
+      expect(store.get()).toMatchObject({ kind: "ready", asOf: END + 30_000 });
+      answer.mockImplementation(async () => { throw new TypeError("réseau"); });
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      await store.refresh();
+      expect(store.get()).toMatchObject({ kind: "ready", asOf: END + 330_000, interrupted: "Lecture interrompue · dernière à 14:30 UTC" });
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      await store.refresh();
+      expect(store.get()).toMatchObject({ kind: "unavailable" });
+      answer.mockImplementation(async () => reply(served({ late: true })));
+      await store.refresh();
+      expect(store.get()).toMatchObject({ kind: "ready", interrupted: "Classement arrêté à 14:30 UTC" });
+      answer.mockImplementation(async () => reply({ error_code: "RADAR_TOO_OLD" }, 503));
+      await store.refresh();
+      expect(store.get()).toMatchObject({ kind: "unavailable", detail: expect.stringContaining("plus de deux heures") });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("ne fait qu'une collecte pour tous les écrans et l'arrête avec le dernier", async () => {
+    vi.useFakeTimers();
+    try {
+      const answer = vi.fn(async () => reply(served()));
+      vi.stubGlobal("fetch", answer);
+      const store = createRadarStore();
+      const stops = [store.subscribe(() => undefined), store.subscribe(() => undefined)];
+      expect(answer).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(RADAR_REFRESH_MS);
+      expect(answer).toHaveBeenCalledTimes(2);
+      stops.forEach(stop => stop());
+      await vi.advanceTimersByTimeAsync(3 * RADAR_REFRESH_MS);
+      expect(answer).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
   });
 });
 

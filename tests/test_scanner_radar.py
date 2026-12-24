@@ -1,0 +1,408 @@
+"""EX-MKT-04 : calcul, passe et route du Scanner Radar, sans réseau."""
+
+import copy
+import json
+import threading
+from decimal import Decimal as D
+
+import pytest
+from fastapi.testclient import TestClient
+
+from observability.operator_api import app as api_app
+from observability.operator_api import scanner_radar_reader as reader
+from observability.scanner_radar import collect, compute, contract
+
+START = 1_798_091_100_000  # quart d'heure observé
+END = START + contract.WINDOW_MS
+NOW = END + 30_000
+S = START // 1000
+
+
+def candle(amount, price=10):
+    """Bougie dont ``amount`` est bien ``vol × 1 × prix``."""
+    price = D(price)
+    return (price, price, price, price, D(amount) / price, D(amount))
+
+
+def history(now=480, usual=100, scale=1000):
+    past = {S - 900 * i: candle(usual * scale) for i in range(1, 673)}
+    return {**past, S: candle(now * scale)}
+
+
+# ── Calcul ──────────────────────────────────────────────────────────────────
+
+
+def test_mandate_example_672_windows_of_100_and_480_now():
+    assert compute.assess(history(), START, 1) == (D("4.8"), None)
+
+
+def test_observed_window_is_not_in_its_own_reference():
+    quarters = history(now=10**6)
+    assert compute.assess(quarters, START, 1)[0] == D(10**4)
+    del quarters[S - 900 * 672]  # la plus ancienne compte
+    quarters[S - 900 * 673] = candle(100_000)  # hors des 7 jours : ne la remplace pas
+    assert compute.assess(quarters, START, 1) == (None, "HISTORY_SHORT")
+
+
+def test_zero_observed_volume_is_a_ranked_zero():
+    assert compute.assess(history(now=0), START, 1) == (D(0), None)
+
+
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        (lambda q: q.pop(S), "WINDOW_INCOMPLETE"),
+        (lambda q: q.pop(S - 900 * 300), "HISTORY_SHORT"),
+        (lambda q: [q.pop(S - 900 * i) for i in range(100, 673)], "HISTORY_SHORT"),
+        (lambda q: q.update({k: candle(0) for k in q if k != S}), "MEDIAN_ZERO"),
+        (lambda q: q.update({k: candle(9_999) for k in q if k != S}), "BELOW_FLOOR"),
+    ],
+)
+def test_reasons(change, reason):
+    quarters = history()
+    change(quarters)
+    assert compute.assess(quarters, START, 1) == (None, reason)
+
+
+def test_floor_is_inclusive():
+    quarters = {**{k: candle(10_000) for k in history()}, S: candle(20_000)}
+    assert compute.assess(quarters, START, 1) == (D(2), None)
+
+
+@pytest.mark.parametrize("size", [None, 0, 10, D("0.1"), "1"])
+def test_volume_that_is_not_usdt_is_refused(size):
+    assert compute.assess(history(), START, size) == (None, "UNIT_UNKNOWN")
+
+
+def test_one_wrong_unit_in_the_reference_is_enough():
+    quarters = history()
+    o, h, low, c, vol, amount = quarters[S - 900 * 5]
+    quarters[S - 900 * 5] = (o, h, low, c, vol, amount * 2)
+    assert compute.assess(quarters, START, 1) == (None, "UNIT_UNKNOWN")
+
+
+@pytest.mark.parametrize(
+    "now, end",
+    [
+        (END + 14_999, START),  # la bougie vient de fermer : trop tôt
+        (END + 15_000, END),
+        (END + 900_000 + 14_999, END),  # la suivante est encore ouverte
+    ],
+)
+def test_only_a_closed_window_is_observed(now, end):
+    assert compute.last_closed_window(now) == (end - 900_000, end)
+
+
+def test_minutes_missing_or_not_matching_the_quarter():
+    observed = candle(1500)
+    full = {S + 60 * i: candle(100, 10 + i) for i in range(15)}
+    closes, complete = compute.minute_closes(full, START, observed)
+    assert complete and closes == [float(10 + i) for i in range(15)]
+    hole = {k: v for k, v in full.items() if k != S + 180}
+    closes, complete = compute.minute_closes(hole, START, observed)
+    assert not complete and closes[3] is None and len(closes) == 15
+    assert compute.minute_closes({**full, S: candle(101)}, START, observed)[1] is False
+
+
+def raw_candles(rows):
+    names = ("time", *compute.COLUMNS)
+    return {n: [r[i] for r in rows] for i, n in enumerate(names)}
+
+
+GOOD = [S, D(2), D(3), D(1), D(2), 5, D(10)]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [GOOD, GOOD],
+        [[S, D(2), D(3), D(1), D(4), 5, D(10)]],
+        [[S, D(2), D(3), D(0), D(2), 5, D(10)]],
+        [[S, D(2), D(3), D(1), D(2), -5, D(10)]],
+        [[S, D(2), D(3), D(1), D(2), 5, D("NaN")]],
+        [[S, D(2), D(3), D(1), D(2), 5, None]],
+        [[S, True, D(3), D(1), D(2), 5, D(10)]],
+    ],
+)
+def test_malformed_candles_are_refused(rows):
+    assert compute.candles(raw_candles([GOOD]))[S][4] == 5
+    with pytest.raises(compute.SourceInvalid):
+        compute.candles(raw_candles(rows))
+
+
+def test_column_missing_or_short_is_refused():
+    data = raw_candles([GOOD])
+    for broken in ({**data, "amount": []}, {k: v for k, v in data.items() if k != "amount"}, [], None):
+        with pytest.raises(compute.SourceInvalid):
+            compute.candles(broken)
+
+
+def contract_card(symbol, **over):
+    base = {"symbol": symbol, "quoteCoin": "USDT", "settleCoin": "USDT", "state": 0, "contractSize": 1}
+    return {**base, "conceptPlate": [], **over}
+
+
+def test_universe_keeps_open_crypto_usdt_contracts_only():
+    cards = [
+        contract_card("BTC_USDT"),
+        contract_card("GOLD_USDT", conceptPlate=["mc-trade-zone-tradfi"]),
+        contract_card("BTC_USDC", quoteCoin="USDC", settleCoin="USDC"),
+        contract_card("BTC_USD", quoteCoin="USD", settleCoin="BTC"),
+        contract_card("OLD_USDT", state=3),
+        contract_card("HID_USDT", isHidden=True),
+        contract_card("WHAT_USDT", conceptPlate=None),
+    ]
+    assert compute.universe(cards) == ({"BTC_USDT": 1}, 1)
+
+
+def test_prices_are_native_and_timestamped():
+    tickers = [
+        {"symbol": "A_USDT", "lastPrice": D("6.10E-7"), "timestamp": NOW},
+        {"symbol": "B_USDT", "lastPrice": D("142.60"), "timestamp": NOW - 5},
+        {"symbol": "C_USDT", "lastPrice": D(0), "timestamp": NOW},
+        {"symbol": "D_USDT", "lastPrice": D(1)},
+        {"symbol": "E_USDT", "lastPrice": D(1), "timestamp": NOW + 60_000},
+    ]
+    assert compute.prices(tickers, NOW) == {
+        "A_USDT": {"value": "0.000000610", "observed_ms": NOW},
+        "B_USDT": {"value": "142.60", "observed_ms": NOW - 5},
+    }
+
+
+def ranked(symbol, multiple):
+    observed = (D(100), D(103), D(99), D("101.5"), D(1), D(1))
+    return compute.row(symbol, multiple=D(multiple), observed=observed, closes=[1.0] * 15)
+
+
+def test_order_uses_the_exact_multiple_then_the_symbol():
+    rows = [ranked("B_USDT", "4.81"), ranked("C_USDT", "4.84"), ranked("A_USDT", "4.81")]
+    rows += [compute.row("Z_USDT", "BELOW_FLOOR"), compute.row("Y_USDT", "FEED_INTERRUPTED")]
+    doc = contract.validate(compute.publication(rows, {}, START, NOW, 0))
+    got = [(r["symbol"], r["rank"]) for r in doc["rows"]]
+    assert got == [("C_USDT", 1), ("A_USDT", 2), ("B_USDT", 3), ("Y_USDT", None), ("Z_USDT", None)]
+    first = doc["rows"][0]
+    assert first["change_pct"] == pytest.approx(1.5)
+    assert first["observation"]["pct"] == pytest.approx(100 * (103 / 99 - 1))
+    assert doc["coverage"] == {"contracts": 5, "read": 4, "ranked": 3, "unclassified": 0}
+
+
+# ── Contrat ─────────────────────────────────────────────────────────────────
+
+
+def document():
+    rows = [ranked("A_USDT", 3), ranked("B_USDT", 2), compute.row("C_USDT", "BELOW_FLOOR")]
+    price = {"A_USDT": {"value": "1.50", "observed_ms": NOW}}
+    return compute.publication(rows, price, START, NOW, 0)
+
+
+BREAKS = {
+    "rang": lambda d: d["rows"][1].update(rank=3),
+    "ordre": lambda d: d["rows"].reverse(),
+    "ordre faux": lambda d: d["rows"][0].update(multiple=1.0),
+    "exclu classé": lambda d: d["rows"][2].update(multiple=1.0),
+    "motif": lambda d: d["rows"][2].update(reason="AUTRE"),
+    "sans motif": lambda d: d["rows"][2].update(reason=None),
+    "minute nulle": lambda d: d["rows"][0]["closes"].__setitem__(4, None),
+    "minute à zéro": lambda d: d["rows"][0]["closes"].__setitem__(4, 0),
+    "champ inventé": lambda d: d["rows"][0].update(baleine=True),
+    "gros achats": lambda d: d["rows"][0].update(observation={"kind": "large_trades", "count": 3}),
+    "infini": lambda d: d["rows"][0].update(multiple=float("inf")),
+    "prix sans heure": lambda d: d["rows"][0].update(price={"value": "1"}),
+    "prix nul": lambda d: d["rows"][0].update(price={"value": "0", "observed_ms": NOW}),
+    "doublon": lambda d: d["rows"].insert(1, copy.deepcopy(d["rows"][0])),
+    "paire": lambda d: d["rows"][0].update(base="X"),
+    "fenêtre": lambda d: d["window"].update(end_ms=END + 1),
+    "avant la fin": lambda d: d.update(generated_ms=END - 1),
+    "couverture": lambda d: d["coverage"].update(read=2),
+    "vide": lambda d: d.update(rows=[], coverage=contract.coverage([], 0)),
+}
+
+
+@pytest.mark.parametrize("name", BREAKS)
+def test_contract_refuses(name):
+    doc = document()
+    contract.validate(doc)
+    BREAKS[name](doc)
+    with pytest.raises(contract.ContractError):
+        contract.validate(doc)
+
+
+# ── Passe ───────────────────────────────────────────────────────────────────
+
+
+class Mexc:
+    """MEXC simulé : contrats, volumes et pannes choisis par le test."""
+
+    def __init__(self, **amounts):
+        self.amounts, self.down, self.calls, self.lock = amounts, set(), [], threading.Lock()
+        self.start, self.now, self.price = S, NOW, "1.50"
+
+    def __call__(self, path):
+        with self.lock:
+            self.calls.append(path)
+        name = path.split("?")[0].removeprefix("kline/")
+        if name in self.down:
+            raise OSError("coupure")
+        if path == "detail":
+            data = [contract_card(s) for s in self.amounts]
+        elif path == "ticker":
+            data = [{"symbol": s, "lastPrice": D(self.price), "timestamp": self.now} for s in self.amounts]
+        else:
+            query = dict(p.split("=") for p in path.split("?")[1].split("&"))
+            step = {"Min15": 900, "Min1": 60}[query["interval"]]
+            rows = []
+            for at in range(int(query["start"]), int(query["end"]) + 1, step):
+                amount = self.amounts[name] if at >= self.start else 100_000
+                o, h, low, c, vol, total = candle(D(amount) / (15 if step == 60 else 1))
+                rows.append([at, o, h, low, c, vol, total])
+            data = raw_candles(rows)
+        return {"success": True, "data": data}
+
+    def run(self, previous=None):
+        self.calls.clear()
+        client = collect.Client(get=self, clock=lambda: 0.0, sleep=lambda _: None)
+        return collect.run_pass(client, previous, now_ms=lambda: self.now)
+
+
+def test_full_pass_then_price_only_pass():
+    mexc = Mexc(BTC_USDT=480_000, ETH_USDT=700_000)
+    doc = mexc.run()
+    assert [(r["symbol"], r["multiple"]) for r in doc["rows"]] == [("ETH_USDT", 7.0), ("BTC_USDT", 4.8)]
+    assert len(mexc.calls) == 1 + 2 * 2 + 1
+    mexc.now, mexc.price = NOW + 60_000, "1.60"
+    again = mexc.run(json.loads(json.dumps(doc)))
+    assert mexc.calls == ["ticker"]
+    assert again["rows"][0]["price"] == {"value": "1.60", "observed_ms": NOW + 60_000}
+    assert [r["multiple"] for r in again["rows"]] == [7.0, 4.8]
+
+
+def test_broken_contract_is_visible_then_recovers_alone():
+    mexc = Mexc(BTC_USDT=480_000, ETH_USDT=700_000)
+    mexc.down = {"ETH_USDT"}
+    doc = mexc.run()
+    lost = doc["rows"][1]
+    assert (lost["symbol"], lost["reason"], lost["rank"]) == ("ETH_USDT", "FEED_INTERRUPTED", None)
+    assert doc["coverage"]["read"] == 1
+    mexc.down = set()
+    healed = mexc.run(doc)
+    assert [r["symbol"] for r in healed["rows"]] == ["ETH_USDT", "BTC_USDT"]
+    assert not any("BTC_USDT" in call for call in mexc.calls)
+
+
+def test_total_outage_publishes_nothing():
+    mexc = Mexc(BTC_USDT=480_000)
+    for down in ({"BTC_USDT"}, {"detail"}):
+        mexc.down = down
+        with pytest.raises(collect.PassFailed):
+            mexc.run()
+
+
+def test_price_outage_keeps_the_old_price_with_its_old_time():
+    mexc = Mexc(BTC_USDT=480_000)
+    doc = mexc.run()
+    mexc.now, mexc.down = NOW + 60_000, {"ticker"}
+    with pytest.raises(collect.PassFailed):
+        mexc.run(doc)
+    mexc.now = NOW + contract.WINDOW_MS
+    fresh = mexc.run(doc)
+    assert fresh["window"]["start_ms"] == END
+    assert fresh["rows"][0]["price"] == {"value": "1.50", "observed_ms": NOW}
+
+
+def test_older_price_never_replaces_a_newer_one():
+    rows = [{**ranked("A_USDT", 1), "price": {"value": "2", "observed_ms": NOW}}]
+    doc = compute.publication(rows, {"A_USDT": {"value": "1", "observed_ms": NOW - 1}}, START, NOW, 0)
+    assert doc["rows"][0]["price"]["value"] == "2"
+
+
+def test_late_pass_never_replaces_a_newer_window():
+    mexc = Mexc(BTC_USDT=480_000)
+    doc = mexc.run()
+    mexc.now -= contract.WINDOW_MS
+    with pytest.raises(collect.PassFailed):
+        mexc.run(doc)
+
+
+def test_wrong_local_clock_is_refused():
+    mexc = Mexc(BTC_USDT=480_000)
+    client = collect.Client(get=mexc, clock=lambda: 0.0, sleep=lambda _: None)
+    with pytest.raises(collect.PassFailed, match="heure"):
+        collect.run_pass(client, None, now_ms=lambda: NOW + 120_000)
+
+
+def test_client_paces_retries_once_and_stops_at_its_budget():
+    t, calls = [0.0], []
+
+    def get(path):
+        calls.append(t[0])
+        raise OSError
+
+    client = collect.Client(get=get, clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s))
+    with pytest.raises(OSError):
+        client.data("x")
+    assert calls == [0.0, collect.MIN_INTERVAL_S]
+    t[0] = collect.PASS_BUDGET_S
+    with pytest.raises(TimeoutError):
+        client.data("x")
+    assert len(calls) == 2
+
+
+def test_write_is_atomic_and_bounded(tmp_path, monkeypatch):
+    path = tmp_path / "radar.json"
+    collect.write(path, document())
+    assert collect.load(path) == document()
+    monkeypatch.setattr(collect, "MAX_BYTES", 10)
+    with pytest.raises(contract.ContractError):
+        collect.write(path, document())
+    monkeypatch.undo()
+    assert collect.load(path) == document() and [p.name for p in tmp_path.iterdir()] == ["radar.json"]
+    path.write_text("{")
+    assert collect.load(path) is None
+
+
+# ── Route ───────────────────────────────────────────────────────────────────
+
+ROUTE = "/api/operator/v1/market/scanner-radar"
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch):
+    path = tmp_path / "radar.json"
+    monkeypatch.setenv(reader.PATH_ENV, str(path))
+    clock = [NOW + 1_000]
+    monkeypatch.setattr(reader.time, "time_ns", lambda: clock[0] * 1_000_000)
+    return path, clock, TestClient(api_app.app)
+
+
+def test_route_copies_the_publication_and_adds_the_server_time(served):
+    path, clock, client = served
+    collect.write(path, document())
+    answer = client.get(ROUTE)
+    assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
+    assert answer.json() == {**document(), "served_ms": NOW + 1_000, "late": False}
+    clock[0] = END + reader.LATE_AFTER_MS + 1
+    assert client.get(ROUTE).json()["late"] is True
+    assert client.post(ROUTE).status_code == 405
+
+
+def test_route_failures_are_explicit(served, monkeypatch):
+    path, clock, client = served
+
+    def code():
+        answer = client.get(ROUTE)
+        assert answer.status_code == 503 and "rows" not in answer.json()
+        return answer.json()["error_code"]
+
+    assert code() == "RADAR_MISSING"
+    path.write_text("{}")
+    assert code() == "RADAR_INVALID"
+    path.write_bytes(b" " * (contract.MAX_BYTES + 1))
+    assert code() == "RADAR_UNREADABLE"
+    collect.write(path, document())
+    clock[0] = END + reader.REFUSE_AFTER_MS + 1
+    assert code() == "RADAR_TOO_OLD"
+    assert client.get(ROUTE).json()["last_window_end_ms"] == END
+    clock[0] = NOW - 60_001
+    assert code() == "RADAR_FUTURE"
+    monkeypatch.delenv(reader.PATH_ENV)
+    assert code() == "RADAR_NOT_CONFIGURED"

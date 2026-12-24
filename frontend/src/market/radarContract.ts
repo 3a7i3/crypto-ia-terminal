@@ -28,18 +28,22 @@ export interface RadarDoc {
   product: "PERP";
   window: { start_ms: number; end_ms: number; minutes: 15 };
   reference_windows: 672;
+  generated_ms: number;
+  /** `read` < `contracts` : lecture partielle, donc classement partiel. */
+  coverage: { contracts: number; read: number; ranked: number; unclassified: number };
   rows: RadarRow[];
 }
 
 export type RadarState =
   | { kind: "loading" }
   | { kind: "unavailable"; title: string; detail: string }
-  /** `interrupted` : dernière lecture valide gardée à l'écran, avec le motif de la coupure. */
-  | { kind: "ready"; doc: RadarDoc; interrupted?: string };
+  /** `asOf` : heure du serveur, seule référence pour l'âge des prix.
+   *  `interrupted` : dernière lecture valide gardée à l'écran, avec le motif de la coupure. */
+  | { kind: "ready"; doc: RadarDoc; asOf: number; interrupted?: string };
 
 const REASONS: Record<string, string> = {
   FEED_INTERRUPTED: "Flux interrompu",
-  HISTORY_SHORT: "Historique de 7 jours incomplet",
+  HISTORY_SHORT: "Historique incomplet",
   WINDOW_INCOMPLETE: "Fenêtre incomplète",
   MEDIAN_ZERO: "Médiane nulle",
   UNIT_UNKNOWN: "Unité de volume inconnue",
