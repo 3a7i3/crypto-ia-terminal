@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MarketView } from "../views/MarketView";
 import { MarketVenuesView } from "../views/MarketVenuesView";
 import { validateVenuePublication, type VenuePublication } from "../lib/venueComparison";
@@ -81,7 +82,7 @@ suite("Venue publication through real offline producer/reader/API", () => {
     render(<MarketVenuesView/>);await screen.findByText("Aucune publication de comparaison disponible.");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();expect(screen.getByText(/ne sont pas déclarés vides/)).toBeInTheDocument();
   });
-  // 2026-12-08 (décision Mathieu): Marché = le Terminal MEO seul. Préservé : la comparaison
+  // EX-MKT-04 (2026-12-24) : le Terminal MEO est un diagnostic à /market/meo. Préservé : la comparaison
   // des plateformes reste retirée et jamais lue ; une source absente reste une alerte explicite.
   it("shows an unavailable Terminal MEO without requesting the retired venue comparison", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
@@ -90,7 +91,7 @@ suite("Venue publication through real offline producer/reader/API", () => {
       })
     );
     vi.stubGlobal("fetch", fetchMock);
-    render(<MarketView />);
+    render(<MemoryRouter initialEntries={["/paper-live/market/meo"]}><Routes><Route path="/paper-live/market/*" element={<MarketView />} /></Routes></MemoryRouter>);
 
     const panel = screen.getByTestId("market-panel");
     expect(panel).toHaveAttribute("data-market-view", "meo");
