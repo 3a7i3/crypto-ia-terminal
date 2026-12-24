@@ -252,8 +252,6 @@ class LMIEngine:
         self._miss(trade, identity)
         if self._lost or self._unheard:
             self._claim_losses(identity, trade.timestamp_ms)
-        if self._last_trade is None:
-            self._log.settle(trade.timestamp_ms)
         self._last_trade = trade
         self._on_reception(trade.received_ms, trade.timestamp_ms)
         # Garder la derniere mesure anterieure : son age dit pourquoi elle ne

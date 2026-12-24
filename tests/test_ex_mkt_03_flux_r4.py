@@ -1116,6 +1116,16 @@ def test_gpt16_un_carnet_en_retard_n_avance_pas_la_borne(ts, tainted):
     assert ("TRADE_LOSS" in engine._measures[-1].doubts) == tainted
 
 
+@pytest.mark.parametrize("ts, tainted", [(5_000, True), (5_001, False)])
+def test_gpt16_un_refus_sans_heure_garde_la_date_du_dernier_flux(ts, tainted):
+    """Le premier carnet suivant, en retard, ne raccourcit pas son doute."""
+    items = [on(3_000, "B"), lost(3_010, "B", undated=True)]
+    items += [bk(100, 1, session_id="B", received_ms=H + 3_020)]
+    items += [bk(3_000 + ts, 2, session_id="B")]
+    engine, _ = lmi(items)
+    assert ("UNCONVERTED_TRADES" in engine._measures[-1].doubts) == tainted
+
+
 @pytest.mark.parametrize("kind", ["CONNECTED", "HEARTBEAT"])
 def test_gpt16_une_reprise_n_est_pas_une_perte(kind):
     items = [on(0, "A"), gone("A", kind), *pair(HOUR, "A"), on(HOUR + 100, "A")]
