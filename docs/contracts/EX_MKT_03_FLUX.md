@@ -167,6 +167,11 @@ borne comprise. Les autres sessions n'en portent rien, sauf si la perte ne nomme
 règle des doutes ci-dessus et date du carnet. Au plus 64 sessions attendent ; au-delà, la perte la plus ancienne perd son nom,
 pas son doute, et touche la prochaine transaction comptée.
 
+Une transaction refusée sans heure source suit la même règle : elle a pu avoir lieu jusqu'à la reprise. Son doute touche tout de
+suite la session en cours, attend sa prochaine transaction comptée et date d'elle, une fois. Si une autre session s'ouvre entre
+les deux, elle n'en porte rien et ne le consomme pas. L'heure de la reprise ne sert qu'au doute : la transaction refusée reste
+sans heure et n'entre dans aucun volume.
+
 Un carnet refusé pour lui-même (multiplicateur de secours, contradiction, conversion refusée, quantité arrondie, un seul côté)
 ou d'un autre multiplicateur ne change rien avant d'être admissible : la dernière mesure valable sert encore. Dès qu'il est
 admis, il la remplace par son motif, `last_state` compris. Plus ancien que le carnet courant, il est ignoré.
@@ -229,8 +234,6 @@ passée. Les lignes sans `schema_version` sont lues mais non qualifiées.
 - Une session perdue qui ne revient jamais reste parmi les 64 en attente. À partir de la 65e, chaque nouvelle perte fait donc
   douter 10 s de `flow` dans une session saine : précaution, jamais silence. Le connecteur MEXC garde une seule session par
   processus.
-- Un refus sans heure source, dans la session en cours, date de la dernière transaction comptée. Après plus de 10 s de silence,
-  `flow` ne le dit donc plus. Défaut voisin du précédent, non corrigé, à classer.
 - Un fichier d'état LMI écrit par l'ancienne version garde ses zéros fabriqués jusqu'à sa réécriture.
 - Un identifiant sorti de la mémoire du LMI et réutilisé avec une heure récente est une nouvelle transaction : le conflit ne se
   voit plus.

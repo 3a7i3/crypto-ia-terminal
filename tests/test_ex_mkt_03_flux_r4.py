@@ -1159,6 +1159,135 @@ def test_gpt16_la_memoire_des_pertes_reste_bornee():
 
 
 # --------------------------------------------------------------------------
+# GPT-17 : un refus sans heure pendant un silence touche le flux qui reprend
+# --------------------------------------------------------------------------
+
+UNTIMED = ["UNTIMED_TRADES"]
+
+
+def bare(at, session="A", **extra):
+    """Convertie, mais sans heure source : refusee, recue a ``at``."""
+    item = tr(0, 700.0, session_id=session, received_ms=H + at, trade_id=f"u{at}")
+    item.timestamp_ms = None
+    return replace(item, **extra)
+
+
+def resumed(last, session="A"):
+    """La reprise, la borne du doute, puis la premiere hors de lui."""
+    return [on(ts, session) for ts in (last, last + 10_000, last + 10_001)]
+
+
+def volumes(row):
+    return (row["flow"], row["resistance"])
+
+
+@pytest.mark.parametrize("books", [False, True])
+@pytest.mark.parametrize("count", [1, 3])
+@pytest.mark.parametrize("silence", [200, 10_000, 10_001, HOUR])
+def test_gpt17_un_refus_sans_heure_touche_la_reprise(silence, count, books):
+    last = silence + 100
+    refused = [bare(silence - 50 + i) for i in range(count)]
+    quiet = pair(last, "A") if books else []
+    items = [on(0, "A"), *refused, *quiet, *resumed(last)]
+    engine, rows = lmi(items)
+    assert [reasons(row, "flow") for row in rows] == [NONE, UNTIMED, UNTIMED, NONE]
+    assert engine.skipped_trades == count
+    for row in rows[1:3]:
+        families = row["assessment"]["families"]
+        assert families["flow"]["status"] == N
+        assert families["state"]["status"] in (N, OFF)
+        assert row["assessment"]["scientific"] == N
+    # Aucun volume, prix ni heure ne vient d'une refusee.
+    witness = lmi([on(0, "A"), *quiet, *resumed(last)])[1]
+    assert list(map(volumes, rows)) == list(map(volumes, witness))
+    assert [r["timestamp_ms"] for r in rows] == [r["timestamp_ms"] for r in witness]
+    assert rows[3]["assessment"]["families"]["flow"]["status"] == Q
+
+
+def test_gpt17_la_refusee_reste_sans_heure():
+    item = bare(HOUR)
+    lmi([on(0, "A"), item, on(HOUR + 100, "A")])
+    assert item.timestamp_ms is None
+
+
+def test_gpt17_chaque_silence_a_son_doute():
+    """Servi une fois ; un nouveau refus en ouvre un nouveau."""
+    items = [on(0, "A"), bare(HOUR), *resumed(HOUR + 100)]
+    items += [bare(2 * HOUR), *resumed(2 * HOUR + 100)]
+    assert flows(items) == [NONE, UNTIMED, UNTIMED, NONE, UNTIMED, UNTIMED, NONE]
+
+
+def test_gpt17_tous_les_motifs_sans_heure_attendent_la_reprise():
+    wrong = bare(HOUR + 1, contract_source="static")
+    items = [on(0, "A"), lost(HOUR, "A", undated=True), wrong, on(2 * HOUR, "A")]
+    row = lmi(items)[1][-1]
+    want = ["CONVERSION_CONTRADICTION", "UNCONVERTED_TRADES"]
+    assert reasons(row, "flow") == want
+    assert row["state"] is None  # montant manquant : aucun etat, meme quiet
+
+
+def test_gpt17_un_refus_date_n_attend_pas():
+    """Temoin : son heure source suffit."""
+    items = [on(0, "A"), lost(1_000, "A"), *resumed(HOUR)]
+    assert flows(items) == [NONE, NONE, NONE, NONE]
+
+
+def test_gpt17_seule_une_transaction_comptee_reprend():
+    """Ni un doublon, ni un retard, ni un autre refus ne consomme le doute."""
+    first = on(0, "A")
+    again = late(0, HOUR + 10, session_id="A", trade_id=first.trade_id)
+    old = late(-5, HOUR + 20, session_id="A")
+    items = [first, bare(HOUR), again, old, lost(1, "A"), on(HOUR + 100, "A")]
+    assert flows(items) == [NONE, UNTIMED]
+
+
+@pytest.mark.parametrize("silence", [200, HOUR])
+def test_gpt17_une_autre_session_ne_porte_ni_ne_consomme_le_doute(silence):
+    items = [on(0, "A"), bare(silence), on(silence + 10, "B"), on(silence + 20, "C")]
+    items += resumed(silence + 30)
+    assert flows(items) == [NONE, NONE, NONE, UNTIMED, UNTIMED, NONE]
+    # Consomme : revenir encore ne le ranime pas.
+    items += [on(silence + 10_040, "B"), on(silence + 10_050, "A")]
+    assert flows(items)[-2:] == [NONE, NONE]
+
+
+@pytest.mark.parametrize("session", ["A", "B"])
+def test_gpt17_sans_transaction_anterieure(session):
+    """Le refus ouvre l'histoire de sa session, ou precede tout flux."""
+    before = [on(0, "A")] if session == "B" else []
+    items = [*before, bare(100, session), *resumed(HOUR, session)]
+    assert flows(items)[-3:] == [UNTIMED, UNTIMED, NONE]
+
+
+def test_gpt17_le_doute_immediat_reste():
+    """Avant la reprise, ``last_state`` et les carnets le disent deja."""
+    engine, _ = lmi([*busy(), tr(820)])
+    assert engine.last_state is not None
+    feed(engine, [replace(bare(HOUR, ""), size=None)])
+    assert engine.last_state is None
+    row = feed(engine, [tr(HOUR + 100)])[-1]
+    assert reasons(row, "flow") == ["UNCONVERTED_TRADES"]
+    assert row["state"] is None and engine.last_state is None
+    row = feed(engine, [tr(HOUR + 10_101)])[-1]
+    # Le flux est propre ; l'acceleration se compare encore au flux douteux.
+    assert reasons(row, "flow") == [] and engine.last_state is None
+    assert reasons(row, "acceleration") == ["UNCONVERTED_TRADES"]
+    feed(engine, [tr(HOUR + 10_102)])
+    assert engine.last_state is not None
+
+
+def test_gpt17_memoire_bornee():
+    engine, _ = lmi([on(0, "A"), *[bare(i) for i in range(1, 5_000)]])
+    assert engine._untimed == set(UNTIMED)
+    feed(engine, [on(HOUR, "A")])
+    assert not engine._untimed and not engine._elsewhere
+    for i in range(200):  # une session quittee avec son doute ne grossit rien
+        ts = HOUR + 100 * i
+        feed(engine, [on(ts, f"S{i}"), bare(ts + 1, f"S{i}")])
+    assert len(engine._elsewhere) <= 64
+
+
+# --------------------------------------------------------------------------
 # GPT-11 : le verdict de la coupure et celui du lot
 # --------------------------------------------------------------------------
 

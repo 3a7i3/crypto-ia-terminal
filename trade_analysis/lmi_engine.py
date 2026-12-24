@@ -195,6 +195,9 @@ class LMIEngine:
         # marche -> (motif, sans heure source) -> derniere heure.
         self._elsewhere: dict[tuple, dict[tuple[str, bool], Optional[int]]] = {}
         self._overflow: dict[tuple[str, bool], Optional[int]] = {}  # au-dela de 64
+        # Refus sans heure source du marche en cours, en attente de sa prochaine
+        # transaction comptee, qui en date le doute.
+        self._untimed: set[str] = set()
         # Pertes annoncees, en attente de la prochaine transaction comptee de leur
         # session (flux), ou du premier carnet d'une session encore inconnue.
         self._lost: dict[tuple, set[str]] = {}
@@ -243,6 +246,9 @@ class LMIEngine:
         identity = market_identity(trade)
         if self._market != identity:
             if self._market is not None:
+                for reason in self._untimed:
+                    self._hold(self._market, reason, None)
+                self._untimed.clear()
                 self._new_market()
             self._market = identity
             self._claim_refusals(identity, trade.timestamp_ms)
@@ -250,6 +256,9 @@ class LMIEngine:
             return None
         self._remember(trade)
         self._miss(trade, identity)
+        if self._untimed:
+            self._log.note(self._untimed, trade.timestamp_ms)
+            self._untimed.clear()
         if self._lost or self._unheard:
             self._claim_losses(identity, trade.timestamp_ms)
         self._last_trade = trade
@@ -294,10 +303,17 @@ class LMIEngine:
         identity, ts = market_identity(trade), trade.timestamp_ms
         if self._market == identity:
             self._note(ts, reason)
+            if ts is None:
+                # Elle a pu avoir lieu jusqu'a la reprise, meme apres un silence.
+                self._untimed.add(reason)
             return
         # Une refusee n'ouvre ni ne ferme aucun marche : son doute attend le sien.
         # Les carnets de ce marche, eux, peuvent deja etre la.
         self._doubt_executions(identity, ts, reason)
+        self._hold(identity, reason, ts)
+
+    def _hold(self, identity: tuple, reason: str, ts: Optional[int]) -> None:
+        """Garde le doute d'un refus jusqu'a l'ouverture de son marche."""
         waiting = self._elsewhere.pop(identity, {})
         self._keep_latest(waiting, (reason, ts is None), ts)
         self._elsewhere[identity] = waiting  # le plus recent en dernier
