@@ -249,7 +249,9 @@ class LMIEngine:
             self._measures.popleft()
         doubts = trade_doubts(trade)
         if doubts:
-            self._note(trade.timestamp_ms, *doubts)
+            # Comptee : une mesure deja prise ne la contient pas, ni son doute.
+            self._log.note(doubts, trade.timestamp_ms)
+            self._liquidity.on_doubt(trade.timestamp_ms, doubts, identity)
         self._current_price = trade.price
         if self._reference_price is None:
             self._reference_price = trade.price

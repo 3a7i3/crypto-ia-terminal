@@ -194,9 +194,12 @@ async def test_stream_trades_valid_message_before_timeout():
     conn._log = MagicMock()
     # Forcer la spec contrat sans appel réseau
     from market_data.connectors.mexc import ContractSpecification
+
     conn._CONTRACT_SPECS["BTC_USDT"] = ContractSpecification(
-        symbol="BTC_USDT", contract_size=0.0001, source="api",
-        fetched_at_ms=1_000_000_000
+        symbol="BTC_USDT",
+        contract_size=0.0001,
+        source="api",
+        fetched_at_ms=1_000_000_000,
     )
     conn._CONTRACT_API_LOADED = True  # type: ignore[attr-defined]
 
@@ -241,8 +244,10 @@ async def test_stream_orderbook_valid_message_before_timeout():
     conn = MEXCFuturesConnector()
     conn._log = MagicMock()
     conn._CONTRACT_SPECS["BTC_USDT"] = ContractSpecification(
-        symbol="BTC_USDT", contract_size=0.0001, source="api",
-        fetched_at_ms=1_000_000_000
+        symbol="BTC_USDT",
+        contract_size=0.0001,
+        source="api",
+        fetched_at_ms=1_000_000_000,
     )
     conn._CONTRACT_API_LOADED = True  # type: ignore[attr-defined]
 
@@ -310,6 +315,7 @@ async def test_stream_trades_cancellation_propagates():
         patch("websockets.connect", return_value=ws),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
+
         async def _run():
             async for _ in conn.stream_trades("BTCUSDT"):
                 pass  # pragma: no cover
@@ -342,6 +348,7 @@ async def test_stream_orderbook_cancellation_propagates():
         patch.object(conn, "_fetch_depth", side_effect=_slow_depth),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
+
         async def _run():
             async for _ in conn.stream_orderbook("BTCUSDT"):
                 pass  # pragma: no cover
@@ -513,7 +520,9 @@ async def test_reconcile_repeated_no_duplicate(monkeypatch):
     assert not task_btc.done()
     assert not task_eth.done()
 
-    with patch.object(obs, "_run_symbol", side_effect=lambda s: _long_running_coro()) as mock_run:
+    with patch.object(
+        obs, "_run_symbol", side_effect=lambda s: _long_running_coro()
+    ) as mock_run:
         # Premier reconcile : tasks vivantes → pas de recréation
         await obs._reconcile()
         assert obs._tasks["BTCUSDT"] is task_btc
@@ -570,7 +579,9 @@ async def test_stream_live_trade_dead_orderbook_alive_raises_pipeline_error():
         def fetch_orderbook(self, symbol, depth=20):
             return NormalizedOrderBook("mock_partial", symbol, 0, [], [])
 
-        def fetch_candles(self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None):
+        def fetch_candles(
+            self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None
+        ):
             return []
 
         async def stream_trades(self, symbol: str):
@@ -612,7 +623,11 @@ async def test_stream_live_orderbook_dead_trade_alive_raises_pipeline_error():
     La StreamPipelineError doit également être levée (cohérence de politique).
     """
     from market_data.stream import MultiExchangeStream, StreamPipelineError
-    from market_data.connectors.base import BaseConnector, NormalizedTrade, NormalizedOrderBook
+    from market_data.connectors.base import (
+        BaseConnector,
+        NormalizedTrade,
+        NormalizedOrderBook,
+    )
 
     class _OBDeadTradeAliveConnector(BaseConnector):
         @property
@@ -625,7 +640,9 @@ async def test_stream_live_orderbook_dead_trade_alive_raises_pipeline_error():
         def fetch_orderbook(self, symbol, depth=20):
             return NormalizedOrderBook("mock_ob_dead", symbol, 0, [], [])
 
-        def fetch_candles(self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None):
+        def fetch_candles(
+            self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None
+        ):
             return []
 
         async def stream_trades(self, symbol: str):
@@ -686,7 +703,9 @@ async def test_stream_live_connection_closed_terminates_trade_feeder():
         def fetch_orderbook(self, symbol, depth=20):
             return NormalizedOrderBook("mock_cc", symbol, 0, [], [])
 
-        def fetch_candles(self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None):
+        def fetch_candles(
+            self, symbol, timeframe="1m", limit=100, start_ms=None, end_ms=None
+        ):
             return []
 
         async def stream_trades(self, symbol: str):

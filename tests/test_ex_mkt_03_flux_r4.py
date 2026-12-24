@@ -866,6 +866,15 @@ def test_gpt14_un_defaut_de_collecte_touche_encore_la_liquidite():
     assert found["reasons"] == ["RECEPTION_ORDER_BROKEN"]
 
 
+def test_gpt14_une_transaction_comptee_apres_la_mesure_n_y_met_pas_son_doute():
+    """Elle n'est pas dans la mesure ; un carnet suivant, lui, la retranche."""
+    items = [on(0, "B"), *pair(200), on(150, "B", **DEGRADED)]
+    engine, _ = lmi(items)
+    assert engine._measures[-1].doubts == ()
+    feed(engine, pair(400, first=3))
+    assert "TRADE_CONVERSION_DEGRADED" in engine._measures[-1].doubts
+
+
 def test_gpt14_deux_refus_en_attente_restent_dits():
     """Le plus recent, posterieur au carnet, ne cache pas le premier."""
     items = [on(0, "A"), lost(100, "B"), lost(400, "B"), *pair(300)]

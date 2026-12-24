@@ -148,8 +148,8 @@ se compte depuis le carnet : une exécution se périme même si aucune transacti
 gardées 5 s de plus, pour les carnets reçus après elles. Celles qui manquent, après un changement de marché ou pour un carnet
 encore plus en retard, sont dites (`EXECUTIONS_FORGOTTEN`) et retirent tout état.
 
-Les doutes sur les exécutions suivent la même règle : leur marché, leur durée. Appris après une mesure qu'ils touchent, ils la
-marquent aussi : elle n'est plus publiée sans eux. Une perte sans session connue touche tout
+Les doutes sur les exécutions suivent la même règle : leur marché, leur durée. Appris après une mesure qu'ils touchent, un
+refus, un retard, un conflit ou une perte la marquent aussi : elle n'est plus publiée sans eux. Une perte sans session connue touche tout
 marché. Sans heure source, un doute date du premier carnet de son marché qui le suit. Un doute ancien, ou d'un autre marché,
 ne garde que sa première et sa dernière heure par motif : il peut couvrir un peu trop, jamais trop peu. Au plus 64 marchés
 gardent leur nom ; au-delà, le doute du plus ancien touche tout marché, jusqu'à sa péremption.
