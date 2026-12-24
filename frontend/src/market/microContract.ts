@@ -1,0 +1,43 @@
+/** EX-MKT-04 · contrat de lecture de Microstructure. Chaque bloc a sa source, sa durée et son motif d'absence. */
+export const INTERVALS = ["1m", "5m", "15m", "1h"] as const;
+export type Interval = (typeof INTERVALS)[number];
+export const INTERVAL_LABEL: Record<Interval, string> = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
+export const isInterval = (value: string | null): value is Interval => INTERVALS.includes(value as Interval);
+
+/** Bougie du contrat perpétuel. `amount_usdt` = montant exécuté en USDT (jamais des milieux de carnet). */
+export interface PerpCandle {
+  open_ms: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  amount_usdt: number | null;
+  closed: boolean;
+}
+export type Side = "buy" | "sell";
+export type Sourced<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+export interface CandleBlock {
+  rows: PerpCandle[];
+  /** Repères horaires imposés par la source ; absents, ils sont calculés depuis `open_ms`. */
+  ticks?: { index: number; label: string }[];
+  /** Vrai seulement si la couleur du volume vient du côté agresseur des transactions. */
+  aggressorColours: boolean;
+}
+export interface FlowBlock { minutes: number; total_usdt: number; buy_pct: number; sell_pct: number; unknown_pct: number; delta_usdt: number; price_change_pct: number }
+export interface ZoneBlock { minutes: number; rows: { low: number; high: number; volume_usdt: number; side: Side; from_index?: number }[] }
+export interface LargeTrade { index: number; side: Side; volume_usdt: number }
+
+export interface MicroDoc {
+  symbol: string;
+  price: { value: string; observed_ms: number } | null;
+  change_24h_pct: Sourced<number>;
+  candles: Sourced<CandleBlock>;
+  flow: Sourced<FlowBlock>;
+  zones: Sourced<ZoneBlock>;
+  largeTrades: Sourced<LargeTrade[]>;
+}
+export type MicroState =
+  | { kind: "loading" }
+  | { kind: "unavailable"; title: string; detail: string }
+  | { kind: "ready"; doc: MicroDoc };

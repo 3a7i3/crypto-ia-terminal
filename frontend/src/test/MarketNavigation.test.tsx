@@ -1,5 +1,6 @@
-// Market navigation. 2026-12-08 (décision Mathieu) : le domaine Marché est un seul bloc, le
-// Terminal MEO ; Scanner et Microstructure sont retirés de la navigation (code gardé, ARCHIVE).
+// Market navigation. EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec
+// Microstructure en second onglet ; le Terminal MEO reste joignable à /meo, en diagnostic secondaire.
+// Remplace le choix du 2026-12-08 (Terminal MEO seul). L'ancien Scanner spot reste archivé.
 // Les tests du Scanner tournent sur le composant archivé (ArchivedScanner).
 // LOCAL TEST FIXTURES ONLY: every response below is either a committed test
 // fixture replayed unchanged (spotRadar-*.json, intradayS1.json,
@@ -51,40 +52,49 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-describe("Market = one block, the Terminal MEO", () => {
-  it.each([MARKET, MARKET + "/"])(
-    "lands %s on the Terminal MEO without an extra history entry", async (from) => {
-      at(from);
-      const before = window.history.length;
-      render(<App />);
-      expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
-      await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(MARKET));
-      expect(window.history.length).toBe(before);
-      expect(screen.getByText("Observation multi-exchange par actif")).toBeInTheDocument();
-      expect(families()).toEqual(MEO_FAMILIES);
-    });
+const MICRO = MARKET + "/microstructure/BTC_USDT";
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () => {
+  it.each([
+    ["", MARKET, "scanner"], ["/", MARKET, "scanner"], ["/radar", MARKET, "scanner"], ["/radar?product=spot-radar", MARKET, "scanner"],
+    ["/inconnue", MARKET, "scanner"], ["/lmi", MICRO, "microstructure"], ["/microstructure", MICRO, "microstructure"],
+    ["/microstructure/..%2F", MICRO, "microstructure"], ["/meo", MARKET + "/meo", "meo"], ["/venues", MARKET + "/meo", "meo"], ["/flow", MARKET + "/meo", "meo"],
+  ])("sends /paper-live/market%s to its view, reads only that view and adds no history entry", async (slug, target, view) => {
+    at(MARKET + slug);
+    const before = window.history.length;
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("market-panel")).toHaveAttribute("data-market-view", view));
+    await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(target));
+    expect(window.history.length).toBe(before);
+    await settle();
+    expect(families()).toEqual(view === "meo" ? MEO_FAMILIES : []);
+    if (view === "meo") expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth?contract=3", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
+  });
 
-  it.each(["radar", "radar?product=spot-radar", "lmi", "meo", "venues", "flow", "inconnue"])(
-    "sends the retired /paper-live/market/%s to the Terminal MEO and never reads Scanner or Microstructure", async (slug) => {
-      at(MARKET + "/" + slug);
-      const before = window.history.length;
-      render(<App />);
-      expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
-      await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(MARKET));
-      expect(window.history.length).toBe(before);
-      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-      expect(families()).toEqual(MEO_FAMILIES);
-      expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth?contract=3", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
-    });
-
-  it("shows no Market tabs: no Scanner, no Microstructure", async () => {
+  it("shows two tabs, one mounted view and no demo value without a source", async () => {
     at(MARKET);
     render(<App />);
-    await screen.findByRole("heading", { name: "MEO" });
-    expect(screen.queryByRole("tablist", { name: "Vues du marché" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Scanner" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Microstructure" })).toBeNull();
-    expect(screen.getByTestId("market-panel")).toHaveAttribute("data-market-view", "meo");
+    const tabs = within(screen.getByRole("navigation", { name: "Vues du marché" }));
+    expect(tabs.getByRole("link", { name: "Scanner Radar" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("Scanner pas encore branché")).toBeInTheDocument();
+    expect(screen.queryByText("DÉMO")).toBeNull();
+    expect(screen.queryByText(/USDT$/)).toBeNull();
+    fireEvent.click(tabs.getByRole("link", { name: "Microstructure" }));
+    await waitFor(() => expect(window.location.pathname).toBe(MICRO));
+    expect(screen.queryByTestId("scanner-radar")).toBeNull();
+    expect(screen.getByText("Microstructure pas encore branchée")).toBeInTheDocument();
+    expect(urls()).toEqual([]);
+  });
+
+  it("stops the MEO collection when its diagnostic is left", async () => {
+    at(MARKET + "/meo");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("link", { name: "← Scanner Radar" }));
+    await screen.findByTestId("scanner-radar");
+    await settle();
+    const count = urls().length;
+    await act(async () => { await new Promise((r) => setTimeout(r, 1300)); });
+    expect(urls().length).toBe(count);
   });
 
   it("keeps the modules on their own routes and sends the retired /direction/travaux to Système", async () => {
@@ -117,6 +127,7 @@ describe("Market = one block, the Terminal MEO", () => {
     expect(screen.getByTestId("tab-market")).not.toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByTestId("tab-market"));
     await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(MARKET));
+    fireEvent.click(screen.getByRole("button", { name: "Ouvrir les modules" }));
     expect(screen.getByTestId("tab-market")).toHaveAttribute("aria-current", "page");
     expect(urls().some((u) => u.includes("/burn-in"))).toBe(false);
   });

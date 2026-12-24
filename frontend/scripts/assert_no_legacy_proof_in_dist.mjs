@@ -13,6 +13,7 @@ const MARKERS = [
   "Preuve de compatibilité · CryptoRadar historique",
   "Preuve de compatibilité · Microstructure", // 2026-12-08: Microstructure proof page label
   "footprint-panel",          // FootprintPanel-only test id (Microstructure left the application)
+  "MARKET_DEMO_FIXTURE_NOT_RUNTIME", // EX-MKT-04: Scanner Radar demo values (src/demo/marketDemo.ts)
 ];
 async function walk(dir) {
   const out = [];

@@ -56,15 +56,16 @@ try {
         await view.getByText(expectedError, { exact: true }).waitFor();
         assert((await view.innerText()).includes("INCONNU"), "Failure not explicit");
         assert(await page.getByTestId("microstructure-coverage").count() === 0, "Error fabricated coverage");
-        // Retirement: the old application address leads to the Terminal MEO and never
-        // reads the LMI source (an LMI failure cannot reach the Market domain).
+        // Retirement: the old application address leads to the EX-MKT-04 Microstructure screen,
+        // which never reads the LMI source (an LMI failure cannot reach the Market domain).
         const before = pageRequests.length;
         await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "networkidle" });
-        await page.waitForURL(/\/paper-live\/market$/);
-        assert(await page.getByTestId("market-panel").getAttribute("data-market-view") === "meo", "Retired LMI address not on the Terminal MEO");
-        assert(await page.getByRole("tab").count() === 0 && await page.getByTestId("microstructure-view").count() === 0, "Microstructure still in the application");
+        await page.waitForURL(/\/paper-live\/market\/microstructure\/BTC_USDT$/);
+        const market = page.getByTestId("microstructure");
+        await market.waitFor();
+        assert(await page.getByTestId("microstructure-view").count() === 0, "Retired LMI view still in the application");
         assert(!pageRequests.slice(before).includes("GET /api/operator/v1/market-microstructure"), "Market read the retired LMI source");
-        assert(!(await page.getByTestId("market-panel").innerText()).includes("MICROSTRUCTURE_MISSING"), "LMI failure leaked into Market");
+        assert(!(await market.innerText()).includes("MICROSTRUCTURE_MISSING"), "LMI failure leaked into Market");
         await page.goto(`${base}/legacy-proof/market-microstructure.html`, { waitUntil: "networkidle" });
         await view.getByText(expectedError, { exact: true }).waitFor();
       } else {

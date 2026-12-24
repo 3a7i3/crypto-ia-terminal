@@ -4,6 +4,7 @@ import { useOperatorSnapshot, type SnapshotState } from "../lib/snapshotClient";
 import type { OperatorSnapshot } from "../types";
 import { ModuleHeading } from "../components/ModuleHeading";
 import { ModeBadge } from "../components/ModeBadge";
+import { isMarketScreen } from "../market/paths";
 export interface PaperLiveOutletContext {
   snapshotState: SnapshotState;
   activeSnapshot: OperatorSnapshot | null;
@@ -41,7 +42,9 @@ const CanonicalOutlet: React.FC = () => {
 };
 export const PaperLiveShell: React.FC = () => {
   const { pathname } = useLocation();
-  // Old venues/flow bookmarks redirect to radar.
+  // EX-MKT-04 : le Scanner et Microstructure portent leur propre en-tête.
+  if (isMarketScreen(pathname)) return <div data-testid="paper-live-shell"><Outlet /></div>;
+  // Ici, « market » ne désigne plus que le diagnostic MEO (/meo et ses anciens liens).
   const key =
     pathname === "/paper-live/market" || pathname.startsWith("/paper-live/market/")
       ? "market"

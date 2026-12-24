@@ -1,6 +1,6 @@
-// Production-build proof: retired Market routes are silent and lead to the Terminal MEO.
-// 2026-12-08 (décision Mathieu): Marché = un seul bloc, le Terminal MEO ; Scanner et
-// Microstructure sont retirés de l'écran à leur tour (code gardé, ARCHIVE).
+// Production-build proof: old Market links land on the right view and only that view reads its sources.
+// EX-MKT-04 (2026-12-24, décision Mathieu): Marché = Scanner Radar + Microstructure ; le Terminal MEO
+// reste un diagnostic à /meo. Les anciennes sources retirées ne sont jamais relues.
 import { chromium } from "playwright";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -27,18 +27,28 @@ try {
       }
       const target = request.isNavigationRequest() ? path.join(root, "index.html") : path.resolve(root, "." + url.pathname);
       assert(target.startsWith(root + path.sep), "static path outside dist");
-      const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".webmanifest": "application/manifest+json" };
+      const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
       return route.fulfill({ status: 200, contentType: mime[path.extname(target)] || "application/octet-stream", body: await readFile(target) });
     });
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(String(e)));
-    for (const old of ["flow", "venues", "radar", "lmi", "meo"]) {
+    for (const [old, target, view] of [["flow", "/meo", "meo"], ["venues", "/meo", "meo"], ["meo", "/meo", "meo"],
+      ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/microstructure/BTC_USDT", "microstructure"]]) {
       requests.length = 0;
-      await page.goto(`${origin}/paper-live/market/${old}`);
-      await page.waitForURL(`${origin}/paper-live/market`);
-      await page.getByRole("heading", { name: "MEO" }).waitFor();
-      assert(await page.getByTestId("market-panel").getAttribute("data-market-view") === "meo", "Market is not the Terminal MEO");
-      assert(await page.getByRole("tab").count() === 0, "retired Market tab still visible");
+      await page.goto(`${origin}/paper-live/market${old && "/" + old}`);
+      await page.waitForURL(`${origin}/paper-live/market${target}`);
+      await page.getByTestId("market-panel").waitFor();
+      assert(await page.getByTestId("market-panel").getAttribute("data-market-view") === view, `${old}: wrong Market view`);
+      if (view === "meo") await page.getByRole("heading", { name: "MEO" }).waitFor();
+      else {
+        await page.waitForTimeout(150);
+        assert(await page.getByTestId("gap-bar").count() === 0 && await page.locator(".app-topbar").count() === 0, "common bars shown on the Market screen");
+        assert(await page.getByText("DÉMO", { exact: true }).count() === 0, "demo badge in production");
+        assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");
+        assert(requests.length === 0, `Market screen read ${requests.join(" ")}`);
+        assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === "rgb(7, 15, 30)", "Market is not dark");
+        await page.screenshot({ path: path.join(out, `${theme}-${width}-${view}.png`) });
+      }
       assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning|spot-radar|scanner-universe|market-microstructure/.test(u)), "retired source requested");
       assert(requests.every(u => u.startsWith("/api/operator/v1/meo/")), "Market read a non-MEO source");
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
@@ -46,6 +56,8 @@ try {
     await page.goto(`${origin}/paper-live/wallet`);
     // 2026-12-09 : /paper-live/wallet est de nouveau un domaine (Wallet), plus une redirection.
     await page.getByRole("heading", { name: "Wallet", exact: true }).waitFor();
+    assert(await page.locator("html").getAttribute("data-theme") === theme, "Market changed the application theme");
+    assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) !== "rgb(7, 15, 30)", "Market theme leaked");
     assert(errors.length === 0, `page errors: ${errors.join(" | ")}`);
     await page.screenshot({ path: path.join(out, `${theme}-${width}-wallet.png`), fullPage: true });
     await context.close();

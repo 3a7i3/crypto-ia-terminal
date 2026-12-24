@@ -165,19 +165,19 @@ try {
     const toggle = page.locator(".mobile-menu-toggle");
     if (await toggle.isVisible()) await toggle.click();
     await page.getByTestId("tab-market").first().click();
-    await page.getByTestId("market-workspace").waitFor();
-    await page.getByRole("heading", { name: "MEO" }).waitFor();
-    await page.screenshot({ path: `${out}/parcours-2-marche-meo.png` });
+    await page.getByTestId("scanner-radar").waitFor();
+    await page.screenshot({ path: `${out}/parcours-2-marche-scanner.png` });
     const noTab = await page.getByRole("tab", { name: "Microstructure" }).count() === 0;
     await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "load" });
-    await page.waitForURL(/\/paper-live\/market$/);
-    const meo = await page.getByTestId("market-panel").getAttribute("data-market-view") === "meo";
+    await page.waitForURL(/\/paper-live\/market\/microstructure\/BTC_USDT$/);
+    await page.getByTestId("microstructure").waitFor();
+    const noLmi = await page.getByTestId("microstructure-view").count() === 0;
     const noPanel = await page.getByTestId("footprint-panel").count() === 0;
     const noReplay = !requests.some((u) => u.includes(REPLAY));
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     const live = liveRequests(requests);
-    results.push({ viewport: vp.name, scenario: "marche-terminal-meo-sans-microstructure", ok: noTab && meo && noPanel && noReplay && fits && live.length === 0,
-      steps: { noTab, meo, noPanel, noReplay, fits }, url: page.url(), liveRequests: live });
+    results.push({ viewport: vp.name, scenario: "marche-scanner-sans-lmi", ok: noTab && noLmi && noPanel && noReplay && fits && live.length === 0,
+      steps: { noTab, noLmi, noPanel, noReplay, fits }, url: page.url(), liveRequests: live });
     await page.screenshot({ path: `${out}/parcours-3-lmi-retiree.png` });
     await page.close();
   }

@@ -5,6 +5,8 @@ import { GapTickerBar } from "../components/GapTickerBar";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
 import { HOME_PATH, MODULES } from "../lib/moduleNavigation";
+import { MarketFrame } from "../market/MarketFrame";
+import { isMarketScreen } from "../market/paths";
 
 export const AppFrame: React.FC = () => {
   useDisplayLayout();
@@ -25,6 +27,8 @@ export const AppFrame: React.FC = () => {
       (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
         pathname.endsWith("/decisions") || pathname.endsWith("/finance") || pathname.endsWith("/advisor-archive"))),
   );
+  // EX-MKT-04 : Marché prend tout l'écran avec son propre en-tête ; les autres pages gardent ce cadre.
+  if (isMarketScreen(pathname)) return <MarketFrame><Outlet /></MarketFrame>;
   return (
     <div
       className="app-frame operator-shell"

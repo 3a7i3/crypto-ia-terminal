@@ -14,8 +14,8 @@ for (const [key, file] of Object.entries({
   "research-lab":"N_research_publication", "research-strategies":"O_research_strategies",
   "runtime-service":"K_runtime_service", storage:"N_storage", events:"L_events",
 })) fixtures[key] = JSON.parse(await readFile(path.join(fixtureDir,file+".json"),"utf8"));
-// 2026-12-09 (simplification): /direction opens the Accueil (machine view); /paper-live/market stays the
-// Terminal MEO. Système shows the chain first; the old Advisor service card is folded in « Archives ». CryptoRadar historique is proven on the CI-only legacy
+// 2026-12-09 (simplification): /direction opens the Accueil (machine view); /paper-live/market is the
+// Scanner Radar (EX-MKT-04). Système shows the chain first; the old Advisor service card is folded in « Archives ». CryptoRadar historique is proven on the CI-only legacy
 // proof page; ModuleHome invariants are kept by ModuleHome.invariants.test.tsx.
 const routes = [
   ["home","/direction","home-view"], ["market","/paper-live/market","market-workspace"],
