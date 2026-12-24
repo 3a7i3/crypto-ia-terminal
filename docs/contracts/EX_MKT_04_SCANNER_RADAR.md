@@ -41,9 +41,24 @@ Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne v
    ajoute `served_ms` et `late`. Retard : 20 min après la fin de la fenêtre. Refus (503) : au-delà
    de 2 h, fichier absent, invalide, futur ou route non configurée.
 4. L'interface fait une seule lecture partagée, toutes les 30 s. Elle ignore une réponse plus ancienne
-   que celle affichée, montre au-dessus des cartes le quart d'heure observé et un avertissement si
-   des contrats n'ont pas été lus, date un prix de plus de 3 min et ne recalcule ni valeur ni ordre.
-   Elle ne bascule jamais vers la démo.
+   que celle affichée et ne recalcule ni valeur ni ordre. Elle ne bascule jamais vers la démo.
+
+## Affichage
+
+- **En haut** : actifs classés et analysés (`coverage.ranked`, `coverage.read`), période UTC, état de la lecture et
+  heure du prix le plus récent. Un avertissement s'ajoute si des contrats n'ont pas été lus.
+
+| État, du plus grave au plus léger | Condition |
+| --- | --- |
+| Lecture interrompue | la dernière lecture a échoué ; heure de la dernière réponse affichée |
+| Classement en retard | `late` : quart d'heure suivant absent 20 min après la fin de la période |
+| Prix indisponibles | aucun prix publié |
+| Prix anciens | prix le plus récent vieux de plus de 3 min à l'heure du serveur |
+| À jour | aucun des cas précédents |
+
+- **Carte** : `volume_usdt` abrégé ; un appui long montre la valeur publiée. Un prix de plus de 3 min porte son heure.
+- **Hors classement** : section repliée, nombre d'actifs par motif, filtre et recherche. L'ordre publié est gardé.
+- **Logos** : fichiers locaux relus un par un ([règle](../../frontend/src/market/assets/README.md)), sinon trois lettres.
 
 ## Limites
 

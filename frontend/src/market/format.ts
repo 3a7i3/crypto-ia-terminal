@@ -19,7 +19,7 @@ export function signedPct(value: number): string {
 /** Montant abrégé en milliers ou millions ; la valeur exacte reste dans l'infobulle. */
 export function shortAmount(value: number): string {
   const size = Math.abs(value);
-  const [scaled, unit] = size >= 999_950 ? [size / 1e6, NBSP + "M"] : size >= 1000 ? [size / 1e3, NBSP + "k"] : [size, ""];
+  const [scaled, unit] = size >= 999_500 ? [size / 1e6, NBSP + "M"] : size >= 1000 ? [size / 1e3, NBSP + "k"] : [size, ""];
   const digits = scaled >= 100 || Number.isInteger(Number(scaled.toFixed(1))) ? 0 : 1;
   return (value < 0 ? MINUS : "") + fixed(scaled, digits) + unit;
 }

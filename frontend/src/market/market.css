@@ -60,11 +60,12 @@ body:has(.mk-frame) .demo-banner { display: none; } /* le badge DÃ‰MO de l'en-tÃ
 .mk-settings input { width: 20px; height: 20px; accent-color: var(--mk-cyan); }
 .mk-frame .mk-settings a { color: var(--mk-cyan); }
 
-/* Cartes : 80 px environ */
+/* Cartes : 98 px environ, volume compris */
 .mk-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-top: 11px; }
 .mk-card { position: relative; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--mk-line); background: linear-gradient(180deg, #0f1c2e, #0c1829); }
 .mk-card[data-selected] { box-shadow: inset 0 0 0 1.8px var(--mk-cyan); }
 .mk-frame .mk-card-main { display: flex; flex-wrap: wrap; align-items: center; align-content: space-between; box-sizing: border-box; width: 100%; min-height: 78px; padding: 8px 40px 9px 13px; gap: 3px 12px; border-radius: 8px; }
+.mk-card-main { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .mk-logo { width: 33px; height: 33px; border-radius: 50%; display: block; }
 .mk-logo-text { display: grid; place-items: center; background: #33475f; color: #e4edf8; font-size: 10.5px; font-weight: 700; letter-spacing: -.3px; }
 .mk-pair { min-width: 82px; text-align: left; line-height: 1; }
@@ -81,6 +82,8 @@ body:has(.mk-frame) .demo-banner { display: none; } /* le badge DÃ‰MO de l'en-tÃ
 .mk-spark[data-dir="down"], .mk-change[data-dir="down"] { color: var(--mk-down); }
 .mk-spark[data-dir="flat"], .mk-muted { color: var(--mk-soft); }
 .mk-facts .mk-change { min-width: 53px; margin-left: 12px; padding: 0 11px 0 10px; border-inline: 1px solid var(--mk-line); font-weight: 560; text-align: center; white-space: nowrap; }
+.mk-volume { flex: 1 0 100%; color: var(--mk-soft); }
+.mk-volume b { margin-left: 4px; color: var(--mk-text); font-weight: 600; }
 .mk-observation { padding-left: 11px; letter-spacing: -.25px; }
 .mk-reason { flex: 1 0 calc(100% + 24px); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 8px; margin-right: -24px; font-size: 14px; line-height: 19px; font-weight: 500; color: var(--mk-amber); }
 .mk-frame .mk-card-open { position: absolute; right: 0; top: 0; display: grid; place-items: center; width: 44px; height: 44px; padding-right: 2px; box-sizing: border-box; border-radius: 8px; }
@@ -94,11 +97,29 @@ body:has(.mk-frame) .demo-banner { display: none; } /* le badge DÃ‰MO de l'en-tÃ
 .mk-frame .mk-cta:disabled { cursor: not-allowed; opacity: .62; }
 .mk-cta-reason { margin-top: 6px; text-align: center; font-size: 14px; color: var(--mk-soft); }
 .mk-frame .mk-more { box-sizing: border-box; width: calc(100% - 8px); min-height: 44px; margin: 8px 4px 0; border: 1px solid var(--mk-line); border-radius: 7px; background: var(--mk-card); font-size: 15px; text-align: center; }
-.mk-period { margin: 8px 8px 0; color: #d3e1ef; font-size: 14px; line-height: 20px; }
-.mk-period b { font-weight: 640; }
+.mk-fresh { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; margin: 9px 8px 0; color: #d3e1ef; font-size: 14px; line-height: 20px; }
+.mk-fresh p:nth-child(even) { text-align: right; }
+.mk-fresh b { font-weight: 640; color: var(--mk-text); }
+.mk-fresh-state { color: var(--mk-amber); font-weight: 560; }
+.mk-fresh-state::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+.mk-frame .mk-fresh-state[data-ok] { color: var(--mk-up); }
 .mk-partial { display: flex; align-items: center; gap: 10px; margin: 8px 4px 0; padding: 9px 12px; border: 1.3px solid var(--mk-amber); border-radius: 8px; background: #3a2c0a; color: #ffe2a0; font-size: 14px; line-height: 19px; }
 .mk-partial .mk-icon { flex: none; color: var(--mk-amber); }
 .mk-partial strong { display: block; color: #fff; }
+.mk-excluded { margin: 14px 4px 0; border: 1px solid var(--mk-line); border-radius: 8px; background: var(--mk-card); }
+.mk-frame .mk-excluded-head { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 100%; min-height: 48px; padding: 0 14px; font-size: 15.5px; font-weight: 640; }
+.mk-excluded-head[aria-expanded="true"] .mk-icon { rotate: 180deg; }
+.mk-excluded-body { padding: 0 14px 10px; }
+.mk-frame .mk-search { box-sizing: border-box; width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--mk-line); border-radius: 6px; background: var(--mk-bg); color: var(--mk-text); font: inherit; font-size: 16px; }
+.mk-search::placeholder { color: var(--mk-soft); opacity: 1; }
+.mk-reasons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mk-frame .mk-reasons button { min-height: 44px; padding: 0 11px; border: 1px solid var(--mk-line); border-radius: 7px; font-size: 14px; }
+.mk-frame .mk-reasons button[aria-pressed="true"] { border-color: var(--mk-cyan); color: var(--mk-cyan); }
+.mk-reasons b { margin-left: 5px; font-weight: 640; }
+.mk-out { margin-top: 10px; }
+.mk-frame .mk-out a { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; border-top: 1px solid var(--mk-rule); font-size: 15px; }
+.mk-frame .mk-out span { color: var(--mk-amber); font-size: 14px; }
+.mk-excluded .mk-more { width: 100%; margin-inline: 0; }
 .mk-state { margin: 14px 8px; font-size: 15px; color: #c9d8ea; }
 .mk-state strong { display: block; margin-bottom: 4px; color: var(--mk-text); font-size: 16px; }
 .mk-interrupted { display: flex; align-items: center; gap: 8px; margin: 10px 8px 0; color: var(--mk-amber); font-size: 14px; font-weight: 500; }
@@ -165,3 +186,4 @@ body:has(.mk-frame) .demo-banner { display: none; } /* le badge DÃ‰MO de l'en-tÃ
 .mk-module.active { background: var(--mk-panel); color: var(--mk-cyan); }
 .mk-frame .mk-module-secondary { margin-top: 6px; border-top: 1px solid var(--mk-rule); border-radius: 0; font-size: 15px; color: var(--mk-soft); }
 @media (max-width: 371px) { .mk-spark { width: 62px; } }
+@media (max-width: 300px) { .mk-tabs { gap: 8px; } }

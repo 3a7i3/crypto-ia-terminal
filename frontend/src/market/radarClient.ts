@@ -75,15 +75,14 @@ export function createRadarStore() {
       if (id < answered || (held && doc.generated_ms < held.doc.generated_ms)) return;
       answered = id;
       held = { doc, receivedAt: Date.now() };
-      publish({ kind: "ready", doc, asOf: doc.served_ms,
-        ...(doc.late && { interrupted: `Classement arrêté à ${utcTime(doc.window.end_ms)} UTC` }) });
+      publish({ kind: "ready", doc, asOf: doc.served_ms, late: doc.late });
     } catch (error) {
       if (id < answered) return;
       answered = id;
       const code = error instanceof RadarError ? error.code : "NETWORK";
       const asOf = held ? held.doc.served_ms + Date.now() - held.receivedAt : 0;
       if (!held || code === "RADAR_TOO_OLD" || asOf - held.doc.window.end_ms > REFUSE_AFTER_MS) { held = null; publish(unavailable(code)); }
-      else publish({ kind: "ready", doc: held.doc, asOf, interrupted: `Lecture interrompue · dernière à ${utcTime(held.doc.served_ms)} UTC` });
+      else publish({ kind: "ready", doc: held.doc, asOf, late: held.doc.late, interrupted: `dernière à ${utcTime(held.doc.served_ms)}` });
     } finally { clearTimeout(timeout); }
   };
   const visible = () => { if (document.visibilityState === "visible") void refresh(); };
