@@ -31,8 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from trade_analysis.lmi_engine import LMIEngine
-from trade_analysis.models import PressureField
+from trade_analysis.lmi_engine import LMIEngine, without_liquidity
+from trade_analysis.models import LMI_CONTRACT, PressureField
 from trade_analysis.recorder import LMIRecorder
 from trade_analysis.selection import SymbolSelector
 
@@ -42,7 +42,9 @@ STALE_MS = 15_000
 
 def _resolve_live_state_file() -> Path:
     """Résolu à chaque appel — injectable par env, testable, jamais figé."""
-    return Path(os.getenv("LMI_DIR", "databases/trade_analysis")) / "lmi_live_state.json"
+    return (
+        Path(os.getenv("LMI_DIR", "databases/trade_analysis")) / "lmi_live_state.json"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -81,13 +83,33 @@ class LiveStateStore:
         # main une fois. Dès que la population streamable a été initialisée,
         # seule cette population peut alimenter l'état courant. ``None`` garde
         # la compatibilité des tests/dev qui injectent des états avant watchlist.
-        if (
-            self.stream_watchlist is not None
-            and pf.symbol not in self.stream_watchlist
-        ):
+        if self.stream_watchlist is not None and pf.symbol not in self.stream_watchlist:
             return
         self._states[pf.symbol] = pf.as_dict()
         self._event_count += 1
+
+    def invalidate(self, symbol: str, reason: str) -> None:
+        """
+        Le carnet n'est plus fiable : l'etat deja publie qui en dependait est
+        retire sans attendre la transaction suivante. "quiet" ne depend que du
+        volume et reste.
+        """
+        state = self._states.get(symbol)
+        if state is None or state.get("liquidity") is None:
+            return
+        update = {
+            "liquidity": None,
+            "liquidity_status": "UNAVAILABLE",
+            "liquidity_reason": reason,
+            "liquidity_age_ms": None,
+        }
+        quiet = state.get("state") == "quiet"
+        update["assessment"] = without_liquidity(
+            state.get("assessment", {}), reason, quiet
+        )
+        if not quiet:
+            update.update(state=None, state_confidence=None)
+        self._states[symbol] = {**state, **update}
 
     def set_watchlist(
         self,
@@ -172,6 +194,7 @@ class LiveStateStore:
             }
 
         return {
+            "contract": LMI_CONTRACT,
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "exchange": self.exchange,
             "watchlist": requested,
@@ -304,6 +327,7 @@ class Observatory:
 
         engine = LMIEngine(symbol=symbol)
         self._engines[symbol] = engine
+        engine.on_break(lambda reason: self.store.invalidate(symbol, reason))
         stream = MultiExchangeStream()
         stream.add_connector(self._make_connector())
 
@@ -316,6 +340,8 @@ class Observatory:
             raise
         except Exception as exc:  # pragma: no cover - resilience live
             print(f"[Observatory] {symbol} stream error: {exc}")
+        finally:
+            self.store.invalidate(symbol, "STREAM_ENDED")
 
     async def _restart_dead_tasks(self) -> None:
         """Relance les tasks terminées pour les symboles encore dans la watchlist.

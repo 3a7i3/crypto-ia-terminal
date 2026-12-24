@@ -266,6 +266,8 @@ def liquidity_score(
     )
 
     imb = book.imbalance(cfg.imbalance_levels)
+    if imb is None:
+        return _empty_snapshot(book, cfg)
 
     tightness = math.exp(-max(spread_bps, 0.0) / max(cfg.k_tight_bps, 1e-9))
     depth = min(depth_usd / max(cfg.depth_ref_usd, 1e-9), 1.0)

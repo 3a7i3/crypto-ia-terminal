@@ -45,10 +45,10 @@ class DepthProfile:
     ask_volumes: list[float]  # volume cumulatif USDT par niveau (ask)
     total_bid_usd: float
     total_ask_usd: float
-    imbalance: float  # (bid - ask) / (bid + ask)
+    imbalance: Optional[float]  # (bid - ask) / (bid + ask), None si un cote manque
 
 
-def imbalance(book: NormalizedOrderBook, levels: int = 5) -> float:
+def imbalance(book: NormalizedOrderBook, levels: int = 5) -> Optional[float]:
     """
     Desequilibre du carnet : (bid_depth - ask_depth) / (bid_depth + ask_depth).
     Range [-1, +1] : +1 = acheteurs dominant, -1 = vendeurs dominant.
@@ -103,7 +103,7 @@ def depth_profile(book: NormalizedOrderBook, levels: int = 10) -> DepthProfile:
     total_b = bid_vols[-1] if bid_vols else 0.0
     total_a = ask_vols[-1] if ask_vols else 0.0
     total = total_b + total_a
-    imb = (total_b - total_a) / total if total > 0 else 0.0
+    imb = (total_b - total_a) / total if total_b > 0 and total_a > 0 else None
     return DepthProfile(
         bid_volumes=bid_vols,
         ask_volumes=ask_vols,
@@ -150,7 +150,7 @@ def wall_detection(
 def book_pressure(
     book: NormalizedOrderBook,
     pct_range: float = 0.5,
-) -> dict[str, float]:
+) -> dict[str, Optional[float]]:
     """
     Volume en USDT dans les X% autour du mid price.
     pct_range=0.5 -> considera les niveaux a moins de 0.5% du mid.
@@ -160,17 +160,17 @@ def book_pressure(
     """
     mid = book.mid_price
     if not mid:
-        return {"bid_usd": 0.0, "ask_usd": 0.0, "imbalance": 0.0}
+        return {"bid_usd": None, "ask_usd": None, "imbalance": None}
 
     threshold = mid * pct_range / 100.0
     bid_usd = sum(p * s for p, s in book.bids if p >= mid - threshold)
     ask_usd = sum(p * s for p, s in book.asks if p <= mid + threshold)
     total = bid_usd + ask_usd
-    imb = (bid_usd - ask_usd) / total if total > 0 else 0.0
+    imb = (bid_usd - ask_usd) / total if total > 0 else None
     return {"bid_usd": bid_usd, "ask_usd": ask_usd, "imbalance": imb}
 
 
-def skew(book: NormalizedOrderBook, levels: int = 5) -> float:
+def skew(book: NormalizedOrderBook, levels: int = 5) -> Optional[float]:
     """
     Ratio bid_depth / ask_depth.
     >1.0 : bid dominant (acheteurs), <1.0 : ask dominant (vendeurs).
@@ -178,14 +178,14 @@ def skew(book: NormalizedOrderBook, levels: int = 5) -> float:
     b = book.bid_depth(levels)
     a = book.ask_depth(levels)
     if a == 0:
-        return float("inf") if b > 0 else 1.0
+        return float("inf") if b > 0 else None
     return b / a
 
 
-def features_vector(book: NormalizedOrderBook) -> dict[str, float]:
+def features_vector(book: NormalizedOrderBook) -> dict[str, Optional[float]]:
     """
     Vecteur de features complet du book pour le ML.
-    Retourne un dict de floats directement utilisables comme features.
+    Retourne un dict de floats ; None quand la mesure n'existe pas (cote vide).
     """
     sp = spread_metrics(book)
     dp5 = depth_profile(book, 5)
@@ -197,8 +197,8 @@ def features_vector(book: NormalizedOrderBook) -> dict[str, float]:
         "imbalance_5": imbalance(book, 5),
         "imbalance_10": imbalance(book, 10),
         "skew_5": skew(book, 5),
-        "spread_bps": book.spread_bps or 0.0,
-        "weighted_mid": weighted_mid(book, 5) or 0.0,
+        "spread_bps": book.spread_bps,
+        "weighted_mid": weighted_mid(book, 5),
         "bid_depth_5_usd": dp5.total_bid_usd,
         "ask_depth_5_usd": dp5.total_ask_usd,
         "bid_depth_10_usd": dp10.total_bid_usd,
