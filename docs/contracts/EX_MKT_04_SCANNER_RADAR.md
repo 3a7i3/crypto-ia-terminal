@@ -38,6 +38,12 @@ Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne v
    9 par seconde au plus. Sinon elle lit seulement les prix, en un appel.
 2. Un seul fichier d'environ 160 Ko, remplacé d'un bloc. Aucune archive : après un arrêt, la passe
    suivante reconstruit tout. Une passe en échec sort en erreur et laisse le fichier précédent.
+   **Une seule passe à la fois.** La passe complète dépasse une minute. Un verrou du noyau est pris sur le fichier
+   publié (`.FICHIER.lock`) et sur le dossier des bougies (`.lock`), avant de relire l'état précédent. Un lancement
+   qui trouve une passe en cours s'arrête aussitôt : aucun appel, aucune écriture, `RADAR_PASS_SKIPPED`, code 0. Il
+   n'est pas mis en attente ; le lancement suivant reprend. Le noyau rend le verrou même après un arrêt brutal, et la
+   commande est tuée à 300 s, pour qu'une réponse sans fin ne bloque pas les suivantes. Les fichiers de verrou
+   restent en place : ne pas les supprimer.
 3. `GET /api/operator/v1/market/scanner-radar` lit `OPERATOR_SCANNER_RADAR_PATH`, valide le contrat et
    ajoute `served_ms` et `late`. Retard : 20 min après la fin de la fenêtre. Refus (503) : au-delà
    de 2 h, fichier absent, invalide, futur ou route non configurée.
@@ -79,4 +85,8 @@ Ce seuil de 3 min convient à l'observation. Il est à réévaluer avant tout us
 - MEXC ouvre chaque bougie à la clôture précédente : la variation part donc de cette clôture.
 - L'étiquette TradFi vient de MEXC et n'est pas vérifiée ailleurs.
 - Le Spot, et un classement sur 5 min ou 1 h, ne sont pas branchés. Bougies : [contrat séparé](EX_MKT_04_BOUGIES.md).
+- Le verrou vaut pour une machine et pour les mêmes destinations. Deux collecteurs vers des sorties différentes
+  s'additionneraient chez MEXC : n'en installer qu'un.
+- Cadence conseillée : une passe par minute, à la seconde 20, juste après le délai de clôture du quart d'heure. Une
+  passe de 120 s au plus garde bougies et prix sous leur limite de 3 min ; au-delà, l'écran affiche le retard.
 - À décider avant installation : compte et unité systemd, supervision, place sur le VPS.

@@ -2,6 +2,11 @@
 
 import copy
 import json
+import os
+import runpy
+import signal
+import subprocess
+import sys
 import threading
 from decimal import Decimal as D
 
@@ -391,6 +396,104 @@ def test_client_paces_retries_once_and_stops_at_its_budget():
     with pytest.raises(TimeoutError):
         client.data("x")
     assert len(calls) == 2
+
+
+def one_pass(tmp_path, monkeypatch, *more):
+    """Une passe complète par ``main`` ; renvoie le code et les appels faits à MEXC."""
+    mexc = Mexc(BTC_USDT=480_000)
+    monkeypatch.setattr(collect.time, "time_ns", lambda: NOW * 1_000_000)
+    client = collect.Client(get=mexc, clock=lambda: 0.0, sleep=lambda _: None)
+    return collect.main(["--output", str(tmp_path / "radar.json"), *more], client=client), mexc.calls
+
+
+def free(path) -> bool:
+    try:
+        os.close(collect._lock(path))
+        return True
+    except collect.PassRunning:
+        return False
+
+
+@pytest.mark.parametrize("busy", ["radar", "candles"])
+def test_a_second_pass_stops_before_any_call_or_write(tmp_path, monkeypatch, capsys, busy):
+    monkeypatch.setattr(collect.bars_collect, "publish", lambda *_: {"written": 0, "failed": []})
+    folder = tmp_path / "bougies"
+    folder.mkdir()
+    (tmp_path / "radar.json").write_text("ancien")
+    locks = {"radar": tmp_path / ".radar.json.lock", "candles": folder / ".lock"}
+    held = collect._lock(locks[busy])
+    opened = len(os.listdir("/proc/self/fd"))
+    try:
+        assert one_pass(tmp_path, monkeypatch, "--candles", str(folder)) == (0, [])
+        assert len(os.listdir("/proc/self/fd")) == opened
+        assert (tmp_path / "radar.json").read_text() == "ancien"
+        assert "RADAR_PASS_SKIPPED" in capsys.readouterr().err
+        assert free(locks["radar"]) == (busy != "radar")  # le premier verrou pris est rendu
+    finally:
+        os.close(held)
+    code, calls = one_pass(tmp_path, monkeypatch, "--candles", str(folder))
+    assert code == 0 and calls and all(free(path) for path in locks.values())
+
+
+def test_the_lock_is_released_after_a_failed_or_broken_pass(tmp_path, monkeypatch):
+    lock = tmp_path / ".radar.json.lock"
+
+    def refuse(error):
+        def run(*_):
+            assert not free(lock)
+            raise error
+
+        return run
+
+    monkeypatch.setattr(collect, "run_pass", refuse(collect.PassFailed("panne")))
+    assert one_pass(tmp_path, monkeypatch)[0] == 1 and free(lock)
+    monkeypatch.setattr(collect, "run_pass", refuse(ZeroDivisionError()))
+    with pytest.raises(ZeroDivisionError):
+        one_pass(tmp_path, monkeypatch)
+    assert free(lock)
+
+
+def test_the_previous_file_is_read_under_the_lock(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(collect, "load", lambda path: seen.append(free(tmp_path / ".radar.json.lock")))
+    one_pass(tmp_path, monkeypatch)
+    assert seen == [False]
+
+
+def test_a_killed_pass_does_not_block_the_next_one(tmp_path):
+    lock = tmp_path / ".radar.json.lock"
+    code = (
+        "import sys, time; from pathlib import Path; from observability.scanner_radar import collect;"
+        "fd = collect._lock(Path(sys.argv[1])); print('pris', flush=True); time.sleep(60)"
+    )
+    child = subprocess.Popen([sys.executable, "-c", code, str(lock)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline() == "pris\n"
+        assert not free(lock)
+    finally:
+        child.kill()
+        child.communicate()
+    assert lock.exists() and free(lock)
+
+
+def test_an_unusable_lock_stops_the_pass_instead_of_running_unprotected(tmp_path, monkeypatch):
+    (tmp_path / ".radar.json.lock").symlink_to(tmp_path / "ailleurs")
+    monkeypatch.setattr(collect, "_run", lambda *_: pytest.fail("passe sans verrou"))
+    with pytest.raises(OSError):
+        one_pass(tmp_path, monkeypatch)
+    assert not (tmp_path / "ailleurs").exists()
+
+
+def test_the_command_has_a_hard_stop_beyond_the_pass_budget(monkeypatch):
+    alarms = []
+    monkeypatch.setattr(signal, "signal", lambda *a: alarms.append(a))
+    monkeypatch.setattr(signal, "alarm", alarms.append)
+    monkeypatch.setattr(sys, "argv", ["collect", "--help"])
+    monkeypatch.delitem(sys.modules, "observability.scanner_radar.collect")
+    with pytest.raises(SystemExit):
+        runpy.run_module("observability.scanner_radar.collect", run_name="__main__")
+    assert alarms == [(signal.SIGALRM, signal.SIG_DFL), collect.HARD_STOP_S]
+    assert collect.HARD_STOP_S > collect.PASS_BUDGET_S + 2 * collect.TIMEOUT_S
 
 
 def test_write_is_atomic_and_bounded(tmp_path, monkeypatch):
