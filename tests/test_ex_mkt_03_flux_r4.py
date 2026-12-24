@@ -830,6 +830,33 @@ def test_gpt14_une_perte_couvre_jusqu_a_la_derniere_transaction():
     assert engine._measures[-1].doubts == ("TRADE_LOSS",)
 
 
+@pytest.mark.parametrize("opened", ["A", "B"])
+@pytest.mark.parametrize(
+    "refusal, tainted",
+    [
+        (lost(-4_800, "B", received_ms=H + 210), True),
+        (lost(-4_801, "B", received_ms=H + 210), False),
+        (lost(200, "B", received_ms=H + 210), True),
+        (lost(201, "B", received_ms=H + 210), False),
+        (lost(150, "B", undated=True, received_ms=H + 210), True),
+        (lost(150, "A", received_ms=H + 210), False),
+        (lost(150, "A", undated=True, received_ms=H + 210), False),
+    ],
+)
+def test_gpt14_un_refus_appris_apres_la_mesure_la_marque(opened, refusal, tainted):
+    """Que sa session soit ouverte ou non, elle n'est plus publiee sans doute."""
+    engine, _ = lmi([on(0, opened), *pair(200), refusal])
+    assert engine._measures[-1].doubts == (tuple(LOST) if tainted else ())
+
+
+def test_gpt14_les_doutes_appris_apres_la_mesure_s_ajoutent():
+    items = [on(0, "B"), on(250, "B"), lost(100, "B"), *pair(200)]
+    engine, _ = lmi([*items, late(150, 260, session_id="B")])
+    assert engine._measures[-1].doubts == ("LATE_TRADES", *LOST)
+    feed(engine, [_loss("")])
+    assert engine._measures[-1].doubts == ("LATE_TRADES", "TRADE_LOSS", *LOST)
+
+
 def test_gpt14_deux_refus_en_attente_restent_dits():
     """Le plus recent, posterieur au carnet, ne cache pas le premier."""
     items = [on(0, "A"), lost(100, "B"), lost(400, "B"), *pair(300)]

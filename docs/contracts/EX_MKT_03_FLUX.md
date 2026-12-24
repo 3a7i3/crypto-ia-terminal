@@ -148,7 +148,8 @@ se compte depuis le carnet : une exécution se périme même si aucune transacti
 gardées 5 s de plus, pour les carnets reçus après elles. Celles qui manquent, après un changement de marché ou pour un carnet
 encore plus en retard, sont dites (`EXECUTIONS_FORGOTTEN`) et retirent tout état.
 
-Les doutes sur les exécutions suivent la même règle : leur marché, leur durée. Une perte sans session connue touche tout
+Les doutes sur les exécutions suivent la même règle : leur marché, leur durée. Appris après une mesure qu'ils touchent, ils la
+marquent aussi : elle n'est plus publiée sans eux. Une perte sans session connue touche tout
 marché. Sans heure source, un doute date du premier carnet de son marché qui le suit. Un doute ancien, ou d'un autre marché,
 ne garde que sa première et sa dernière heure par motif : il peut couvrir un peu trop, jamais trop peu. Au plus 64 marchés
 gardent leur nom ; au-delà, le doute du plus ancien touche tout marché, jusqu'à sa péremption.
@@ -174,7 +175,7 @@ transactions comptées sont retenues par identifiant, le temps de la plus longue
 la mémoire et ne change le sort d'aucune autre. Refusée et d'un autre marché ou d'une autre session, elle ne ferme pas les
 fenêtres en cours : son doute attend l'ouverture de son propre marché et n'en touche aucun autre. Il y sert une seule fois
 aux volumes, s'il est encore dans la fenêtre ; sans heure source, il prend l'heure de cette ouverture. Les carnets de son
-marché, eux, en tiennent compte dès sa réception. Au plus 64 marchés attendent ; au-delà, le doute du plus ancien perd son nom et touche les ouvertures
+marché, eux, en tiennent compte dès sa réception, comme les mesures déjà prises. Au plus 64 marchés attendent ; au-delà, le doute du plus ancien perd son nom et touche les ouvertures
 suivantes jusqu'à sa péremption, au plus une fenêtre après la première. Un carnet sans provenance (`UNKNOWN`) laisse un état, jamais qualifié. Sortie versionnée `lmi/2`.
 
 ## 7. Rejeu

@@ -20,7 +20,7 @@ Strictement passif (ADR-0007) — aucune influence sur les decisions.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import AsyncGenerator, Callable, Iterator, Optional, Union
 
 from market_data.models import (
@@ -283,7 +283,7 @@ class LMIEngine:
             return
         # Une refusee n'ouvre ni ne ferme aucun marche : son doute attend le sien.
         # Les carnets de ce marche, eux, peuvent deja etre la.
-        self._liquidity.on_doubt(ts, [reason], identity)
+        self._doubt_executions(identity, ts, reason)
         waiting = self._elsewhere.pop(identity, {})
         self._keep_latest(waiting, (reason, ts is None), ts)
         self._elsewhere[identity] = waiting  # le plus recent en dernier
@@ -339,7 +339,22 @@ class LMIEngine:
         self._log.note(reasons, max(known, default=None))
         if ts is None and last is not None:
             self._liquidity.on_doubt(last, reasons, market)
+        self._doubt_executions(market, ts, *reasons)
+
+    def _doubt_executions(
+        self, market: Optional[tuple], ts: Optional[int], *reasons: str
+    ) -> None:
+        """Doute sur une execution, pour les carnets a venir et les mesures prises."""
         self._liquidity.on_doubt(ts, reasons, market)
+        window = self._liquidity.trade_window_ms
+        for rank, measure in enumerate(self._measures):
+            if (
+                isinstance(measure, LiquidityDynamics)
+                and market in (None, measure.identity)
+                and (ts is None or 0 <= measure.timestamp_ms - ts <= window)
+            ):
+                doubts = tuple(sorted({*measure.doubts, *reasons}))
+                self._measures[rank] = replace(measure, doubts=doubts)
 
     @property
     def _horizon_ms(self) -> int:
@@ -365,7 +380,7 @@ class LMIEngine:
             return False
         self._skipped_trades += 1
         self._log.note(["LATE_TRADES"], ts)
-        self._liquidity.on_doubt(ts, ["LATE_TRADES"], self._market)
+        self._doubt_executions(self._market, ts, "LATE_TRADES")
         return True
 
     def _remember(self, trade: NormalizedTrade) -> None:
