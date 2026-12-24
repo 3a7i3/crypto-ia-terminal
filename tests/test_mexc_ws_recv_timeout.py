@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -58,6 +59,12 @@ _SNAPSHOT = {
     "version": 10,
     "timestamp": 1_788_000_000_000,
 }
+
+
+def _slow_depth(*_args, **_kwargs) -> dict:
+    """Instantane qui n'arrive qu'apres la fin du test, sans reseau."""
+    time.sleep(0.5)
+    return _SNAPSHOT
 
 
 class _FakeWS:
@@ -156,6 +163,7 @@ async def test_stream_orderbook_recv_timeout_terminates_cleanly():
     with (
         patch("market_data.connectors.mexc._RECV_TIMEOUT_S", 0.1),
         patch("websockets.connect", return_value=ws),
+        patch.object(conn, "_fetch_depth", side_effect=_slow_depth),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
         books = []
@@ -331,6 +339,7 @@ async def test_stream_orderbook_cancellation_propagates():
     with (
         patch("market_data.connectors.mexc._RECV_TIMEOUT_S", 10.0),
         patch("websockets.connect", return_value=ws),
+        patch.object(conn, "_fetch_depth", side_effect=_slow_depth),
         patch.object(conn, "_ensure_contract_sizes"),
     ):
         async def _run():

@@ -857,6 +857,15 @@ def test_gpt14_les_doutes_appris_apres_la_mesure_s_ajoutent():
     assert engine._measures[-1].doubts == ("LATE_TRADES", "TRADE_LOSS", *LOST)
 
 
+def test_gpt14_un_defaut_de_collecte_touche_encore_la_liquidite():
+    """Sans doute sur une execution, l'ordre de reception casse suffit."""
+    items = [on(0, "B"), *pair(200), on(250, "B", received_ms=H + 100)]
+    engine, _ = lmi(items)
+    assert engine._measures[-1].doubts == ()
+    found = seen(items, 300)[1]
+    assert found["reasons"] == ["RECEPTION_ORDER_BROKEN"]
+
+
 def test_gpt14_deux_refus_en_attente_restent_dits():
     """Le plus recent, posterieur au carnet, ne cache pas le premier."""
     items = [on(0, "A"), lost(100, "B"), lost(400, "B"), *pair(300)]
