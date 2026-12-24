@@ -13,12 +13,16 @@ export interface PerpCandle {
   close: number;
   amount_usdt: number | null;
   closed: boolean;
+  /** Valeurs publiées, chiffre pour chiffre ; les nombres ne servent qu'au dessin. */
+  text?: { open: string; high: string; low: string; close: string; amount: string };
 }
 export type Side = "buy" | "sell";
 export type Sourced<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 export interface CandleBlock {
   rows: PerpCandle[];
+  /** Pas des bougies : une bougie absente laisse alors un vide à sa place. */
+  step_ms?: number;
   /** Repères horaires imposés par la source ; absents, ils sont calculés depuis `open_ms`. */
   ticks?: { index: number; label: string }[];
   /** Vrai seulement si la couleur du volume vient du côté agresseur des transactions. */
@@ -40,4 +44,4 @@ export interface MicroDoc {
 export type MicroState =
   | { kind: "loading" }
   | { kind: "unavailable"; title: string; detail: string }
-  | { kind: "ready"; doc: MicroDoc };
+  | { kind: "ready"; doc: MicroDoc; freshness?: { read_ms: number; late: boolean; interrupted: boolean } };

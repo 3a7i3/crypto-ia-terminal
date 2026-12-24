@@ -1,6 +1,8 @@
 """Une passe bornée de lecture publique MEXC, puis remplacement atomique d'un seul fichier.
 
-Usage : ``python -m observability.scanner_radar.collect --output FICHIER`` (une fois par minute).
+Usage : ``python -m observability.scanner_radar.collect --output FICHIER [--candles DOSSIER]``, une fois
+par minute. ``--candles`` publie aussi les bougies des actifs classés, avant le classement : la passe longue
+du quart d'heure ne les retarde donc pas.
 La passe relit tous les volumes quand un quart d'heure vient de fermer ; sinon elle ne lit que les
 prix et les contrats restés en panne. Aucune clé, aucun ordre, aucune archive : après un arrêt, la
 passe suivante reconstruit tout depuis MEXC.
@@ -20,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 
-from . import compute
+from . import bars_collect, compute
 from .contract import MAX_BYTES, REFERENCE_WINDOWS, SYMBOL, ContractError, validate
 
 BASE = "https://contract.mexc.com/api/v1/contract/"
@@ -152,9 +154,9 @@ def load(path: Path) -> dict | None:
         return None
 
 
-def write(path: Path, doc: dict) -> None:
+def write(path: Path, doc: dict, limit: int | None = None) -> None:
     raw = (json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
-    if len(raw) > MAX_BYTES:
+    if len(raw) > (limit or MAX_BYTES):
         raise ContractError("doc.size")
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".radar-", suffix=".json")
     try:
@@ -169,17 +171,41 @@ def write(path: Path, doc: dict) -> None:
         raise
 
 
-def main(argv=None) -> int:
+def ranked(doc: dict | None) -> set:
+    return {r["symbol"] for r in doc["rows"] if r["status"] == "RANKED"} if doc else set()
+
+
+def main(argv=None, client: Client | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True)
-    path = parser.parse_args(argv).output
+    parser.add_argument("--candles", type=Path, help="dossier existant, un fichier par actif classé")
+    args = parser.parse_args(argv)
+    client, previous = client or Client(), load(args.output)
+    failed: list = []
+
+    def candles(symbols: set) -> int:
+        if args.candles is None:
+            return 0
+        done = bars_collect.publish(client, args.candles, symbols, write, WORKERS, CLOCK_TOLERANCE_MS)
+        failed.extend(done["failed"])
+        return done["written"]
+
+    written = candles(ranked(previous))
     try:
-        doc = run_pass(Client(), load(path))
+        doc = run_pass(client, previous)
     except PassFailed as exc:
         print(f"RADAR_PASS_FAILED {exc}", file=sys.stderr)
         return 1
-    write(path, doc)
-    print(json.dumps({"window_end_ms": doc["window"]["end_ms"], **doc["coverage"]}))
+    write(args.output, doc)
+    summary = {"window_end_ms": doc["window"]["end_ms"], **doc["coverage"]}
+    if args.candles is not None:
+        written += candles(ranked(doc) - ranked(previous))
+        bars_collect.prune(args.candles, ranked(doc), time.time_ns() // 1_000_000)
+        summary.update(candles_written=written, candles_failed=failed)
+    print(json.dumps(summary))
+    if failed and not written:
+        print("CANDLES_PASS_FAILED", file=sys.stderr)
+        return 1
     return 0
 
 

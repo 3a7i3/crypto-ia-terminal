@@ -33,6 +33,7 @@ Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne v
 ## Chaîne
 
 1. `python -m observability.scanner_radar.collect --output FICHIER`, prévu une fois par minute.
+   Avec `--candles DOSSIER`, la passe publie aussi les [bougies](EX_MKT_04_BOUGIES.md) des actifs classés.
    Après un quart d'heure clos (délai de 15 s), la passe relit tout : environ 600 appels publics,
    9 par seconde au plus. Sinon elle lit seulement les prix, en un appel.
 2. Un seul fichier d'environ 160 Ko, remplacé d'un bloc. Aucune archive : après un arrêt, la passe
@@ -77,5 +78,5 @@ Ce seuil de 3 min convient à l'observation. Il est à réévaluer avant tout us
 - L'effet horaire n'est pas corrigé : à une heure creuse, beaucoup de multiples sont sous ×1.
 - MEXC ouvre chaque bougie à la clôture précédente : la variation part donc de cette clôture.
 - L'étiquette TradFi vient de MEXC et n'est pas vérifiée ailleurs.
-- Microstructure, 5 min, 1 h et Spot ne sont pas branchés.
+- Le Spot, et un classement sur 5 min ou 1 h, ne sont pas branchés. Bougies : [contrat séparé](EX_MKT_04_BOUGIES.md).
 - À décider avant installation : compte et unité systemd, supervision, place sur le VPS.

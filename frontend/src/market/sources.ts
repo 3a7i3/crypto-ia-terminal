@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { useLiveMicro } from "./candlesClient";
 import type { Interval, MicroState } from "./microContract";
 import { useLiveRadar } from "./radarClient";
 import type { RadarState } from "./radarContract";
@@ -15,16 +16,11 @@ export interface MarketSources {
   useMicro: (symbol: string, interval: Interval) => MicroState;
 }
 
-const MICRO_PENDING: MicroState = {
-  kind: "unavailable",
-  title: "Microstructure pas encore branchée",
-  detail: "Les bougies et les transactions de ce contrat ne sont pas encore publiées par l’application.",
-};
 export const LIVE_SOURCES: MarketSources = {
   demo: false,
   initialPair: null,
   useRadar: useLiveRadar,
-  useMicro: () => MICRO_PENDING,
+  useMicro: useLiveMicro,
 };
 export const MarketSourcesContext = createContext<MarketSources>(LIVE_SOURCES);
 export const useMarketSources = () => useContext(MarketSourcesContext);
