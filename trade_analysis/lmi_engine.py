@@ -20,7 +20,7 @@ Strictement passif (ADR-0007) — aucune influence sur les decisions.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import AsyncGenerator, Callable, Iterator, Optional, Union
 
 from market_data.models import (
@@ -43,7 +43,7 @@ from market_data.quality import (
     unavailable,
 )
 from trade_analysis.flow_analyzer import FlowAnalyzer
-from trade_analysis.liquidity_tracker import LiquidityTracker
+from trade_analysis.liquidity_tracker import FORGOTTEN, LiquidityTracker
 from trade_analysis.market_state import classify_state
 from trade_analysis.models import (
     AggressiveFlow,
@@ -64,6 +64,7 @@ _MEASURES = 512  # mesures gardees pour un repli, toutes plus jeunes que 5 s
 _NO_STATE = frozenset(
     {
         "CONVERSION_CONTRADICTION",
+        FORGOTTEN,
         "LATE_TRADES",
         "TRADE_CONVERSION_DEGRADED",
         "TRADE_PRECISION_LOSS",
@@ -163,7 +164,9 @@ class LMIEngine:
             large_order_usd=large_order_usd,
             snapshot_interval_ms=snapshot_interval_ms,
         )
-        self._liquidity = LiquidityTracker(levels=book_levels)
+        self._liquidity = LiquidityTracker(
+            levels=book_levels, book_delay_ms=MAX_LIQUIDITY_AGE_MS
+        )
         self._resistance = ResistanceMeter(
             window_ms=resistance_window_ms,
             snapshot_interval_ms=snapshot_interval_ms,
@@ -279,6 +282,8 @@ class LMIEngine:
             self._note(ts, reason)
             return
         # Une refusee n'ouvre ni ne ferme aucun marche : son doute attend le sien.
+        # Les carnets de ce marche, eux, peuvent deja etre la.
+        self._liquidity.on_doubt(ts, [reason], identity)
         waiting = self._elsewhere.pop(identity, {})
         self._keep_latest(waiting, (reason, ts is None), ts)
         self._elsewhere[identity] = waiting  # le plus recent en dernier
@@ -304,24 +309,8 @@ class LMIEngine:
         dated = {k: ts if t is None else min(t, ts) for k, t in self._overflow.items()}
         self._overflow = {k: t for k, t in dated.items() if t >= oldest}
         claimed = self._elsewhere.pop(identity, {})
-        for (reason, undated), last in (*claimed.items(), *self._overflow.items()):
-            last = ts if last is None else last
-            self._note(last, reason)
-            self._doubt_measures(identity, last, reason, undated)
-
-    def _doubt_measures(
-        self, identity: tuple, ts: int, reason: str, undated: bool
-    ) -> None:
-        """Les mesures du carnet deja prises ignoraient ce refus de leur marche."""
-        window = self._liquidity.trade_window_ms
-        for rank, measure in enumerate(self._measures):
-            if (
-                isinstance(measure, LiquidityDynamics)
-                and measure.identity == identity
-                and (undated or 0 <= measure.timestamp_ms - ts <= window)
-            ):
-                doubts = tuple(sorted({*measure.doubts, reason}))
-                self._measures[rank] = replace(measure, doubts=doubts)
+        for (reason, _), last in (*claimed.items(), *self._overflow.items()):
+            self._log.note([reason], ts if last is None else last)
 
     @staticmethod
     def _refusal(trade: NormalizedTrade) -> str:
@@ -335,14 +324,22 @@ class LMIEngine:
         return ""
 
     def _note(self, ts: Optional[int], *reasons: str) -> None:
-        """Inscrit un doute, date au plus tard de ce qu'il peut toucher."""
+        """Inscrit un doute sur les executions du marche en cours."""
+        self._note_on(self._market, ts, *reasons)
+
+    def _note_on(
+        self, market: Optional[tuple], ts: Optional[int], *reasons: str
+    ) -> None:
+        """
+        Inscrit un doute, date au plus tard de ce qu'il peut toucher. Marche None :
+        les executions de n'importe quel marche peuvent etre touchees.
+        """
         last = self._last_trade.timestamp_ms if self._last_trade else None
         known = [t for t in (ts, last) if t is not None]
         self._log.note(reasons, max(known, default=None))
-        if ts is None:
-            ts = last
-        if ts is not None:
-            self._liquidity.on_doubt(ts, reasons)
+        if ts is None and last is not None:
+            self._liquidity.on_doubt(last, reasons, market)
+        self._liquidity.on_doubt(ts, reasons, market)
 
     @property
     def _horizon_ms(self) -> int:
@@ -368,7 +365,7 @@ class LMIEngine:
             return False
         self._skipped_trades += 1
         self._log.note(["LATE_TRADES"], ts)
-        self._liquidity.on_doubt(ts, ["LATE_TRADES"])
+        self._liquidity.on_doubt(ts, ["LATE_TRADES"], self._market)
         return True
 
     def _remember(self, trade: NormalizedTrade) -> None:
@@ -403,7 +400,6 @@ class LMIEngine:
             window_ms=self._resistance.window_ms,
             snapshot_interval_ms=self._resistance.snapshot_interval_ms,
         )
-        self._liquidity.forget_trades()
         self._last_flow = self._last_resistance = self._field_trade = None
         self._reference_price = self._previous_field_ms = self._last_trade = None
         self._log.clear()
@@ -432,7 +428,10 @@ class LMIEngine:
             self._book = None
             self._invalidate(f"{fact.kind}:{fact.reason}" if fact.reason else fact.kind)
         elif fact.channel == "trade" and fact.kind in ("LOSS", "DISCONNECTED"):
-            self._note(None, f"TRADE_{fact.kind}")
+            # Sans session des deux cotes, la perte peut toucher tout marche.
+            named = known and fact.session_id and known.session_id
+            market = market_identity(known) if named else None
+            self._note_on(market, None, f"TRADE_{fact.kind}")
 
     def _on_book(self, book: NormalizedOrderBook) -> None:
         refusal = self._liquidity.refusal(book)

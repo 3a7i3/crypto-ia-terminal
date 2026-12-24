@@ -3,15 +3,19 @@ EX-MKT-03 R4 : ce qui arrive trop tard, ce qui arrive trop tot, et la coupure.
 
 References GPT-09 (transaction en retard dans un volume LMI qualifie), GPT-10
 (carnet futur refuse qui efface une liquidite valable), GPT-11 (verdict de la
-coupure confondu avec celui du lot), GPT-12 (memoire des transactions rejetees)
-et GPT-13 (refus d'une autre session).
+coupure confondu avec celui du lot), GPT-12 (memoire des transactions rejetees),
+GPT-13 (refus d'une autre session) et GPT-14 (executions d'un autre marche ou
+perimees).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from market_data import quality
+from market_data.models import market_identity
 from tests.test_ex_mkt_03_flux_r2_lecture import (  # noqa: F401 (replay : fixture)
     H,
     book,
@@ -32,6 +36,7 @@ from tests.test_ex_mkt_03_flux_r3 import (
     reasons,
     status,
 )
+from trade_analysis.liquidity_tracker import LiquidityTracker
 from trade_analysis.lmi_engine import LMIEngine
 from trade_analysis.observatory import LiveStateStore
 
@@ -146,7 +151,7 @@ def test_gpt09_prix_courant_intact_dans_last_state():
 )
 def test_gpt09_executions_retranchees_du_carnet(ts, taint):
     """Seules les cinq dernieres secondes d'executions expliquent une baisse."""
-    items = [tr(0), tr(20_000), late(ts, 20_005, 700.0), book(20_010), book(20_020)]
+    items = [tr(0), tr(20_000), late(ts, 20_005, 700.0), book(19_990), book(20_000)]
     engine, _ = lmi([*items])
     assert engine._measures[-1].ask_consumed_usd == 100.0
     assert engine._measures[-1].doubts == (("LATE_TRADES",) if taint else ())
@@ -161,7 +166,7 @@ def test_gpt09_un_doute_d_execution_expire_entre_deux_purges():
 def test_gpt09_la_purge_garde_la_borne():
     """A 25 000, la duree d'execution commence a 20 000 compris."""
     items = [tr(15_000), tr(20_000), tr(20_001), late(20_000, 20_010, trade_id="x")]
-    items += [tr(25_000), book(25_010), book(25_020)]
+    items += [tr(25_000), book(24_990), book(25_000)]
     assert lmi(items)[0]._measures[-1].doubts == ("LATE_TRADES",)
 
 
@@ -667,6 +672,208 @@ def test_sans_reception_la_liquidite_n_est_descriptive_qu_a_cette_coupure():
     assert [status(r)["flow"] for r in rows] == [Q, D, D]
     assert reasons(rows[1], "liquidity") == ["TRADE_RECEPTION_UNKNOWN"]
     assert rows[0]["liquidity"] == rows[1]["liquidity"] == rows[2]["liquidity"]
+
+
+# --------------------------------------------------------------------------
+# GPT-14 : une execution n'explique que les carnets de son marche, cinq secondes
+# --------------------------------------------------------------------------
+
+SIDES = {"buy": "ask_consumed_usd", "sell": "bid_consumed_usd"}
+SIDES["unknown"] = "unknown_consumed_usd"
+FOREIGN = [dict(session_id="A"), dict(session_id="B", quote="USD")]
+FOREIGN += [dict(session_id="B", product_type="spot"), dict(session_id="B", settle="X")]
+
+
+def pair(ts, session="B", first=1, **extra):
+    """Deux carnets de la session, le second a ``ts``."""
+    extra["session_id"] = session
+    return [
+        bk(ts - 100, first, asks=[(101.0, 10.0)], **extra),
+        bk(ts, first + 1, asks=[(101.0, 2.0)], **extra),
+    ]
+
+
+def seen(items, ts, session="B"):
+    """(mesure, statut) publies par une transaction de la session a ``ts``."""
+    row = lmi([*items, on(ts, session)])[1][-1]
+    measure = row["liquidity"]
+    assert measure is not None and measure["timestamp_ms"] <= H + ts
+    return measure, row["assessment"]["families"]["liquidity"]
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("other", FOREIGN)
+@pytest.mark.parametrize("ts", [200, 4_999, 5_000, 5_001, 3_600_000])
+def test_gpt14_un_autre_marche_n_explique_aucune_baisse(ts, other, side):
+    books = pair(ts)
+    alone = seen(books, ts + 100)
+    foreign = tr(0, 700.0, side=side, **other)
+    assert seen([foreign, *books], ts + 100) == alone
+    between = tr(ts - 50, 700.0, side=side, **other)
+    assert seen([books[0], between, books[1]], ts + 100) == alone
+    assert alone[0]["ask_removed_usd"] == 808.0 and alone[1]["status"] == Q
+
+
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize(
+    "ts, used", [(200, 1), (4_999, 1), (5_000, 1), (5_001, 0), (3_600_000, 0)]
+)
+def test_gpt14_la_duree_se_compte_depuis_le_carnet(ts, used, side):
+    """Temoin positif : la meme session, dans la duree, reste retranchee."""
+    books = pair(ts)
+    measure, found = seen([on(0, "B", side=side), *books], ts + 100)
+    assert {name: measure[name] for name in SIDES.values()} == {
+        **dict.fromkeys(SIDES.values(), 0.0),
+        SIDES[side]: 100.0 * used,
+    }
+    assert found == {"status": Q, "reasons": []}
+    if not used:
+        assert (measure, found) == seen(books, ts + 100)
+
+
+def test_gpt14_une_execution_perimee_ne_retarde_pas_la_mesure():
+    """Sa reception ne compte plus dans la disponibilite de la mesure."""
+    slow = on(0, "B", received_ms=H + 5_050)
+    assert seen([slow, *pair(5_000)], 5_100)[0]["available_ms"] == H + 5_050
+    assert seen([slow, *pair(5_001)], 5_101)[0]["available_ms"] == H + 5_001
+
+
+def test_gpt14_un_carnet_en_retard_garde_ses_executions():
+    """Le carnet de 5 000, recu apres la transaction de 9 000, explique depuis 0."""
+    books = pair(5_000, received_ms=H + 9_010)
+    items = [on(0, "B"), on(4_000, "B"), on(9_000, "B"), *books]
+    measure, found = seen(items, 9_900)
+    assert measure["ask_consumed_usd"] == 200.0 and found["status"] == Q
+
+
+def test_gpt14_un_carnet_d_une_autre_session_n_efface_rien():
+    items = [on(0, "A"), *pair(200), *pair(400, "A", 7)]
+    measure, found = seen(items, 500, "A")
+    assert measure["ask_consumed_usd"] == 100.0 and found["status"] == Q
+
+
+@pytest.mark.parametrize("ts, status_", [(5_000, N), (5_001, Q)])
+def test_gpt14_des_executions_oubliees_le_disent(ts, status_):
+    """B a ferme les fenetres de A : ses executions ne sont plus la."""
+    items = [on(0, "A"), on(50, "B"), *pair(ts, "A")]
+    measure, found = seen(items, ts + 100, "A")
+    assert measure["ask_consumed_usd"] == 0.0 and found["status"] == status_
+    assert found["reasons"] == ([] if status_ == Q else ["EXECUTIONS_FORGOTTEN"])
+    row = lmi([*items, on(ts + 100, "A")])[1][-1]
+    assert (row["state"] is None) or status_ == Q
+
+
+def test_gpt14_un_carnet_trop_en_retard_dit_ses_executions_oubliees():
+    tracker = LiquidityTracker()
+    for ts in (0, 4_000, 14_000):
+        tracker.on_trade(on(ts, "B"))
+    tracker.on_book(pair(5_000)[0])
+    found = tracker.on_book(pair(5_000)[1])
+    assert found.ask_consumed_usd == 100.0
+    assert found.doubts == ("EXECUTIONS_FORGOTTEN",)
+    tracker.reset()
+    assert [tracker.on_book(b) for b in pair(9_000)][-1].doubts == ()
+
+
+@pytest.mark.parametrize("ts, tainted", [(5_000, True), (5_001, False)])
+def test_gpt14_les_doutes_suivent_leur_marche_et_leur_duree(ts, tainted):
+    doubtful = [lost(0, "B"), on(100, "B"), late(0, 110, session_id="B")]
+    found = seen([*doubtful, *pair(ts)], ts + 100)[1]
+    want = ["LATE_TRADES", "UNCONVERTED_TRADES"] if tainted else []
+    assert found["reasons"] == want
+    foreign = [lost(0, "A"), on(100, "A"), late(0, 110, session_id="A")]
+    assert seen([*foreign, *pair(ts)], ts + 100)[1]["reasons"] == []
+
+
+def test_gpt14_les_doutes_d_un_marche_quitte_restent_dits():
+    items = [lost(0, "A"), on(100, "A"), late(0, 110, session_id="A"), on(120, "B")]
+    want = ["EXECUTIONS_FORGOTTEN", "LATE_TRADES", "UNCONVERTED_TRADES"]
+    assert seen([*items, *pair(300, "A")], 400, "A")[1]["reasons"] == want
+
+
+def test_gpt14_les_doutes_purges_restent_dits_a_un_carnet_en_retard():
+    items = [on(0, "B"), on(100, "B"), late(50, 110, session_id="B"), on(5_200, "B")]
+    books = pair(4_000, received_ms=H + 5_210)
+    assert seen([*items, *books], 5_300)[1]["reasons"] == ["LATE_TRADES"]
+
+
+def test_gpt14_un_doute_recent_garde_son_heure():
+    """Fondu dans les anciens, il couvrirait aussi le trou qui les separe."""
+    tracker = LiquidityTracker()
+    tracker.on_trade(on(10_000, "B"))
+    for ts in (-1_000, 5_000):
+        tracker.on_doubt(H + ts, ["LATE_TRADES"], market_identity(on(0, "B")))
+    assert [tracker.on_book(b) for b in pair(4_500)][-1].doubts == ()
+    assert tracker.on_book(pair(5_000, first=2)[1]).doubts == ("LATE_TRADES",)
+
+
+def test_gpt14_un_refus_sans_heure_attend_un_carnet_de_son_marche():
+    items = [on(0, "A"), lost(50, "B", undated=True), *pair(200, "A")]
+    engine, _ = lmi([*items, *pair(3_600_000)])
+    assert engine._measures[-1].doubts == tuple(LOST)
+
+
+def test_gpt14_la_perte_d_une_session_n_en_touche_pas_une_autre():
+    engine, _ = lmi([on(0, "B"), _loss("B"), *pair(3_600_100, "A")])
+    assert engine._measures[-1].doubts == ()
+
+
+def test_gpt14_une_perte_couvre_jusqu_a_la_derniere_transaction():
+    """Le premier carnet qui la suit peut etre plus ancien qu'elle."""
+    items = [
+        on(0, "B"),
+        on(3_000, "B"),
+        _loss("B"),
+        pair(100, received_ms=H + 3_010)[1],
+    ]
+    engine, _ = lmi([*items, *pair(5_200, first=3)])
+    assert engine._measures[-1].doubts == ("TRADE_LOSS",)
+
+
+def test_gpt14_deux_refus_en_attente_restent_dits():
+    """Le plus recent, posterieur au carnet, ne cache pas le premier."""
+    items = [on(0, "A"), lost(100, "B"), lost(400, "B"), *pair(300)]
+    assert seen(items, 500)[1]["reasons"] == LOST
+
+
+def _loss(session):
+    return replace(fact(3_600_000, "LOSS", channel="trade"), session_id=session)
+
+
+@pytest.mark.parametrize("session, tainted", [("B", True), ("", True), ("A", False)])
+def test_gpt14_une_perte_apres_un_long_silence(session, tainted):
+    """Sans heure source, elle date du premier carnet qui la suit."""
+    late_hour = 3_600_100
+    items = [on(0, "B"), *pair(3_599_900), _loss(session), *pair(late_hour, first=3)]
+    want = ["TRADE_LOSS"] if tainted else []
+    assert seen(items, late_hour + 50)[1]["reasons"] == want
+    for gap, still in ((4_900, want), (4_901, [])):
+        after = [*items, *pair(late_hour + gap, first=5)]
+        assert seen(after, late_hour + gap + 50)[1]["reasons"] == still
+
+
+def test_gpt14_une_perte_sans_session_touche_tout_marche():
+    items = [on(0, "A"), _loss(""), *pair(3_600_100)]
+    assert seen(items, 3_600_200)[1]["reasons"] == ["TRADE_LOSS"]
+
+
+def test_gpt14_la_memoire_des_doutes_reste_bornee():
+    engine, _ = lmi([on(0, "A")])
+    for i in range(1_000):
+        feed(engine, [lost(i, f"S{i}"), lost(i, f"T{i}", undated=True)])
+    tracker = engine._liquidity
+    assert len(tracker._spans) == 65 and len(tracker._undated) == 65
+    # Le nom oublie, le doute reste, pour tout marche, jusqu'a sa peremption.
+    feed(engine, pair(5_900, "Z"))
+    assert "UNCONVERTED_TRADES" in engine._measures[-1].doubts
+    feed(engine, pair(20_000, "Z", 3))
+    assert engine._measures[-1].doubts == ()
+
+
+def test_gpt14_changer_souvent_de_session_reste_borne():
+    engine, _ = lmi([on(ts, f"S{ts}") for ts in range(500)])
+    assert len(engine._liquidity._spans) == 65
+    assert len(engine._liquidity._recent_trades) == 1
 
 
 # --------------------------------------------------------------------------
