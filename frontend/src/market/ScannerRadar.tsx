@@ -41,7 +41,7 @@ const Card: React.FC<{ row: RadarRow; selected: boolean; onSelect: () => void; a
   return <li className="mk-card" data-selected={selected || undefined} data-testid={`radar-card-${row.symbol}`}>
     <button type="button" className="mk-card-main" aria-pressed={selected} onClick={onSelect}>
       <AssetLogo base={row.base} />
-      <span className="mk-pair"><b>{row.base}/<wbr />{row.quote}</b><small>{row.quote}</small></span>
+      <span className="mk-pair" data-long={row.base.length > 9 || undefined}><b>{row.base}/<wbr />{row.quote}</b><small>{row.quote}</small></span>
       <span className="mk-price">{row.price ? nativeDecimal(row.price.value) : "—"}{old && <small>à {utcTime(row.price!.observed_ms)}</small>}</span>
       {row.multiple === null || row.rank === null
         ? <span className="mk-multiple" data-none aria-label="Hors classement">—</span>

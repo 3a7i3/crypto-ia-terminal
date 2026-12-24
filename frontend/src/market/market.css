@@ -69,10 +69,11 @@ body:has(.mk-frame) .demo-banner { display: none; } /* le badge DÃ‰MO de l'en-tÃ
 .mk-logo-text { display: grid; place-items: center; background: #33475f; color: #e4edf8; font-size: 10.5px; font-weight: 700; letter-spacing: -.3px; }
 .mk-pair { min-width: 82px; text-align: left; line-height: 1; }
 .mk-pair b { display: block; font-size: 16.3px; line-height: 19px; font-weight: 640; }
+.mk-pair[data-long] b { max-width: 8.7em; font-size: 14px; line-height: 16px; overflow-wrap: anywhere; }
 .mk-pair small { display: block; line-height: 14px; }
 .mk-price { flex: 1 0 auto; font-size: 18px; line-height: 20px; font-weight: 700; text-align: center; translate: 0 -3px; white-space: nowrap; }
 .mk-price small { display: block; font-weight: 400; line-height: 13px; }
-.mk-multiple { flex: none; font-size: 18px; line-height: 20px; font-weight: 700; color: var(--mk-cyan); translate: 0 -3px; min-width: 39px; text-align: center; }
+.mk-multiple { flex: none; margin-left: auto; font-size: 18px; line-height: 20px; font-weight: 700; color: var(--mk-cyan); translate: 0 -3px; min-width: 39px; text-align: center; }
 .mk-multiple[data-none] { color: var(--mk-amber); }
 .mk-facts { flex: 1 0 calc(100% + 32px); display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; font-size: 14px; line-height: 19px; margin-right: -32px; }
 .mk-spark { flex: none; width: 85px; height: 23px; display: block; }
