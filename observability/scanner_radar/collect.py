@@ -6,19 +6,26 @@ du quart d'heure ne les retarde donc pas.
 La passe relit tous les volumes quand un quart d'heure vient de fermer ; sinon elle ne lit que les
 prix et les contrats restés en panne. Aucune clé, aucun ordre, aucune archive : après un arrêt, la
 passe suivante reconstruit tout depuis MEXC.
+
+Une seule passe à la fois : la passe du quart d'heure dure plus d'une minute. Un lancement qui trouve une passe
+en cours s'arrête aussitôt, sans appel réseau ni écriture, avec le code 0 ; le lancement suivant reprend.
+Une destination invalide (dossier de bougies absent, verrou inutilisable) refuse la passe avec le code 2.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
+import signal
 import sys
 import tempfile
 import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -31,12 +38,21 @@ MAX_RESPONSE = 16_000_000
 MIN_INTERVAL_S = 0.11  # MEXC documente 20 appels par 2 s ; la passe reste à 9 par seconde
 WORKERS = 4
 PASS_BUDGET_S = 240
+HARD_STOP_S = 300  # une réponse qui n'en finit pas ne doit pas bloquer les passes suivantes
 CLOCK_TOLERANCE_MS = 60_000
 RETRY = ("FEED_INTERRUPTED", "WINDOW_INCOMPLETE")
 
 
 class PassFailed(RuntimeError):
     """Rien de publiable : le fichier précédent reste en place et son âge le dit."""
+
+
+class PassRunning(RuntimeError):
+    """Une autre passe tient déjà le verrou."""
+
+
+class DestinationInvalid(RuntimeError):
+    """Destination demandée sans verrou possible : aucune passe ne commence."""
 
 
 def http_get(path: str):
@@ -171,6 +187,45 @@ def write(path: Path, doc: dict, limit: int | None = None) -> None:
         raise
 
 
+def _lock(path: Path) -> int:
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError as exc:
+        raise DestinationInvalid(f"verrou inutilisable : {path} ({exc.strerror})") from exc
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException as exc:
+        os.close(fd)
+        if isinstance(exc, BlockingIOError):
+            raise PassRunning(path.name) from None
+        if isinstance(exc, OSError):
+            raise DestinationInvalid(f"verrou inutilisable : {path} ({exc.strerror})") from exc
+        raise
+    return fd
+
+
+@contextmanager
+def single_pass(output: Path, candles: Path | None):
+    """Verrou du noyau sur chaque destination, rendu même après un arrêt brutal. Le fichier de verrou reste
+    en place : le supprimer laisserait deux passes verrouiller deux fichiers différents. Un dossier de bougies
+    demandé est toujours verrouillé : absent ou inutilisable, il refuse la passe (INT-02)."""
+    paths = [output.with_name(f".{output.name}.lock")]
+    if candles is not None:
+        if not os.path.isdir(candles):
+            raise DestinationInvalid(f"dossier de bougies absent ou invalide : {candles}")
+        if not os.access(candles, os.W_OK | os.X_OK):
+            raise DestinationInvalid(f"dossier de bougies non accessible en écriture : {candles}")
+        paths.append(candles / ".lock")
+    held: list = []
+    try:
+        for path in paths:
+            held.append(_lock(path))
+        yield
+    finally:
+        for fd in held:
+            os.close(fd)
+
+
 def ranked(doc: dict | None) -> set:
     return {r["symbol"] for r in doc["rows"] if r["status"] == "RANKED"} if doc else set()
 
@@ -180,7 +235,20 @@ def main(argv=None, client: Client | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--candles", type=Path, help="dossier existant, un fichier par actif classé")
     args = parser.parse_args(argv)
-    client, previous = client or Client(), load(args.output)
+    try:
+        # Le fichier précédent est lu sous le verrou : une passe ne repart jamais d'un état dépassé.
+        with single_pass(args.output, args.candles):
+            return _run(args, client or Client())
+    except PassRunning:
+        print("RADAR_PASS_SKIPPED une passe est déjà en cours", file=sys.stderr)
+        return 0
+    except DestinationInvalid as exc:
+        print(f"RADAR_CONFIG_INVALID {exc}", file=sys.stderr)
+        return 2
+
+
+def _run(args, client: Client) -> int:
+    previous = load(args.output)
     failed: list = []
 
     def candles(symbols: set) -> int:
@@ -210,4 +278,6 @@ def main(argv=None, client: Client | None = None) -> int:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(HARD_STOP_S)  # le noyau arrête le processus et rend le verrou
     raise SystemExit(main())
