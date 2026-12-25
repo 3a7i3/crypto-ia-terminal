@@ -84,6 +84,10 @@ class Reader:
     def liquidations(self, client, item: Listing) -> list[Liquidation]:
         return []
 
+    def orders(self, client, item: Listing, unit: float) -> dict:
+        """Réponse portant ``bids`` et ``asks``, à regrouper par tranches de ``unit``."""
+        raise NotImplementedError
+
 
 def _trade(item: Listing, key, at_ms, price, quantity, buy: bool) -> Trade:
     """``quantity`` en contrats ; un contrat vaut ``size`` unités cotées."""
@@ -117,6 +121,9 @@ class Mexc(Reader):
     def rows(self, client, contract, before):
         return client.data(f"deals/{contract}?limit=100")
 
+    def orders(self, client, item, unit):
+        return client.data(f"depth/{item.contract}?limit=1000")
+
     def trade(self, row, item):
         return _trade(item, row["i"], row["t"], row["p"], row["v"], _side(row["T"], 1, 2))
 
@@ -136,6 +143,9 @@ class Mexc(Reader):
 
 class Okx(Reader):
     limit, pages, liquidations_published = 500, 60, True
+
+    def orders(self, client, item, unit):
+        return _rows(client.data(f"market/books-full?instId={item.contract}&sz=2000"))[0]
 
     def rows(self, client, contract, before):
         if before is None:
@@ -178,6 +188,26 @@ class Okx(Reader):
 class Bitget(Reader):
     limit, pages = 1000, 10
 
+    def __init__(self):
+        self._scales: dict[tuple[str, float], str] = {}
+
+    def orders(self, client, item, unit):
+        """Cent lignes au plus : prend le plus grand arrondi publié qui tombe juste dans une tranche."""
+        path = f"merge-depth?productType=usdt-futures&symbol={item.contract}&limit=max&precision="
+        key = (item.contract, unit)
+        if key in self._scales:
+            return client.data(path + self._scales[key])
+        for name in ("scale3", "scale2", "scale1"):
+            book = client.data(path + name)
+            parts = unit * float(item.per) / float(number(book["scale"]))
+            if parts >= 0.999 and abs(parts - round(parts)) < 1e-6:
+                break
+        else:
+            name = "scale0"
+            book = client.data(path + name)
+        self._scales[key] = name
+        return book
+
     def rows(self, client, contract, before):
         older = "" if before is None else f"&idLessThan={before}"
         return client.data(f"fills-history?symbol={contract}&productType=usdt-futures&limit=1000{older}")
@@ -201,6 +231,9 @@ class Bitget(Reader):
 
 class Gate(Reader):
     limit, pages, liquidations_published = 1000, 10, True
+
+    def orders(self, client, item, unit):
+        return client.data(f"order_book?contract={item.contract}&limit=300&interval=0")
 
     def rows(self, client, contract, before):
         older = "" if before is None else f"&last_id={before}"
@@ -239,6 +272,9 @@ class Kucoin(Reader):
     def rows(self, client, contract, before):
         return client.data(f"trade/history?symbol={contract}")
 
+    def orders(self, client, item, unit):
+        return client.data(f"level2/snapshot?symbol={item.contract}")
+
     def trade(self, row, item):
         at_ms = int(number(row["ts"])) // 1_000_000
         return _trade(item, row["tradeId"], at_ms, row["price"], row["size"], _side(row["side"], "buy", "sell"))
@@ -260,9 +296,13 @@ class Kucoin(Reader):
 class Htx(Reader):
     limit, liquidations_published = 2000, True
 
+    def orders(self, client, item, unit):
+        return client.data(f"linear-swap-ex/market/depth?contract_code={item.contract}&type=step0", plain=True)["tick"]
+
     def rows(self, client, contract, before):
         data = client.data(f"linear-swap-ex/market/history/trade?contract_code={contract}&size=500")
-        return [row for group in _rows(data) for row in _rows(group.get("data"))]
+        # ``cancel`` : échange annulé par HTX, qui ne compte ni comme achat ni comme vente.
+        return [row for group in _rows(data) for row in _rows(group.get("data")) if row.get("direction") != "cancel"]
 
     def trade(self, row, item):
         half = number(row["amount"]) / 2

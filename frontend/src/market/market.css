@@ -210,7 +210,7 @@
 .mk-scope-live small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mk-frame .mk-sources { flex: none; margin-left: auto; min-height: 32px; padding: 0 10px; border-radius: 9px; background: var(--mk-accent-bg); color: var(--mk-accent); font-size: 13px; font-weight: 600; }
 .mk-frame .mk-sources[data-warn] { background: none; box-shadow: inset 0 0 0 1px var(--mk-amber); color: var(--mk-amber); }
-.mk-frame :is([data-testid="footprint-reel"], [data-testid="derivatives"], [data-testid="exchanges"], .mk-micro) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.mk-frame :is([data-testid="footprint-reel"], [data-testid="derivatives"], [data-testid="exchanges"], [data-testid="traders"], .mk-micro) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .mk-frame .mk-micro { gap: 0; }
 .mk-micro > .mk-block { margin-bottom: 10px; }
 .mk-frame .mk-note { margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--mk-soft); }
@@ -356,3 +356,33 @@
 @media (max-width: 371px) { .mk-spark { width: 62px; } }
 @media (max-width: 350px) { .mk-scope-row { flex-wrap: wrap; gap: 4px 12px; padding-bottom: 4px; } }
 @media (max-width: 300px) { .mk-tabs { gap: 8px; } }
+
+/* Carnet et adresses */
+.mk-book { margin-top: 8px; border-radius: 10px; overflow: hidden; }
+.mk-frame .mk-book table { table-layout: fixed; width: 100%; border-collapse: collapse; margin: 0; font-size: 13px; }
+.mk-frame .mk-book :is(th, td) { position: relative; box-sizing: border-box; height: 24px; padding: 0 8px; border: 0; background: none; color: var(--mk-text); font-size: 13px; font-weight: 500; text-align: center; text-transform: none; letter-spacing: normal; }
+.mk-frame .mk-book thead th { height: 30px; font-size: 12px; color: var(--mk-soft); }
+.mk-frame .mk-book :is(th, td):first-child { text-align: right; }
+.mk-frame .mk-book :is(th, td):last-child { text-align: left; }
+.mk-frame .mk-book tr[data-now] th { color: var(--mk-accent); font-weight: 700; }
+.mk-frame .mk-book tr[data-now] > * { box-shadow: inset 0 1px var(--mk-accent), inset 0 -1px var(--mk-accent); }
+.mk-frame .mk-book tbody th small { position: absolute; right: 4px; color: var(--mk-soft); font-size: 11px; line-height: 24px; }
+.mk-book i { position: absolute; top: 2px; bottom: 2px; right: 0; background: var(--mk-buy-bg); }
+.mk-book i[data-side="sell"] { right: auto; left: 0; background: var(--mk-sell-bg); }
+.mk-book td span { position: relative; }
+.mk-book-price { fill: none; stroke: var(--mk-accent); stroke-width: 2; }
+.mk-frame .fp-box tr > .fp-book { position: sticky; right: 0; z-index: 2; padding: 0; background: var(--mk-card); border-left: 2px solid var(--mk-line); font-size: 11.5px; }
+.mk-frame .fp-box thead tr > .fp-book { z-index: 5; }
+.mk-frame .fp-box tfoot tr > .fp-book { z-index: 4; background: var(--mk-soft-bg); }
+.mk-frame .fp-book i { position: absolute; top: 2px; bottom: 2px; right: 0; background: var(--mk-buy-bg); }
+.mk-frame .fp-book i[data-way="down"] { background: var(--mk-sell-bg); }
+.mk-frame .mk-liquid { grid-template-columns: 124px 1fr 78px; }
+.mk-liquid small { display: block; }
+.mk-ladder b small { display: block; }
+.mk-now { margin: 8px 0; padding: 6px 0; border-top: 2px solid var(--mk-accent); border-bottom: 2px solid var(--mk-accent); text-align: center; font-weight: 650; }
+.mk-address { overflow-wrap: anywhere; font-size: 13px; }
+.mk-pair { display: inline-flex; align-items: center; }
+.mk-frame .mk-follow { min-width: 40px; min-height: 40px; font-size: 18px; color: var(--mk-soft); }
+.mk-frame .mk-follow[aria-pressed="true"] { color: var(--mk-amber); }
+.mk-table span[data-near], .mk-linked span[data-near] { color: var(--mk-amber); font-weight: 650; }
+.mk-block.mk-linked dl.mk-measures { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }

@@ -1,7 +1,7 @@
 """Collecte continue de transactions publiques, des positions ouvertes, du financement et des liquidations.
 
 Usage : ``python -m observability.market_tape.collect --state DOSSIER --live DOSSIER``. Un seul processus : chaque
-exchange a ses deux lecteurs, l'un pour les transactions, l'autre pour les dérivés, avec une seule cadence d'appels.
+exchange a trois lecteurs (transactions, dérivés, carnets) et une seule cadence d'appels.
 L'heure en cours est réécrite en mémoire (``--live``) ; une heure close part sur disque (``--state``) et y reste
 ``KEEP_DAYS`` jours. Aucune clé, aucun ordre, aucune décision.
 
@@ -31,13 +31,18 @@ from observability.scanner_radar.collect import SLOW_DOWN_S
 from observability.scanner_radar.compute import SourceInvalid
 from observability.scanner_radar.venues import VENUES, Listing
 
+from . import orders
 from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
 from .sources import READERS, Trade
+from .traders import Traders
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "SUI", "ADA", "TAO", "HYPE", "LINK")
 KEEP_DAYS = 8
 WRITE_EVERY_S = 3.0
 DERIVATIVES_EVERY_S = 60.0
+ORDERS_EVERY_S = 15.0
+ORDERS_FRESH_MS = 60_000
+TRADERS_EVERY_MS = 15_000
 SAMPLE_MS = 5 * MINUTE_MS  # un relevé gardé par tranche de cinq minutes
 SAMPLE_AFTER_MS = 75_000
 LATE_MS = 5 * MINUTE_MS  # délai laissé aux transactions publiées après la fin de leur heure
@@ -104,7 +109,7 @@ class Refused(OSError):
 
 
 class Pace:
-    """Cadence commune aux deux lecteurs d'un exchange."""
+    """Cadence commune aux trois lecteurs d'un exchange."""
 
     def __init__(self, interval_s: float):
         self.interval_s, self._lock, self._next = interval_s, threading.Lock(), 0.0
@@ -243,15 +248,20 @@ class Tape:
         self.books = {asset: Book(asset) for asset in assets}
         self.stop = threading.Event()
         self.started_ms = now_ms()
-        self.status = {name: {"contracts": {}, "trades_ms": None, "derivatives_ms": None, "error": None} for name in VENUES}
+        self.status = {name: {"contracts": {}, "trades_ms": None, "derivatives_ms": None, "orders_ms": None, "error": None} for name in VENUES}
         self.latest: dict[str, dict] = {asset: {} for asset in assets}
         self._listings: dict[str, dict[str, Listing]] = {}
+        self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
         self._get = get
+        self.traders = Traders(assets, self.stop)
+        self._traders_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
         for part in ("heures", "derives"):
             (state / part).mkdir(exist_ok=True)
         for book in self.books.values():
             self._restore(book)
+            self._restore_orders(book)
+        self._restore_traders()
 
     # ── Lecture ──────────────────────────────────────────────────────────────
     def client(self, name: str) -> Client:
@@ -327,6 +337,31 @@ class Tape:
                         self._failed(name, exc)
             self.stop.wait(max(1.0, DERIVATIVES_EVERY_S - (time.monotonic() - began)) if items else 2.0)
 
+    def follow_orders(self, name: str) -> None:
+        client, reader = self.client(name), READERS[name]
+        while not self.stop.is_set():
+            began = time.monotonic()
+            for asset, item in list(self._listings.get(name, {}).items()):
+                if self.stop.is_set():
+                    return
+                try:
+                    self.take_orders(client, reader, name, asset, item)
+                except FAILURES as exc:
+                    self._failed(name, exc)
+            self.stop.wait(max(1.0, ORDERS_EVERY_S - (time.monotonic() - began)) if self._listings.get(name) else 2.0)
+
+    def take_orders(self, client: Client, reader, name: str, asset: str, item: Listing) -> None:
+        book, held = self.books[asset], self.orders[asset]
+        if held["unit"] is None:
+            if book.tick is None:
+                return  # le pas de prix vient des premières transactions
+            held["unit"] = book.tick
+        asked_ms = now_ms()
+        found = reader.orders(client, item, held["unit"])
+        read = orders.summary(orders.levels(found["bids"], item), orders.levels(found["asks"], item), held["unit"], asked_ms)
+        held["venues"][name] = read
+        self.status[name]["orders_ms"] = asked_ms
+
     def add_liquidations(self, book: Book, name: str, found: list) -> None:
         with book.lock:
             held, since = book.derivatives, now_ms() - KEEP_DAYS * 24 * HOUR_MS
@@ -353,6 +388,23 @@ class Tape:
                 oldest = at_ms - KEEP_DAYS * 24 * HOUR_MS
                 book.derivatives["samples"] = [row for row in rows if row[0] >= oldest]
                 self.write_derivatives(book)
+
+    def write_orders(self, asset: str, at_ms: int) -> None:
+        held, symbol = self.orders[asset], f"{asset}_USDT"
+        found = {name: row for name, row in dict(held["venues"]).items() if at_ms - row["at"] <= ORDERS_FRESH_MS}
+        if held["unit"] is None or not found:
+            return
+        head = {"schema": orders.SCHEMA, "symbol": symbol, "unit": held["unit"]}
+        self.write(self.live / f"carnet-{symbol}.json", {**head, "written_ms": at_ms, "venues": found})
+        minute, minutes = at_ms // MINUTE_MS * MINUTE_MS, held["minutes"]
+        if minutes and minutes[-1][0] >= minute:
+            return
+        middles = sorted((row["bid"] + row["ask"]) / 2 for row in found.values())
+        middle = orders.floor_of(middles[len(middles) // 2], held["unit"])
+        rows = {name: orders.shortened(row, middle) for name, row in found.items()}
+        minutes.append([minute, rows, middles[len(middles) // 2]])
+        held["minutes"] = [row for row in minutes if row[0] > minute - orders.MINUTES * MINUTE_MS]
+        self.write(self.live / f"carnets-{symbol}.json", {**head, "minutes": held["minutes"]})
 
     def write_derivatives(self, book: Book) -> None:
         with book.lock:
@@ -387,9 +439,18 @@ class Tape:
                 "schema": "market-tape-live/1", "symbol": book.symbol, "written_ms": at_ms, "tick": book.tick,
                 "recent": recent, "latest": dict(self.latest[asset]),
             })  # fmt: skip
+        for asset in self.books:
+            self.write_orders(asset, at_ms)
+        if everything or at_ms - self._traders_ms >= TRADERS_EVERY_MS:
+            self._traders_ms = at_ms
+            if doc := self.traders.document(at_ms):
+                self.write(self.live / "traders.json", doc)
+                if everything:
+                    self.write(self.state / "traders.json", doc)
         self.write(self.live / "etat.json", {
             "schema": "market-tape-state/1", "written_ms": at_ms, "started_ms": self.started_ms,
             "symbols": [book.symbol for book in self.books.values()], "venues": self.status,
+            "traders": {"read_ms": self.traders.read_ms, "accounts": len(self.traders.accounts), "error": self.traders.error},
         })  # fmt: skip
 
     def write(self, path: Path, doc: dict) -> None:
@@ -432,12 +493,33 @@ class Tape:
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
+    def _restore_orders(self, book: Book) -> None:
+        try:
+            held = json.loads((self.live / f"carnets-{book.symbol}.json").read_bytes())
+            if held["schema"] == orders.SCHEMA and held["unit"] > 0:
+                minutes = [row for row in held["minutes"] if row[0] > now_ms() - orders.MINUTES * MINUTE_MS]
+                if minutes:
+                    self.orders[book.asset].update(unit=held["unit"], minutes=minutes)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def _restore_traders(self) -> None:
+        for folder in (self.live, self.state):
+            try:
+                return self.traders.restore(json.loads((folder / "traders.json").read_bytes()))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+
+    def follow_traders(self) -> None:
+        self.traders.follow(now_ms, FAILURES)
+
     def run(self) -> None:
         threads = [
             threading.Thread(target=work, args=(name,), name=f"{name}-{work.__name__}", daemon=True)
             for name in VENUES
-            for work in (self.follow_trades, self.follow_derivatives)
+            for work in (self.follow_trades, self.follow_derivatives, self.follow_orders)
         ]
+        threads.append(threading.Thread(target=self.follow_traders, name="traders", daemon=True))
         for thread in threads:
             thread.start()
         pruned = 0.0

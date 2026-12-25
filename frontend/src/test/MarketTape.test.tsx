@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MarketView } from "../views/MarketView";
 import { marksOf } from "../market/tape/Footprint";
-import type { FootDoc } from "../market/tape/contract";
+import type { FootDoc, OrdersDoc } from "../market/tape/contract";
+import { px, usd } from "../market/tape/ui";
 import { bubblesOf } from "../market/Microstructure";
 import raw from "./fixtures/marketTape.json";
 
@@ -69,6 +70,12 @@ describe("Footprint", () => {
     expect(text()).toContain("MEXC pas lu en entier. Les montants sont des minimums.");
     expect([...document.querySelectorAll(".fp-box tfoot tr")].at(-1)!.lastElementChild!.textContent).toBe("—");
   });
+  it("une bougie jamais lue montre des tirets, pas des zéros", async () => {
+    Object.assign(docs.footprint.bars[0], { buy: null, sell: null, delta: null, max: null, min: null, count: null, cvd: null, oi_delta: null, levels: [], gaps: ["OKX"] });
+    await open("footprint/LINK_USDT");
+    expect([...document.querySelectorAll(".fp-box tfoot tr")].map(row => row.querySelector("td")!.textContent)).toEqual(Array(6).fill("—"));
+    clean();
+  });
   it("garde les outils, change le seuil et passe par les autres vues", async () => {
     await open("footprint/LINK_USDT");
     const naked = screen.getByRole("button", { name: "POC non revisité" });
@@ -84,7 +91,7 @@ describe("Footprint", () => {
   it("une zone va de sa bougie à celle qui la traverse, sans la comprendre", () => {
     const doc = structuredClone(raw.footprint) as unknown as FootDoc;
     doc.readings.zones = [{ bar: 2, until: 4, low: 10, high: 12, side: "buy" }] as FootDoc["readings"]["zones"];
-    const marks = marksOf(doc, { profile: false, zones: true, vwap: false, unfinished: false, absorption: false, naked: false, divergence: false });
+    const marks = marksOf(doc, { profile: false, zones: true, vwap: false, unfinished: false, absorption: false, naked: false, divergence: false, carnet: false });
     expect([1, 2, 3, 4].map(bar => marks.get(`${bar}|11`)?.zone)).toEqual([undefined, "buy", "buy", undefined]);
   });
   it("demande chaque type de profil et refuse une plage inversée sans rien envoyer", async () => {
@@ -180,8 +187,96 @@ describe("Pannes", () => {
     await open("footprint/LINK_USDT");
     expect(text()).toContain("ne respectent pas leur contrat");
   });
-  it("n'affiche aucune valeur dans Traders", async () => {
-    await open("traders");
-    expect(text()).toContain("Pas encore branché."); expect(asked).toEqual([]);
+});
+
+describe("Carnet d'ordres", () => {
+  const block = () => screen.getByRole("region", { name: "Carnet d’ordres" });
+  it("montre achats et ventes par prix, tels que lus, et marque les minimums", async () => {
+    await open("footprint/LINK_USDT");
+    const doc = docs.orders as OrdersDoc, rows = within(block()).getByRole("table", { name: "Échelle du carnet" }).querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(25);
+    const middle = Math.floor(doc.middle! / doc.price_step + 1e-9);
+    rows.forEach((line, i) => { const row = doc.rows.find(item => item[0] === middle + 12 - i), cells = line.querySelectorAll("td");
+      expect(cells[0].textContent).toBe(!row ? "—" : row[1] ? usd(row[1]) : ""); expect(cells[1].textContent).toBe(!row ? "—" : row[2] ? usd(row[2]) : ""); });
+    clean();
+  });
+  it("dit qu'un prix non publié est inconnu", async () => {
+    const doc = docs.orders as OrdersDoc, middle = Math.floor(doc.middle! / doc.price_step + 1e-9);
+    doc.rows = doc.rows.filter(row => row[0] < middle + 12);
+    await open("footprint/LINK_USDT");
+    expect(within(block()).getByRole("table", { name: "Échelle du carnet" }).querySelector("tbody tr")!.textContent).toMatch(/^—.*—$/);
+  });
+  it("liste les murs avec leur présence, et demande un autre seuil au serveur", async () => {
+    docs.orders.walls = [{ venue: "MEXC", side: "buy", level: 1, price: 7.8, usdt: 1_200_000, minutes: 60, distance_pct: -0.4 }, { venue: "OKX", side: "sell", level: 2, price: 7.9, usdt: 300_000, minutes: 0, distance_pct: 0.9 }];
+    await open("footprint/LINK_USDT");
+    fireEvent.click(within(block()).getByRole("button", { name: "Murs" }));
+    const rows = within(within(block()).getByRole("region", { name: "Murs du carnet" })).getAllByRole("row").slice(1).map(row => row.textContent!.replace(/\s/g, " "));
+    expect(rows).toEqual(["Achat7,8001,2 M−0,40 %≥ 60 minMEXC", "Vente7,900300 k+0,90 %—OKX"]);
+    await act(async () => { fireEvent.click(within(block()).getByRole("button", { name: "×10" })); await new Promise(done => setTimeout(done, 20)); });
+    expect(last("orders").get("strength")).toBe("10");
+  });
+  it("ne montre pas un carnet ancien comme actuel", async () => {
+    Object.assign(docs.orders, { middle: null, read: [], rows: [], walls: [] });
+    await open("footprint/LINK_USDT");
+    expect(block()).toHaveTextContent("Aucun carnet récent"); expect(within(block()).queryByRole("table")).toBeNull();
+  });
+  it("ajoute la colonne au footprint seulement avec l'outil", async () => {
+    await open("footprint/LINK_USDT");
+    expect(document.querySelector(".fp-book")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Carnet", hidden: true })); await new Promise(done => setTimeout(done, 20)); });
+    expect(document.querySelectorAll("th.fp-book")).toHaveLength(1);
+    expect(asked.some(url => url.includes("orders?") && url.includes("step=" + docs.footprint.group))).toBe(true);
+  });
+  it("dessine la carte minute par minute", async () => {
+    localStorage.setItem("cat.market.carnet.vue", '"heatmap"');
+    await open("footprint/LINK_USDT");
+    expect(screen.getByRole("img", { name: "Carnet minute par minute" }).querySelector(".mk-book-price")!.getAttribute("d")).toMatch(/^M/); clean();
+  });
+});
+
+describe("Traders", () => {
+  const at = "traders?paire=LINK_USDT";
+  it("montre les positions et une fiche avec le prix de liquidation publié", async () => {
+    await open(at);
+    const row = docs.traders.rows[0], table = screen.getByRole("region", { name: "Positions par adresse" });
+    expect(within(table).getAllByRole("row")).toHaveLength(docs.traders.rows.length + 1);
+    fireEvent.click(within(table).getAllByRole("button", { name: /^0x/ })[0]);
+    const card = screen.getByRole("region", { name: "Fiche de l’adresse" });
+    expect(card).toHaveTextContent(row.address); expect(card).toHaveTextContent(px(row.liquidation).replace(/\s/g, " "));
+    clean();
+  });
+  it("garde une liquidation absente comme telle", async () => {
+    docs.traders.rows = [{ ...docs.traders.rows[0], liquidation: null, distance_pct: null }];
+    await open(at);
+    expect(screen.getByRole("region", { name: "Positions par adresse" })).toHaveTextContent("aucune");
+    fireEvent.click(screen.getByRole("button", { name: /^0x/ }));
+    expect(text()).toContain("ne donne pas de prix de liquidation");
+  });
+  it("filtre sur le serveur, jamais à l'écran", async () => {
+    await open(at);
+    await act(async () => { fireEvent.change(screen.getByLabelText("Sens"), { target: { value: "long" } }); await new Promise(done => setTimeout(done, 20)); });
+    const field = screen.getByLabelText("Position min. $"); fireEvent.change(field, { target: { value: "50000" } });
+    await act(async () => { fireEvent.blur(field); await new Promise(done => setTimeout(done, 20)); });
+    expect([last("traders").get("side"), last("traders").get("min_usd")]).toEqual(["long", "50000"]);
+  });
+  it("suit une adresse dans ce navigateur", async () => {
+    await open(at);
+    expect(asked.some(url => url.includes("follow"))).toBe(false);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Suivre / })[1]);
+    await act(async () => { tab("Suivi"); await new Promise(done => setTimeout(done, 20)); });
+    expect(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("row")).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem("cat.market.suivis")!)).toEqual([docs.traders.rows[1].address]);
+  });
+  it("montre entrées et liquidations, et dit une lecture arrêtée", async () => {
+    docs.traders.stale = true;
+    await open(at + "&vue=entrees");
+    expect(screen.getByRole("img", { name: /prix d’entrée des positions/ })).toBeInTheDocument(); expect(text()).toContain("La lecture d’Hyperliquid est arrêtée.");
+    tab("Liquidations"); await act(async () => { await new Promise(done => setTimeout(done, 20)); });
+    expect(text()).toContain("Où se trouvent les liquidations"); clean();
+  });
+  it("dit que rien n'est publié plutôt que d'afficher un tableau vide", async () => {
+    status.traders = [503, "TAPE_TRADERS_MISSING"];
+    await open(at);
+    expect(text()).toContain("pas encore publié de positions"); expect(document.querySelector("table")).toBeNull();
   });
 });

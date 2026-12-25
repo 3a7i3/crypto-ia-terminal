@@ -17,7 +17,8 @@ import { DEFAULT_PAIR, derivativesPath, exchangesPath, footprintPath, MEO_PATH, 
 import { RankHistory } from "../market/RankHistory";
 import { ScannerRadar } from "../market/ScannerRadar";
 import { Derivatives } from "../market/tape/Derivatives";
-import { Exchanges, Traders } from "../market/tape/Exchanges";
+import { Exchanges } from "../market/tape/Exchanges";
+import { Traders } from "../market/tape/Traders";
 import { Footprint } from "../market/tape/Footprint";
 import "../market-catalogue.css";
 import "../market-venues.css";

@@ -4,7 +4,7 @@ import { isTape, TAPE_URL, type TapeDocs, type TapeView } from "./contract";
 const TIMEOUT_MS = 20_000;
 /** Sans réponse depuis ce délai, les valeurs gardées à l'écran sont retirées. */
 const REFUSE_AFTER_MS = 10 * 60_000;
-export const REFRESH_MS: Record<TapeView, number> = { live: 3_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, venues: 30_000, executions: 0 };
+export const REFRESH_MS: Record<TapeView, number> = { live: 3_000, orders: 5_000, traders: 15_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, venues: 30_000, executions: 0 };
 
 export type TapeState<T> =
   | { kind: "loading" }
@@ -16,6 +16,8 @@ const DETAIL: Record<string, string> = {
   TAPE_NOT_CONFIGURED: "La lecture des transactions n’est pas encore installée sur le serveur.",
   TAPE_ASSET_NOT_COLLECTED: "Les transactions de cette crypto ne sont pas lues en continu.",
   TAPE_VENUE_WITHOUT_ASSET: "Cet exchange n’a pas de contrat lu pour cette crypto.",
+  TAPE_ORDERS_MISSING: "Le serveur n’a pas encore publié de carnet d’ordres.",
+  TAPE_TRADERS_MISSING: "Le serveur n’a pas encore publié de positions d’adresses.",
   TAPE_MISSING: "Le serveur n’a encore rien publié.",
   TAPE_EMPTY: "Aucune transaction lue sur cette période.",
   TAPE_INVALID: "Les données publiées ne respectent pas leur contrat.",

@@ -14,7 +14,7 @@ const CONTEXT_API = "/api/operator/v1/market/context";
 // EX-MKT-10 : transactions des six exchanges ; Traders ne lit rien tant que sa source n'est pas branchée.
 const TAPE = "/api/operator/v1/market/tape/";
 const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API, TAPE + "micro"], historique: [CONTEXT_API],
-  footprint: [TAPE + "footprint", TAPE + "live"], derives: [TAPE + "derivatives", TAPE + "live"], exchanges: [TAPE + "live", TAPE + "venues"], traders: [] };
+  footprint: [TAPE + "footprint", TAPE + "live"], derives: [TAPE + "derivatives", TAPE + "live"], exchanges: [TAPE + "live", TAPE + "venues"], traders: [TAPE + "live", TAPE + "traders"] };
 // Fond de page et fond de carte de l'application (appearance.css) ; Marché n'a pas de couleurs à lui (décision du 2026-12-25).
 const PAGE = { light: "rgb(237, 241, 245)", dark: "rgb(0, 0, 0)" }, CARD = { light: "rgb(255, 255, 255)", dark: "rgb(18, 18, 20)" };
 const origin = "http://127.0.0.1:4173";

@@ -26,7 +26,7 @@ export const Exchanges: React.FC<{ symbol: string }> = ({ symbol }) => {
   const scope = useScope(symbol, VIEWS.map(([key]) => key));
   const [costs, setCosts] = useSetting<Costs>("arbitrage", COSTS);
   const state = useSteady(useTape("venues", { symbol, ...(scope.view === "arbitrage" ? costs : {}) }), symbol);
-  return <div data-testid="exchanges"><ScopeBar scope={scope} path={exchangesPath} interval={false} /><SubTabs label="Vues des exchanges" views={VIEWS} current={scope.view} />
+  return <div data-testid="exchanges"><ScopeBar scope={scope} path={exchangesPath} interval={false} venues={false} /><SubTabs label="Vues des exchanges" views={VIEWS} current={scope.view} />
     <Ready state={state}>{doc => {
       const minute = `Minute close à ${stamp(doc.until_ms, doc.served_ms)} UTC`, late = doc.rows.filter(row => !row.complete).map(row => row.venue);
       if (scope.view === "arbitrage") return <Carry doc={doc} costs={costs} setCosts={setCosts} />;
@@ -40,7 +40,3 @@ export const Exchanges: React.FC<{ symbol: string }> = ({ symbol }) => {
         {late.length > 0 && <p className="mk-gap" role="note">Dernière heure incomplète pour {names(late)} : volume minimum, exclu des parts.</p>}</Block>;
     }}</Ready></div>;
 };
-
-/** Onglet prévu : aucune adresse n'est lue pour l'instant, rien n'est simulé. */
-export const Traders: React.FC = () => <div data-testid="traders"><Block title="Traders"><p className="mk-missing">Pas encore branché.</p>
-  <p>Cet onglet montrera les positions de grosses adresses Hyperliquid, leurs prix d’entrée et leurs prix de liquidation. Le serveur ne lit pas encore cette source, donc aucune valeur n’est affichée.</p></Block></div>;

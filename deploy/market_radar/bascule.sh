@@ -123,6 +123,9 @@ step="bougies de $symbol"; answers "/api/operator/v1/market/candles?symbol=$symb
 for view in live micro footprint profile derivatives venues; do
   step="transactions : $view"; answers "/api/operator/v1/market/tape/$view?symbol=BTC_USDT"
 done
+# Carnets et adresses : contrôlés quand le collecteur les publie ; sinon l'écran dit la panne.
+[[ ! -f $TAPE_LIVE/carnet-BTC_USDT.json ]] || { step="carnets"; answers "/api/operator/v1/market/tape/orders?symbol=BTC_USDT"; }
+[[ ! -f $TAPE_LIVE/traders.json ]] || { step="adresses"; answers "/api/operator/v1/market/tape/traders?symbol=BTC_USDT"; }
 step="lecture seule"; [[ $(code /api/operator/v1/market/scanner-radar POST) == 405 ]]
 
 step="démarrage de l'interface"; systemctl restart "$WEB"; wait_ok serves "$(sha_of "$here/dist/index.html")"

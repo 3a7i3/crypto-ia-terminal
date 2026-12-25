@@ -1,0 +1,133 @@
+"""Carnets d'ordres publics, regroupés par tranche de prix : le pas du footprint, 0,01 à 0,02 % du prix.
+
+Un exchange ne publie qu'une partie de son carnet. Chaque relevé garde donc les tranches réellement couvertes : au-delà,
+la quantité est inconnue, elle ne vaut pas zéro. Une demande de prix acheteuse va dans la tranche de son prix ; une offre
+posée exactement sur une limite de tranche va dans celle du dessous, comme dans les carnets déjà arrondis de Bitget.
+"""
+
+from __future__ import annotations
+
+import math
+
+from observability.scanner_radar.compute import SourceInvalid
+from observability.scanner_radar.venues import Listing, number
+
+SCHEMA = "market-tape-orders/1"
+REACH = 100  # tranches gardées de chaque côté
+KEPT = 40  # tranches gardées de chaque côté dans l'historique
+MINUTES = 60
+BANDS_PCT = (0.05, 0.1, 0.2, 0.5, 1.0)
+_EDGE = 1e-6
+
+
+def floor_of(price: float, unit: float) -> int:
+    return math.floor(price / unit + _EDGE)
+
+
+def ceil_of(price: float, unit: float) -> int:
+    return math.ceil(price / unit - _EDGE)
+
+
+def levels(rows, item: Listing) -> list[tuple[float, float]]:
+    """``(prix, USDT)`` ; les quantités sont en contrats, ou en crypto quand ``size`` vaut un."""
+    if not isinstance(rows, list) or not rows:
+        raise SourceInvalid("carnet vide")
+    out = []
+    for row in rows:
+        price, quantity = (row["p"], row["s"]) if isinstance(row, dict) else (row[0], row[1])
+        price, quantity = number(price), number(quantity)
+        if price <= 0 or quantity < 0:
+            raise SourceInvalid("carnet")
+        out.append((float(price / item.per), float(price * quantity * item.size)))
+    return out
+
+
+def summary(bids: list, asks: list, unit: float, at_ms: int) -> dict:
+    """Relevé d'un exchange : meilleures offres, tranches couvertes et quantités à distance du milieu."""
+    bid, ask = max(p for p, _ in bids), min(p for p, _ in asks)
+    if bid >= ask:
+        raise SourceInvalid("carnet croisé")
+    low, high, middle = min(p for p, _ in bids), max(p for p, _ in asks), (bid + ask) / 2
+    first = max(ceil_of(low, unit), floor_of(middle, unit) - REACH)
+    last = min(floor_of(high, unit) - 1, floor_of(middle, unit) + REACH)
+    size = max(0, last - first + 1)
+    buy, sell = [0.0] * size, [0.0] * size
+    for price, usdt in bids:
+        at = floor_of(price, unit) - first
+        if 0 <= at < size:
+            buy[at] += usdt
+    for price, usdt in asks:
+        at = ceil_of(price, unit) - 1 - first
+        if 0 <= at < size:
+            sell[at] += usdt
+    bands = []
+    for share in BANDS_PCT:
+        down, up = middle * (1 - share / 100), middle * (1 + share / 100)
+        known = low <= down and high >= up
+        bands.append([round(sum(u for p, u in bids if p >= down)), round(sum(u for p, u in asks if p <= up))] if known else None)
+    return {
+        "at": at_ms, "bid": bid, "ask": ask, "first": first,
+        "buy": [round(v) for v in buy], "sell": [round(v) for v in sell], "bands": bands,
+    }  # fmt: skip
+
+
+def shortened(book: dict, middle: int) -> dict:
+    """Même relevé, limité aux tranches proches du milieu : une ligne de l'historique."""
+    start = max(book["first"], middle - KEPT)
+    stop = min(book["first"] + len(book["buy"]), middle + KEPT + 1)
+    cut = slice(start - book["first"], max(start, stop) - book["first"])
+    return {"first": start, "buy": book["buy"][cut], "sell": book["sell"][cut]}
+
+
+def rows(books: dict[str, dict], group: int) -> list[list]:
+    """``[rang, achats, ventes, exchanges qui ne couvrent pas la tranche]`` ; rang × ``group`` × pas = bas du niveau."""
+    if not books:
+        return []
+    low = min(book["first"] for book in books.values()) // group
+    high = max(book["first"] + len(book["buy"]) for book in books.values()) // group
+    out = []
+    for y in range(low, high + 1):
+        buy = sell = lost = 0
+        for book in books.values():
+            at = y * group - book["first"]
+            if at < 0 or at + group > len(book["buy"]):
+                lost += 1
+                continue
+            buy += sum(book["buy"][at : at + group])
+            sell += sum(book["sell"][at : at + group])
+        if lost < len(books):
+            out.append([y, buy, sell, lost])
+    return out
+
+
+def _median(values: list[int]) -> float:
+    values = sorted(values)
+    return values[len(values) // 2] if values else 0
+
+
+def walls(books: dict[str, dict], minutes: list, strength: float, unit: float) -> list[dict]:
+    """Tranches d'un exchange au moins ``strength`` fois plus grosses que la tranche médiane du même côté.
+
+    ``minutes`` : relevés consécutifs, du plus récent au plus ancien, où la tranche dépassait déjà ce seuil. Un relevé
+    absent ou qui ne couvre pas ce prix arrête le compte.
+    """
+    out = []
+    for venue, book in books.items():
+        middle = (book["bid"] + book["ask"]) / 2
+        for side in ("buy", "sell"):
+            floor = strength * _median([value for value in book[side] if value > 0])
+            for i, value in enumerate(book[side]):
+                if value <= 0 or value < floor:
+                    continue
+                at, seen = book["first"] + i, 0
+                for _, held, _ in reversed(minutes):
+                    old = held.get(venue)
+                    if old is None or not 0 <= at - old["first"] < len(old[side]) or old[side][at - old["first"]] < floor:
+                        break
+                    seen += 1
+                price = at * unit if side == "buy" else (at + 1) * unit
+                out.append({
+                    "venue": venue, "side": side, "level": at, "price": price, "usdt": value, "minutes": seen,
+                    "distance_pct": (price / middle - 1) * 100,
+                })  # fmt: skip
+    return sorted(out, key=lambda row: -row["usdt"])

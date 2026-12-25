@@ -1,4 +1,4 @@
-# EX-MKT-10 · Transactions, footprint, profil et dérivés sur six exchanges
+# EX-MKT-10 · Transactions, footprint, carnets, dérivés et adresses
 
 Demandé par Mathieu le 2026-12-25 (10:08Z), après validation de la maquette V2.7 : la page Marché unifiée sur données
 réelles. Observation seulement : ni signal, ni ordre, ni lien avec PAPER, P1, P2 ou P3. **Une fusion n'installe rien.**
@@ -14,12 +14,16 @@ TAO, HYPE et LINK, sur leurs perpétuels en USDT.
 | Transactions | 2 à 15 s, selon l'activité | six |
 | Prix, positions ouvertes, financement | 1 min, un relevé gardé toutes les 5 min | six |
 | Liquidations réelles | 1 min | OKX, Gate et HTX ; les trois autres n'en publient pas |
+| Carnets d'ordres | 15 s environ, un relevé gardé par minute | six |
+| Positions d'adresses | en continu, 700 unités de poids par minute au plus (limite publiée : 1 200) | Hyperliquid |
 
 | Fichier | Contenu | Durée |
 | --- | --- | --- |
 | `/var/lib/cat-market-tape/heures/<actif>/<heure>.json` | `market-tape-hour/1` : par exchange et par minute, prix, montants acheteurs et vendeurs par niveau de prix, cinq plus grosses exécutions | 8 jours |
 | `/var/lib/cat-market-tape/derives/<actif>.json` | `market-tape-derivatives/1` : relevés et liquidations | 8 jours |
 | `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions, état de chaque exchange | mémoire |
+| `/run/cat-market-tape/carnet-<actif>.json`, `carnets-<actif>.json` | `market-tape-orders/1` : dernier carnet de chaque exchange ; un relevé par minute | mémoire, une heure |
+| `/run/cat-market-tape/traders.json` | `market-tape-traders/1` : adresses et positions ; copie sur disque à l'arrêt du service | 400 adresses |
 
 Les transactions une par une ne sont pas gardées. Rien n'existe avant l'installation : le footprint et les courbes se
 remplissent à partir de là.
@@ -37,6 +41,16 @@ remplissent à partir de là.
 - **Gate** arrondit à zéro les quantités sous un contrat, sauf avec l'en-tête `X-Gate-Size-Decimal`, envoyé ici.
 - **OKX** publie ses liquidations au prix de faillite, pas au prix d'exécution.
 - **Max et min du delta** : pris à la fin de chaque minute, pas à chaque transaction.
+- **HTX** marque `cancel` un échange annulé : il ne compte ni comme achat ni comme vente. Avant le 2026-12-25 au soir, un
+  seul de ces échanges faisait refuser toute la page.
+- **Carnet.** Chaque exchange n'en publie qu'une partie, plus ou moins loin du prix (BTC : 0,1 % chez Bitget et Gate, plus
+  de 1 % chez MEXC et KuCoin). Chaque relevé garde les tranches réellement couvertes ; au-delà, la quantité est inconnue.
+  Un total qui ne réunit pas tous les exchanges est marqué « ≥ ». Les tranches ont le pas de prix du footprint.
+- **Adresses.** Le serveur découvre une adresse quand elle échange une des dix cryptos (dix derniers échanges par appel),
+  puis lit son compte public. Il garde les 400 plus grosses à partir de 25 000 $ de position. C'est un échantillon de
+  comptes actifs, jamais tout le marché. Aucun nom n'est cherché. Le prix de liquidation est celui que publie Hyperliquid ;
+  absent, il reste absent.
+- **Évolution d'une position** : différence entre deux lectures. À la première lecture, elle est inconnue.
 - **Variation des positions ouvertes** : calculée en quantité de crypto, pour qu'un mouvement de prix ne soit pas pris
   pour une ouverture.
 
@@ -56,6 +70,8 @@ ou 4h. Aucune route n'écrit.
 | `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`) |
 | `profile` | `kind` volume, tpo ou delta ; `range` séances, bougies ou heures fixes |
 | `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
+| `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) |
+| `traders` | positions des adresses, prix d'entrée, liquidations par tranches de 5 % ; filtres `side`, `event`, `address`, `min_*`, `max_*` |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
 
 Réponses : 400 demande refusée, 404 actif ou exchange non collecté, 503 pour une panne (`TAPE_NOT_CONFIGURED`,
@@ -71,15 +87,12 @@ les vues s'arrêtent à sa dernière écriture.
 | Enchère inachevée | achats et ventes au dernier prix d'un extrême, pas dépassé depuis |
 | Absorption | à un extrême, volume d'au moins 1,3 × la moyenne et 55 % agressif, clôture de l'autre côté |
 | Divergence | bougie et delta opposés, delta d'au moins 10 % du volume |
+| Mur | tranche d'un exchange au moins × `strength` la tranche médiane de son côté. Présence : relevés de suite au-dessus de ce seuil |
+| Repère proche | niveau désigné par le plus de lectures ; s'y ajoutent les murs présents depuis 5 min et le plus gros niveau de liquidation des adresses lues, à moins de 2 % |
 | Zone de valeur | 70 % du volume, étendue depuis le prix le plus échangé |
 | Carte de liquidations | **estimation** : chaque bougie ouvre des positions à son prix moyen, à parts fixes de levier (×10 30 %, ×25 35 %, ×50 20 %, ×100 15 %), avec 0,4 % de marge de maintien |
 
 Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.
-
-## Pas encore branché
-
-Le carnet d'ordres au pas du footprint et l'onglet Traders (Hyperliquid) viendront dans une livraison suivante. L'écran
-le dit ; aucune valeur simulée ne les remplace.
 
 ## Écran
 
@@ -89,7 +102,8 @@ recalcule ni volume, ni delta, ni zone. Les graphiques prennent le thème invers
 
 - Une lecture incomplète est nommée par exchange, et la bougie porte « ! ». Une variation de positions sur une bougie
   plus courte que cinq minutes n'existe pas : elle s'affiche « — ».
-- Traders et Carnet d'ordres affichent « Pas encore branché », sans aucune valeur.
+- Un carnet de plus d'une minute n'est pas montré comme actuel. Une source absente affiche sa panne, sans valeur simulée.
+- Les adresses suivies (★) restent dans le navigateur.
 - La démo n'appelle jamais ces lectures. Les favoris et réglages restent dans le navigateur.
 
 ## Limite mesurée
