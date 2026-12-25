@@ -1,4 +1,4 @@
-# EX-MKT-06 · Positions ouvertes, financement et historique : contrat `market-context/1`
+# EX-MKT-06 · Positions ouvertes, financement et historique : contrat `market-context/2`
 
 Demandé par Mathieu le 2026-12-25 (02:55Z et 02:56Z) pour mieux observer le marché. Observation seulement : ni signal,
 ni seuil, ni ordre, ni lien avec PAPER. **Source seulement : rien n'est installé.**
@@ -24,15 +24,15 @@ Une valeur illisible vaut `null`, seule. Une mesure est `READ`, `PENDING` (heure
 premier relevé) ou `ABSENT` (relevé manquant). Jamais zéro par défaut.
 
 **Entrée** : l'actif est dans les 10 premiers et ne l'était pas au quart d'heure précédent. Il faut les deux relevés, et
-que l'actif ait été lu dans le premier ; sinon la présence est comptée dans `history.unverified`. Le prix d'entrée est
-relevé **après** la publication du classement : c'est un prix que l'opérateur pouvait voir. `partial` signale un
+que l'actif ait été lu dans le premier, sur tous les exchanges ; sinon la présence est comptée dans `history.unverified`. Le prix d'entrée est
+relevé **après** la publication du classement : c'est un prix que l'opérateur pouvait voir. Entrée et suites sont lues sur le même exchange, publié dans `venue`. `partial` signale un
 classement où des contrats n'avaient pas été lus. Le chiffre 10 fixe l'étendue affichée, rien d'autre.
 
 ## Chaîne
 
 1. `collect --context DOSSIER`, avec le dossier existant et durable. Même verrou et mêmes refus que `--candles`.
    Aucun appel de plus à MEXC, sauf `detail` tant qu'aucun relevé ne donne la taille des contrats.
-2. `quarts/<fin de fenêtre>.json` : un relevé par quart d'heure pour tous les contrats, jamais modifié, environ 31 Ko,
+2. `quarts/<fin de fenêtre>.json` : un relevé par quart d'heure pour tous les contrats MEXC et les prix suivis, jamais modifié, environ 31 Ko,
    gardé 30 jours (environ 90 Mo). Il attend 5 min les contrats en panne. Au-delà de 10 min, il n'est plus pris.
 3. `contexte.json`, remplacé à chaque passe : valeurs des actifs classés, variations et entrées.
    Le classement est publié avant. Une panne du contexte donne `CONTEXT_PASS_FAILED` et le code 1, sans le retenir.

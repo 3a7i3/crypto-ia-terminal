@@ -1,12 +1,13 @@
-"""Une passe bornée de lecture publique MEXC, puis remplacement atomique d'un seul fichier.
+"""Une passe bornée de lecture publique de six exchanges, puis remplacement atomique d'un seul fichier.
 
 Usage : ``python -m observability.scanner_radar.collect --output FICHIER [--candles DOSSIER] [--context
 DOSSIER]``, une fois par minute. ``--candles`` publie aussi les bougies des actifs classés, avant le classement : la passe longue
 du quart d'heure ne les retarde donc pas. ``--context`` garde un relevé par quart d'heure (positions ouvertes, prix,
 rangs) et publie le contexte des classés, après le classement : sa panne ne retient jamais celui-ci.
-La passe relit tous les volumes quand un quart d'heure vient de fermer ; sinon elle ne lit que les
-prix et les contrats restés en panne. Aucune clé, aucun ordre. Après un arrêt, la passe suivante
-reconstruit le classement et les bougies depuis MEXC ; un relevé de contexte manqué reste manquant.
+Quand un quart d'heure vient de fermer, la passe lit les dernières bougies de chaque contrat ; sinon elle ne lit que
+les prix et les contrats restés en panne. Les volumes déjà lus sont gardés à côté du classement (``volumes.json``) :
+sans ce fichier, tout est relu. Bougies et contexte restent ceux de MEXC. Aucune clé, aucun ordre. Un relevé de
+contexte manqué reste manquant.
 
 Une seule passe à la fois : la passe du quart d'heure dure plus d'une minute. Un lancement qui trouve une passe
 en cours s'arrête aussitôt, sans appel réseau ni écriture, avec le code 0 ; le lancement suivant reprend.
@@ -20,6 +21,7 @@ import fcntl
 import json
 import os
 import signal
+import ssl
 import sys
 import tempfile
 import threading
@@ -29,19 +31,20 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import bars_collect, compute, context_collect
-from .contract import HISTORY_WINDOWS, MAX_BYTES, SYMBOL, ContractError, validate
+from . import bars_collect, compute, context_collect, volumes
+from .contract import MAX_BYTES, RETRY, VENUE_NAMES, WINDOW_MS, ContractError, interrupted, validate
+from .venues import VENUES
 
-BASE = "https://contract.mexc.com/api/v1/contract/"
 TIMEOUT_S = 10
 MAX_RESPONSE = 16_000_000
-MIN_INTERVAL_S = 0.11  # MEXC documente 20 appels par 2 s ; la passe reste à 9 par seconde
-WORKERS = 4
+WORKERS = 4  # par exchange
+SLOW_DOWN_S = 2.0
 PASS_BUDGET_S = 240
 HARD_STOP_S = 300  # une réponse qui n'en finit pas ne doit pas bloquer les passes suivantes
 CLOCK_TOLERANCE_MS = 60_000
-RETRY = ("FEED_INTERRUPTED", "WINDOW_INCOMPLETE")
+VOLUMES = "volumes.json"  # à côté du classement
 
 
 class PassFailed(RuntimeError):
@@ -56,9 +59,13 @@ class DestinationInvalid(RuntimeError):
     """Destination demandée sans verrou possible : aucune passe ne commence."""
 
 
-def http_get(path: str):
-    request = urllib.request.Request(BASE + path, headers={"User-Agent": "market-radar", "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # nosec B310 (URL https fixe)
+# Un seul contexte : relire les certificats à chaque appel coûtait plus de calcul que l'appel lui-même.
+_OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+
+
+def http_get(url: str):
+    request = urllib.request.Request(url, headers={"User-Agent": "market-radar", "Accept": "application/json"})
+    with _OPENER.open(request, timeout=TIMEOUT_S) as response:  # URL https fixe
         raw = response.read(MAX_RESPONSE + 1)
     if len(raw) > MAX_RESPONSE:
         raise compute.SourceInvalid("taille")
@@ -66,9 +73,10 @@ def http_get(path: str):
 
 
 class Client:
-    """Lecture cadencée avec une seule reprise par appel, arrêtée au budget de la passe."""
+    """Lecture cadencée d'un exchange, avec une seule reprise par appel, arrêtée au budget de la passe."""
 
-    def __init__(self, get=http_get, clock=time.monotonic, sleep=time.sleep):
+    def __init__(self, venue=VENUES["MEXC"], get=http_get, clock=time.monotonic, sleep=time.sleep):
+        self.venue, self.last = venue, {}
         self._get, self._clock, self._sleep = get, clock, sleep
         self._lock, self._next = threading.Lock(), 0.0
         self._deadline = clock() + PASS_BUDGET_S
@@ -76,7 +84,7 @@ class Client:
     def _wait_turn(self) -> None:
         with self._lock:
             at = max(self._clock(), self._next)
-            self._next = at + MIN_INTERVAL_S
+            self._next = at + self.venue.interval_s
         if at >= self._deadline:
             raise TimeoutError("budget de la passe")
         self._sleep(max(0.0, at - self._clock()))
@@ -85,82 +93,167 @@ class Client:
         for last in (False, True):
             self._wait_turn()
             try:
-                answer = self._get(path)
-                if not isinstance(answer, dict) or answer.get("success") is not True:
-                    raise compute.SourceInvalid("refus")
-                return answer.get("data")
-            except (OSError, ValueError, ArithmeticError):
+                value = self.venue.unwrap(self._get(self.venue.base + path))
+                if path in ("ticker", "detail"):
+                    self.last[path] = value  # relu par le contexte, sans nouvel appel
+                return value
+            except (OSError, ValueError, ArithmeticError) as exc:
                 if last:
                     raise
+                if getattr(exc, "code", None) == 429:  # trop d'appels : tout l'exchange ralentit
+                    with self._lock:
+                        self._next = max(self._next, self._clock() + SLOW_DOWN_S)
+
+    def heard(self):
+        """Rejoue les réponses de cette passe, sans appel."""
+        return SimpleNamespace(data=self.last.__getitem__)
+
+    def rest(self, until_s: float) -> None:
+        self._sleep(max(0.0, until_s))
 
 
-def read_contract(client: Client, symbol: str, size, start_ms: int) -> dict:
-    start = start_ms // 1000
-    first = start - HISTORY_WINDOWS * compute.WINDOW_S
+def _attempt(read, *args):
+    """``None`` : l'exchange n'a pas répondu, ou de façon illisible."""
     try:
-        quarters = compute.candles(client.data(f"kline/{symbol}?interval=Min15&start={first}&end={start}"))
-        observed = quarters.get(start)
-        usual, reason = compute.assess(quarters, start_ms, size)
-        if reason:
-            return compute.row(symbol, reason, observed=observed)
-        end = start + compute.WINDOW_S - 60
-        minutes = compute.candles(client.data(f"kline/{symbol}?interval=Min1&start={start}&end={end}"))
+        return read(*args)
     except (OSError, ValueError, ArithmeticError):
-        return compute.row(symbol, "FEED_INTERRUPTED")
-    closes, complete = compute.minute_closes(minutes, start_ms, observed)
-    reason = None if complete else "WINDOW_INCOMPLETE"
-    return compute.row(symbol, reason, usual=usual, observed=observed, closes=closes)
+        return None
 
 
-def run_pass(client: Client, previous: dict | None, now_ms=lambda: time.time_ns() // 1_000_000) -> dict:
+def read_venue(client: Client, old: dict, state: dict | None, start_ms: int, now_ms) -> tuple[dict, dict, set]:
+    """``(contrats, état, contrats relus)`` d'un exchange pour le quart d'heure ouvert à ``start_ms``.
+
+    La liste n'est relue qu'au nouveau quart d'heure, ou tant qu'elle a manqué ; sans elle, les contrats déjà connus
+    sont lus quand même."""
+    venue, start = client.venue, start_ms // 1000
+    items = {name: volumes.listing_of(name, entry) for name, entry in old.items()}
+    state = state or {"venue": venue.name, "listed": False, "unclassified": 0}
+    if not state["listed"]:
+        found = _attempt(venue.contracts, client)
+        if found and found[0]:
+            items = {item.contract: item for item in found[0]}
+            state = {**state, "listed": True, "unclassified": found[1]}
+    todo = [
+        item
+        for name, item in items.items()
+        if name not in old or old[name]["start"] != start or old[name]["reason"] in RETRY
+    ]
+    if todo:
+        client.rest((start_ms + WINDOW_MS + venue.settle_ms - now_ms()) / 1000)
+
+    def one(item) -> dict:
+        entry = old.get(item.contract)
+        return _attempt(volumes.refresh, venue, client, item, entry, start) or volumes.lost(item, entry)
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        fresh = dict(zip((item.contract for item in todo), pool.map(one, todo)))
+    book = {name: fresh.get(name) or old[name] for name in items}
+    good = sum(entry["reason"] not in RETRY for entry in book.values())
+    return book, {**state, "contracts": len(book), "read": good}, set(fresh)
+
+
+def _curve(clients: dict, book: dict, entries: list, start_ms: int) -> tuple | None:
+    """Prix et courbe de l'exchange au plus fort volume des sept jours ; s'il manque des minutes, du suivant."""
+    for item in sorted(entries, key=lambda e: (-Decimal(e["median_7d_usdt"]), VENUE_NAMES.index(e["venue"]))):
+        client, entry = clients[item["venue"]], book[item["venue"]][item["contract"]]
+        if entry["bar"] is None:
+            continue
+        observed, start = tuple(map(Decimal, entry["bar"])), start_ms // 1000
+        args = (client, item["contract"], 60, start, start + compute.WINDOW_S - 60)
+        minutes = _attempt(client.venue.bars, *args)
+        kind = client.venue.silent_gaps, client.venue.wide_minutes
+        closes, complete = compute.minute_closes(minutes or {}, start_ms, observed, *kind)
+        if complete:
+            per = entry["per"]
+            scaled = tuple(value / per for value in observed[:4])
+            return {"venue": item["venue"], "contract": item["contract"], "per": per}, scaled, [c / per for c in closes]
+    return None
+
+
+def read_asset(clients: dict, book: dict, asset: str, keys: list, start_ms: int) -> dict:
+    parts = {(name, contract): volumes.part(book[name][contract]) for name, contract in keys}
+    total, entries, left_out, reason = compute.add_up(parts)
+    if reason:
+        return compute.excluded(asset, reason, left_out)
+    curve = _curve(clients, book, entries, start_ms)
+    if curve is None:
+        return compute.excluded(asset, "WINDOW_INCOMPLETE", left_out)
+    return compute.ranked(asset, total, entries, left_out, *curve)
+
+
+def _settled(doc: dict) -> bool:
+    return all(v["listed"] for v in doc["venues"]) and not any(interrupted(r) for r in doc["rows"])
+
+
+def run_pass(clients: dict, previous: dict | None, store: Path, now_ms=lambda: time.time_ns() // 1_000_000) -> tuple:
+    """``(classement, derniers prix lus)``. ``store`` garde les volumes d'une passe à l'autre."""
     start_ms, end_ms = compute.last_closed_window(now_ms())
     if previous and previous["window"]["end_ms"] > end_ms:
         raise PassFailed("fichier publié plus récent que cette passe")
     same = previous is not None and previous["window"]["end_ms"] == end_ms
-    kept = [r for r in previous["rows"] if r["reason"] not in RETRY] if same else []
-    todo = {r["symbol"] for r in previous["rows"]} - {r["symbol"] for r in kept} if same else None
-    unclassified = previous["coverage"]["unclassified"] if same else 0
-    rows = kept
-    if todo is None or todo:
-        contracts, unclassified_now = _contracts(client)
-        if todo is None:
-            unclassified = unclassified_now
-            todo = set(contracts)
-        with ThreadPoolExecutor(WORKERS) as pool:
-            jobs = [pool.submit(read_contract, client, s, contracts.get(s), start_ms) for s in sorted(todo)]
-            rows = kept + [job.result() for job in jobs]
-        if all(r["reason"] == "FEED_INTERRUPTED" for r in rows):
-            raise PassFailed("aucun contrat lu")
-    latest = _prices(client, now_ms, optional=not same)
-    known = {r["symbol"]: r["price"] for r in previous["rows"]} if previous else {}
-    rows = [{**r, "price": r["price"] or known.get(r["symbol"])} for r in rows]
-    return validate(compute.publication(rows, latest, start_ms, now_ms(), unclassified))
+    if same and _settled(previous):
+        rows, venues = previous["rows"], previous["venues"]
+    else:
+        rows, venues = _read_all(clients, previous if same else None, store, start_ms, now_ms)
+    latest = _prices(clients, now_ms, optional=not same)
+    known = {r["symbol"]: r for r in previous["rows"]} if previous else {}
+    kept = []
+    for row in rows:
+        before = known.get(row["symbol"])
+        if row["price"] is None and before and row["lead"] and before["lead"] == row["lead"]:
+            row = {**row, "price": before["price"]}
+        kept.append(row)
+    return validate(compute.publication(kept, latest, start_ms, now_ms(), venues)), latest
 
 
-def _contracts(client: Client) -> tuple[dict, int]:
-    try:
-        found, unclassified = compute.universe(client.data("detail"))
-    except (OSError, ValueError) as exc:
-        raise PassFailed("liste des contrats illisible") from exc
-    contracts = {s: size for s, size in found.items() if SYMBOL.fullmatch(s)}
-    if not contracts:
-        raise PassFailed("aucun contrat admissible")
-    return contracts, unclassified + len(found) - len(contracts)
+def _read_all(clients: dict, same: dict | None, store: Path, start_ms: int, now_ms) -> tuple[list, list]:
+    old = volumes.load(store)
+    states = {v["venue"]: v for v in same["venues"]} if same else {}
+    with ThreadPoolExecutor(len(VENUE_NAMES)) as pool:
+        jobs = {
+            name: pool.submit(read_venue, clients[name], old.get(name, {}), states.get(name), start_ms, now_ms)
+            for name in VENUE_NAMES
+        }
+        done = {name: job.result() for name, job in jobs.items()}
+    book = {name: found[0] for name, found in done.items()}
+    if not any(entry["reason"] != "FEED_INTERRUPTED" for venue in book.values() for entry in venue.values()):
+        raise PassFailed("aucun contrat lu")
+    if any(found[2] for found in done.values()):
+        write(store, volumes.document(book), volumes.MAX_BYTES)
+    assets: dict = {}
+    for name in VENUE_NAMES:
+        for contract, entry in sorted(book[name].items()):
+            assets.setdefault(entry["asset"], []).append((name, contract))
+    kept = {r["base"]: r for r in same["rows"]} if same else {}
+    # Une ligne déjà publiée reste, sauf si un de ses contrats vient d'être relu ou si sa courbe manquait.
+    stale = {
+        asset
+        for asset, keys in assets.items()
+        if asset not in kept or kept[asset]["reason"] in RETRY or any(c in done[name][2] for name, c in keys)
+    }
+    with ThreadPoolExecutor(WORKERS * 3) as pool:
+        jobs = {a: pool.submit(read_asset, clients, book, a, assets[a], start_ms) for a in sorted(stale)}
+        rows = [jobs[a].result() if a in jobs else kept[a] for a in sorted(assets)]
+    return rows, [done[name][1] for name in VENUE_NAMES]
 
 
-def _prices(client: Client, now_ms, optional: bool) -> dict:
-    try:
-        tickers = client.data("ticker")
-        now = now_ms()
-        latest = compute.prices(tickers, now)
-        newest = max((p["observed_ms"] for p in latest.values()), default=0)
-        if abs(now - newest) > CLOCK_TOLERANCE_MS:
-            raise PassFailed("heure locale et heure MEXC trop éloignées")
-        return latest
-    except (OSError, ValueError, ArithmeticError) as exc:
-        if optional:
-            return {}  # le classement reste valable ; les prix gardent leur ancienne heure
-        raise PassFailed("prix illisibles") from exc
+def _prices(clients: dict, now_ms, optional: bool) -> dict:
+    """``{(exchange, contrat): (prix, heure)}``. Un exchange dont l'heure s'écarte de la nôtre est ignoré."""
+    with ThreadPoolExecutor(len(VENUE_NAMES)) as pool:
+        found = dict(zip(VENUE_NAMES, pool.map(lambda n: _read_prices(clients[n], now_ms), VENUE_NAMES)))
+    dated = {name: prices for name, prices in found.items() if prices}
+    now = now_ms()
+    on_time = {n for n, p in dated.items() if abs(now - max(at for _, at in p.values())) <= CLOCK_TOLERANCE_MS}
+    # Gate ne date pas ses prix : son accord ne prouve rien sur l'heure locale.
+    if dated.keys() - {"GATE"} and not on_time - {"GATE"}:
+        raise PassFailed("heure locale et heure des exchanges trop éloignées")
+    if not on_time and not optional:
+        raise PassFailed("prix illisibles")  # sinon le classement reste valable, avec ses anciens prix datés
+    return {(name, contract): value for name in on_time for contract, value in dated[name].items()}
+
+
+def _read_prices(client: Client, now_ms) -> dict | None:
+    return _attempt(lambda: client.venue.prices(client, now_ms()))
 
 
 def load(path: Path) -> dict | None:
@@ -229,11 +322,13 @@ def single_pass(output: Path, candles: Path | None, context: Path | None = None)
             os.close(fd)
 
 
-def ranked(doc: dict | None) -> set:
-    return {r["symbol"] for r in doc["rows"] if r["status"] == "RANKED"} if doc else set()
+def followed(doc: dict | None) -> set:
+    """Actifs classés, chacun avec l'exchange dont les bougies sont suivies."""
+    found = [r for r in doc["rows"] if r["status"] == "RANKED"] if doc else []
+    return {bars_collect.Market(r["symbol"], r["lead"]["venue"], r["lead"]["contract"], r["lead"]["per"]) for r in found}
 
 
-def main(argv=None, client: Client | None = None) -> int:
+def main(argv=None, clients: dict | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--candles", type=Path, help="dossier existant, un fichier par actif classé")
@@ -242,7 +337,7 @@ def main(argv=None, client: Client | None = None) -> int:
     try:
         # Le fichier précédent est lu sous le verrou : une passe ne repart jamais d'un état dépassé.
         with single_pass(args.output, args.candles, args.context):
-            return _run(args, client or Client())
+            return _run(args, clients or {name: Client(VENUES[name]) for name in VENUE_NAMES})
     except PassRunning:
         print("RADAR_PASS_SKIPPED une passe est déjà en cours", file=sys.stderr)
         return 0
@@ -251,35 +346,35 @@ def main(argv=None, client: Client | None = None) -> int:
         return 2
 
 
-def _run(args, client: Client) -> int:
-    client = context_collect.Heard(client)
+def _run(args, clients: dict) -> int:
     previous = load(args.output)
     failed: list = []
 
-    def candles(symbols: set) -> int:
+    def candles(markets: set) -> int:
         if args.candles is None:
             return 0
-        done = bars_collect.publish(client, args.candles, symbols, write, WORKERS, CLOCK_TOLERANCE_MS)
+        done = bars_collect.publish(clients, args.candles, markets, write, WORKERS, CLOCK_TOLERANCE_MS)
         failed.extend(done["failed"])
         return done["written"]
 
-    written = candles(ranked(previous))
+    written = candles(followed(previous))
     try:
-        doc = run_pass(client, previous)
+        doc, latest = run_pass(clients, previous, args.output.with_name(VOLUMES))
     except PassFailed as exc:
         print(f"RADAR_PASS_FAILED {exc}", file=sys.stderr)
         return 1
     write(args.output, doc)
-    summary = {"window_end_ms": doc["window"]["end_ms"], **doc["coverage"]}
+    read = {v["venue"]: [v["read"], v["contracts"]] for v in doc["venues"]}
+    summary = {"window_end_ms": doc["window"]["end_ms"], **doc["coverage"], "venues": read}
     if args.candles is not None:
-        written += candles(ranked(doc) - ranked(previous))
-        bars_collect.prune(args.candles, ranked(doc), time.time_ns() // 1_000_000)
+        written += candles(followed(doc) - followed(previous))
+        bars_collect.prune(args.candles, {m.symbol for m in followed(doc)}, time.time_ns() // 1_000_000)
         summary.update(candles_written=written, candles_failed=failed)
     broken = failed and not written
     if args.context is not None:
         try:
             now = time.time_ns() // 1_000_000
-            summary["context"] = context_collect.publish(client, args.context, doc, RETRY, write, now)
+            summary["context"] = context_collect.publish(clients["MEXC"], args.context, doc, latest, write, now)
         except (OSError, ValueError, ArithmeticError) as exc:
             print(f"CONTEXT_PASS_FAILED {exc}", file=sys.stderr)
             broken = True

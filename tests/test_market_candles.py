@@ -11,11 +11,12 @@ from fastapi.testclient import TestClient
 
 from observability.operator_api import app as api_app
 from observability.operator_api import market_candles_reader as reader
-from observability.scanner_radar import bars, bars_collect, collect, compute, contract
+from observability.scanner_radar import bars, bars_collect, collect, compute, contract, venues
 
 HOUR = 1_798_102_800  # une heure ronde
 NOW = (HOUR + 40 * 60 + 30) * 1000  # 40 min 30 s plus tard : une minute et un quart d'heure en cours
 SYMBOL = "BTC_USDT"
+MARKET = bars_collect.Market(SYMBOL, "MEXC", SYMBOL, 1)
 
 
 def minute(at):
@@ -36,7 +37,8 @@ class Mexc:
     def __init__(self, now=NOW):
         self.now, self.paths, self.lost, self.changed, self.broken, self.drift = now, [], set(), {}, set(), 0
 
-    def __call__(self, path):
+    def __call__(self, url):
+        path = url.removeprefix(venues.VENUES["MEXC"].base)
         self.paths.append(path)
         if path == "ping":
             return {"success": True, "data": self.now + self.drift}
@@ -58,7 +60,7 @@ def client(mexc):
 
 
 def read(mexc, previous=None):
-    return bars_collect.read_symbol(client(mexc), SYMBOL, previous, lambda: mexc.now)
+    return bars_collect.read_market(client(mexc), MARKET, previous, lambda: mexc.now)
 
 
 def opens(doc, name):
@@ -242,7 +244,9 @@ def _set(path, value):
 @pytest.mark.parametrize(
     "change",
     [
-        _set(["schema"], "market-candles/2"),
+        _set(["schema"], "market-candles/1"),
+        _set(["venue"], "BINANCE"),
+        _set(["contract"], "a b"),
         _set(["symbol"], "../etc"),
         _set(["read_ms"], NOW + 200_000),
         _set(["change_24h_pct"], float("nan")),
@@ -269,7 +273,8 @@ def test_contract_refuses(change):
 
 
 def publish(mexc, folder, symbols):
-    return bars_collect.publish(client(mexc), folder, symbols, collect.write, 2, 60_000, lambda: mexc.now)
+    markets = {bars_collect.Market(s, "MEXC", s, 1) for s in symbols}
+    return bars_collect.publish({"MEXC": client(mexc)}, folder, markets, collect.write, 2, 60_000, lambda: mexc.now)
 
 
 def test_one_broken_contract_keeps_its_old_file_and_does_not_stop_the_others(tmp_path):
@@ -281,6 +286,50 @@ def test_one_broken_contract_keeps_its_old_file_and_does_not_stop_the_others(tmp
     assert (tmp_path / "ETH_USDT.json").read_bytes() == before
     assert json.loads((tmp_path / f"{SYMBOL}.json").read_text())["read_ms"] == mexc.now
     assert sorted(p.name for p in tmp_path.iterdir()) == ["BTC_USDT.json", "ETH_USDT.json"]
+
+
+def test_any_exchange_time_is_enough_and_without_one_nothing_is_written(tmp_path):
+    mexc, okx = Mexc(), collect.Client(venues.VENUES["OKX"], sleep=lambda _: None)
+    okx._get = lambda url: {"code": "0", "data": [{"ts": str(NOW)}]}
+    broken = client(lambda url: (_ for _ in ()).throw(OSError("panne")))
+    assert bars_collect._on_time({"MEXC": broken, "OKX": okx}, lambda: NOW, 60_000)
+    assert not bars_collect._on_time({"MEXC": broken, "OKX": broken}, lambda: NOW, 60_000)
+    assert bars_collect._on_time({"MEXC": client(mexc)}, lambda: NOW, 60_000)
+
+
+def test_another_reference_exchange_never_mixes_two_histories():
+    first = read(Mexc())
+    mexc = Mexc(NOW + 60_000)
+    assert read(mexc, {**first, "venue": "OKX"}) == read(Mexc(NOW + 60_000))
+    assert len(mexc.paths) == 2
+
+
+def test_prices_are_given_for_one_coin_of_a_contract_quoted_by_the_thousand():
+    whole = read(Mexc())
+    market = MARKET._replace(per=1000)
+    small = bars_collect.read_market(client(Mexc()), market, None, lambda: NOW)
+    big, one = whole["series"]["1m"][-1], small["series"]["1m"][-1]
+    assert [D(v) / 1000 for v in big[1:5]] == [D(v) for v in one[1:5]] and big[5] == one[5]
+
+
+class Silent(venues.Venue):
+    """Exchange qui ne publie rien quand rien ne s'échange."""
+
+    silent_gaps, settle_ms = True, 60_000
+
+    def __init__(self, found):
+        self.found = found
+
+    def bars(self, client, contract, step, start, end):
+        return {at: bar for at, bar in self.found.items() if start <= at <= end}
+
+
+def test_a_minute_without_trades_keeps_the_price_with_a_null_volume():
+    bar = (D(1), D(3), D(1), D(2), D(1), D(50))
+    found = Silent({HOUR: bar, HOUR + 180: bar}).minutes(None, "A", 1, 60, HOUR, HOUR + 60 * 7 + 5)
+    flat = (D(2), D(2), D(2), D(2), D(0))
+    assert found[HOUR + 60] == found[HOUR + 120] == flat
+    assert max(found) == HOUR + 60 * 5  # la dernière minute close peut encore être publiée
 
 
 def test_a_wrong_clock_writes_nothing(tmp_path):
@@ -302,19 +351,20 @@ def test_prune_removes_only_old_candles_of_unranked_contracts(tmp_path):
 
 def test_known_contracts_are_read_before_the_ranking_and_new_ones_after(tmp_path, monkeypatch):
     calls = []
-    row = {"symbol": "A_USDT", "status": "RANKED"}
+    lead = {"venue": "OKX", "contract": "A-USDT-SWAP", "per": 1}
+    row = {"symbol": "A_USDT", "status": "RANKED", "lead": lead}
     out = {"symbol": "C_USDT", "status": "EXCLUDED"}
     monkeypatch.setattr(collect, "load", lambda path: {"rows": [row, out]})
-    doc = {"rows": [row, {**row, "symbol": "B_USDT"}, out], "window": {"end_ms": 1}, "coverage": {}}
-    monkeypatch.setattr(collect, "run_pass", lambda c, p: calls.append("classement") or doc)
+    doc = {"rows": [row, {**row, "symbol": "B_USDT"}, out], "window": {"end_ms": 1}, "coverage": {}, "venues": []}
+    monkeypatch.setattr(collect, "run_pass", lambda c, p, s: calls.append("classement") or (doc, {}))
     monkeypatch.setattr(
-        bars_collect, "publish", lambda c, f, s, *a: calls.append(sorted(s)) or {"written": len(s), "failed": []}
+        bars_collect, "publish", lambda c, f, s, *a: calls.append(sorted(m.symbol for m in s)) or {"written": len(s), "failed": []}
     )
     args = ["--output", str(tmp_path / "radar.json")]
-    assert collect.main([*args, "--candles", str(tmp_path)], client=object()) == 0
+    assert collect.main([*args, "--candles", str(tmp_path)], clients={}) == 0
     assert calls == [["A_USDT"], "classement", ["B_USDT"]]
     calls.clear()
-    assert collect.main(args, client=object()) == 0  # sans dossier : comportement inchangé
+    assert collect.main(args, clients={}) == 0  # sans dossier : comportement inchangé
     assert calls == ["classement"]
 
 
@@ -414,3 +464,17 @@ def test_the_price_recovers_with_the_next_minute(tmp_path, monkeypatch):
     collect.write(tmp_path / f"{SYMBOL}.json", read(mexc, doc), bars.MAX_BYTES)
     body = reader.read(SYMBOL, "1m", NOW + 91_000)
     assert (body["price_late"], body["price_until_ms"]) == (False, mexc.now)
+
+
+@pytest.mark.parametrize("damage", ["{", '{"schema": "market-candles/2"}', "series", "value"])
+def test_a_damaged_file_is_only_a_full_reading(tmp_path, damage):
+    path = tmp_path / f"{SYMBOL}.json"
+    doc = read(Mexc())
+    if damage == "series":
+        doc["series"] = {"1m": [[1]], "15m": []}
+    elif damage == "value":
+        doc["series"]["1m"][9][1] = "x"
+    path.write_text(json.dumps(doc) if damage in ("series", "value") else damage)
+    mexc = Mexc(NOW + 60_000)
+    assert publish(mexc, tmp_path, {SYMBOL})["written"] == 1 and len(mexc.paths) == 3
+    assert json.loads(path.read_text()) == read(Mexc(mexc.now))

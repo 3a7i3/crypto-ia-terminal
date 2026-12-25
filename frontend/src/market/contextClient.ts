@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isVenue, type Venue } from "./radarContract";
 
 /** EX-MKT-06 · positions ouvertes, financement, écart à l'indice et historique du classement.
  *  Le producteur mesure et date ; l'interface formate. `PENDING` : heure à venir. `ABSENT` : relevé manquant. */
@@ -27,12 +28,14 @@ export interface RankEntry {
   rank: number;
   multiple: number;
   partial: boolean;
+  /** Exchange où le prix est relevé, à l'entrée comme ensuite. */
+  venue: Venue;
   price: string;
   observed_ms: number;
   after: Measures;
 }
 export interface ContextDoc {
-  schema: "market-context/1";
+  schema: "market-context/2";
   venue: "MEXC";
   product: "PERP";
   generated_ms: number;
@@ -62,12 +65,12 @@ const measures = (v: Measures | undefined) => !!v && STEPS.every(step => {
 const validAsset = (a: AssetContext) => !!a && nullable(a.observed_ms) && maybeDecimal(a.held_contracts) && maybeDecimal(a.held_usdt)
   && nullable(a.funding_pct) && maybeDecimal(a.index_price) && maybeDecimal(a.fair_price) && nullable(a.gap_pct) && measures(a.held_changes);
 const validEntry = (e: RankEntry) => !!e && typeof e.symbol === "string" && finite(e.window_end_ms) && finite(e.rank) && finite(e.multiple)
-  && typeof e.partial === "boolean" && decimal(e.price) && finite(e.observed_ms) && measures(e.after);
+  && typeof e.partial === "boolean" && isVenue(e.venue) && decimal(e.price) && finite(e.observed_ms) && measures(e.after);
 
 export function parseContext(body: unknown): Served {
   const doc = body as Served;
   const h = doc?.history;
-  const ok = !!doc && doc.schema === "market-context/1" && doc.venue === "MEXC" && doc.product === "PERP" && finite(doc.generated_ms)
+  const ok = !!doc && doc.schema === "market-context/2" && doc.venue === "MEXC" && doc.product === "PERP" && finite(doc.generated_ms)
     && finite(doc.window_end_ms) && finite(doc.top) && finite(doc.served_ms) && typeof doc.late === "boolean"
     && !!h && nullable(h.since_ms) && nullable(h.last_ms) && finite(h.day_read) && finite(h.day_expected) && finite(h.unverified)
     && !!doc.assets && typeof doc.assets === "object" && Object.values(doc.assets).every(validAsset)

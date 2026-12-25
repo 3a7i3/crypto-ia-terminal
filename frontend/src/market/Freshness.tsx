@@ -1,18 +1,23 @@
 import React from "react";
 import { plural, utcTime } from "./format";
-import type { RadarState } from "./radarContract";
+import { VENUE_LABEL, type RadarDoc, type RadarState, type Venue } from "./radarContract";
 
 /** Au-delà de cet âge, un prix est ancien : daté sur sa carte et compté en haut. Seuil d'observation, pas d'exécution. */
 export const PRICE_FRESH_MS = 3 * 60_000;
 type Ready = Extract<RadarState, { kind: "ready" }>;
 type Tone = "ok" | "warn" | "bad" | "none";
 
+/** Exchanges dont une partie des contrats n'a pas été lue pour ce quart d'heure. */
+export const incomplete = ({ venues }: RadarDoc): string[] => venues.filter(item => !item.listed || item.read < item.contracts)
+  .map(item => item.read === 0 ? `${VENUE_LABEL[item.venue]} non lu` : item.read < item.contracts
+    ? `${VENUE_LABEL[item.venue]} ${item.read} contrats sur ${item.contracts}` : `${VENUE_LABEL[item.venue]} sans liste à jour`);
+
 /** Le classement : du plus grave au plus léger. */
 export function rankingFreshness({ doc, late, interrupted }: Ready): { label: string; detail: string; tone: Tone } {
   const detail = `publié à ${utcTime(doc.generated_ms)}`;
   if (interrupted) return { label: "Lecture interrompue", detail: interrupted, tone: "bad" };
   if (late) return { label: "Classement en retard", detail, tone: "warn" };
-  if (doc.coverage.read < doc.coverage.contracts) return { label: "Classement partiel", detail, tone: "warn" };
+  if (doc.coverage.read < doc.coverage.contracts || incomplete(doc).length) return { label: "Classement partiel", detail, tone: "warn" };
   return { label: "Classement complet", detail, tone: "ok" };
 }
 
@@ -30,11 +35,12 @@ export function priceFreshness({ doc, asOf }: Ready): { label: string; tone: Ton
   return { label: "Prix à jour", tone: "ok", ...counts };
 }
 
-export const Freshness: React.FC<{ state: Ready }> = ({ state }) => {
+export const Freshness: React.FC<{ state: Ready; venue?: Venue | null }> = ({ state, venue }) => {
   const { coverage, window } = state.doc, ranking = rankingFreshness(state), prices = priceFreshness(state);
+  const classed = state.doc.venues.find(item => item.venue === venue)?.ranked ?? coverage.ranked;
   const total = prices.recent + prices.old + prices.missing;
   return <div className="mk-fresh">
-    <p><b>{plural(coverage.ranked, "classé", "classés")}</b> · {plural(coverage.read, "analysé", "analysés")}</p>
+    <p><b>{plural(classed, "classé", "classés")}</b> · {plural(coverage.read, "lu", "lus")}</p>
     <p className="mk-fresh-state" role="status" data-tone={ranking.tone}>{ranking.label}</p>
     <p>{utcTime(window.start_ms)}–{utcTime(window.end_ms)} UTC</p>
     <p>{ranking.detail}</p>

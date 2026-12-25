@@ -1,6 +1,9 @@
-# EX-MKT-04 · Scanner Radar : contrat `market-radar/3`
+# EX-MKT-04 · Scanner Radar : contrat `market-radar/4`
 
-Classement des perpétuels MEXC par activité inhabituelle. Observation seulement :
+Depuis le contrat 4, les volumes de six exchanges sont additionnés : [règles et format](EX_MKT_08_EXCHANGES.md). Ce qui suit
+décrit la règle appliquée à cette somme ; les mesures datées portent sur MEXC seul.
+
+Classement des perpétuels par activité inhabituelle. Observation seulement :
 ni signal, ni ordre, ni lien avec PAPER. Règles validées par Mathieu le
 2026-12-24 (05:39Z) ; comparaison à la même heure décidée le 2026-12-25 (05:06Z). **Source seulement : rien n'est installé.**
 
@@ -8,16 +11,16 @@ ni signal, ni ordre, ni lien avec PAPER. Règles validées par Mathieu le
 
 | Élément | Règle |
 | --- | --- |
-| Univers | contrats MEXC ouverts, cotés et réglés en USDT, sans l'étiquette TradFi (`conceptPlate`). Sans champ d'étiquettes, le contrat est compté dans `coverage.unclassified`. |
-| Volume | `amount` des bougies 15 min, en USDT. Admis seulement s'il tient entre `vol × contractSize × low` et `× high`, pour les 677 bougies. |
+| Univers | contrats perpétuels crypto ouverts, cotés et réglés en USDT, de six exchanges. Un contrat au nom ou à la taille illisible est compté dans `coverage.unclassified`. |
+| Volume | montant des bougies 15 min, en USDT. Admis seulement s'il tient entre `vol × contractSize × low` et `× high`, pour les 677 bougies. |
 | Multiple | dernier quart d'heure UTC clos ÷ volume habituel de l'actif **à la même heure** : médiane de 63 quarts d'heure, soit, pour chacun des 7 jours précédents, le même quart d'heure et les 4 de chaque côté (± 1 h). Le jour même n'y entre pas. Ce volume habituel est ramené entre la moitié et le double de la médiane des 7 jours. `volume_usdt` et `usual_usdt` sont publiés en chaînes exactes ; `multiple` est leur rapport arrondi au flottant, pour l'affichage. |
 | Plancher | médiane des 672 quarts d'heure précédents (`median_7d_usdt`) ≥ 10 000 USDT, à toute heure ; en dessous, l'actif reste visible hors classement. |
 | Ordre | rapport exact `volume_usdt ÷ usual_usdt` décroissant, puis symbole. Deux rapports distincts restent ordonnés même si leurs flottants sont égaux. |
 | Variation | (clôture ÷ ouverture − 1) × 100 du même quart d'heure. |
 | Amplitude | (plus haut ÷ plus bas − 1) × 100. Seule observation publiée : grosses exécutions et agressivité attendent P3. |
 | Mini-courbe | `open`, puis 15 clôtures d'une minute : 16 points, du même prix de départ que la variation (RADAR-01). Le contrat refuse une courbe qui ne redonne pas la variation. |
-| Accord des minutes | les 15 minutes doivent redonner le volume, l'ouverture, le plus haut, le plus bas et la clôture du quart d'heure ; sinon `WINDOW_INCOMPLETE`. |
-| Prix | dernier prix, en chaîne native, avec l'heure donnée par MEXC. |
+| Accord des minutes | les 15 minutes doivent redonner le volume, le plus haut, le plus bas et la clôture du quart d'heure ([exceptions](EX_MKT_08_EXCHANGES.md)) ; sinon l'exchange suivant, puis `WINDOW_INCOMPLETE`. |
+| Prix | dernier prix, en chaîne native, avec l'heure donnée par l'exchange de référence, ramené à une unité de la crypto. |
 
 Exemple de contrôle : des volumes habituels de 100 à cette heure et un volume de 480 donnent ×4,8.
 Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne vaut jamais zéro.
@@ -50,10 +53,10 @@ réveillé depuis trois jours, 1 107 USDT de médiane à cette heure contre 18 5
 
 1. `python -m observability.scanner_radar.collect --output FICHIER`, prévu une fois par minute.
    Avec `--candles DOSSIER`, la passe publie aussi les [bougies](EX_MKT_04_BOUGIES.md) des actifs classés.
-   Après un quart d'heure clos (délai de 15 s), la passe relit tout : environ 600 appels publics,
-   9 par seconde au plus. Sinon elle lit seulement les prix, en un appel.
-2. Un seul fichier d'environ 160 Ko, remplacé d'un bloc. Aucune archive : après un arrêt, la passe
-   suivante reconstruit tout. Une passe en échec sort en erreur et laisse le fichier précédent.
+   Après un quart d'heure clos (délai de 15 s), la passe lit les dernières bougies de chaque contrat. Sinon elle lit
+   seulement les prix, en un appel par exchange.
+2. Un fichier d'environ 450 Ko, remplacé d'un bloc, et la mémoire des volumes. Aucune archive : après un arrêt, la
+   passe suivante reconstruit tout. Une passe en échec sort en erreur et laisse le fichier précédent.
    **Une seule passe à la fois.** La passe complète dépasse une minute. Un verrou du noyau est pris sur le fichier
    publié (`.FICHIER.lock`) et sur le dossier des bougies (`.lock`), avant de relire l'état précédent. Un lancement
    qui trouve une passe en cours s'arrête aussitôt : aucun appel, aucune écriture, `RADAR_PASS_SKIPPED`, code 0. Il
@@ -104,14 +107,14 @@ Ce seuil de 3 min convient à l'observation. Il est à réévaluer avant tout us
   peut alors paraître faible. 63 quarts d'heure font une référence plus bruitée que 672.
 - À une heure creuse, le volume habituel peut descendre à 5 000 USDT (moitié du plancher) : un multiple élevé peut alors
   venir d'un montant modeste, visible sur la carte.
-- Fichier de la règle précédente (`market-radar/2`) : le collecteur le reconstruit, l'API et l'interface le refusent.
+- Fichier d'une règle précédente (`market-radar/2` ou `3`) : le collecteur le reconstruit, l'API et l'interface le refusent.
   Installer le collecteur puis l'API et l'interface dans la foulée. Les rangs de l'historique relevés avant
   l'installation suivent l'ancienne règle ; ils sortent de l'écran en 24 h.
 - MEXC ouvre chaque bougie à la clôture précédente : la variation part donc de cette clôture.
-- L'étiquette TradFi vient de MEXC et n'est pas vérifiée ailleurs.
+- L'étiquette qui écarte actions et matières premières vient de chaque exchange et n'est pas vérifiée ailleurs.
 - Le Spot, et un classement sur 5 min ou 1 h, ne sont pas branchés. Bougies : [contrat séparé](EX_MKT_04_BOUGIES.md).
 - Le verrou vaut pour une machine et pour les mêmes destinations. Deux collecteurs vers des sorties différentes
-  s'additionneraient chez MEXC : n'en installer qu'un.
+  s'additionneraient chez les exchanges : n'en installer qu'un.
 - Le verrou suit le dossier, pas son chemin. Si le dossier des bougies est supprimé pendant une passe, celle-ci
   publie le classement, ne recrée rien et finit en `CANDLES_PASS_FAILED`, code 1. S'il est remplacé, une seconde
   passe peut verrouiller le nouveau dossier et écrire en même temps ; chaque fichier reste entier. Arrêter la

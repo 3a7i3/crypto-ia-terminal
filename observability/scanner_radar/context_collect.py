@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from . import compute, context
-from .contract import WINDOW_MS
+from .contract import WINDOW_MS, interrupted
 
 NAME = "contexte.json"
 FOLDER = "quarts"
@@ -20,26 +20,13 @@ WAIT_UNREAD_MS = 5 * 60_000  # délai laissé aux contrats en panne pour être r
 LATEST_MS = 10 * 60_000  # plus tard, la photo ne décrirait plus la fin du quart d'heure : elle manque
 
 
-class Heard:
-    """Garde les dernières réponses communes à toute la passe, pour ne pas les redemander."""
-
-    def __init__(self, client):
-        self._client, self.last = client, {}
-
-    def data(self, path: str):
-        value = self._client.data(path)
-        if path in ("ticker", "detail"):
-            self.last[path] = value
-        return value
-
-
 def load(folder: Path, end_ms: int) -> dict:
     """Relevés utiles à la publication : 24 h d'entrées et le relevé qui précède la première."""
     out = {}
     for i in range(context.DAY + 1):
         end = end_ms - i * WINDOW_MS
         try:
-            doc = context.validate_quarter(json.loads((folder / f"{end}.json").read_bytes()))
+            doc = context.upgraded(json.loads((folder / f"{end}.json").read_bytes()))
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
             continue
         if doc["window_end_ms"] == end:
@@ -47,15 +34,16 @@ def load(folder: Path, end_ms: int) -> dict:
     return out
 
 
-def _sizes(client: Heard, quarters: dict) -> dict:
+def _sizes(client, quarters: dict) -> dict:
     if "detail" not in client.last and quarters:
-        facts = quarters[max(quarters)]["facts"]
-        return {symbol: Decimal(fact[1]) for symbol, fact in facts.items() if fact[1] is not None}
-    data = client.last["detail"] if "detail" in client.last else client.data("detail")
-    return compute.universe(data)[0]
+        held = quarters[max(quarters)]["held"]
+        return {contract: Decimal(fact[1]) for contract, fact in held.items() if fact[1] is not None}
+    if "detail" not in client.last:
+        client.data("detail")
+    return {item.contract: item.size for item in client.venue.contracts(client.heard())[0]}
 
 
-def publish(client: Heard, folder: Path, radar: dict, retry, write, now_ms: int) -> dict:
+def publish(client, folder: Path, radar: dict, latest: dict, write, now_ms: int) -> dict:
     if "ticker" not in client.last:
         raise compute.SourceInvalid("prix non lus")
     store, end = folder / FOLDER, radar["window"]["end_ms"]
@@ -63,13 +51,14 @@ def publish(client: Heard, folder: Path, radar: dict, retry, write, now_ms: int)
     quarters = load(store, end)
     read = context.readings(client.last["ticker"], now_ms)
     sizes = _sizes(client, quarters)
-    unread = {r["symbol"] for r in radar["rows"] if r["reason"] in retry}
+    unread = {r["symbol"] for r in radar["rows"] if interrupted(r)}
     age = now_ms - end
     if end not in quarters and age <= LATEST_MS and (not unread or age >= WAIT_UNREAD_MS):
-        photo = context.validate_quarter(context.quarter(radar["rows"], unread, read, sizes, end))
-        write(store / f"{end}.json", photo, context.MAX_BYTES)
+        followed = {tuple(entry[2:4]) for q in quarters.values() for entry in (q["ranked"] or {}).values()}
+        photo = context.quarter(radar["rows"], unread, read, sizes, latest, followed, end)
+        write(store / f"{end}.json", context.validate_quarter(photo), context.MAX_BYTES)
         quarters[end] = photo
-    ranked = {r["symbol"] for r in radar["rows"] if r["status"] == "RANKED"}
+    ranked = {r["symbol"]: r["positions"] for r in radar["rows"] if r["positions"]}
     kept = []
     for path in store.glob("*.json"):
         if path.stem.isdigit() and int(path.stem) < end - KEEP_MS:

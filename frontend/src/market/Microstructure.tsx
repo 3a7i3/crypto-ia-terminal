@@ -9,6 +9,7 @@ import { Icon } from "./icons";
 import { INTERVAL_LABEL, INTERVALS, isInterval, type MicroDoc, type Sourced } from "./microContract";
 import { DEFAULT_PAIR, INTERVAL_PARAM, microPath, validPair } from "./paths";
 import { PositionsBlock } from "./PositionsBlock";
+import { VENUE_LABEL } from "./radarContract";
 import { useMarketSources } from "./sources";
 
 const toneOf = (text: string) => text.startsWith("+") ? "up" : text.startsWith("\u2212") ? "down" : "flat";
@@ -60,7 +61,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const doc = state.kind === "ready" ? state.doc : null;
   const fresh = state.kind === "ready" ? state.freshness : undefined;
   const freshLine = fresh && candlesFreshness(fresh);
-  const listed = radar.kind === "ready" ? radar.doc.rows.map(row => row.symbol) : [];
+  const listed = radar.kind === "ready" ? radar.doc.rows.filter(row => demo || row.status === "RANKED").map(row => row.symbol) : [];
   const pairs = listed.includes(symbol) ? listed : [symbol, ...listed];
   const candles = doc ? value(doc.candles) : undefined;
   const day = doc ? value(doc.change_24h_pct) : undefined;
@@ -70,7 +71,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
       <div><h2 className="mk-sr">{pairLabel(symbol)}</h2>
         <Choice name="Paire" value={symbol} className="mk-pair-choice" options={pairs.map(pair => ({ value: pair, label: pairLabel(pair) }))}
           onChange={pair => { if (pair !== symbol) navigate(`${microPath(pair)}?${INTERVAL_PARAM}=${interval}`, { replace: true }); }} />
-        <small>MEXC · Perpétuel</small></div>
+        <small>{doc?.venue ? `${VENUE_LABEL[doc.venue]} · ` : ""}Perpétuel</small></div>
       <div className="mk-micro-price"><strong>{doc?.price ? nativeDecimal(doc.price.value) : "—"}</strong>
         <small>{fresh && freshLine?.warn ? <span className="mk-old-price">prix de {utcTime(fresh.price_minute_ms)} UTC</span> : day === undefined ? "24 h indisponible" : <><Signed text={signedPct(day)} /> <span data-dir={toneOf(signedPct(day))} className="mk-change">sur 24 h</span></>}</small></div>
     </div>

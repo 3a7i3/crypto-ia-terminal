@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { RadarDoc, RadarRow, RadarState } from "./radarContract";
+import { isVenue, VENUES, type RadarDoc, type RadarRow, type RadarState, type VenuePart } from "./radarContract";
 import { utcTime } from "./format";
 
 /** Lecture unique du classement publié : tous les écrans du Marché partagent cette collecte. */
@@ -16,23 +16,28 @@ const finite = (v: unknown): v is number => typeof v === "number" && Number.isFi
 const nullable = (v: unknown) => v === null || finite(v);
 const text = (v: unknown): v is string => typeof v === "string" && v !== "";
 
+const validPart = (part: VenuePart) => !!part && isVenue(part.venue) && text(part.volume_usdt) && text(part.usual_usdt) && finite(part.share_pct)
+  && nullable(part.rank) && nullable(part.multiple) && (part.rank === null) === (part.multiple === null);
+
 function validRow(row: RadarRow, index: number): boolean {
   if (!row || typeof row !== "object" || ![row.symbol, row.base, row.quote].every(text)) return false;
   if (!nullable(row.change_pct) || !Array.isArray(row.closes) || !row.closes.every(nullable)) return false;
   if (row.price !== null && !(text(row.price?.value) && finite(row.price.observed_ms))) return false;
   // Seule l'amplitude est qualifiée en réel : toute autre observation est refusée.
   if (row.observation !== null && !(row.observation?.kind === "price_range" && finite(row.observation.pct))) return false;
+  if (!Array.isArray(row.venues) || !row.venues.every(validPart) || !Array.isArray(row.left_out)) return false;
   return row.status === "RANKED"
-    ? row.rank === index + 1 && finite(row.multiple) && finite(row.open) && text(row.volume_usdt) && text(row.usual_usdt) && text(row.median_7d_usdt) && row.reason === null
+    ? isVenue(row.lead?.venue) && row.venues.length > 0 && row.rank === index + 1 && finite(row.multiple) && finite(row.open) && text(row.volume_usdt) && text(row.usual_usdt) && text(row.median_7d_usdt) && row.reason === null
     : row.status === "EXCLUDED" && row.rank === null && row.multiple === null && text(row.reason);
 }
 
 export function parseRadar(body: unknown): Served {
   const doc = body as Served;
-  const ok = !!doc && doc.schema === "market-radar/3" && doc.venue === "MEXC" && doc.product === "PERP"
+  const ok = !!doc && doc.schema === "market-radar/4" && doc.product === "PERP"
     && doc.reference_windows === 672 && doc.same_hour_windows === 63 && doc.window?.minutes === 15 && finite(doc.window.start_ms) && finite(doc.window.end_ms)
     && finite(doc.generated_ms) && finite(doc.served_ms) && typeof doc.late === "boolean"
     && finite(doc.coverage?.contracts) && finite(doc.coverage.read) && finite(doc.coverage.ranked)
+    && Array.isArray(doc.venues) && doc.venues.length === VENUES.length && doc.venues.every((item, i) => item?.venue === VENUES[i] && finite(item.read) && finite(item.contracts))
     && Array.isArray(doc.rows) && doc.rows.length > 0 && doc.rows.every(validRow)
     && new Set(doc.rows.map(row => row.symbol)).size === doc.rows.length;
   if (!ok) throw new RadarError("CONTRACT");
@@ -47,8 +52,8 @@ async function read(signal: AbortSignal): Promise<Served> {
 }
 
 const DETAIL: Record<string, string> = {
-  RADAR_NOT_CONFIGURED: "La lecture des volumes MEXC n’est pas encore installée sur le serveur.",
-  RADAR_MISSING: "La lecture des volumes MEXC n’a encore rien publié.",
+  RADAR_NOT_CONFIGURED: "La lecture des volumes n’est pas encore installée sur le serveur.",
+  RADAR_MISSING: "La lecture des volumes n’a encore rien publié.",
   RADAR_TOO_OLD: "Le dernier classement date de plus de deux heures ; il n’est plus affiché.",
   RADAR_INVALID: "Le classement publié ne respecte pas son contrat ; il n’est pas affiché.",
   CONTRACT: "Le classement reçu ne respecte pas son contrat ; il n’est pas affiché.",
