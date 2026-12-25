@@ -9,13 +9,16 @@ import { ScannerUniverse, useScannerUniverse } from "./ScannerUniverse";
 import { admittedMexcSpot, admittedKeys, mexcSpotAssets } from "../lib/scannerUniverseClient";
 import { normalizeQuery, parseCoverage, withAssetSearch } from "../lib/scannerAssetSearch";
 import React, { useEffect, useState } from "react";
-import { Link, MemoryRouter, Navigate, Route, Routes, useInRouterContext, useSearchParams } from "react-router-dom";
+import { Link, MemoryRouter, Navigate, Route, Routes, useInRouterContext, useParams, useSearchParams } from "react-router-dom";
 import { MeoTerminalRoute } from "./MeoTerminalView";
 import { MARKET_BASE } from "../lib/moduleNavigation";
 import { Microstructure } from "../market/Microstructure";
-import { DEFAULT_PAIR, MEO_PATH, microPath } from "../market/paths";
+import { DEFAULT_PAIR, derivativesPath, exchangesPath, footprintPath, MEO_PATH, microPath, validPair } from "../market/paths";
 import { RankHistory } from "../market/RankHistory";
 import { ScannerRadar } from "../market/ScannerRadar";
+import { Derivatives } from "../market/tape/Derivatives";
+import { Exchanges, Traders } from "../market/tape/Exchanges";
+import { Footprint } from "../market/tape/Footprint";
 import "../market-catalogue.css";
 import "../market-venues.css";
 import "../market-navigation.css";
@@ -97,11 +100,21 @@ const MeoDiagnostic: React.FC = () => <>
 const Panel: React.FC<{ view: string; children: React.ReactNode }> = ({ view, children }) =>
   <div id="market-panel" data-testid="market-panel" data-market-view={view}>{children}</div>;
 
+/** Vue d'un actif : une adresse illisible revient à l'actif proposé. */
+const Pair: React.FC<{ view: React.FC<{ symbol: string }>; path: (pair: string) => string }> = ({ view: View, path }) => {
+  const { symbol } = useParams();
+  return validPair(symbol) ? <View key={symbol} symbol={symbol} /> : <Navigate to={path(DEFAULT_PAIR)} replace />;
+};
+
 const MarketWorkspace: React.FC = () => <div className="market-workspace" data-testid="market-workspace">
   <Routes>
     <Route index element={<Panel view="scanner"><ScannerRadar /></Panel>} />
     <Route path="microstructure/:symbol" element={<Panel view="microstructure"><Microstructure /></Panel>} />
     <Route path="microstructure" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
+    {([["footprint", Footprint, footprintPath], ["derives", Derivatives, derivativesPath], ["exchanges", Exchanges, exchangesPath]] as const).flatMap(([name, view, path]) => [
+      <Route key={name} path={`${name}/:symbol`} element={<Panel view={name}><Pair view={view} path={path} /></Panel>} />,
+      <Route key={`${name}/`} path={name} element={<Navigate to={path(DEFAULT_PAIR)} replace />} />])}
+    <Route path="traders" element={<Panel view="traders"><Traders /></Panel>} />
     <Route path="historique" element={<Panel view="historique"><RankHistory /></Panel>} />
     <Route path="lmi/*" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
     <Route path="meo" element={<Panel view="meo"><MeoDiagnostic /></Panel>} />

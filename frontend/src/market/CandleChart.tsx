@@ -57,7 +57,9 @@ interface Gesture { view: View; x: number; distance: number; anchor: number; slo
 
 export const CandleChart: React.FC<{
   block: CandleBlock; price: string | null; zones?: ZoneBlock; trades?: LargeTrade[]; label: string; footer?: React.ReactNode;
-}> = ({ block, price, zones, trades = [], label, footer }) => {
+  /** Ouvre les transactions de la bougie d'une bulle. */
+  onTrade?: (index: number) => void;
+}> = ({ block, price, zones, trades = [], label, footer, onTrade }) => {
   const { ref, width } = useWidth();
   const [view, setView] = useState<View>({ count: DEFAULT_BARS, end: null });
   const [picked, setPicked] = useState<number | null>(null);
@@ -144,7 +146,7 @@ export const CandleChart: React.FC<{
 
   return <>
     {(live || cursor !== null) && <Readout row={rowAt(shown)} at={stepMs ? shown * stepMs : rows[shown].open_ms} />}
-    <div className="mk-chart" ref={ref} role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Fin pour revenir à la dernière"
+    <div className="mk-chart mk-invert" ref={ref} role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Fin pour revenir à la dernière"
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={event => { if (event.pointerType === "mouse" && !gesture.current) setPicked(null); }} onKeyDown={key}>
     {!drawable ? <p className="mk-state">Aucune bougie publiée sur cette période.</p> : <svg width={width} height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label={label}>
       {grid.map(v => <line key={v} x1={LEFT} x2={right} y1={y(v)} y2={y(v)} className="mk-grid" />)}
@@ -162,7 +164,7 @@ export const CandleChart: React.FC<{
       {tag !== null && <line x1={LEFT} x2={right} y1={tag} y2={tag} className="mk-last" />}
       {trades.filter(t => rows[t.index] && slotOf(t.index) >= seen.start && slotOf(t.index) < seen.end).map(t => {
         const row = rows[t.index], cx = x(slotOf(t.index)), cy = t.side === "sell" ? y(row.high) - 9 : y(row.low) + 7;
-        return <g key={`${t.index}-${t.side}`} className="mk-bubble" data-side={t.side}><circle cx={cx} cy={cy} r="17.5" />
+        return <g key={`${t.index}-${t.side}`} className="mk-bubble" data-side={t.side} {...(onTrade && { role: "button", tabIndex: 0, "aria-label": `${t.side === "buy" ? "Achat" : "Vente"} de ${shortAmount(t.volume_usdt)} USDT : voir la bougie`, onPointerDown: event => event.stopPropagation(), onClick: () => onTrade(t.index), onKeyDown: event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); onTrade(t.index); } } })}><circle cx={cx} cy={cy} r="17.5" />
           <text x={cx} y={cy + 4} textAnchor="middle">{shortAmount(t.volume_usdt)}</text></g>;
       })}
       {cursor !== null && <g className="mk-cursor" data-testid="reticule"><line x1={x(cursor)} x2={x(cursor)} y1={TOP - 5} y2={BASE} />

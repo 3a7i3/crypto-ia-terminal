@@ -11,7 +11,10 @@ const out = path.resolve(root, "../artifacts/market-retirement");
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
 // Lectures exactes de chaque écran : ni source en plus, ni source oubliée. Les bougies restent propres à Microstructure.
 const CONTEXT_API = "/api/operator/v1/market/context";
-const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API], historique: [CONTEXT_API] };
+// EX-MKT-10 : transactions des six exchanges ; Traders ne lit rien tant que sa source n'est pas branchée.
+const TAPE = "/api/operator/v1/market/tape/";
+const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API, TAPE + "micro"], historique: [CONTEXT_API],
+  footprint: [TAPE + "footprint", TAPE + "live"], derives: [TAPE + "derivatives", TAPE + "live"], exchanges: [TAPE + "live", TAPE + "venues"], traders: [] };
 // Fond de page et fond de carte de l'application (appearance.css) ; Marché n'a pas de couleurs à lui (décision du 2026-12-25).
 const PAGE = { light: "rgb(237, 241, 245)", dark: "rgb(0, 0, 0)" }, CARD = { light: "rgb(255, 255, 255)", dark: "rgb(18, 18, 20)" };
 const origin = "http://127.0.0.1:4173";
@@ -39,7 +42,8 @@ try {
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(String(e)));
     for (const [old, target, view] of [["flow", "/meo", "meo"], ["venues", "/meo", "meo"], ["meo", "/meo", "meo"],
-      ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/microstructure/BTC_USDT", "microstructure"], ["historique", "/historique", "historique"]]) {
+      ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/microstructure/BTC_USDT", "microstructure"], ["historique", "/historique", "historique"],
+      ["footprint", "/footprint/BTC_USDT", "footprint"], ["derives", "/derives/BTC_USDT", "derives"], ["exchanges", "/exchanges/BTC_USDT", "exchanges"], ["traders", "/traders", "traders"]]) {
       requests.length = 0;
       await page.goto(`${origin}/paper-live/market${old && "/" + old}`);
       await page.waitForURL(`${origin}/paper-live/market${target}`);
@@ -54,7 +58,7 @@ try {
         assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");
         assert([...new Set(requests)].sort().join(" ") === READS[view].join(" "), `${view}: Market screen read ${requests.join(" ")}`);
         assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === PAGE[theme], "Market does not follow the application theme");
-        assert(await page.locator(".mk-panel, .mk-chart-block").first().evaluate(node => getComputedStyle(node).backgroundColor) === CARD[theme], "Market card is not an application card");
+        assert(await page.locator(".mk-panel, .mk-chart-block, .mk-scope, .mk-block").first().evaluate(node => getComputedStyle(node).backgroundColor) === CARD[theme], "Market card is not an application card");
         await page.screenshot({ path: path.join(out, `${theme}-${width}-${view}.png`) });
       }
       assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning|spot-radar|scanner-universe|market-microstructure/.test(u)), "retired source requested");

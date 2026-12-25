@@ -1,0 +1,452 @@
+"""EX-MKT-10 : transactions, footprint, profil et dérivés réels, sans réseau."""
+
+import json
+import math
+from decimal import Decimal as D
+
+import pytest
+from fastapi.testclient import TestClient
+
+from observability.market_tape import cells, collect, sources, views
+from observability.operator_api import app as api_app
+from observability.operator_api import market_tape_reader as reader
+from observability.scanner_radar.compute import SourceInvalid
+from observability.scanner_radar.venues import VENUES, Listing
+
+DAY = 1_798_156_800_000  # minuit UTC
+HOUR = DAY + 10 * cells.HOUR_MS
+MIN = cells.MINUTE_MS
+BTC = Listing("BTC_USDT", "BTC", D(1), D("0.001"))
+
+
+def trade(key, at, price=100.0, usdt=10.0, buy=True):
+    return sources.Trade(str(key), at, price, usdt, buy)
+
+
+# ── Lecture des exchanges ────────────────────────────────────────────────────
+class Answers:
+    """Client simulé : une réponse par début d'adresse."""
+
+    def __init__(self, **found):
+        self.found, self.asked = found, []
+
+    def data(self, path, plain=False):
+        self.asked.append(path)
+        return next(value for start, value in self.found.items() if path.replace("-", "_").replace("/", "_").startswith(start))
+
+
+def test_every_venue_gives_the_same_trade_shape():
+    at = HOUR + 5
+    rows = {
+        "MEXC": [{"i": "9", "t": at, "p": D(100), "v": D(20), "T": 2}],
+        "OKX": [{"tradeId": "9", "ts": str(at), "px": "100", "sz": "20", "side": "sell"}],
+        "BITGET": [{"tradeId": "9", "ts": str(at), "price": "100", "size": "20", "side": "Sell"}],
+        "GATE": [{"id": 9, "create_time_ms": D(at) / 1000, "price": "100", "size": "-20"}],
+        "KUCOIN": [{"tradeId": "9", "ts": at * 1_000_000, "price": "100", "size": 20, "side": "sell"}],
+        # HTX compte les deux côtés de l'échange.
+        "HTX": [{"data": [{"id": 9, "ts": at, "price": D(100), "amount": D(40), "direction": "sell"}]}],
+    }
+    for name, data in rows.items():
+        client = type("Client", (), {"data": lambda self, path, plain=False, data=data: data})()
+        assert sources.READERS[name].page(client, BTC, None) == [trade(9, at, 100.0, 2.0, False)], name
+
+
+def test_pages_are_newest_first_whatever_the_venue_order():
+    data = [{"data": [{"id": n, "ts": HOUR + n, "price": D(1), "amount": D(2), "direction": "buy"}]} for n in (1, 2, 3)]
+    client = Answers(linear_swap_ex=data)
+    assert [t.key for t in sources.READERS["HTX"].page(client, BTC, None)] == ["3", "2", "1"]
+
+
+@pytest.mark.parametrize("row", [
+    {"tradeId": "9", "ts": "1", "px": "0", "sz": "1", "side": "buy"},
+    {"tradeId": "9", "ts": "1", "px": "1", "sz": "0", "side": "buy"},
+    {"tradeId": "9", "ts": "1", "px": "1", "sz": "1", "side": "both"},
+    {"tradeId": "9", "ts": "1", "px": "1", "sz": "1"},
+])  # fmt: skip
+def test_an_unusable_trade_refuses_the_page(row):
+    with pytest.raises(SourceInvalid):
+        sources.READERS["OKX"].page(Answers(market_trades=[row]), BTC, None)
+
+
+def test_liquidation_side_is_the_closed_position():
+    okx = [{"instId": "BTC_USDT", "details": [{"side": "sell", "bkPx": "100", "sz": "1000", "ts": str(HOUR)}]}]
+    assert sources.READERS["OKX"].liquidations(Answers(public=okx), BTC) == [(HOUR, True, 100.0, 100.0)]
+    gate = [{"order_size": "1000", "fill_price": "100", "time": HOUR // 1000}]  # achat forcé : un short est fermé
+    assert sources.READERS["GATE"].liquidations(Answers(liq_orders=gate), BTC) == [(HOUR, False, 100.0, 100.0)]
+    htx = {"code": 200, "data": [{"price": D(100), "volume": D(1000), "direction": "buy", "created_at": HOUR}]}
+    assert sources.READERS["HTX"].liquidations(Answers(linear=htx), BTC) == [(HOUR, False, 100.0, 100.0)]
+
+
+def test_an_absent_measure_is_none_never_zero():
+    rows = [{"symbol": "BTC_USDT", "lastPrice": "100"}]
+    found = sources.READERS["MEXC"].snapshots(Answers(ticker=rows, funding=[]), {"BTC": BTC})["BTC"]
+    assert found == (100.0, None, None, None, None)
+
+
+# ── Continuité ───────────────────────────────────────────────────────────────
+class Feedable:
+    limit, pages = 3, 4
+
+    def __init__(self, trades):
+        self.trades = trades
+
+    def page(self, client, item, before):
+        rows = sorted(self.trades, key=lambda t: -int(t.key))
+        return [t for t in rows if before is None or int(t.key) < int(before)][:3]
+
+
+def test_catch_up_pages_back_to_the_last_known_trade():
+    source = Feedable([trade(n, HOUR + n) for n in range(1, 11)])
+    fresh, joined = collect.catch_up(source, None, BTC, {"1", "2", "3"})
+    assert ([t.key for t in fresh], joined) == ([str(n) for n in range(4, 11)], True)
+    source.pages = 2  # 5 à 10 seulement : la 4 est perdue, et cela se sait
+    fresh, joined = collect.catch_up(source, None, BTC, {"1", "2", "3"})
+    assert ([t.key for t in fresh], joined) == ([str(n) for n in range(5, 11)], False)
+
+
+def taken(*steps):
+    book, feed = collect.Book("BTC"), collect.Feed("OKX", BTC)
+    for trades, joined, asked in steps:
+        book.take(feed, trades, joined, asked)
+    return book
+
+
+def test_cover_grows_and_a_gap_opens_a_new_span():
+    at = HOUR + 10 * MIN
+    book = taken(([trade(1, at)], False, at + 5_000), ([], True, at + 9_000), ([trade(9, at + 30_000)], False, at + 40_000))
+    assert book.hours[HOUR].venues["OKX"]["cover"] == [[at + 1, at + 8_000], [at + 30_001, at + 39_000]]
+
+
+def test_cover_crosses_the_hour():
+    end = HOUR + cells.HOUR_MS
+    book = taken(([trade(1, end - 9_000)], False, end - 5_000), ([trade(2, end + 100)], True, end + 5_000))
+    assert book.hours[HOUR].venues["OKX"]["cover"] == [[end - 8_999, end]]
+    assert book.hours[end].venues["OKX"]["cover"] == [[end, end + 4_000]]
+
+
+def test_a_trade_later_than_its_closed_hour_is_a_gap():
+    end = HOUR + cells.HOUR_MS
+    asked = end + 6 * MIN
+    book = taken(([trade(1, end + MIN)], False, end + 2 * MIN), ([trade(2, end - 5)], True, asked))
+    assert HOUR not in book.hours
+    assert book.hours[end].venues["OKX"]["cover"] == [[end + MIN + 1, end + 2 * MIN - 1_000], [asked, asked]][:1]
+
+
+def test_neighbour_fills_become_one_execution():
+    at = HOUR + 1
+    rows = [trade(1, at, 100, 10), trade(2, at, 102, 30), trade(3, at, 99, 5, False), trade(4, at + 1, 99, 5, False)]
+    assert collect.executions(rows) == [[at, 101.5, 40, True], [at, 99, 5, False], [at + 1, 99, 5, False]]
+
+
+def test_hour_document_round_trip_and_refusals():
+    at = HOUR + 10 * MIN
+    doc = json.loads(json.dumps(taken(([trade(1, at), trade(2, at + 9, 101, 7, False)], False, at + 5_000)).hours[HOUR].document()))
+    assert cells.Hour.restore(doc).document() == doc
+    row = doc["venues"]["OKX"]["minutes"]["10"]
+    assert row[:5] == [100.0, 101, 100.0, 101, 2] and sum(c[1] for c in row[5]) == 10 and sum(c[2] for c in row[5]) == 7
+    for change in (
+        lambda d: d.update(tick=0), lambda d: d.update(hour_ms=1), lambda d: d["venues"]["OKX"].update(cover=[[HOUR, HOUR]]),
+        lambda d: d["venues"]["OKX"]["minutes"].update({"60": d["venues"]["OKX"]["minutes"]["10"]}),
+        lambda d: d["venues"]["OKX"]["minutes"]["10"].__setitem__(2, 500),
+    ):  # fmt: skip
+        bad = json.loads(json.dumps(doc))
+        change(bad)
+        with pytest.raises((ValueError, KeyError)):
+            cells.validate(bad)
+
+
+@pytest.mark.parametrize("price,tick", [(50_000, 10), (62, 0.01), (0.05, 0.00001), (1_800, 0.2), (1, 0.0002)])
+def test_nice_tick(price, tick):
+    assert cells.nice_tick(price) == pytest.approx(tick)
+    assert cells.level(price, cells.nice_tick(price)) == round(price / tick)
+
+
+# ── Service ──────────────────────────────────────────────────────────────────
+@pytest.fixture
+def folders(tmp_path):
+    state, live = tmp_path / "state", tmp_path / "live"
+    state.mkdir()
+    live.mkdir()
+    return state, live
+
+
+def test_restart_does_not_count_twice(folders, monkeypatch):
+    now = HOUR + 20 * MIN
+    monkeypatch.setattr(collect, "now_ms", lambda: now)
+    trades = [trade(n, now - 60_000 + n * 10_000) for n in range(6)]
+    for expected in (6, 6):
+        tape = collect.Tape(*folders, assets=("BTC",))
+        tape.books["BTC"].take(collect.Feed("OKX", BTC), trades, False, now)
+        tape.flush(everything=True)
+        doc = json.loads((folders[0] / "heures/BTC_USDT" / f"{HOUR}.json").read_text())
+        assert sum(row[4] for row in doc["venues"]["OKX"]["minutes"].values()) == expected
+
+
+def test_closed_hour_goes_to_disk_and_old_hours_leave(folders, monkeypatch):
+    clock = [HOUR + 59 * MIN]
+    monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
+    tape = collect.Tape(*folders, assets=("BTC",))
+    feed, book = collect.Feed("OKX", BTC), tape.books["BTC"]
+    book.take(feed, [trade(1, clock[0] - 5)], False, clock[0])
+    tape.flush()
+    closed = folders[0] / "heures/BTC_USDT" / f"{HOUR}.json"
+    assert not closed.exists() and (folders[1] / f"BTC_USDT.{HOUR}.json").exists()
+    clock[0] = HOUR + 67 * MIN
+    book.take(feed, [trade(2, clock[0] - 5)], True, clock[0])
+    tape.flush()
+    assert closed.exists() and not (folders[1] / f"BTC_USDT.{HOUR}.json").exists() and HOUR not in book.hours
+    clock[0] += (collect.KEEP_DAYS + 1) * views.DAY_MS
+    tape.prune()
+    assert not closed.exists()
+
+
+def test_samples_hold_only_values_read_in_their_slot(folders, monkeypatch):
+    monkeypatch.setattr(collect, "now_ms", lambda: HOUR)
+    tape = collect.Tape(*folders, assets=("BTC",))
+    tape.latest["BTC"] = {"OKX": [HOUR + 5, 100.0, 1e6, 0.01, 8, None], "HTX": [HOUR - 5, 100.0, 1e6, 0.01, None, None]}
+    tape.sample(HOUR + 30_000)
+    assert tape.books["BTC"].derivatives["samples"] == []
+    tape.sample(HOUR + 80_000)
+    tape.sample(HOUR + 90_000)
+    assert tape.books["BTC"].derivatives["samples"] == [[HOUR, {"OKX": [100.0, 1e6, 0.01]}]]
+
+
+def test_client_waits_after_a_rate_refusal(monkeypatch):
+    slept, calls = [], []
+    monkeypatch.setattr(collect.time, "sleep", slept.append)
+
+    def get(url):
+        calls.append(url)
+        if len(calls) == 1:
+            raise collect.Refused(429)
+        return {"success": True, "data": [1]}
+
+    client = collect.Client(VENUES["MEXC"], collect.Pace(0.1), get)
+    assert client.data("ticker") == [1] and slept[-1] > 1
+
+
+# ── Calculs ──────────────────────────────────────────────────────────────────
+def minute(n, levels, venue="OKX", o=None, c=None, count=3):
+    """``levels`` : {rang: (ventes, achats)}, pas de 1."""
+    low, high = min(levels), max(levels) + 0.9
+    row = [o or low + 0.5, high, low, c or high, count, [[y, b, s] for y, (s, b) in sorted(levels.items())], []]
+    return views.Minute(HOUR + n * MIN, venue, row)
+
+
+def series(found, count, group=1, spans=None):
+    return views.bars(found, spans or {"OKX": [[HOUR, HOUR + cells.HOUR_MS]]}, "OKX", HOUR, MIN, count, group)
+
+
+def test_bars_follow_one_venue_and_add_every_amount():
+    found = [minute(0, {10: (1, 2)}), minute(0, {90: (5, 1)}, "HTX"), minute(2, {11: (0, 4)})]
+    first, empty, last = series(found, 3, spans={"OKX": [[HOUR, HOUR + 9 * MIN]], "HTX": [[HOUR, HOUR + MIN]]})
+    assert (first["l"], first["h"], first["buy"], first["sell"], first["delta"], first["poc"]) == (10, 10.9, 3, 6, -3, 90)
+    assert first["gaps"] == [] and last["gaps"] == ["HTX"]
+    assert empty["o"] is None and empty["levels"] == [] and empty["poc"] is None
+
+
+def test_cumulative_delta_and_vwap_restart_at_midnight():
+    end = DAY + views.DAY_MS
+    found = [views.Minute(end + n * MIN, "OKX", [1, 2, 1, 2, 1, [[y, b, s]], []]) for n, (y, s, b) in enumerate(
+        [(10, 0, 5), (20, 0, 15), (30, 3, 1)], start=-1)]  # fmt: skip
+    out = views.bars(found, {}, "OKX", end - MIN, MIN, 3, 1)
+    views.with_cumulative(found, out, MIN)
+    views.with_vwap(found, out, MIN, 1.0)
+    assert [bar["cvd"] for bar in out] == [5, 15, 13]
+    assert out[0]["vwap"] == 10.5 and out[1]["vwap"] == 20.5
+    assert out[2]["vwap"] == pytest.approx((20.5 * 15 + 30.5 * 4) / 19)
+    assert out[2]["sigma"] == pytest.approx(math.sqrt(15 * 4 / 19**2) * 10)
+
+
+def test_value_area():
+    assert views.value_area([]) is None
+    assert views.value_area([[1, 5], [2, 50], [3, 25], [4, 10], [5, 10]]) == {"poc": 2, "vah": 3, "val": 2}
+    assert views.value_area([[7, 3]]) == {"poc": 7, "vah": 7, "val": 7}
+
+
+def test_imbalance_is_diagonal_and_silent_without_a_counterpart():
+    levels = {1: (10, 0), 2: (0, 30), 3: (5, 0)}
+    assert views.imbalance(levels, 2, 3) == (False, True)
+    assert views.imbalance(levels, 2, 3.1) == (False, False)
+    assert views.imbalance(levels, 3, 1.5) == (False, False)
+    assert views.imbalance({1: (90, 0), 2: (0, 30)}, 1, 3) == (True, False)
+
+
+def test_readings():
+    climb = {10: (10, 1), 11: (10, 40), 12: (10, 40), 13: (1, 40)}
+    out = series([minute(0, climb, c=13.5), minute(1, {13: (1, 1), 14: (0, 9)}), minute(2, {9: (1, 0), 10: (3, 1)}, o=10.5, c=9.2)], 3)
+    marks = views.readings(out, 1.0, 3)
+    assert marks["zones"] == [{"bar": 0, "side": "buy", "low": 11, "high": 13, "until": 2}]
+    assert {"bar": 0, "level": 13, "side": "high"} not in marks["unfinished"]  # dépassé par la bougie suivante
+    assert {"bar": 2, "level": 10, "side": "high"} in marks["unfinished"]
+    assert marks["naked_poc"] == [{"bar": 0, "level": out[0]["poc"]}, {"bar": 1, "level": 14}]
+
+
+def test_absorption_and_divergence():
+    out = series([minute(0, {10: (80, 20), 11: (5, 5), 12: (5, 5)}, o=10.2, c=12.5)], 1)
+    marks = views.readings(out, 1.0, 3)
+    assert marks["absorption"] == [{"bar": 0, "level": 10, "side": "buyers"}]
+    assert marks["divergence"] == [{"bar": 0, "delta": "negative"}]
+
+
+def test_a_gap_hides_the_rate_not_the_amounts():
+    found = [minute(n, {10: (1, 1)}) for n in range(60)]
+    whole = views.flow(found, {"OKX": [[HOUR, HOUR + 60 * MIN]]}, "OKX", HOUR + 60 * MIN)
+    assert [round(item["rate"], 6) if item["rate"] else None for item in whole] == [1, 1, 1, None]
+    holed = views.flow(found, {"OKX": [[HOUR + MIN, HOUR + 60 * MIN]]}, "OKX", HOUR + 60 * MIN)
+    assert holed[0]["gaps"] == [] and holed[0]["rate"] is None and holed[3]["gaps"] == ["OKX"] and holed[3]["buy"] == 60
+
+
+def test_liquidation_map_erases_touched_levels():
+    bar = {"o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "buy": 100.0, "sell": 50.0}
+    chart = views.liquidation_map([bar], 0, 80, 120, 40, 10)
+    assert chart["longs"][math.floor(100 * (1 - 0.096) - 80)] == pytest.approx(30)
+    assert chart["shorts"][math.floor(100 * (1 + 0.096) - 80)] == pytest.approx(15)
+    chart = views.liquidation_map([bar, {**bar, "l": 90.0, "buy": 0.0, "sell": 0.0}], 0, 80, 120, 40, 10)
+    assert sum(chart["longs"]) == 0 and sum(chart["shorts"]) == pytest.approx(15)
+
+
+# ── API ──────────────────────────────────────────────────────────────────────
+CLOCK = HOUR + 40 * MIN + 30_000
+
+
+@pytest.fixture
+def served(folders, monkeypatch):
+    """Deux exchanges pendant 30 h, HTX muet pendant la dernière demi-heure."""
+    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK)
+    tape = collect.Tape(*folders, assets=("BTC",))
+    book, first = tape.books["BTC"], CLOCK - 30 * cells.HOUR_MS
+    book.tick = 1.0
+    for venue, every, stop in (("OKX", 20_000, CLOCK), ("HTX", 60_000, CLOCK - 30 * MIN)):
+        for n, at in enumerate(range(first, stop, every)):
+            hour = book._hour(at)
+            price, usdt = 5_000 + 30 * math.sin(at / 3e6) + (n % 7), 100 + n % 13 * 50
+            hour.add(venue, at, price, usdt, n % 3 > 0)
+            hour.biggest(venue, at, price, usdt, n % 3 > 0)
+        for start in range(first // cells.HOUR_MS * cells.HOUR_MS, CLOCK, cells.HOUR_MS):
+            book._hour(start).covered(venue, first, stop)
+    book.recent = [[CLOCK - 900, "OKX", 5001.0, 250.0, 1], [CLOCK - 500, "HTX", 5002.0, 90.0, 0]]
+    book.derivatives["samples"] = [
+        [at, {"OKX": [5000.0, 5e6 + (at - first) / 1e3, 0.01], "HTX": [5000.0, 1e6, -0.02]}]
+        for at in range(first // 300_000 * 300_000, CLOCK, 300_000)
+    ]  # fmt: skip
+    book.derivatives.update(
+        liquidations=[[CLOCK - 20 * MIN, "OKX", 1, 4990.0, 1234.0], [CLOCK - 21 * MIN, "HTX", 0, 5030.0, 99.0]],
+        liquidations_since={"OKX": first, "HTX": first},
+    )
+    tape.latest["BTC"] = {"OKX": [CLOCK - 9_000, 5000.0, 5e6, 0.01, 8, HOUR], "HTX": [CLOCK - 9_000, 5001.0, 1e6, -0.02, None, None]}
+    for name in ("OKX", "HTX"):
+        tape.status[name].update(contracts={"BTC_USDT": f"BTC-{name}"}, trades_ms=CLOCK - 2_000, derivatives_ms=CLOCK - 9_000)
+    tape.flush(everything=True)
+    monkeypatch.setenv(reader.STATE_ENV, str(folders[0]))
+    monkeypatch.setenv(reader.LIVE_ENV, str(folders[1]))
+    monkeypatch.setattr(reader.time, "time_ns", lambda: CLOCK * 1_000_000)
+    reader._cache.clear()
+    client = TestClient(api_app.app)
+
+    def get(view, status=200, **params):
+        response = client.get(f"/api/operator/v1/market/tape/{view}", params={"symbol": "BTC_USDT", **params})
+        assert response.status_code == status, response.text
+        assert response.headers["cache-control"] == "no-store"
+        return response.json()
+
+    get.client, get.state, get.live = client, *folders
+    return get
+
+
+def test_footprint_adds_up(served):
+    for interval, (_, count) in views.INTERVALS.items():
+        doc = served("footprint", interval=interval)
+        assert len(doc["bars"]) == count and doc["end_ms"] % doc["step_ms"] == 0
+        for bar in doc["bars"]:
+            assert abs(sum(row[2] - row[1] for row in bar["levels"]) - bar["delta"]) <= len(bar["levels"]) + 1
+            assert bar["min"] <= bar["delta"] <= bar["max"]
+            if bar["levels"]:
+                assert bar["levels"][0][0] * doc["price_step"] <= bar["l"] and bar["h"] < (bar["levels"][-1][0] + 1) * doc["price_step"]
+    assert doc["bars"][0]["o"] is None and "OKX" in doc["bars"][0]["gaps"]  # 4 h : la collecte n'existait pas encore
+    doc = served("footprint")
+    assert doc["reference"] == "OKX" and doc["bars"][-1]["gaps"] == ["HTX"] and doc["bars"][0]["gaps"] == []
+    assert sum(volume for _, volume in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"]), abs=99)
+    assert served("footprint", source="OKX")["bars"][-1]["gaps"] == []
+
+
+def test_one_venue_plus_the_other_is_everything(served):
+    total, okx, htx = (served("micro", source=source, interval="1h")["bars"] for source in ("ALL", "OKX", "HTX"))
+    for a, b, c in zip(total, okx, htx):
+        assert abs(a["buy"] - b["buy"] - c["buy"]) <= 1 and a["c"] == b["c"]
+
+
+def test_profile_ranges(served):
+    doc = served("profile")
+    assert [c["name"] for c in doc["columns"]] == ["Asie", "Londres", "New York"]
+    assert [c["running"] for c in doc["columns"]] == [False, True, False]
+    assert doc["columns"][2]["end_ms"] < DAY  # New York : la séance d'hier
+    tpo = served("profile", kind="tpo")["columns"]
+    assert len(tpo) == 4 and max(row[3] for row in tpo[2]["rows"]) <= 24 and tpo[2]["first_hour"]
+    assert tpo[1]["first_hour"] is None and tpo[1]["gaps"] == ["OKX"]  # sa première heure n'a pas été lue
+    fixed = served("profile", range="fixed", **{"from": "9", "to": "11"})["columns"][0]
+    assert fixed["start_ms"] == DAY + 9 * cells.HOUR_MS - views.DAY_MS
+    served("profile", 400, range="fixed", **{"from": "9", "to": "9"})
+
+
+def test_derivatives(served):
+    doc = served("derivatives")
+    assert doc["oi"]["usdt"] == 6e6 and doc["oi"]["sources"] == ["OKX", "HTX"] and doc["oi"]["changes_pct"]["1"] > 0
+    assert doc["liquidations"]["long"] == 1234 and doc["liquidations"]["short"] == 99 and doc["liquidations"]["known"]
+    okx, htx = doc["venues"]
+    assert okx["per_day_pct"] == pytest.approx(0.03) and htx["per_day_pct"] is None  # période non publiée : aucun coût par jour
+    assert doc["funding"]["per_day_pct"] == pytest.approx(0.03)
+    assert len(doc["map"]["columns"]) == len(doc["bars"]) and len(doc["map"]["longs"]) == reader.MAP_ROWS
+    served("derivatives", 400, leverage="33")
+
+
+def test_a_price_move_alone_does_not_open_positions():
+    rows = [[HOUR, {"OKX": [100.0, 1000.0, 0]}], [HOUR + MIN, {"OKX": [110.0, 1100.0, 0]}]]
+    held = reader._held_series({"samples": rows}, ["OKX"], [HOUR - 1, HOUR, HOUR + MIN, HOUR + 20 * MIN])
+    assert held["quantity"] == [None, 10, 10, None] and reader._change(held["quantity"][1:3]) == 0
+
+
+def test_venues_exclude_an_interrupted_source_from_shares(served):
+    doc = served("venues")
+    okx, htx = doc["rows"]
+    assert okx["share_pct"] == 100 and htx["share_pct"] is None and htx["price"] is None and not htx["complete"]
+    assert doc["carry"]["pairs"] == [] and doc["carry"]["cost"] == 24
+
+
+def test_executions_and_live(served):
+    start = HOUR + 30 * MIN
+    doc = served("executions", **{"from": str(start), "to": str(start + 5 * MIN)})
+    assert doc["count"] == 15 and len(doc["largest"]) == 15 and doc["gaps"] == ["HTX"]
+    served("executions", 400, **{"from": str(start), "to": str(start + 30_000)})
+    served("executions", 400, **{"from": "0", "to": str(start)})
+    doc = served("live")
+    assert doc["price"] == {"value": 5001.0, "venue": "OKX", "at_ms": CLOCK - 900}
+    assert [row[1] for row in doc["recent"]] == ["HTX", "OKX"]
+    assert served("live", source="HTX")["price"]["venue"] == "HTX"
+    assert [row["listed"] for row in doc["venues"]] == [False, True, False, False, False, True]
+
+
+def test_refusals(served, monkeypatch):
+    assert served("nope", 400)["error_code"] == "TAPE_BAD_REQUEST"
+    for bad in ({"interval": "2m"}, {"source": "BINANCE"}, {"ratio": "2.5"}, {"ratio": "nan"}, {"symbol": "../x"}, {"x": "1"}):
+        assert served("footprint", 400, **bad)["error_code"] == "TAPE_BAD_REQUEST"
+    assert served("micro", 404, symbol="ETH_USDT")["error_code"] == "TAPE_ASSET_NOT_COLLECTED"
+    assert served("micro", 404, source="GATE")["error_code"] == "TAPE_VENUE_WITHOUT_ASSET"
+    assert served.client.post("/api/operator/v1/market/tape/micro").status_code == 405
+    monkeypatch.setattr(reader.time, "time_ns", lambda: (CLOCK + 10 * MIN) * 1_000_000)
+    late = served("micro")
+    assert late["late"] and late["until_ms"] == HOUR + 40 * MIN  # les vues s'arrêtent à la dernière écriture
+    monkeypatch.setattr(reader.time, "time_ns", lambda: (CLOCK - 10 * MIN) * 1_000_000)
+    assert served("micro", 503)["error_code"] == "TAPE_FUTURE"
+
+
+def test_broken_or_absent_files_are_errors(served, monkeypatch):
+    path = served.live / f"BTC_USDT.{HOUR}.json"
+    good = path.read_text()
+    path.write_text(good.replace('"tick":1.0', '"tick":-1'))
+    assert served("micro", 503)["error_code"] == "TAPE_INVALID"
+    path.write_text(good)
+    (served.live / "etat.json").unlink()
+    assert served("micro", 503)["error_code"] == "TAPE_MISSING"
+    monkeypatch.delenv(reader.LIVE_ENV)
+    assert served("micro", 503)["error_code"] == "TAPE_NOT_CONFIGURED"

@@ -336,7 +336,7 @@ describe("Scanner Radar, améliorations validées le 24/12", () => {
     expect(volume()).toBe(`434${S}k${S}USDT`);
     vi.useFakeTimers();
     try {
-      const button = within(card("A1_USDT")).getByRole("button"), first = within(card("A0_USDT")).getByRole("button");
+      const button = card("A1_USDT").querySelector<HTMLElement>(".mk-card-main")!, first = card("A0_USDT").querySelector<HTMLElement>(".mk-card-main")!;
       const hold = (target: HTMLElement, ms: number) => { fireEvent.pointerDown(target, { button: 0 }); act(() => { vi.advanceTimersByTime(ms); }); fireEvent.pointerUp(target); fireEvent.click(target); };
       hold(first, LONG_PRESS_MS);
       expect(volume()).toBe(`433${S}512,1870${S}USDT`);
@@ -521,10 +521,12 @@ describe("Isolation", () => {
     const selectors = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(m => m[1].trim());
     expect(selectors.length).toBeGreaterThan(80);
     // Hors du préfixe mk-, seule une règle conditionnée à la présence du cadre est admise.
-    expect(selectors.flatMap(s => s.split(/,(?![^(]*\))/)).filter(s => !/^\.mk-/.test(s.trim()) && !s.includes(":has(.mk-frame)"))).toEqual([]);
+    expect(selectors.flatMap(s => s.split(/,(?![^(]*\))/)).filter(s => !/^\.mk-/.test(s.trim()) && !s.includes(":has(.mk-frame)") && !/^:root\[data-theme="dark"\] \.mk-/.test(s.trim()))).toEqual([]);
   });
   it("n'a aucune couleur propre : le Marché suit le thème de l'engrenage", () => {
-    const sources = files(join(root, "market")).filter(f => /\.(css|tsx?)$/.test(f)).map(f => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+    const sources = files(join(root, "market")).filter(f => /\.(css|tsx?)$/.test(f)).map(f => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+      // Exceptions voulues : la palette inverse des graphiques (Mathieu, 2026-12-25) et l'échelle de densité.
+      .replace(/^[^\n{]*(?:\.mk-invert|\.mk-scale i) \{[^}]*\}/gm, "")).join("\n");
     expect(sources.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
     expect(sources).not.toMatch(/color-scheme|@font-face/);
     show(demo());

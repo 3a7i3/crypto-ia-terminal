@@ -1,0 +1,99 @@
+# EX-MKT-10 · Transactions, footprint, profil et dérivés sur six exchanges
+
+Demandé par Mathieu le 2026-12-25 (10:08Z), après validation de la maquette V2.7 : la page Marché unifiée sur données
+réelles. Observation seulement : ni signal, ni ordre, ni lien avec PAPER, P1, P2 ou P3. **Une fusion n'installe rien.**
+
+## Collecte
+
+`observability.market_tape.collect` est un service continu, sans clé, limité à 40 % d'un processeur et 512 Mio. Il lit
+les adresses publiques de MEXC, OKX, Bitget, Gate, KuCoin et HTX pour dix cryptos : BTC, ETH, SOL, XRP, DOGE, SUI, ADA,
+TAO, HYPE et LINK, sur leurs perpétuels en USDT.
+
+| Donnée | Rythme | Exchanges |
+| --- | --- | --- |
+| Transactions | 2 à 15 s, selon l'activité | six |
+| Prix, positions ouvertes, financement | 1 min, un relevé gardé toutes les 5 min | six |
+| Liquidations réelles | 1 min | OKX, Gate et HTX ; les trois autres n'en publient pas |
+
+| Fichier | Contenu | Durée |
+| --- | --- | --- |
+| `/var/lib/cat-market-tape/heures/<actif>/<heure>.json` | `market-tape-hour/1` : par exchange et par minute, prix, montants acheteurs et vendeurs par niveau de prix, cinq plus grosses exécutions | 8 jours |
+| `/var/lib/cat-market-tape/derives/<actif>.json` | `market-tape-derivatives/1` : relevés et liquidations | 8 jours |
+| `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions, état de chaque exchange | mémoire |
+
+Les transactions une par une ne sont pas gardées. Rien n'existe avant l'installation : le footprint et les courbes se
+remplissent à partir de là.
+
+## Ce qui est exact, ce qui ne l'est pas
+
+- **Trou.** Chaque exchange garde ses intervalles lus sans interruption (`cover`). Si une lecture ne rejoint pas la
+  précédente, l'intervalle se ferme. Une bougie qui touche un trou nomme l'exchange dans `gaps` : ses montants sont des
+  minimums, jamais présentés comme complets. MEXC et KuCoin ne permettent pas de remonter au-delà de 100 transactions.
+- **Bougie.** Elle suit un seul exchange, le premier disponible de OKX, Bitget, Gate, MEXC, KuCoin, HTX. Seuls les
+  montants s'additionnent.
+- **Sens.** Achat : l'agresseur achète. Le champ de MEXC a été observé, pas documenté.
+- **HTX** compte l'achat et la vente de chaque échange : la moitié est gardée. Il ne publie pas la durée de sa période de
+  financement : aucun coût par jour n'est calculé pour lui.
+- **Gate** arrondit à zéro les quantités sous un contrat, sauf avec l'en-tête `X-Gate-Size-Decimal`, envoyé ici.
+- **OKX** publie ses liquidations au prix de faillite, pas au prix d'exécution.
+- **Max et min du delta** : pris à la fin de chaque minute, pas à chaque transaction.
+- **Variation des positions ouvertes** : calculée en quantité de crypto, pour qu'un mouvement de prix ne soit pas pris
+  pour une ouverture.
+
+Mesuré le 2026-12-25 sur BTC, SOL et XRP : pour chaque minute lue en entier, la somme des transactions gardées égale le
+volume de la bougie publiée par l'exchange, sur les six (écart maximal 0,01 %, HTX sur un petit volume).
+
+## Lecture
+
+`GET /api/operator/v1/market/tape/<vue>?symbol=BTC_USDT` ; `source` vaut `ALL` ou un exchange, `interval` 1m, 5m, 15m, 1h
+ou 4h. Aucune route n'écrit.
+
+| Vue | Contenu |
+| --- | --- |
+| `live` | dernières exécutions, prix, état de chaque exchange |
+| `micro` | bougies, flux sur 1, 5, 15 et 60 min, zones de fort volume, plus grosses exécutions de l'heure |
+| `executions` | plus grosses exécutions d'une bougie (`from`, `to`) |
+| `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`) |
+| `profile` | `kind` volume, tpo ou delta ; `range` séances, bougies ou heures fixes |
+| `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
+| `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
+
+Réponses : 400 demande refusée, 404 actif ou exchange non collecté, 503 pour une panne (`TAPE_NOT_CONFIGURED`,
+`TAPE_MISSING`, `TAPE_UNREADABLE`, `TAPE_INVALID`, `TAPE_FUTURE`, `TAPE_EMPTY`). Si le collecteur s'arrête, `late` devient vrai et
+les vues s'arrêtent à sa dernière écriture.
+
+## Règles des lectures
+
+| Lecture | Règle |
+| --- | --- |
+| Déséquilibre | achats d'un prix contre ventes du prix juste en dessous, et l'inverse, au moins × `ratio`. Rien en face : aucun rapport |
+| Zone empilée | 3 déséquilibres de suite ou plus, jusqu'à ce que le prix la traverse |
+| Enchère inachevée | achats et ventes au dernier prix d'un extrême, pas dépassé depuis |
+| Absorption | à un extrême, volume d'au moins 1,3 × la moyenne et 55 % agressif, clôture de l'autre côté |
+| Divergence | bougie et delta opposés, delta d'au moins 10 % du volume |
+| Zone de valeur | 70 % du volume, étendue depuis le prix le plus échangé |
+| Carte de liquidations | **estimation** : chaque bougie ouvre des positions à son prix moyen, à parts fixes de levier (×10 30 %, ×25 35 %, ×50 20 %, ×100 15 %), avec 0,4 % de marge de maintien |
+
+Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.
+
+## Pas encore branché
+
+Le carnet d'ordres au pas du footprint et l'onglet Traders (Hyperliquid) viendront dans une livraison suivante. L'écran
+le dit ; aucune valeur simulée ne les remplace.
+
+## Écran
+
+Six onglets : Radar (Classement, Historique, Favoris), Microstructure (Vue d'ensemble, Ruban, Achats / ventes, Grosses
+transactions), Footprint avec le Profil, Dérivés, Traders, Exchanges. L'écran met en forme ce que l'API publie ; il ne
+recalcule ni volume, ni delta, ni zone. Les graphiques prennent le thème inverse de la page.
+
+- Une lecture incomplète est nommée par exchange, et la bougie porte « ! ». Une variation de positions sur une bougie
+  plus courte que cinq minutes n'existe pas : elle s'affiche « — ».
+- Traders et Carnet d'ordres affichent « Pas encore branché », sans aucune valeur.
+- La démo n'appelle jamais ces lectures. Les favoris et réglages restent dans le navigateur.
+
+## Limite mesurée
+
+Lors d'une forte hausse (2026-12-25, 10:29 à 10:39Z), MEXC et KuCoin, qui ne rendent que leurs 100 dernières transactions,
+ont eu des manques de 1 à 15 secondes sur BTC, ETH et SOL. OKX aussi, avec 20 pages d'historique ; la limite est
+passée à 60. Ces manques sont publiés et affichés ; les supprimer demande un flux WebSocket.

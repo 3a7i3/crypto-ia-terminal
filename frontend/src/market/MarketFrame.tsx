@@ -2,7 +2,7 @@ import React from "react";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import { MARKET_BASE } from "../lib/moduleNavigation";
 import { Icon } from "./icons";
-import { DEFAULT_PAIR, HISTORY_PATH, microPath, PAIR_PARAM, scannerPath, validPair } from "./paths";
+import { DEFAULT_PAIR, FAVOURITES, derivativesPath, exchangesPath, favouritesPath, footprintPath, HISTORY_PATH, microPath, PAIR_PARAM, scannerPath, TRADERS_PATH, validPair, VIEW_PARAM } from "./paths";
 import { useMarketSources } from "./sources";
 import "./market.css";
 
@@ -10,20 +10,28 @@ import "./market.css";
 export const MarketFrame: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { demo, initialPair } = useMarketSources();
   const { pathname, search } = useLocation();
-  const inMicro = matchPath(MARKET_BASE + "/microstructure/:symbol", pathname)?.params.symbol;
-  const history = matchPath(HISTORY_PATH, pathname) !== null;
-  const asked = inMicro ?? new URLSearchParams(search).get(PAIR_PARAM);
+  const inside = matchPath(MARKET_BASE + "/:domain/:symbol", pathname)?.params;
+  const history = matchPath(HISTORY_PATH, pathname) !== null, traders = matchPath(TRADERS_PATH, pathname) !== null;
+  const favourites = !history && new URLSearchParams(search).get(VIEW_PARAM) === FAVOURITES;
+  const domain = traders ? "traders" : inside?.domain ?? "radar";
+  const asked = inside?.symbol ?? new URLSearchParams(search).get(PAIR_PARAM);
   const pair = validPair(asked) ? asked : initialPair;
+  const go = pair ?? DEFAULT_PAIR;
+  const tabs: [string, string, string][] = [["radar", "Radar", scannerPath(pair)], ["microstructure", "Microstructure", microPath(go)], ["footprint", "Footprint", footprintPath(go)],
+    ["derives", "Dérivés", derivativesPath(go)], ["traders", "Traders", `${TRADERS_PATH}?${PAIR_PARAM}=${go}`], ["exchanges", "Exchanges", exchangesPath(go)]];
   return <div className="mk-frame" data-testid="market-frame">
     <header className="module-heading mk-heading">
       <h1>Marché{demo && <span className="mk-demo">DÉMO</span>}</h1>
       <Link className="mk-icon-button" to="/paper-live/events" aria-label="Journal des événements"><Icon name="bell" size={22} stroke={1.8} /></Link>
     </header>
     <nav className="module-subnav mk-tabs" aria-label="Vues du marché">
-      <Link to={scannerPath(pair)} aria-current={inMicro === undefined && !history ? "page" : undefined}>Scanner Radar</Link>
-      <Link to={microPath(pair ?? DEFAULT_PAIR)} aria-current={inMicro === undefined ? undefined : "page"}>Microstructure</Link>
-      <Link to={HISTORY_PATH} aria-current={history ? "page" : undefined}>Historique</Link>
+      {tabs.map(([key, label, to]) => <Link key={key} to={to} aria-current={key === domain ? "page" : undefined}>{label}</Link>)}
     </nav>
+    {domain === "radar" && <nav className="mk-subtabs" aria-label="Vues du radar">
+      <Link to={scannerPath(pair)} aria-current={!history && !favourites ? "page" : undefined}>Classement</Link>
+      <Link to={HISTORY_PATH} aria-current={history ? "page" : undefined}>Historique</Link>
+      <Link to={favouritesPath(pair)} aria-current={favourites ? "page" : undefined}>Favoris</Link>
+    </nav>}
     {children}
   </div>;
 };
