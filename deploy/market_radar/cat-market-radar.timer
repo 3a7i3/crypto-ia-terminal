@@ -1,0 +1,10 @@
+[Unit]
+Description=CAT Market Radar - chaque minute a la seconde 20 (systemd ne lance jamais deux passes a la fois)
+
+[Timer]
+OnCalendar=*-*-* *:*:20
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
