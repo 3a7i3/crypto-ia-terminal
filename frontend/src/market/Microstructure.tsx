@@ -1,9 +1,10 @@
 import React, { useEffect } from "react";
 import { useNavigate, useParams, useSearchParams, Navigate } from "react-router-dom";
 import { AssetLogo } from "./AssetLogo";
+import { candlesFreshness } from "./candlesClient";
 import { CandleChart } from "./CandleChart";
 import { Choice } from "./Choice";
-import { baseOf, nativeDecimal, pairLabel, shortAmount, signedAmount, signedPct } from "./format";
+import { baseOf, nativeDecimal, pairLabel, shortAmount, signedAmount, signedPct, utcTime } from "./format";
 import { Icon } from "./icons";
 import { INTERVAL_LABEL, INTERVALS, isInterval, type MicroDoc, type Sourced } from "./microContract";
 import { DEFAULT_PAIR, INTERVAL_PARAM, microPath, validPair } from "./paths";
@@ -32,6 +33,7 @@ const Panels: React.FC<{ doc: MicroDoc; demo: boolean }> = ({ doc, demo }) => {
       <h3>Zones de fort volume · {zones.minutes === 60 ? "1 h" : `${zones.minutes} min`}</h3>
       <ul className="mk-zones">{zones.rows.map(z => <li key={z.low}><span>{nativeDecimal(String(z.low))} – {nativeDecimal(String(z.high))}</span><span>{shortAmount(z.volume_usdt)} USDT</span></li>)}</ul>
     </section> : <Missing title="Zones de fort volume · 1 h" reason={doc.zones.ok ? "" : doc.zones.reason} />}
+    {!demo && !doc.largeTrades.ok && <Missing title="Grosses transactions" reason={doc.largeTrades.reason} />}
     <p className="mk-info mk-micro-info"><Icon name="info" size={16} />Volumes exécutés{demo ? " · Données simulées" : ""}</p>
   </>;
 };
@@ -53,6 +55,8 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const radar = useRadar();
   const navigate = useNavigate();
   const doc = state.kind === "ready" ? state.doc : null;
+  const fresh = state.kind === "ready" ? state.freshness : undefined;
+  const freshLine = fresh && candlesFreshness(fresh);
   const listed = radar.kind === "ready" ? radar.doc.rows.map(row => row.symbol) : [];
   const pairs = listed.includes(symbol) ? listed : [symbol, ...listed];
   const candles = doc ? value(doc.candles) : undefined;
@@ -65,16 +69,17 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
           onChange={pair => { if (pair !== symbol) navigate(`${microPath(pair)}?${INTERVAL_PARAM}=${interval}`, { replace: true }); }} />
         <small>MEXC · Perpétuel</small></div>
       <div className="mk-micro-price"><strong>{doc?.price ? nativeDecimal(doc.price.value) : "—"}</strong>
-        <small>{day === undefined ? "24 h indisponible" : <><Signed text={signedPct(day)} /> <span data-dir={toneOf(signedPct(day))} className="mk-change">sur 24 h</span></>}</small></div>
+        <small>{fresh && freshLine?.warn ? <span className="mk-old-price">prix de {utcTime(fresh.price_minute_ms)} UTC</span> : day === undefined ? "24 h indisponible" : <><Signed text={signedPct(day)} /> <span data-dir={toneOf(signedPct(day))} className="mk-change">sur 24 h</span></>}</small></div>
     </div>
     <section className="mk-block mk-chart-block" aria-label="Bougies">
       <div className="mk-intervals" role="group" aria-label="Intervalle des bougies">{INTERVALS.map(item =>
-        <button type="button" key={item} className="mk-interval" aria-pressed={item === interval} disabled={!doc} onClick={() => onInterval(item)}><span>{INTERVAL_LABEL[item]}</span></button>)}</div>
-      {state.kind === "loading" && <p className="mk-state" role="status">Lecture des bougies…</p>}
+        <button type="button" key={item} className="mk-interval" aria-pressed={item === interval} disabled={state.kind === "unavailable"} onClick={() => onInterval(item)}><span>{INTERVAL_LABEL[item]}</span></button>)}</div>
+      {state.kind === "loading" && <p className="mk-state mk-chart-wait" role="status">Lecture des bougies…</p>}
       {state.kind === "unavailable" && <div className="mk-state" role="status"><strong>{state.title}</strong><p>{state.detail}</p></div>}
       {doc && (candles ? <>
-        <CandleChart block={candles} price={doc.price?.value ?? null} zones={value(doc.zones)} trades={value(doc.largeTrades)}
-          label={`Bougies ${INTERVAL_LABEL[interval]} de ${pairLabel(symbol)}, volumes exécutés en USDT sous les prix`} />
+        <CandleChart key={interval} block={candles} price={doc.price?.value ?? null} zones={value(doc.zones)} trades={value(doc.largeTrades)}
+          label={`Bougies ${INTERVAL_LABEL[interval]} de ${pairLabel(symbol)}, volumes exécutés en USDT sous les prix`}
+          footer={freshLine && <p data-warn={freshLine.warn} role="status">{freshLine.text}</p>} />
         <ul className="mk-legend"><li data-side="buy">{candles.aggressorColours ? "Achats agressifs" : "Bougie en hausse"}</li><li data-side="sell">{candles.aggressorColours ? "Ventes agressives" : "Bougie en baisse"}</li></ul>
       </> : <p className="mk-missing">Bougies indisponibles · {doc.candles.ok ? "" : doc.candles.reason}</p>)}
     </section>

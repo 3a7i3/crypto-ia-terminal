@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist");
 const out = path.resolve(root, "../artifacts/market-retirement");
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
+// Lectures exactes de chaque écran : ni source en plus, ni source oubliée. Les bougies restent propres à Microstructure.
+const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", RADAR_API] };
 const origin = "http://127.0.0.1:4173";
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ headless: true });
@@ -46,7 +48,7 @@ try {
         assert(await page.getByTestId("gap-bar").count() === 0 && await page.locator(".app-topbar").count() === 0, "common bars shown on the Market screen");
         assert(await page.getByText("DÉMO", { exact: true }).count() === 0, "demo badge in production");
         assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");
-        assert(requests.length > 0 && requests.every(u => u === RADAR_API), `Market screen read ${requests.join(" ")}`);
+        assert([...new Set(requests)].sort().join(" ") === READS[view].join(" "), `${view}: Market screen read ${requests.join(" ")}`);
         assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === "rgb(7, 15, 30)", "Market is not dark");
         await page.screenshot({ path: path.join(out, `${theme}-${width}-${view}.png`) });
       }

@@ -25,6 +25,7 @@ const MARKER = "M1C1_LOCAL_TEST_FIXTURE_NOT_CONFIGURED";
 const RADAR = "/paper-live/market/radar";
 const MARKET = "/paper-live/market";
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
+const CANDLES_API = "/api/operator/v1/market/candles?symbol=BTC_USDT&interval=5m";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const serve = (url: string): Response => {
@@ -67,7 +68,8 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(target));
     expect(window.history.length).toBe(before);
     await settle();
-    if (view !== "meo") expect([...new Set(urls())]).toEqual([RADAR_API]); // une seule collecte pour les deux écrans
+    if (view === "scanner") expect([...new Set(urls())]).toEqual([RADAR_API]);
+    else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, RADAR_API]); // le classement sert à la liste des paires
     else expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth?contract=3", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
   });
 
@@ -82,9 +84,9 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     fireEvent.click(tabs.getByRole("link", { name: "Microstructure" }));
     await waitFor(() => expect(window.location.pathname).toBe(MICRO));
     expect(screen.queryByTestId("scanner-radar")).toBeNull();
-    expect(screen.getByText("Microstructure pas encore branchée")).toBeInTheDocument();
+    expect(await screen.findByText("Bougies indisponibles")).toBeInTheDocument();
     await settle();
-    expect([...new Set(urls())]).toEqual([RADAR_API]);
+    expect([...new Set(urls())].sort()).toEqual([CANDLES_API, RADAR_API]);
   });
 
   it("stops the MEO collection when its diagnostic is left", async () => {

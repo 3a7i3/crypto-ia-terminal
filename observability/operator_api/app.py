@@ -967,6 +967,18 @@ def get_scanner_radar():
         return JSONResponse(body, status_code=503, headers=headers)
 
 
+@app.get("/api/operator/v1/market/candles")
+def get_market_candles(symbol: str = "", interval: str = ""):
+    """EX-MKT-04 : bougies MEXC d'un actif classé, publiées par observability.scanner_radar. GET seul, sans calcul."""
+    from observability.operator_api.market_candles_reader import CandlesUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(symbol, interval), headers=headers)
+    except CandlesUnavailable as exc:
+        return JSONResponse({"error_code": exc.code, "read_ms": exc.read_ms}, status_code=exc.status, headers=headers)
+
+
 @app.get("/api/operator/v1/meo/indicators")
 def get_meo_indicators(asset: str = "BTC", timeframe: str = "1h", group: str = "all"):
     """MEO-INST-01 : indicateurs par catégorie, un consensus par indicateur (médiane des plateformes vérifiées)
