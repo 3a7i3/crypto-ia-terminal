@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { GapTickerBar } from "../components/GapTickerBar";
 import { AppearanceSettings } from "../components/AppearanceSettings";
@@ -54,11 +54,6 @@ export const AppFrame: React.FC = () => {
         >
           <AppIcon name={menuOpen ? "close" : "menu"} />
         </button>
-        <Link className="app-brand" to={HOME_PATH} aria-label="Retour à l’accueil">
-          <span className="app-brand-symbol" aria-hidden="true">
-            <img src="/icons/operator-agents-5f8e38bca670-192.png" width={38} height={38} alt="" />
-          </span>
-        </Link>
         <span className="app-current">
           {active?.label ?? "Exploration"}
         </span>

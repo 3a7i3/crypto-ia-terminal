@@ -116,15 +116,17 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     expect(screen.queryByText("Travaux et roadmap")).toBeNull();
   });
 
-  it("points Accueil and the brand at the machine view; each tab keeps its own active state", async () => {
+  it("points Accueil at the machine view, without a brand in the top bar; each tab keeps its own active state", async () => {
     at("/paper-live/decisions");
     render(<App />);
     await screen.findByTestId("paper-live-shell");
     const nav = screen.getByRole("navigation", { name: "Modules de la machine" });
     const home = within(nav).getByRole("link", { name: "Accueil" });
     expect(home).toHaveAttribute("href", "/paper-live/overview");
-    expect(screen.getByRole("link", { name: "Retour à l’accueil" })).toHaveAttribute("href", "/paper-live/overview");
-    expect(screen.queryByText(/Crypto AI/)).toBeNull(); // 2026-12-25 : nom retiré de la barre du haut
+    // 2026-12-25 (décision Mathieu) : ni nom ni logo dans la barre du haut ; l'Accueil s'ouvre par le menu.
+    const topbar = document.querySelector(".app-topbar")!;
+    expect(topbar.querySelectorAll("a, img")).toHaveLength(0);
+    expect(screen.queryByText(/Crypto AI/)).toBeNull();
     fireEvent.click(home);
     await waitFor(() => expect(window.location.pathname).toBe("/paper-live/overview"));
     expect(home).toHaveAttribute("aria-current", "page");

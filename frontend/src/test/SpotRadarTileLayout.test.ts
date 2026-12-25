@@ -89,7 +89,6 @@ describe("M1-B Market design tokens", () => {
 
   it("keeps Radar and shell controls at the 44 px touch minimum", () => {
     expect(ruleFor(spotRadarCss, ".spot-radar input,.spot-radar select")[0]?.body).toMatch(/min-height:var\(--touch-min\)/);
-    expect(ruleFor(radarPolishCss, ".app-brand")[0]?.body).toMatch(/min-height:var\(--touch-min\)/);
     expect(ruleFor(radarPolishCss, ".appearance-heading .icon-button")[0]?.body).toMatch(/min-width:var\(--touch-min\);min-height:var\(--touch-min\)/);
     expect(ruleFor(spotRadarCss, ".radar-timeframes button")[0]?.body).toMatch(/min-height:48px/);
   });

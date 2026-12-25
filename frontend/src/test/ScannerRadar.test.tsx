@@ -474,7 +474,7 @@ describe("Isolation", () => {
     expect(sources.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
     expect(sources).not.toMatch(/color-scheme|@font-face/);
     show(demo());
-    expect(screen.getByRole("link", { name: "Retour à l’accueil" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Modules de la machine" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Paramètres de l’application" }));
     for (const [name, theme] of [["Clair", "light"], ["Sombre", "dark"]]) {
       fireEvent.click(screen.getByRole("radio", { name }));

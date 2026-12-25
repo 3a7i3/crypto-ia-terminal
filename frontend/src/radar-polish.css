@@ -65,5 +65,4 @@ html[data-layout=mobile] .intraday-detail{max-height:calc(100dvh / var(--cat-dis
 html[data-layout=mobile] .appearance-panel{max-height:calc(80dvh / var(--cat-display-zoom,1))}
 
 /* M1-B — shell touch targets (all modules): brand link and settings close button reach 44 px. */
-.app-brand{min-height:var(--touch-min)}
 .appearance-heading .icon-button{min-width:var(--touch-min);min-height:var(--touch-min)}
