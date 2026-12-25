@@ -123,7 +123,8 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     const nav = screen.getByRole("navigation", { name: "Modules de la machine" });
     const home = within(nav).getByRole("link", { name: "Accueil" });
     expect(home).toHaveAttribute("href", "/paper-live/overview");
-    expect(screen.getByRole("link", { name: /Crypto AI Terminal/ })).toHaveAttribute("href", "/paper-live/overview");
+    expect(screen.getByRole("link", { name: "Retour à l’accueil" })).toHaveAttribute("href", "/paper-live/overview");
+    expect(screen.queryByText(/Crypto AI/)).toBeNull(); // 2026-12-25 : nom retiré de la barre du haut
     fireEvent.click(home);
     await waitFor(() => expect(window.location.pathname).toBe("/paper-live/overview"));
     expect(home).toHaveAttribute("aria-current", "page");

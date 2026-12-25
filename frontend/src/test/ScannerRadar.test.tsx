@@ -474,7 +474,7 @@ describe("Isolation", () => {
     expect(sources.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
     expect(sources).not.toMatch(/color-scheme|@font-face/);
     show(demo());
-    expect(screen.getByRole("link", { name: /Crypto AI Terminal/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Retour à l’accueil" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Paramètres de l’application" }));
     for (const [name, theme] of [["Clair", "light"], ["Sombre", "dark"]]) {
       fireEvent.click(screen.getByRole("radio", { name }));

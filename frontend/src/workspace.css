@@ -122,18 +122,6 @@
   letter-spacing: -0.02em;
   flex-shrink: 0;
 }
-.app-brand b {
-  font-weight: 400;
-  color: var(--text-sec);
-}
-.app-brand small {
-  display: block;
-  font-size: 10px;
-  color: var(--text-muted);
-  font-weight: 450;
-  letter-spacing: 0.03em;
-  margin-top: 2px;
-}
 .app-brand-symbol {
   display: grid;
   place-items: center;
@@ -710,16 +698,6 @@
     height: 38px;
     border: 0;
     background: transparent;
-  }
-  .app-brand {
-    font-size: 13px;
-    gap: 8px;
-  }
-  .app-brand small {
-    font-size: 9px;
-  }
-  .app-brand-symbol {
-    display: none;
   }
   .app-readonly {
     display: none;

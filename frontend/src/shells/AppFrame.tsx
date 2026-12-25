@@ -54,12 +54,9 @@ export const AppFrame: React.FC = () => {
         >
           <AppIcon name={menuOpen ? "close" : "menu"} />
         </button>
-        <Link className="app-brand" to={HOME_PATH}>
+        <Link className="app-brand" to={HOME_PATH} aria-label="Retour à l’accueil">
           <span className="app-brand-symbol" aria-hidden="true">
             <img src="/icons/operator-agents-5f8e38bca670-192.png" width={38} height={38} alt="" />
-          </span>
-          <span>
-            Crypto AI <b>Terminal</b>
           </span>
         </Link>
         <span className="app-current">
