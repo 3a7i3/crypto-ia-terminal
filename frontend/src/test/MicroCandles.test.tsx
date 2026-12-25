@@ -1,5 +1,5 @@
 // EX-MKT-04, PR D : bougies réelles de Microstructure, du contrat de l'API au geste.
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { candlesFreshness, CANDLES_REFRESH_MS, createCandlesStore, parseCandles } from "../market/candlesClient";
@@ -157,7 +157,7 @@ describe("Écran Microstructure réel", () => {
     const text = screen.getByTestId("microstructure").textContent!;
     for (const part of ["300,00", `+2,50${S}%`, "Lues à 09:41 UTC", "Bougie en hausse"]) expect(text).toContain(part);
     expect(text).not.toMatch(/Achats agressifs|Données simulées/);
-    expect(screen.getAllByText(/les transactions ne sont pas encore collectées/)).toHaveLength(3);
+    expect(within(screen.getByRole("heading", { name: "Flux, zones et transactions" }).closest("section")!).getByText(/Indisponible · /)).toBeInTheDocument();
   });
 
   it("toucher lit une bougie, toucher encore la quitte, glisser remonte le temps sans réticule", async () => {

@@ -29,6 +29,7 @@ CLOCK_TOLERANCE_MS = 60_000
 FUTURE_HOUR_MS = 90 * MINUTE_MS
 REFERENCE_ORDER = ("OKX", "BITGET", "GATE", "MEXC", "KUCOIN", "HTX")
 LIQUIDATION_VENUES = tuple(name for name, reader in READERS.items() if reader.liquidations_published)
+SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
 MAP_ROWS = 64
 CACHE_SIZE = 48
@@ -287,7 +288,8 @@ def footprint(ask: Request) -> dict:
     oi = _held_series(_derivatives(ask), window.sources, [bar["at"] + window.step for bar in bars])
     for bar, before, after in zip(bars, [None, *oi["quantity"]], oi["quantity"]):
         # En quantité puis au prix de la bougie : un simple mouvement de prix ne crée pas de position.
-        known = before is not None and after is not None and bar["c"] is not None
+        # Une bougie plus courte que l'écart entre deux relevés n'a pas de variation à elle.
+        known = window.step >= SAMPLE_EVERY_MS and before is not None and after is not None and bar["c"] is not None
         bar["oi_delta"] = round((after - before) * bar["c"]) if known else None
     midnight = max(window.end - 1, 0) // DAY_MS * DAY_MS
     out = []

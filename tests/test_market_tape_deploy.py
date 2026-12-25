@@ -19,7 +19,7 @@ def test_no_other_service_is_touched():
 
 
 def test_same_folders_everywhere():
-    start = re.search(r"^ExecStart=(.*)$", UNIT, re.M).group(1)
+    start = re.search(r"^ExecStart=(.*)$", UNIT, re.MULTILINE).group(1)
     assert start.endswith("--state /var/lib/cat-market-tape --live /run/cat-market-tape")
     assert "STATE=/var/lib/$N; LIVE=/run/$N\n" in INSTALL
     assert "TAPE=/var/lib/cat-market-tape; TAPE_LIVE=/run/cat-market-tape\n" in SWITCH
@@ -30,7 +30,7 @@ def test_unit_is_bounded_unprivileged_and_keyless():
     for line in ("User=cat-market", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "CPUQuota=40%",
                  "Restart=always", "RuntimeDirectoryPreserve=yes"):  # fmt: skip
         assert f"\n{line}\n" in UNIT
-    assert "169.254.0.0/16" in re.search(r"^IPAddressDeny=(.*)$", UNIT, re.M).group(1)
+    assert "169.254.0.0/16" in re.search(r"^IPAddressDeny=(.*)$", UNIT, re.MULTILINE).group(1)
     assert "EnvironmentFile" not in UNIT
 
 

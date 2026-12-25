@@ -135,7 +135,7 @@ class Mexc(Reader):
 
 
 class Okx(Reader):
-    limit, pages, liquidations_published = 500, 20, True
+    limit, pages, liquidations_published = 500, 60, True
 
     def rows(self, client, contract, before):
         if before is None:

@@ -80,3 +80,20 @@ Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.
 
 Le carnet d'ordres au pas du footprint et l'onglet Traders (Hyperliquid) viendront dans une livraison suivante. L'écran
 le dit ; aucune valeur simulée ne les remplace.
+
+## Écran
+
+Six onglets : Radar (Classement, Historique, Favoris), Microstructure (Vue d'ensemble, Ruban, Achats / ventes, Grosses
+transactions), Footprint avec le Profil, Dérivés, Traders, Exchanges. L'écran met en forme ce que l'API publie ; il ne
+recalcule ni volume, ni delta, ni zone. Les graphiques prennent le thème inverse de la page.
+
+- Une lecture incomplète est nommée par exchange, et la bougie porte « ! ». Une variation de positions sur une bougie
+  plus courte que cinq minutes n'existe pas : elle s'affiche « — ».
+- Traders et Carnet d'ordres affichent « Pas encore branché », sans aucune valeur.
+- La démo n'appelle jamais ces lectures. Les favoris et réglages restent dans le navigateur.
+
+## Limite mesurée
+
+Lors d'une forte hausse (2026-12-25, 10:29 à 10:39Z), MEXC et KuCoin, qui ne rendent que leurs 100 dernières transactions,
+ont eu des manques de 1 à 15 secondes sur BTC, ETH et SOL. OKX aussi, avec 20 pages d'historique ; la limite est
+passée à 60. Ces manques sont publiés et affichés ; les supprimer demande un flux WebSocket.
