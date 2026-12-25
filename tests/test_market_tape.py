@@ -563,8 +563,8 @@ def test_positions_keep_an_unpublished_liquidation_unknown():
 
 def test_events_come_from_two_readings():
     changes = [(None, 2), (2, 3), (3, 1), (1, -1), (-1, None), (2, 2)]
-    row = lambda q: None if q is None else {"quantity": q}
-    assert [traders.changed(row(a), row(b)) for a, b in changes] == ["open", "increase", "reduce", "flip", "close", None]
+    rows = [[None if q is None else {"quantity": q} for q in pair] for pair in changes]
+    assert [traders.changed(before, now) for before, now in rows] == ["open", "increase", "reduce", "flip", "close", None]
 
 
 def follow(answers):
