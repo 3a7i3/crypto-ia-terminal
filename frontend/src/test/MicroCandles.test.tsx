@@ -11,7 +11,7 @@ const PATH = "/paper-live/market/microstructure/BTC_USDT";
 type Row = [number, string, string, string, string, string, boolean];
 const row = (i: number): Row => [END - (199 - i) * STEP, `${100 + i}.10`, `${101 + i}.50`, `${99 + i}.00`, `${101 + i}.00`, `${1000 + i}.12345`, i < 199];
 const body = (over: object = {}) => ({
-  schema: "market-candles/1", venue: "MEXC", product: "PERP", symbol: "BTC_USDT", interval: "5m", step_ms: STEP, read_ms: READ, served_ms: READ + 1000,
+  schema: "market-candles/2", venue: "OKX", product: "PERP", symbol: "BTC_USDT", interval: "5m", step_ms: STEP, read_ms: READ, served_ms: READ + 1000,
   late: false, price_minute_ms: END + 60_000, price_until_ms: READ, price_late: false, price: "300.00", change_24h_pct: 2.5, rows: Array.from({ length: 200 }, (_, i) => row(i)), ...over,
 });
 /** Dernière minute publiée : 09:39, finie 90 s avant la lecture. */
@@ -60,7 +60,7 @@ describe("Contrat des bougies", () => {
     expect(parse({ rows: [] }).doc.candles.ok).toBe(false);
   });
   it.each<[string, object]>([
-    ["schéma", { schema: "market-candles/2" }], ["autre actif", { symbol: "ETH_USDT" }], ["autre unité", { interval: "1m" }], ["pas", { step_ms: 60_000 }],
+    ["schéma", { schema: "market-candles/1" }], ["exchange inconnu", { venue: "BINANCE" }], ["autre actif", { symbol: "ETH_USDT" }], ["autre unité", { interval: "1m" }], ["pas", { step_ms: 60_000 }],
     ["prix en nombre", { price: 300 }], ["retard absent", { late: undefined }], ["retard du prix absent", { price_late: undefined }], ["minute du prix absente", { price_minute_ms: undefined }],
     ["prix plus récent que la lecture", { price_until_ms: READ + 1 }], ["prix à l'heure de lecture d'une minute finie", { price_minute_ms: END }], ["ordre", { rows: [row(5), row(4)] }], ["doublon", { rows: [row(5), row(5)] }],
     ["heure décalée", { rows: [[END + 1, ...row(5).slice(1)]] }], ["valeur en nombre", { rows: [[END, 1, "2", "1", "2", "3", true]] }],

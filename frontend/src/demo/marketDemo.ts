@@ -12,11 +12,12 @@ const row = (symbol: string, rank: number | null, multiple: number | null, price
   symbol, base: symbol.split("_")[0], quote: "USDT", rank, multiple, price: { value: price, ...at }, change_pct: change,
   volume_usdt: null, usual_usdt: null, median_7d_usdt: null, open: closes[0] ?? null, closes, observation,
   status: rank === null ? "EXCLUDED" : "RANKED", reason: rank === null ? "FEED_INTERRUPTED" : null,
+  lead: null, venues: [], left_out: [], positions: null,
 });
 export const RADAR_DEMO: RadarDoc = {
-  schema: "market-radar/3", venue: "MEXC", product: "PERP",
+  schema: "market-radar/4", product: "PERP",
   window: { start_ms: END - 15 * 60_000, end_ms: END, minutes: 15 }, reference_windows: 672, same_hour_windows: 63, generated_ms: END,
-  coverage: { contracts: 5, read: 4, ranked: 4, unclassified: 0 },
+  coverage: { contracts: 5, read: 4, ranked: 4, unclassified: 0 }, venues: [],
   rows: [
     row("SOL_USDT", 1, 4.8, "142.60", 2.1, [139.72, 139.95, 139.81, 140.12, 140.05, 140.55, 140.98, 140.86, 141.12, 141.45, 141.38, 141.62, 141.95, 141.88, 142.6], { kind: "large_trades", side: "buy", count: 3 }),
     row("BTC_USDT", 2, 3.2, "50250.0", 0.04, [50231, 50238, 50226, 50240, 50229, 50222, 50234, 50229, 50243, 50252, 50236, 50242, 50230, 50244, 50250], { kind: "aggressor_share", side: "buy", pct: 60 }),

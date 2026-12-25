@@ -22,6 +22,10 @@ def tick(symbol="A_USDT", **over):
     return {**base, "indexPrice": D("2"), "fairPrice": D("1.9"), **over}
 
 
+def key(symbol):
+    return f"OKX:{symbol}"
+
+
 def photo(end, ranks, held="1000", size="10", price="2", unread=(), facts=None):
     """Relevé dont ``ranks`` donne les actifs classés, dans l'ordre."""
     seen = facts if facts is not None else ranks
@@ -30,8 +34,9 @@ def photo(end, ranks, held="1000", size="10", price="2", unread=(), facts=None):
             "schema": context.QUARTER_SCHEMA,
             "window_end_ms": end,
             "unread": sorted(unread),
-            "ranked": {s: [i + 1, 5.0] for i, s in enumerate(ranks)},
-            "facts": {s: [held, size, price, end + 100_000] for s in seen},
+            "ranked": {s: [i + 1, 5.0, "OKX", s, 1] for i, s in enumerate(ranks)},
+            "held": {s: [held, size, end + 100_000] for s in seen},
+            "prices": {key(s): [price, end + 100_000] for s in seen},
         }
     )
 
@@ -40,7 +45,7 @@ def publish(quarters, ticks=(), symbols=("A_USDT",), sizes=None, since=None):
     sizes = {"A_USDT": D(10)} if sizes is None else sizes
     first = min(quarters, default=None) if since is None else since
     read = context.readings(list(ticks), NOW)
-    return context.validate(context.publication(symbols, read, sizes, quarters, first, END, NOW))
+    return context.validate(context.publication({s: s for s in symbols}, read, sizes, quarters, first, END, NOW))
 
 
 def ago(steps):
@@ -159,9 +164,37 @@ def test_entries_older_than_a_day_leave_the_publication():
 
 
 def test_a_price_older_than_the_ranking_is_not_kept():
-    rows = [{"symbol": "A_USDT", "status": "RANKED", "rank": 1, "multiple": 2.0}]
     read = context.readings([tick(timestamp=END - 1)], NOW)
-    assert context.quarter(rows, (), read, {"A_USDT": 10}, END)["facts"] == {}
+    kept = context.quarter(radar()["rows"], (), read, {"A_USDT": D(10)}, {("OKX", "A"): (D(2), END - 1)}, set(), END)
+    assert (kept["held"], kept["prices"]) == ({}, {}) and kept["ranked"]
+
+
+def test_the_later_price_stays_on_the_exchange_of_the_entry():
+    quarters = {ago(2): photo(ago(2), TEN), ago(1): photo(ago(1), ["A_USDT"]), END: photo(END, ["A_USDT"], price="9")}
+    quarters[END]["ranked"]["A_USDT"][2] = "GATE"  # l'exchange de référence change ensuite
+    quarters[END]["prices"] = {"GATE:A_USDT": ["9", NOW], "OKX:A_USDT": ["3", NOW]}
+    entry = publish(quarters)["entries"][0]
+    assert (entry["venue"], entry["after"]["15m"]["price"], entry["after"]["15m"]["pct"]) == ("OKX", "3", 50.0)
+
+
+def test_followed_prices_are_kept_after_the_asset_leaves_the_ranking():
+    latest = {("OKX", "A"): (D(3), NOW), ("GATE", "B"): (D(1), NOW)}
+    kept = context.quarter([], (), {}, {}, latest, {("OKX", "A")}, END)
+    assert kept["prices"] == {"OKX:A": ["3", NOW]}
+
+
+def test_an_entry_price_is_for_one_coin():
+    quarters = {ago(1): photo(ago(1), TEN), END: photo(END, ["A_USDT"])}
+    quarters[END]["ranked"]["A_USDT"][4] = 1000
+    assert publish(quarters)["entries"][0]["price"] == "0.002"
+
+
+def test_readings_from_before_the_six_exchanges_keep_positions_and_forget_their_ranks():
+    old = {"schema": "market-context-quarter/1", "window_end_ms": ago(1), "unread": [], "ranked": {"A_USDT": [1, 9.0]},
+           "facts": {"A_USDT": ["500", "10", "2", ago(1) + 5]}}  # fmt: skip
+    doc = publish({ago(1): context.upgraded(old), END: photo(END, ["A_USDT", *TEN[:9]])})
+    assert doc["assets"]["A_USDT"]["held_changes"]["15m"]["pct"] == 100.0
+    assert doc["entries"] == [] and doc["history"]["unverified"] == 10
 
 
 # ── Contrat ─────────────────────────────────────────────────────────────────
@@ -183,6 +216,7 @@ BREAKS = {
     "valeur sans heure": lambda d: d["assets"]["A_USDT"].update(observed_ms=None),
     "infini": lambda d: d["assets"]["A_USDT"].update(funding_pct=float("inf")),
     "texte": lambda d: d["assets"]["A_USDT"].update(held_usdt=19000.0),
+    "exchange": lambda d: d["entries"][0].update(venue="BINANCE"),
     "rang": lambda d: d["entries"][0].update(rank=11),
     "prix antérieur": lambda d: d["entries"][0].update(observed_ms=d["entries"][0]["window_end_ms"] - 1),
     "ordre": lambda d: d["entries"].reverse(),
@@ -202,19 +236,23 @@ def test_contract_refuses(name):
 # ── Passe ───────────────────────────────────────────────────────────────────
 
 
-class Source:
+class Source(collect.Client):
+    """Client MEXC dont le réseau est remplacé par deux réponses."""
+
     def __init__(self, ticks):
+        super().__init__(get=self.answer, clock=lambda: 0.0, sleep=lambda _: None)
         self.answers = {"ticker": ticks, "detail": [self.card("A_USDT"), self.card("B_USDT")]}
         self.calls = []
+
+    def answer(self, url):
+        path = url.removeprefix(self.venue.base)
+        self.calls.append(path)
+        return {"success": True, "data": self.answers[path]}
 
     @staticmethod
     def card(symbol):
         coins = {"quoteCoin": "USDT", "settleCoin": "USDT"}
         return {"symbol": symbol, "state": 0, "conceptPlate": [], "contractSize": 10, **coins}
-
-    def data(self, path):
-        self.calls.append(path)
-        return self.answers[path]
 
 
 def radar(end=END, reasons=(None, "BELOW_FLOOR")):
@@ -222,17 +260,18 @@ def radar(end=END, reasons=(None, "BELOW_FLOOR")):
     for symbol, reason in zip(("A_USDT", "B_USDT"), reasons):
         status = "RANKED" if reason is None else "EXCLUDED"
         rank, multiple = (1, 3.0) if reason is None else (None, None)
-        rows.append({"symbol": symbol, "reason": reason, "status": status, "rank": rank, "multiple": multiple})
+        lead = {"venue": "OKX", "contract": "A", "per": 1} if reason is None else None
+        rows.append({"symbol": symbol, "reason": reason, "status": status, "rank": rank, "multiple": multiple,
+                     "lead": lead, "left_out": [], "positions": symbol if lead else None})  # fmt: skip
     return {"window": {"end_ms": end}, "rows": rows}
 
 
 def one(folder, end=END, now=NOW, heard=("ticker",), **kwargs):
     source = Source([tick(timestamp=now), tick("B_USDT", timestamp=now)])
-    client = context_collect.Heard(source)
     for path in heard:
-        client.data(path)
+        source.data(path)
     source.calls.clear()
-    args = (client, folder, radar(end, **kwargs), collect.RETRY, collect.write, now)
+    args = (source, folder, radar(end, **kwargs), {("OKX", "A"): (D(2), now)}, collect.write, now)
     return context_collect.publish(*args), source.calls
 
 
@@ -240,7 +279,7 @@ def test_first_pass_keeps_one_reading_then_reuses_its_sizes(tmp_path):
     history, calls = one(tmp_path)
     assert calls == ["detail"] and history["day_read"] == 1
     kept = json.loads((tmp_path / "quarts" / f"{END}.json").read_text())
-    assert kept["facts"]["B_USDT"] == ["1000", "10", "2", NOW]  # un actif hors classement est relevé aussi
+    assert kept["held"]["B_USDT"] == ["1000", "10", NOW] and kept["prices"] == {"OKX:A": ["2", NOW]}  # un actif hors classement est relevé aussi
     before = (tmp_path / "quarts" / f"{END}.json").read_bytes()
     assert one(tmp_path, now=NOW + 60_000)[1] == []
     assert (tmp_path / "quarts" / f"{END}.json").read_bytes() == before  # un relevé ne change jamais
@@ -279,10 +318,10 @@ def test_without_prices_nothing_is_published(tmp_path):
 def main(tmp_path, monkeypatch, *more):
     """Passe par ``main`` : le classement est simulé, le contexte est réel."""
     source = Source([tick()])
-    doc = {**radar(), "coverage": {}}
-    monkeypatch.setattr(collect, "run_pass", lambda client, previous: client.data("ticker") and doc)
+    doc = {**radar(), "coverage": {}, "venues": []}
+    monkeypatch.setattr(collect, "run_pass", lambda clients, previous, store: clients["MEXC"].data("ticker") and (doc, {}))
     monkeypatch.setattr(collect.time, "time_ns", lambda: NOW * 1_000_000)
-    return collect.main(["--output", str(tmp_path / "radar.json"), *more], client=source)
+    return collect.main(["--output", str(tmp_path / "radar.json"), *more], clients={"MEXC": source})
 
 
 def test_the_ranking_is_published_even_when_the_context_fails(tmp_path, monkeypatch, capsys):

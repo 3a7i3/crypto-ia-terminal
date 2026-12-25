@@ -11,9 +11,9 @@ const HISTORY = "/paper-live/market/historique", MICRO = "/paper-live/market/mic
 const steps = (first: Measures["15m"]): Measures => ({ "15m": first, "1h": { state: "ABSENT" }, "4h": { state: "PENDING" }, "24h": { state: "PENDING" } });
 const asset = (over: object = {}) => ({ observed_ms: NOW, held_contracts: "1000", held_usdt: "5202901.55", held_changes: steps({ state: "READ", pct: 1.234 }),
   funding_pct: -0.0022, index_price: "2", fair_price: "1.9", gap_pct: -5, ...over });
-const entry = (i: number, over: object = {}) => ({ symbol: `T${i}_USDT`, window_end_ms: END, rank: 1 + i % 10, multiple: 4.8, partial: false, price: "0.00120",
+const entry = (i: number, over: object = {}) => ({ symbol: `T${i}_USDT`, window_end_ms: END, rank: 1 + i % 10, multiple: 4.8, partial: false, venue: "OKX", price: "0.00120",
   observed_ms: NOW, after: steps({ state: "READ", pct: -0.5 }), ...over });
-const doc = (over: object = {}) => ({ schema: "market-context/1", venue: "MEXC", product: "PERP", generated_ms: NOW, window_end_ms: END, top: 10,
+const doc = (over: object = {}) => ({ schema: "market-context/2", venue: "MEXC", product: "PERP", generated_ms: NOW, window_end_ms: END, top: 10,
   history: { since_ms: END, last_ms: END, day_read: 5, day_expected: 96, unverified: 0 }, assets: { BTC_USDT: asset() }, entries: [entry(0)], ...over }) as unknown as ContextDoc;
 const served = (over: object = {}) => ({ ...doc(), served_ms: NOW + 1000, late: false, ...over });
 const show = (path: string, state: ContextState) => {
@@ -27,7 +27,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe("Contrat du contexte", () => {
   it("garde la publication telle quelle", () => { expect(parseContext(served())).toEqual(served()); });
   it.each([
-    ["schéma", { schema: "market-context/2" }], ["sans heure du serveur", { served_ms: null }], ["mesure sans état", { assets: { BTC_USDT: asset({ held_changes: {} }) } }],
+    ["schéma", { schema: "market-context/1" }], ["exchange inconnu", { entries: [entry(0, { venue: "BINANCE" })] }], ["sans heure du serveur", { served_ms: null }], ["mesure sans état", { assets: { BTC_USDT: asset({ held_changes: {} }) } }],
     ["zéro à la place d'un relevé", { entries: [entry(0, { after: steps({ state: "READ" } as never) })] }], ["montant flottant", { assets: { BTC_USDT: asset({ held_usdt: 5 }) } }],
     ["historique absent", { history: null }],
   ])("refuse : %s", (_, over) => { expect(() => parseContext(served(over))).toThrow("CONTRACT"); });
@@ -84,7 +84,7 @@ describe("Positions ouvertes, dans Microstructure", () => {
     expect(block().textContent).toContain("En retard");
   });
   it.each([
-    [{ assets: {} }, "suivi pour les seuls actifs classés"], [{ assets: { BTC_USDT: asset({ observed_ms: null }) } }, "MEXC n’a pas donné de relevé"],
+    [{ assets: {} }, "relevé seulement pour les actifs classés présents sur MEXC"], [{ assets: { BTC_USDT: asset({ observed_ms: null }) } }, "MEXC n’a pas donné de relevé"],
   ])("explique une absence", async (over, reason) => {
     show(MICRO, ready(over));
     await screen.findByTestId("microstructure");
@@ -98,7 +98,7 @@ describe("Historique du classement", () => {
     const list = await screen.findByRole("list", { name: "Entrées dans le classement" });
     const items = () => within(list).getAllByRole("listitem");
     expect(items()).toHaveLength(20);
-    for (const text of ["T0/USDT", `06:00 UTC · n°${S}1`, "0,00120", "prix à 06:01", "×4,8", `${M}0,50${S}%`, "manquant", "à venir"]) expect(items()[0].textContent).toContain(text);
+    for (const text of ["T0/USDT", `06:00 UTC · n°${S}1`, "0,00120", "OKX à 06:01", "×4,8", `${M}0,50${S}%`, "manquant", "à venir"]) expect(items()[0].textContent).toContain(text);
     expect(items()[1].textContent).toContain("classement partiel");
     expect(screen.getByTestId("rank-history").textContent).toContain(`5${S}quarts d’heure relevés sur 96 · dernier 06:00 UTC · 10${S}présences non vérifiables`);
     fireEvent.click(screen.getByRole("button", { name: "Afficher la suite (5)" }));

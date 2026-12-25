@@ -1,7 +1,8 @@
-"""Contrat ``market-candles/1`` et calcul pur des bougies de Microstructure (EX-MKT-04, PR D).
+"""Contrat ``market-candles/2`` et calcul pur des bougies de Microstructure (EX-MKT-04, PR D).
 
 Une bougie est un tuple ``(open, high, low, close, amount)`` de ``Decimal`` rangé par heure d'ouverture en
-secondes ; ``amount`` est en USDT. Les minutes et les quarts d'heure viennent de MEXC. Les bougies de 5 minutes
+secondes ; ``amount`` est en USDT. Les minutes et les quarts d'heure viennent de l'exchange
+de référence de l'actif au classement. Les bougies de 5 minutes
 sont la somme de 5 minutes, celles d'une heure la somme de 4 quarts d'heure. Une bougie à laquelle il manque une
 partie n'est pas publiée : le trou reste visible.
 """
@@ -12,22 +13,21 @@ import math
 import re
 from decimal import Decimal
 
-from .compute import SETTLE_MS, SourceInvalid
-from .contract import SYMBOL, ContractError
+from .compute import SETTLE_MS, SourceInvalid, same_trades
+from .contract import CONTRACT, SYMBOL, VENUE_NAMES, ContractError
 
-SCHEMA = "market-candles/1"
+SCHEMA = "market-candles/2"
 STEP_S = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
 KEEP = {"1m": 1500, "5m": 300, "15m": 960, "1h": 240}
 DAY_S = 86_400
 NEWEST_MAX_MS = 180_000  # âge maximal de l'ouverture de la dernière minute au moment de la lecture
 MAX_BYTES = 1_000_000
-_TOLERANCE = Decimal("0.000001")
-_DECIMAL = re.compile(r"\d{1,20}(\.\d{1,20})?")
-_DOC = {"schema", "venue", "product", "symbol", "read_ms", "change_24h_pct", "series"}
+_DECIMAL = re.compile(r"\d{1,20}(\.\d{1,24})?")
+_DOC = {"schema", "venue", "contract", "product", "symbol", "read_ms", "change_24h_pct", "series"}
 
 
 def closed(open_s: int, step: int, read_ms: int) -> bool:
-    """Close seulement après la fin de la bougie et le délai laissé à MEXC pour la figer."""
+    """Close seulement après la fin de la bougie et le délai laissé à l'exchange pour la figer."""
     return (open_s + step) * 1000 + SETTLE_MS <= read_ms
 
 
@@ -48,16 +48,12 @@ def aggregate(parts: dict, part_s: int, step: int, read_ms: int) -> dict:
     return out
 
 
-def _same(a: tuple, b: tuple) -> bool:
-    return a[:4] == b[:4] and abs(a[4] - b[4]) <= max(a[4], b[4]) * _TOLERANCE
-
-
 def covered_from(read_ms: int) -> int:
-    """Plus ancienne minute demandée à MEXC. Elle ne dépend pas des minutes reçues : une absence reste un trou."""
+    """Plus ancienne minute demandée. Elle ne dépend pas des minutes reçues : une absence reste un trou."""
     return read_ms // 60_000 * 60 - (KEEP["1m"] - 1) * 60
 
 
-def document(symbol: str, minutes: dict, quarters: dict, read_ms: int) -> dict:
+def document(symbol: str, venue: str, contract: str, minutes: dict, quarters: dict, read_ms: int, wide: bool) -> dict:
     """Publication d'un contrat. ``quarters`` : quarts d'heure clos déjà connus, contrôlés par les minutes.
 
     Un quart d'heure entièrement couvert par les minutes n'est publié que si ses 15 minutes sont là, à la
@@ -65,10 +61,10 @@ def document(symbol: str, minutes: dict, quarters: dict, read_ms: int) -> dict:
     """
     derived = aggregate(minutes, 60, 900, read_ms)
     for at in derived.keys() & quarters.keys():
-        if not _same(derived[at], quarters[at]):
+        if not same_trades(derived[at], quarters[at], wide):
             raise SourceInvalid("minutes et quart d'heure en désaccord")
     first = covered_from(read_ms)
-    quarters = {**derived, **{at: bar for at, bar in quarters.items() if at < first or at in derived}}
+    quarters = {**{at: bar for at, bar in quarters.items() if at < first}, **derived}
     hours = aggregate(quarters, 900, 3600, read_ms)
     running = read_ms // 900_000 * 900
     if running not in quarters and max(minutes) >= running:
@@ -84,7 +80,8 @@ def document(symbol: str, minutes: dict, quarters: dict, read_ms: int) -> dict:
     return validate(
         {
             "schema": SCHEMA,
-            "venue": "MEXC",
+            "venue": venue,
+            "contract": contract,
             "product": "PERP",
             "symbol": symbol,
             "read_ms": read_ms,
@@ -132,7 +129,8 @@ def _series(rows, name: str, read_ms: int) -> None:
 
 def validate(doc) -> dict:
     _need(isinstance(doc, dict) and set(doc) == _DOC, "doc.fields")
-    _need((doc["schema"], doc["venue"], doc["product"]) == (SCHEMA, "MEXC", "PERP"), "doc.identity")
+    _need((doc["schema"], doc["product"]) == (SCHEMA, "PERP") and doc["venue"] in VENUE_NAMES, "doc.identity")
+    _need(isinstance(doc["contract"], str) and CONTRACT.fullmatch(doc["contract"]) is not None, "doc.contract")
     _need(isinstance(doc["symbol"], str) and SYMBOL.fullmatch(doc["symbol"]) is not None, "doc.symbol")
     read_ms, change, series = doc["read_ms"], doc["change_24h_pct"], doc["series"]
     _need(type(read_ms) is int and read_ms > 0, "doc.read_ms")

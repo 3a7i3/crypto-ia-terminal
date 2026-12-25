@@ -5,6 +5,24 @@ export type Observation =
   | { kind: "large_trades"; side: "buy" | "sell"; count: number }
   | { kind: "aggressor_share"; side: "buy" | "sell"; pct: number };
 
+/** Exchanges additionnés, dans l'ordre publié. */
+export const VENUES = ["MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX"] as const;
+export type Venue = (typeof VENUES)[number];
+export const VENUE_LABEL: Record<Venue, string> = { MEXC: "MEXC", OKX: "OKX", BITGET: "Bitget", GATE: "Gate", KUCOIN: "KuCoin", HTX: "HTX" };
+export const isVenue = (value: unknown): value is Venue => VENUES.includes(value as Venue);
+
+/** Part d'un exchange dans une crypto. `rank` : sa place au classement de cet exchange seul ; `null` si son volume habituel y est trop faible. */
+export interface VenuePart {
+  venue: Venue;
+  contract: string;
+  rank: number | null;
+  multiple: number | null;
+  volume_usdt: string;
+  usual_usdt: string;
+  median_7d_usdt: string;
+  share_pct: number;
+}
+
 export interface RadarRow {
   /** Identité stable de la carte : la sélection la suit, jamais le rang. */
   symbol: string;
@@ -27,18 +45,26 @@ export interface RadarRow {
   observation: Observation | null;
   status: "RANKED" | "EXCLUDED";
   reason: string | null;
+  /** Exchange qui donne le prix, la courbe et les bougies ; `null` hors classement. */
+  lead: { venue: Venue; contract: string; per: number } | null;
+  /** Exchanges additionnés, du plus gros volume au plus petit. */
+  venues: VenuePart[];
+  left_out: { venue: Venue; contract: string; reason: string }[];
+  /** Contrat MEXC dont les positions ouvertes sont relevées. */
+  positions: string | null;
 }
 
 export interface RadarDoc {
-  schema: "market-radar/3";
-  venue: "MEXC";
+  schema: "market-radar/4";
   product: "PERP";
   window: { start_ms: number; end_ms: number; minutes: 15 };
   reference_windows: 672;
   same_hour_windows: 63;
   generated_ms: number;
-  /** `read` < `contracts` : lecture partielle, donc classement partiel. */
+  /** Comptes de cryptos. `read` < `contracts` : une lecture manque, donc classement partiel. */
   coverage: { contracts: number; read: number; ranked: number; unclassified: number };
+  /** Contrats de chaque exchange ; `listed` faux : sa liste n'a pas pu être lue pour ce quart d'heure. */
+  venues: { venue: Venue; listed: boolean; contracts: number; read: number; ranked: number; unclassified: number }[];
   rows: RadarRow[];
 }
 

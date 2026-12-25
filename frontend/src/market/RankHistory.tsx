@@ -6,6 +6,7 @@ import { baseOf, multiple, nativeDecimal, pairLabel, plural, utcTime } from "./f
 import { Icon } from "./icons";
 import { Measures } from "./Measures";
 import { microPath } from "./paths";
+import { VENUE_LABEL } from "./radarContract";
 import { useMarketSources } from "./sources";
 
 const PAGE = 20;
@@ -15,7 +16,7 @@ const Entry: React.FC<{ entry: RankEntry }> = ({ entry }) =>
     <AssetLogo base={baseOf(entry.symbol)} />
     <span className="mk-entry-name"><b>{pairLabel(entry.symbol)}</b>
       <small>{utcTime(entry.window_end_ms)} UTC · n°&nbsp;{entry.rank}{entry.partial && " · classement partiel"}</small></span>
-    <span className="mk-entry-price"><b>{nativeDecimal(entry.price)}</b><small>prix à {utcTime(entry.observed_ms)}</small></span>
+    <span className="mk-entry-price"><b>{nativeDecimal(entry.price)}</b><small>{VENUE_LABEL[entry.venue]} à {utcTime(entry.observed_ms)}</small></span>
     <span className="mk-multiple">{multiple(entry.multiple)}</span>
     <Measures values={entry.after} label="Variation du prix depuis l’entrée" tone />
   </Link></li>;

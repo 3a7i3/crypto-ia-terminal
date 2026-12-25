@@ -1,4 +1,5 @@
 /** EX-MKT-04 · contrat de lecture de Microstructure. Chaque bloc a sa source, sa durée et son motif d'absence. */
+import type { Venue } from "./radarContract";
 export const INTERVALS = ["1m", "5m", "15m", "1h"] as const;
 export type Interval = (typeof INTERVALS)[number];
 export const INTERVAL_LABEL: Record<Interval, string> = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
@@ -34,6 +35,8 @@ export interface LargeTrade { index: number; side: Side; volume_usdt: number }
 
 export interface MicroDoc {
   symbol: string;
+  /** Exchange des bougies ; absent dans la démo. */
+  venue?: Venue;
   /** `minute_ms` : minute dont ce prix est la clôture. L'heure exacte du dernier échange n'est pas publiée. */
   price: { value: string; minute_ms?: number } | null;
   change_24h_pct: Sourced<number>;

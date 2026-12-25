@@ -10,16 +10,16 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from .contract import SYMBOL, WINDOW_MS, _instant, _need, _number
+from .contract import SYMBOL, VENUE_NAMES, WINDOW_MS, _instant, _need, _number
 
-SCHEMA = "market-context/1"
-QUARTER_SCHEMA = "market-context-quarter/1"
+SCHEMA = "market-context/2"
+QUARTER_SCHEMA = "market-context-quarter/2"
 MAX_BYTES = 1_000_000
 TOP = 10  # étendue de l'historique affiché ; ni seuil de décision, ni signal
 STEPS = {"15m": 1, "1h": 4, "4h": 16, "24h": 96}
 DAY = STEPS["24h"]
 CLOCK_TOLERANCE_MS = 5_000
-_DECIMAL = re.compile(r"\d{1,20}(\.\d{1,20})?")
+_DECIMAL = re.compile(r"\d{1,20}(\.\d{1,24})?")
 _CENT = Decimal("0.01")
 
 
@@ -59,23 +59,44 @@ def readings(tickers, now_ms: int) -> dict:
 # ── Relevé d'un quart d'heure ───────────────────────────────────────────────
 
 
-def quarter(rows: list, unread, read: dict, sizes: dict, end_ms: int) -> dict:
-    """Photo gardée après un quart d'heure : rangs publiés, puis contrats ouverts, taille et prix de chaque actif."""
-    facts = {}
-    for row in rows:
-        now = read.get(row["symbol"])
-        price = _text(now["price"]) if now else None
-        if price is not None and now["at"] >= end_ms:
-            held, size = _text(now["held"]), _text(_known(sizes.get(row["symbol"])))
-            facts[row["symbol"]] = [held, size, price, now["at"]]
-    ranked = {r["symbol"]: [r["rank"], r["multiple"]] for r in rows if r["status"] == "RANKED"}
+def quarter(rows: list, unread, read: dict, sizes: dict, latest: dict, followed: set, end_ms: int) -> dict:
+    """Photo gardée après un quart d'heure : rangs publiés, positions ouvertes MEXC et prix des actifs suivis.
+
+    Un prix est rangé sous son exchange et son contrat : la suite d'une entrée se mesure toujours sur le même marché,
+    même quand l'exchange de référence change ou que l'actif sort du classement. ``followed`` : ceux des 24 h passées.
+    """
+    held = {}
+    for contract, size in sizes.items():
+        now = read.get(contract)
+        if now and now["at"] >= end_ms:
+            held[contract] = [_text(now["held"]), _text(_known(size)), now["at"]]
+    ranked = {
+        r["symbol"]: [r["rank"], r["multiple"], r["lead"]["venue"], r["lead"]["contract"], r["lead"]["per"]]
+        for r in rows
+        if r["status"] == "RANKED"
+    }
+    prices = {}
+    for venue, contract in sorted(followed | {tuple(entry[2:4]) for entry in ranked.values()}):
+        price, at = latest.get((venue, contract), (None, 0))
+        if at >= end_ms and _text(price):
+            prices[f"{venue}:{contract}"] = [_text(price), at]
     return {
         "schema": QUARTER_SCHEMA,
         "window_end_ms": end_ms,
         "unread": sorted(unread),
         "ranked": ranked,
-        "facts": facts,
+        "held": held,
+        "prices": prices,
     }
+
+
+def upgraded(doc) -> dict:
+    """Un relevé d'avant les six exchanges garde ses positions ouvertes ; ses rangs, d'une autre règle, sont oubliés."""
+    if isinstance(doc, dict) and doc.get("schema") == "market-context-quarter/1":
+        held = {contract: [fact[0], fact[1], fact[3]] for contract, fact in doc["facts"].items()}
+        end = doc["window_end_ms"]
+        doc = {"schema": QUARTER_SCHEMA, "window_end_ms": end, "unread": [], "ranked": None, "held": held, "prices": {}}
+    return validate_quarter(doc)
 
 
 def _is_text(value) -> bool:
@@ -83,19 +104,24 @@ def _is_text(value) -> bool:
 
 
 def validate_quarter(doc) -> dict:
-    fields = {"schema", "window_end_ms", "unread", "ranked", "facts"}
+    fields = {"schema", "window_end_ms", "unread", "ranked", "held", "prices"}
     _need(isinstance(doc, dict) and set(doc) == fields and doc["schema"] == QUARTER_SCHEMA, "quarter.fields")
     end = doc["window_end_ms"]
     _need(_instant(end) and end % WINDOW_MS == 0, "quarter.window")
     _need(isinstance(doc["unread"], list) and all(isinstance(s, str) for s in doc["unread"]), "quarter.unread")
-    _need(isinstance(doc["ranked"], dict) and isinstance(doc["facts"], dict), "quarter.fields")
-    for value in doc["ranked"].values():
-        _need(isinstance(value, list) and len(value) == 2, "quarter.ranked")
+    _need(doc["ranked"] is None or isinstance(doc["ranked"], dict), "quarter.fields")
+    _need(isinstance(doc["held"], dict) and isinstance(doc["prices"], dict), "quarter.fields")
+    for value in (doc["ranked"] or {}).values():
+        _need(isinstance(value, list) and len(value) == 5, "quarter.ranked")
         _need(type(value[0]) is int and value[0] > 0 and _number(value[1]), "quarter.ranked")
-    for value in doc["facts"].values():
-        _need(isinstance(value, list) and len(value) == 4, "quarter.facts")
-        _need(all(v is None or _is_text(v) for v in value[:2]) and _is_text(value[2]), "quarter.facts")
-        _need(Decimal(value[2]) > 0 and _instant(value[3]), "quarter.facts")
+        _need(value[2] in VENUE_NAMES and isinstance(value[3], str), "quarter.ranked")
+        _need(type(value[4]) is int and value[4] > 0, "quarter.ranked")
+    for value in doc["held"].values():
+        _need(isinstance(value, list) and len(value) == 3 and _instant(value[2]), "quarter.held")
+        _need(all(v is None or _is_text(v) for v in value[:2]), "quarter.held")
+    for value in doc["prices"].values():
+        _need(isinstance(value, list) and len(value) == 2 and _instant(value[1]), "quarter.prices")
+        _need(_is_text(value[0]) and Decimal(value[0]) > 0, "quarter.prices")
     return doc
 
 
@@ -114,11 +140,11 @@ def _held_changes(symbol: str, quarters: dict, since: int, last: int | None) -> 
             out[name] = {"state": "PENDING"}
             continue
         at = last - steps * WINDOW_MS
-        new, old = quarters[last]["facts"].get(symbol), quarters.get(at, {"facts": {}})["facts"].get(symbol)
+        new, old = quarters[last]["held"].get(symbol), quarters.get(at, {"held": {}})["held"].get(symbol)
         usable = new and old and None not in (new[0], old[0], new[1]) and new[1] == old[1] and Decimal(old[0]) > 0
         if usable:
             pct = _pct(Decimal(new[0]), Decimal(old[0]))
-            out[name] = {"state": "READ", "pct": pct, "from_ms": old[3], "to_ms": new[3]}
+            out[name] = {"state": "READ", "pct": pct, "from_ms": old[2], "to_ms": new[2]}
         else:
             out[name] = {"state": "PENDING" if at < since else "ABSENT"}
     return out
@@ -140,17 +166,22 @@ def _asset(symbol: str, now: dict | None, size, quarters: dict, since: int, last
     }
 
 
-def _after(symbol: str, price: Decimal, end: int, quarters: dict, last: int) -> dict:
+def _after(key: str, per: int, price: Decimal, end: int, quarters: dict, last: int) -> dict:
     out = {}
     for name, steps in STEPS.items():
         at = end + steps * WINDOW_MS
-        fact = quarters[at]["facts"].get(symbol) if at in quarters else None
+        fact = quarters[at]["prices"].get(key) if at in quarters else None
         if fact:
-            pct = _pct(Decimal(fact[2]), price)
-            out[name] = {"state": "READ", "price": fact[2], "observed_ms": fact[3], "pct": pct}
+            new = Decimal(fact[0])
+            out[name] = {"state": "READ", "price": _unit(new, per), "observed_ms": fact[1], "pct": _pct(new, price)}
         else:
             out[name] = {"state": "PENDING" if at > last else "ABSENT"}
     return out
+
+
+def _unit(price: Decimal, per: int) -> str:
+    """Prix d'une unité de la crypto : 1000BONK est coté par millier."""
+    return format(price / per, "f")
 
 
 def entries(quarters: dict, last: int) -> tuple[list, int]:
@@ -163,13 +194,16 @@ def entries(quarters: dict, last: int) -> tuple[list, int]:
     found, unverified = [], 0
     for end in sorted((e for e in quarters if last - DAY * WINDOW_MS < e <= last), reverse=True):
         now, before = quarters[end], quarters.get(end - WINDOW_MS)
-        for symbol, (rank, multiple) in sorted(now["ranked"].items(), key=lambda kv: kv[1][0])[:TOP]:
-            if before is None or symbol in before["unread"]:
+        if now["ranked"] is None:
+            continue
+        for symbol, (rank, multiple, venue, contract, per) in sorted(now["ranked"].items(), key=lambda kv: kv[1])[:TOP]:
+            if before is None or before["ranked"] is None or symbol in before["unread"]:
                 unverified += 1
                 continue
             if before["ranked"].get(symbol, [TOP + 1])[0] <= TOP:
                 continue
-            fact = now["facts"].get(symbol)
+            key = f"{venue}:{contract}"
+            fact = now["prices"].get(key)
             if fact is None:
                 unverified += 1
                 continue
@@ -180,18 +214,19 @@ def entries(quarters: dict, last: int) -> tuple[list, int]:
                     "rank": rank,
                     "multiple": multiple,
                     "partial": bool(now["unread"]),
-                    "price": fact[2],
-                    "observed_ms": fact[3],
-                    "after": _after(symbol, Decimal(fact[2]), end, quarters, last),
+                    "venue": venue,
+                    "price": _unit(Decimal(fact[0]), per),
+                    "observed_ms": fact[1],
+                    "after": _after(key, per, Decimal(fact[0]), end, quarters, last),
                 }
             )
     return found, unverified
 
 
 def publication(
-    symbols, read: dict, sizes: dict, quarters: dict, since_ms: int | None, end_ms: int, generated_ms: int
+    contracts: dict, read: dict, sizes: dict, quarters: dict, since_ms: int | None, end_ms: int, generated_ms: int
 ) -> dict:
-    """``quarters`` : relevés des dernières 24 h ; ``since_ms`` : premier relevé gardé, même plus ancien."""
+    """``contracts`` : contrat MEXC de chaque actif classé. ``quarters`` : relevés des dernières 24 h ; ``since_ms`` : premier relevé gardé, même plus ancien."""
     last = max(quarters, default=None)
     found, unverified = entries(quarters, end_ms) if quarters else ([], 0)
     day = [e for e in quarters if end_ms - DAY * WINDOW_MS < e]
@@ -209,7 +244,10 @@ def publication(
             "day_expected": DAY,
             "unverified": unverified,
         },
-        "assets": {s: _asset(s, read.get(s), sizes.get(s), quarters, since_ms, last) for s in sorted(symbols)},
+        "assets": {
+            symbol: _asset(contract, read.get(contract), sizes.get(contract), quarters, since_ms, last)
+            for symbol, contract in sorted(contracts.items())
+        },
         "entries": found,
     }
 
@@ -219,7 +257,7 @@ _HISTORY = {"since_ms", "last_ms", "day_read", "day_expected", "unverified"}
 _ASSET = {
     "observed_ms", "held_contracts", "held_usdt", "held_changes", "funding_pct", "index_price", "fair_price", "gap_pct",
 }  # fmt: skip
-_ENTRY = {"symbol", "window_end_ms", "rank", "multiple", "partial", "price", "observed_ms", "after"}
+_ENTRY = {"symbol", "window_end_ms", "rank", "multiple", "partial", "venue", "price", "observed_ms", "after"}
 
 
 def _measures(value, extra: set) -> None:
@@ -261,6 +299,7 @@ def validate(doc) -> dict:
         _need(isinstance(entry["symbol"], str) and SYMBOL.fullmatch(entry["symbol"]) is not None, "entry.symbol")
         _need(type(entry["rank"]) is int and 1 <= entry["rank"] <= TOP, "entry.rank")
         _need(_number(entry["multiple"]) and type(entry["partial"]) is bool, "entry.multiple")
+        _need(entry["venue"] in VENUE_NAMES, "entry.venue")
         _need(_is_text(entry["price"]) and _instant(entry["observed_ms"]), "entry.price")
         _need(_instant(entry["window_end_ms"]) and entry["window_end_ms"] <= end, "entry.window")
         _need(entry["observed_ms"] >= entry["window_end_ms"], "entry.before_ranking")

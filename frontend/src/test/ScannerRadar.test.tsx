@@ -12,7 +12,7 @@ import { hourTicks, niceStep } from "../market/CandleChart";
 import { multiple, nativeDecimal, shortAmount, signedAmount, signedPct } from "../market/format";
 import { priceFreshness, rankingFreshness } from "../market/Freshness";
 import { LONG_PRESS_MS } from "../market/longPress";
-import type { RadarDoc, RadarState } from "../market/radarContract";
+import { VENUES, type RadarDoc, type RadarState } from "../market/radarContract";
 import { createRadarStore, parseRadar, RADAR_REFRESH_MS } from "../market/radarClient";
 import { LIVE_SOURCES, MarketSourcesContext, type MarketSources } from "../market/sources";
 import { segments } from "../market/Sparkline";
@@ -137,7 +137,7 @@ describe("Scanner Radar, source pilotée", () => {
   });
 
   it("affiche un tiret pour un prix ou une observation absents, jamais zéro", () => {
-    const row = { ...RADAR_DEMO.rows[0], price: null, change_pct: null, observation: null, open: null, closes: Array(15).fill(null) };
+    const row = { ...RADAR_DEMO.rows[0], positions: "SOL_USDT", price: null, change_pct: null, observation: null, open: null, closes: Array(15).fill(null) };
     show(sourced({ kind: "ready", doc: { ...RADAR_DEMO, rows: [row] }, asOf: END }).sources);
     expect(card("SOL_USDT").textContent).toBe("SOL/USDTUSDT—×4,8———");
   });
@@ -146,11 +146,15 @@ describe("Scanner Radar, source pilotée", () => {
 /** Publication réelle simulée : `count` actifs classés, puis un actif sous le plancher. */
 const served = (over: Record<string, unknown> = {}, count = 2) => {
   const base = RADAR_DEMO.rows[1];
-  const rows = Array.from({ length: count }, (_, i) => ({ ...base, symbol: `A${i}_USDT`, base: `A${i}`, rank: i + 1, multiple: 9 - i / 10, price: { value: "1.50", observed_ms: END }, observation: { kind: "price_range", pct: 0.62 }, volume_usdt: "900000", usual_usdt: "100000", median_7d_usdt: "120000" }));
+  const rows = Array.from({ length: count }, (_, i) => ({ ...base, symbol: `A${i}_USDT`, base: `A${i}`, rank: i + 1, multiple: 9 - i / 10, price: { value: "1.50", observed_ms: END }, observation: { kind: "price_range", pct: 0.62 }, volume_usdt: "900000", usual_usdt: "100000", median_7d_usdt: "120000", positions: `A${i}_USDT`,
+    lead: { venue: "OKX", contract: `A${i}-USDT-SWAP`, per: 1 }, venues: [share("OKX", 59.4, i + 1), share("MEXC", 40.2, i ? null : 1), share("HTX", 0.4, null)] }));
   const out = { ...base, symbol: "BAS_USDT", base: "BAS", rank: null, multiple: null, open: null, closes: [], observation: null, status: "EXCLUDED", reason: "BELOW_FLOOR" };
   return { ...RADAR_DEMO, generated_ms: END + 20_000, served_ms: END + 30_000, late: false,
-    coverage: { contracts: count + 1, read: count + 1, ranked: count, unclassified: 0 }, rows: [...rows, out], ...over };
+    coverage: { contracts: count + 1, read: count + 1, ranked: count, unclassified: 0 }, rows: [...rows, out],
+    venues: VENUES.map(venue => ({ venue, listed: true, contracts: 5, read: 5, ranked: 0, unclassified: 0 })), ...over };
 };
+const share = (venue: string, share_pct: number, rank: number | null) =>
+  ({ venue, contract: "A", rank, multiple: rank && 3 + rank, volume_usdt: String(share_pct * 9000), usual_usdt: "50000", median_7d_usdt: "50000", share_pct });
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 describe("Scanner Radar, lecture réelle", () => {
@@ -164,7 +168,7 @@ describe("Scanner Radar, lecture réelle", () => {
     expect(screen.getByRole("button", { name: "Hors classement (1)" })).toHaveAttribute("aria-expanded", "false");
     expect(card("A0_USDT")).toHaveTextContent(`Volume 15 min 900${S}k${S}USDT`.replaceAll(S, " "));
     const period = screen.getByText("14:15–14:30 UTC");
-    expect(period.parentElement!.textContent).toBe(`2${S}classés · 3${S}analysésClassement complet14:15–14:30 UTCpublié à 14:30Prix à jour2/2 récents`);
+    expect(period.parentElement!.textContent).toBe(`2${S}classés · 3${S}lusClassement complet14:15–14:30 UTCpublié à 14:30Prix à jour2/2 récents`);
     expect(period.compareDocumentPosition(card("A0_USDT")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // au-dessus des cartes
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/DÉMO|simulées/)).toBeNull();
@@ -182,12 +186,62 @@ describe("Scanner Radar, lecture réelle", () => {
     expect(order()).toHaveLength(30);
   });
 
+  const live = (over = {}) => show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc: served(over) as unknown as RadarDoc, asOf: END }) });
+  const venue = (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name: /^Marché observé/ }));
+    fireEvent.click(within(screen.getByRole("list", { name: "Marché observé" })).getByRole("button", { name }));
+  };
+
+  it("dit où chaque crypto s'échange, et classe un seul exchange avec ses rangs publiés", () => {
+    live();
+    const where = (symbol: string) => card(symbol).querySelector(".mk-where")!;
+    expect(where("A0_USDT").textContent).toBe(`Surtout OKX 59${S}% · 3 exchanges`);
+    expect(where("A0_USDT")).toHaveAttribute("title", `OKX 59${S}%, MEXC 40${S}%, HTX moins de 1${S}%`);
+    venue("MEXC");
+    expect(window.location.search).toBe("?exchange=MEXC");
+    expect(order()).toEqual(["A0_USDT"]); // A1 : volume habituel trop faible sur MEXC seul
+    expect(card("A0_USDT")).toHaveTextContent("×4,0");
+    expect(document.querySelector(".mk-fresh p")!.textContent).toBe(`0${S}classé · 3${S}lus`); // compte publié pour MEXC
+    expect(where("A0_USDT").textContent).toBe(`40${S}% du volume des 3 exchanges · prix OKX`);
+    expect(screen.queryByRole("button", { name: /Hors classement/ })).toBeNull();
+    venue("Gate");
+    expect(screen.getByText("Aucun actif classé sur Gate.")).toBeInTheDocument();
+    venue("Tous les exchanges");
+    expect(window.location.search).toBe("");
+    expect(order()).toEqual(["A0_USDT", "A1_USDT"]);
+  });
+
+  it("ne montre un logo que si le contrat MEXC vérifié est compté", () => {
+    const doc = served() as unknown as RadarDoc;
+    Object.assign(doc.rows[0], { symbol: "BTC_USDT", base: "BTC", positions: "BTC_USDT" });
+    Object.assign(doc.rows[1], { symbol: "ETH_USDT", base: "ETH", positions: null });
+    show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc, asOf: END }) });
+    expect(card("BTC_USDT").querySelector("img.mk-logo")).not.toBeNull();
+    expect(card("ETH_USDT").querySelector("img.mk-logo")).toBeNull();
+  });
+
+  it("range un exchange par le rang publié, pas par le rang de l'ensemble", () => {
+    const doc = served({}, 3) as unknown as RadarDoc;
+    doc.rows.slice(0, 3).forEach((row, i) => { row.venues[1] = { ...row.venues[1], rank: 3 - i, multiple: 1 + i }; });
+    show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc, asOf: END }) }, `${MARKET}?exchange=MEXC`);
+    expect(order()).toEqual(["A2_USDT", "A1_USDT", "A0_USDT"]);
+  });
+
+  it("nomme les exchanges absents et ceux qui manquent à cette lecture", () => {
+    const states = served().venues.map(item => item.venue === "KUCOIN" ? { ...item, listed: false, read: 0, contracts: 0 } : item.venue === "GATE" ? { ...item, read: 3 } : item);
+    live({ venues: states });
+    expect(screen.getByRole("alert")).toHaveTextContent("Classement partiel Gate 3 contrats sur 5, KuCoin non lu.");
+    expect(screen.getByText("Classement partiel", { selector: ".mk-fresh-state" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Marché observé/ }));
+    for (const name of [/^Binance/, /^Bybit/]) expect(screen.getByRole("button", { name })).toBeDisabled();
+  });
+
   it("dit quand la lecture est partielle", () => {
     const doc = served({ coverage: { contracts: 541, read: 300, ranked: 2, unclassified: 0 } }) as unknown as RadarDoc;
     show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc, asOf: END }) });
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Classement partiel 300 contrats lus sur 541. Des actifs plus actifs peuvent manquer.");
-    expect(document.querySelector(".mk-fresh p")!.textContent).toBe(`2${S}classés · 300${S}analysés`);
+    expect(alert).toHaveTextContent("Classement partiel 300 cryptos lues sur 541. Des actifs plus actifs peuvent manquer.");
+    expect(document.querySelector(".mk-fresh p")!.textContent).toBe(`2${S}classés · 300${S}lus`);
     expect(alert.compareDocumentPosition(card("A0_USDT")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -209,9 +263,9 @@ describe("Scanner Radar, lecture réelle", () => {
     const doc = served();
     expect(parseRadar(doc).rows).toHaveLength(3);
     const change = (i: number, over: object) => ({ ...doc, rows: doc.rows.map((r, j) => j === i ? { ...r, ...over } : r) });
-    for (const bad of [null, {}, { ...doc, schema: "market-radar/2" }, { ...doc, same_hour_windows: undefined }, { ...doc, rows: [] }, { ...doc, rows: [...doc.rows].reverse() }, { ...doc, served_ms: undefined },
+    for (const bad of [null, {}, { ...doc, schema: "market-radar/3" }, { ...doc, venues: doc.venues.slice(1) }, { ...doc, same_hour_windows: undefined }, { ...doc, rows: [] }, { ...doc, rows: [...doc.rows].reverse() }, { ...doc, served_ms: undefined },
       change(0, { observation: { kind: "large_trades", side: "buy", count: 3 } }), change(1, { symbol: "A0_USDT" }), change(0, { multiple: null }), change(0, { open: null }), change(0, { volume_usdt: 900_000 }), change(0, { median_7d_usdt: null }),
-      change(0, { price: { value: 1.5, observed_ms: END } }), change(2, { reason: null }), change(2, { multiple: 1 })]) expect(() => parseRadar(bad)).toThrow();
+      change(0, { price: { value: 1.5, observed_ms: END } }), change(2, { reason: null }), change(2, { multiple: 1 }), change(0, { lead: null }), change(0, { venues: [] }), change(0, { venues: [share("BINANCE", 100, 1)] })]) expect(() => parseRadar(bad)).toThrow();
   });
 
   it("ignore une réponse plus ancienne que celle affichée, même arrivée après", async () => {
@@ -326,7 +380,7 @@ describe("Scanner Radar, améliorations validées le 24/12", () => {
   it("montre les deux états et les trois nombres au-dessus des cartes", () => {
     const { doc } = aged([...Array(52).fill(0), ...Array(4).fill(600_000), null, null, null]);
     live(doc);
-    expect([...document.querySelectorAll(".mk-fresh p")].map(p => p.textContent)).toEqual([`59${S}classés · 60${S}analysés`, "Classement complet", "14:15–14:30 UTC",
+    expect([...document.querySelectorAll(".mk-fresh p")].map(p => p.textContent)).toEqual([`59${S}classés · 60${S}lus`, "Classement complet", "14:15–14:30 UTC",
       "publié à 14:30", `7${S}prix anciens ou absents`, "52/59 récents", `4${S}anciens (plus de 3 min) · 3${S}absents`]);
     cleanup();
     live(served({ coverage: { contracts: 1, read: 1, ranked: 0, unclassified: 0 } }, 0));
@@ -364,7 +418,7 @@ describe("Scanner Radar, améliorations validées le 24/12", () => {
     const buttons = within(screen.getByRole("group", { name: "Motifs d’exclusion" })).getAllByRole("button");
     expect(buttons.map(b => b.textContent)).toEqual(["Volume habituel trop faible23", "Historique incomplet2", "Donnée indisponible1"]);
     expect(buttons.reduce((sum, b) => sum + Number(b.querySelector("b")!.textContent), 0)).toBe(26);
-    const listed = () => within(screen.getByRole("list", { name: "Actifs hors classement" })).getAllByRole("link").map(a => a.textContent);
+    const listed = () => within(screen.getByRole("list", { name: "Actifs hors classement" })).getAllByRole("listitem").map(a => a.textContent);
     expect(listed()).toHaveLength(20);
     fireEvent.click(screen.getByRole("button", { name: "Afficher la suite (6)" }));
     expect(listed()).toHaveLength(26);

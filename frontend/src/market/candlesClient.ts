@@ -1,8 +1,9 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { utcTime } from "./format";
+import { isVenue, type Venue } from "./radarContract";
 import { INTERVALS, type Interval, type MicroDoc, type MicroFreshness, type MicroState, type PerpCandle } from "./microContract";
 
-/** Bougies d'un actif classé, recopiées par l'API depuis la publication MEXC. */
+/** Bougies d'un actif classé, recopiées par l'API depuis la publication du collecteur. */
 export const CANDLES_URL = "/api/operator/v1/market/candles";
 export const CANDLES_REFRESH_MS = 30_000;
 const MINUTE_MS = 60_000, TIMEOUT_MS = 15_000, LATE_AFTER_MS = 180_000, REFUSE_AFTER_MS = 2 * 3_600_000;
@@ -28,7 +29,7 @@ const NO_TRADES = "les transactions ne sont pas encore collectées";
 export function parseCandles(body: unknown, symbol: string, interval: Interval): Served {
   const raw = body as Record<string, unknown>;
   const step = STEP_MS[interval];
-  const ok = !!raw && raw.schema === "market-candles/1" && raw.venue === "MEXC" && raw.product === "PERP" && raw.symbol === symbol
+  const ok = !!raw && raw.schema === "market-candles/2" && isVenue(raw.venue) && raw.product === "PERP" && raw.symbol === symbol
     && raw.interval === interval && INTERVALS.includes(interval) && raw.step_ms === step && finite(raw.read_ms) && finite(raw.served_ms)
     && typeof raw.late === "boolean" && decimal(raw.price) && (raw.change_24h_pct === null || finite(raw.change_24h_pct)) && Array.isArray(raw.rows)
     && typeof raw.price_late === "boolean" && finite(raw.price_minute_ms) && raw.price_minute_ms % MINUTE_MS === 0
@@ -41,7 +42,7 @@ export function parseCandles(body: unknown, symbol: string, interval: Interval):
     read_ms, served_ms: raw.served_ms as number, late: raw.late as boolean,
     price_minute_ms, price_until_ms: raw.price_until_ms as number, price_late: raw.price_late as boolean,
     doc: {
-      symbol, price: { value: raw.price as string, minute_ms: price_minute_ms },
+      symbol, venue: raw.venue as Venue, price: { value: raw.price as string, minute_ms: price_minute_ms },
       change_24h_pct: change === null ? { ok: false, reason: "minute de la veille absente" } : { ok: true, value: change },
       candles: rows.length ? { ok: true, value: { rows, step_ms: step, aggressorColours: false } } : { ok: false, reason: "aucune bougie complète publiée" },
       flow: { ok: false, reason: NO_TRADES }, zones: { ok: false, reason: NO_TRADES }, largeTrades: { ok: false, reason: NO_TRADES },
@@ -50,7 +51,7 @@ export function parseCandles(body: unknown, symbol: string, interval: Interval):
 }
 
 const DETAIL: Record<string, string> = {
-  CANDLES_NOT_CONFIGURED: "La lecture des bougies MEXC n’est pas encore installée sur le serveur.",
+  CANDLES_NOT_CONFIGURED: "La lecture des bougies n’est pas encore installée sur le serveur.",
   CANDLES_MISSING: "Seuls les actifs du classement ont des bougies. Celui-ci n’en a pas en ce moment.",
   CANDLES_TOO_OLD: "Les dernières bougies datent de plus de deux heures ; elles ne sont plus affichées.",
   CANDLES_INVALID: "Les bougies publiées ne respectent pas leur contrat ; elles ne sont pas affichées.",

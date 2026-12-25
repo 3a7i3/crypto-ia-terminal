@@ -69,6 +69,7 @@
 .mk-spark[data-dir="flat"], .mk-muted { color: var(--mk-soft); }
 .mk-facts .mk-change { min-width: 53px; margin-left: 12px; padding: 0 11px 0 10px; border-inline: 1px solid var(--mk-line); font-weight: 560; text-align: center; white-space: nowrap; }
 .mk-volume { flex: 1 0 100%; color: var(--mk-soft); }
+.mk-where { flex: 1 0 100%; color: var(--mk-soft); }
 .mk-volume b { margin-left: 4px; color: var(--mk-text); font-weight: 600; }
 .mk-observation { padding-left: 11px; letter-spacing: -.25px; }
 .mk-reason { flex: 1 0 calc(100% + 24px); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 8px; margin-right: -24px; font-size: 14px; line-height: 19px; font-weight: 500; color: var(--mk-amber); }
@@ -106,7 +107,7 @@
 .mk-frame .mk-reasons button[aria-pressed="true"] { border-color: var(--mk-accent); color: var(--mk-accent); }
 .mk-reasons b { margin-left: 5px; font-weight: 640; }
 .mk-out { margin-top: 10px; }
-.mk-frame .mk-out a { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; border-top: 1px solid var(--mk-line); font-size: 15px; }
+.mk-frame .mk-out li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; border-top: 1px solid var(--mk-line); font-size: 15px; }
 .mk-frame .mk-out span { color: var(--mk-amber); font-size: 14px; }
 .mk-excluded .mk-more { width: 100%; margin-inline: 0; }
 .mk-state { margin: 14px 8px; font-size: 15px; color: var(--mk-text); }

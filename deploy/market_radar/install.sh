@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# EX-MKT-05 — collecteur du Marché : une passe publique MEXC par minute (aucune clé, aucun ordre).
+# EX-MKT-05 — collecteur du Marché : une passe publique de six exchanges par minute (aucune clé, aucun ordre).
 #   sudo bash install.sh <sha40>       installe ou met à jour, vérifie une passe réelle, puis active la minuterie
 #   sudo bash install.sh --status      lecture seule
 #   sudo bash install.sh --uninstall   arrête et retire les unités (garde /var/lib/cat-market-radar et le code)
@@ -102,6 +102,7 @@ held = context.validate(json.loads(Path(sys.argv[4]).read_bytes()))
 assert held["generated_ms"] >= start * 1000 and held["assets"], "contexte non renouvelé"
 print("positions ouvertes", len(held["assets"]), "· relevés sur 24 h", held["history"]["day_read"])
 print("couverture", doc["coverage"], "· bougies", len(files))
+print("contrats lus", {v["venue"]: f'{v["read"]}/{v["contracts"]}' for v in doc["venues"]})
 PY
 echo "durée de la passe : $(( $(date +%s) - start )) s"
 systemctl enable --now "$N.timer"

@@ -1,8 +1,6 @@
 import React, { useState } from "react";
-import { Link } from "react-router-dom";
 import { pairLabel } from "./format";
 import { Icon } from "./icons";
-import { microPath } from "./paths";
 import { reasonLabel, type RadarRow } from "./radarContract";
 import { session } from "./session";
 
@@ -35,7 +33,7 @@ export const Excluded: React.FC<{ rows: RadarRow[] }> = ({ rows }) => {
         <button key={label} type="button" aria-pressed={label === active} onClick={() => { setReason(label === active ? null : label); setLimit(PAGE); }}>{label}<b>{count}</b></button>)}</div>
       {found.length
         ? <ul className="mk-out" aria-label="Actifs hors classement">{found.slice(0, limit).map(row =>
-          <li key={row.symbol}><Link to={microPath(row.symbol)}>{pairLabel(row.symbol)}<span>{reasonLabel(row.reason)}</span></Link></li>)}</ul>
+          <li key={row.symbol}>{pairLabel(row.symbol)}<span>{reasonLabel(row.reason)}</span></li>)}</ul>
         : <p className="mk-state" role="status">Aucun actif hors classement ne correspond.</p>}
       {more > 0 && <button type="button" className="mk-more" onClick={() => setLimit(limit + PAGE)}>Afficher la suite ({more})</button>}
     </div>}

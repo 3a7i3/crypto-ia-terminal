@@ -5,6 +5,7 @@ export const MEO_PATH = MARKET_MEO_PATH;
 export const HISTORY_PATH = MARKET_BASE + "/historique";
 export const DEFAULT_PAIR = "BTC_USDT";
 export const PAIR_PARAM = "paire";
+export const VENUE_PARAM = "exchange";
 export const INTERVAL_PARAM = "intervalle";
 const PAIR = /^[A-Z0-9]{1,24}_USDT$/;
 export const validPair = (value: string | null | undefined): value is string => !!value && PAIR.test(value);
