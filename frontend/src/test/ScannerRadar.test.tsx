@@ -464,9 +464,23 @@ describe("Isolation", () => {
   });
   it("garde toutes les règles de style sous le cadre du Marché", () => {
     const css = readFileSync(join(root, "market/market.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g, "$1");
-    const selectors = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(m => m[1].trim()).filter(s => !s.startsWith("@font-face"));
+    const selectors = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(m => m[1].trim());
     expect(selectors.length).toBeGreaterThan(80);
     // Hors du préfixe mk-, seule une règle conditionnée à la présence du cadre est admise.
     expect(selectors.flatMap(s => s.split(/,(?![^(]*\))/)).filter(s => !/^\.mk-/.test(s.trim()) && !s.includes(":has(.mk-frame)"))).toEqual([]);
+  });
+  it("n'a aucune couleur propre : le Marché suit le thème de l'engrenage", () => {
+    const sources = files(join(root, "market")).filter(f => /\.(css|tsx?)$/.test(f)).map(f => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+    expect(sources.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
+    expect(sources).not.toMatch(/color-scheme|@font-face/);
+    show(demo());
+    expect(screen.getByRole("navigation", { name: "Modules de la machine" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Paramètres de l’application" }));
+    for (const [name, theme] of [["Clair", "light"], ["Sombre", "dark"]]) {
+      fireEvent.click(screen.getByRole("radio", { name }));
+      expect(document.documentElement.dataset.theme).toBe(theme);
+    }
+    expect(screen.getByTestId("scanner-radar")).toBeInTheDocument();
+    localStorage.clear(); delete document.documentElement.dataset.theme; document.documentElement.style.colorScheme = "";
   });
 });

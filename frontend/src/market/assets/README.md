@@ -1,6 +1,5 @@
 # Ressources graphiques du domaine Marché
 
-- `noto-sans-latin.woff2` : Noto Sans variable, sous-ensemble latin (`@fontsource-variable/noto-sans` 5.3.1), licence SIL OFL 1.1 (`NOTO-SANS-OFL.txt`).
 - `logos/*.svg` : 196 logos de `@web3icons/core` 4.1.1 (0xa3k5), variante « background », licence MIT (`WEB3ICONS-MIT.txt`), sauf `ETH`.
 - `SOL`, `BTC`, `SUI`, `DOGE` : même source, détourés en cercle, lettre « D » retirée du logo DOGE, fond ajusté à la maquette.
 - `ETH` : tracé de `cryptocurrency-icons` 0.18.1, CC0 1.0 ; couleurs ajustées à la maquette.

@@ -4,7 +4,8 @@ import { DEFAULT_BARS, MAX_BARS, MIN_BARS, pan, resolve, reveal, zoom, type View
 import { nativeDecimal, shortAmount } from "./format";
 import type { CandleBlock, LargeTrade, PerpCandle, ZoneBlock } from "./microContract";
 
-const UP = "#1EDA7C", DOWN = "#FE757D", PANEL = "#142337";
+/** Couleurs du thème choisi dans l'application (market.css). */
+const UP = "var(--mk-up)", DOWN = "var(--mk-down)", PANEL = "var(--mk-card)";
 const TOP = 5, PRICE_BOTTOM = 156, BASE = 187, HEIGHT = 206, LEFT = 4;
 
 /** Pas « rond » (1, 2 ou 5 × 10^k) donnant au plus cinq intervalles environ. */
@@ -82,7 +83,7 @@ export const CandleChart: React.FC<{
   const text = (v: number) => nativeDecimal(v.toFixed(decimals(step)));
   const tagText = last === null ? "" : nativeDecimal(live ? price! : String(last));
   // La marge des prix suit la longueur des libellés : un actif à cinq décimales reste lisible.
-  const axis = drawable ? Math.max(45, Math.max(...[text(min), text(max), tagText].map(t => t.length)) * 6.7 + 6) : 45;
+  const axis = drawable ? Math.max(45, Math.max(...[text(min), text(max), tagText].map(t => t.length)) * 7.2 + 6) : 45;
   const right = width - axis, slot = (right - LEFT) / (seen.count + 3.5);
   const x = (n: number) => LEFT + (n - seen.start + 0.75) * slot;
   const maxVolume = Math.max(...visible.map(({ row }) => row.amount_usdt ?? 0));
@@ -175,8 +176,8 @@ export const CandleChart: React.FC<{
     </svg>}
     </div>
     {live && <div className="mk-chart-tools">{footer}
-      <button type="button" aria-label="Zoom arrière" disabled={seen.count >= Math.min(MAX_BARS, extent.end - extent.first)} onClick={() => go(zoom(view, 1.4, 1, extent))}>−</button>
-      <button type="button" aria-label="Zoom avant" disabled={seen.count <= MIN_BARS} onClick={() => go(zoom(view, 0.7, 1, extent))}>+</button>
-      {!following && <button type="button" onClick={() => go({ ...view, end: null }, null)}>Dernières</button>}</div>}
+      <button type="button" className="mk-tool" aria-label="Zoom arrière" disabled={seen.count >= Math.min(MAX_BARS, extent.end - extent.first)} onClick={() => go(zoom(view, 1.4, 1, extent))}>−</button>
+      <button type="button" className="mk-tool" aria-label="Zoom avant" disabled={seen.count <= MIN_BARS} onClick={() => go(zoom(view, 0.7, 1, extent))}>+</button>
+      {!following && <button type="button" className="mk-tool" onClick={() => go({ ...view, end: null }, null)}>Dernières</button>}</div>}
   </>;
 };

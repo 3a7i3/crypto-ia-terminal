@@ -11,6 +11,8 @@ const out = path.resolve(root, "../artifacts/market-retirement");
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
 // Lectures exactes de chaque écran : ni source en plus, ni source oubliée. Les bougies restent propres à Microstructure.
 const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", RADAR_API] };
+// Fond de page et fond de carte de l'application (appearance.css) ; Marché n'a pas de couleurs à lui (décision du 2026-12-25).
+const PAGE = { light: "rgb(237, 241, 245)", dark: "rgb(0, 0, 0)" }, CARD = { light: "rgb(255, 255, 255)", dark: "rgb(18, 18, 20)" };
 const origin = "http://127.0.0.1:4173";
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ headless: true });
@@ -45,11 +47,13 @@ try {
       if (view === "meo") await page.getByRole("heading", { name: "MEO" }).waitFor();
       else {
         await page.waitForTimeout(150);
-        assert(await page.getByTestId("gap-bar").count() === 0 && await page.locator(".app-topbar").count() === 0, "common bars shown on the Market screen");
+        assert(await page.getByTestId("gap-bar").count() === 0, "the price-gap bar reads another source on the Market screen");
+        assert(await page.locator(".app-topbar").count() === 1 && await page.getByRole("button", { name: "Paramètres de l’application" }).count() === 1, "Market lost the application header or its settings");
         assert(await page.getByText("DÉMO", { exact: true }).count() === 0, "demo badge in production");
         assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");
         assert([...new Set(requests)].sort().join(" ") === READS[view].join(" "), `${view}: Market screen read ${requests.join(" ")}`);
-        assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === "rgb(7, 15, 30)", "Market is not dark");
+        assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === PAGE[theme], "Market does not follow the application theme");
+        assert(await page.locator(".mk-panel, .mk-chart-block").first().evaluate(node => getComputedStyle(node).backgroundColor) === CARD[theme], "Market card is not an application card");
         await page.screenshot({ path: path.join(out, `${theme}-${width}-${view}.png`) });
       }
       assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning|spot-radar|scanner-universe|market-microstructure/.test(u)), "retired source requested");
@@ -60,7 +64,7 @@ try {
     // 2026-12-09 : /paper-live/wallet est de nouveau un domaine (Wallet), plus une redirection.
     await page.getByRole("heading", { name: "Wallet", exact: true }).waitFor();
     assert(await page.locator("html").getAttribute("data-theme") === theme, "Market changed the application theme");
-    assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) !== "rgb(7, 15, 30)", "Market theme leaked");
+    assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === PAGE[theme], "Market and Wallet do not share the same background");
     assert(errors.length === 0, `page errors: ${errors.join(" | ")}`);
     await page.screenshot({ path: path.join(out, `${theme}-${width}-wallet.png`), fullPage: true });
     await context.close();

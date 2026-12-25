@@ -18,9 +18,7 @@
 html[data-layout=mobile] .app-frame{display:block;min-width:0}
 html[data-layout=mobile] .app-topbar{min-height:64px;padding:10px 12px;gap:10px}
 html[data-layout=mobile] .mobile-menu-toggle{display:grid;min-width:44px;min-height:44px;place-items:center}
-html[data-layout=mobile] .app-brand{font-size:16px;gap:8px}
-html[data-layout=mobile] .app-brand-symbol,html[data-layout=mobile] .app-current,html[data-layout=mobile] .app-readonly{display:none}
-html[data-layout=mobile] .app-brand small{font-size:11px}
+html[data-layout=mobile] .app-current,html[data-layout=mobile] .app-readonly{display:none}
 html[data-layout=mobile] .appearance-settings{margin-left:auto}
 html[data-layout=mobile] .appearance-settings>.icon-button{min-width:44px;min-height:44px}
 html[data-layout=mobile] .app-sidebar{display:none;position:relative;border-right:0;padding:14px}
@@ -67,5 +65,4 @@ html[data-layout=mobile] .intraday-detail{max-height:calc(100dvh / var(--cat-dis
 html[data-layout=mobile] .appearance-panel{max-height:calc(80dvh / var(--cat-display-zoom,1))}
 
 /* M1-B — shell touch targets (all modules): brand link and settings close button reach 44 px. */
-.app-brand{min-height:var(--touch-min)}
 .appearance-heading .icon-button{min-width:var(--touch-min);min-height:var(--touch-min)}
