@@ -14,6 +14,7 @@ import { MeoTerminalRoute } from "./MeoTerminalView";
 import { MARKET_BASE } from "../lib/moduleNavigation";
 import { Microstructure } from "../market/Microstructure";
 import { DEFAULT_PAIR, MEO_PATH, microPath } from "../market/paths";
+import { RankHistory } from "../market/RankHistory";
 import { ScannerRadar } from "../market/ScannerRadar";
 import "../market-catalogue.css";
 import "../market-venues.css";
@@ -101,6 +102,7 @@ const MarketWorkspace: React.FC = () => <div className="market-workspace" data-t
     <Route index element={<Panel view="scanner"><ScannerRadar /></Panel>} />
     <Route path="microstructure/:symbol" element={<Panel view="microstructure"><Microstructure /></Panel>} />
     <Route path="microstructure" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
+    <Route path="historique" element={<Panel view="historique"><RankHistory /></Panel>} />
     <Route path="lmi/*" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
     <Route path="meo" element={<Panel view="meo"><MeoDiagnostic /></Panel>} />
     {["meo/*", "venues/*", "flow/*"].map(path => <Route key={path} path={path} element={<Navigate to={MEO_PATH} replace />} />)}
