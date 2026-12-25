@@ -1,34 +1,50 @@
-# EX-MKT-04 · Scanner Radar : contrat `market-radar/2`
+# EX-MKT-04 · Scanner Radar : contrat `market-radar/3`
 
 Classement des perpétuels MEXC par activité inhabituelle. Observation seulement :
 ni signal, ni ordre, ni lien avec PAPER. Règles validées par Mathieu le
-2026-12-24 (05:39Z). **Source seulement : rien n'est installé.**
+2026-12-24 (05:39Z) ; comparaison à la même heure décidée le 2026-12-25 (05:06Z). **Source seulement : rien n'est installé.**
 
 ## Calcul
 
 | Élément | Règle |
 | --- | --- |
 | Univers | contrats MEXC ouverts, cotés et réglés en USDT, sans l'étiquette TradFi (`conceptPlate`). Sans champ d'étiquettes, le contrat est compté dans `coverage.unclassified`. |
-| Volume | `amount` des bougies 15 min, en USDT. Admis seulement s'il tient entre `vol × contractSize × low` et `× high`, pour les 673 bougies. |
-| Multiple | dernier quart d'heure UTC clos ÷ médiane des 672 précédents, sans recouvrement. `volume_usdt` et `median_usdt` sont publiés en chaînes exactes ; `multiple` est leur rapport arrondi au flottant, pour l'affichage. |
-| Plancher | médiane ≥ 10 000 USDT ; en dessous, l'actif reste visible hors classement. |
-| Ordre | rapport exact `volume_usdt ÷ median_usdt` décroissant, puis symbole. Deux rapports distincts restent ordonnés même si leurs flottants sont égaux. |
+| Volume | `amount` des bougies 15 min, en USDT. Admis seulement s'il tient entre `vol × contractSize × low` et `× high`, pour les 677 bougies. |
+| Multiple | dernier quart d'heure UTC clos ÷ volume habituel de l'actif **à la même heure** : médiane de 63 quarts d'heure, soit, pour chacun des 7 jours précédents, le même quart d'heure et les 4 de chaque côté (± 1 h). Le jour même n'y entre pas. Ce volume habituel est ramené entre la moitié et le double de la médiane des 7 jours. `volume_usdt` et `usual_usdt` sont publiés en chaînes exactes ; `multiple` est leur rapport arrondi au flottant, pour l'affichage. |
+| Plancher | médiane des 672 quarts d'heure précédents (`median_7d_usdt`) ≥ 10 000 USDT, à toute heure ; en dessous, l'actif reste visible hors classement. |
+| Ordre | rapport exact `volume_usdt ÷ usual_usdt` décroissant, puis symbole. Deux rapports distincts restent ordonnés même si leurs flottants sont égaux. |
 | Variation | (clôture ÷ ouverture − 1) × 100 du même quart d'heure. |
 | Amplitude | (plus haut ÷ plus bas − 1) × 100. Seule observation publiée : grosses exécutions et agressivité attendent P3. |
 | Mini-courbe | `open`, puis 15 clôtures d'une minute : 16 points, du même prix de départ que la variation (RADAR-01). Le contrat refuse une courbe qui ne redonne pas la variation. |
 | Accord des minutes | les 15 minutes doivent redonner le volume, l'ouverture, le plus haut, le plus bas et la clôture du quart d'heure ; sinon `WINDOW_INCOMPLETE`. |
 | Prix | dernier prix, en chaîne native, avec l'heure donnée par MEXC. |
 
-Exemple de contrôle : 672 volumes de 100 et un volume de 480 donnent ×4,8.
+Exemple de contrôle : des volumes habituels de 100 à cette heure et un volume de 480 donnent ×4,8.
 Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne vaut jamais zéro.
 
 | Motif hors classement | Sens |
 | --- | --- |
 | `FEED_INTERRUPTED` | contrat non lu pendant la passe ; relu à la minute suivante |
 | `WINDOW_INCOMPLETE` | quart d'heure absent, minute manquante ou sommes différentes ; relu à la minute suivante |
-| `HISTORY_SHORT` | moins de 672 fenêtres : actif récent ou trou |
+| `HISTORY_SHORT` | moins de 676 quarts d'heure (7 jours et 1 h) : actif récent ou trou |
 | `UNIT_UNKNOWN` | volume incompatible avec des USDT |
-| `MEDIAN_ZERO`, `BELOW_FLOOR` | médiane nulle, ou sous le plancher |
+| `MEDIAN_ZERO`, `BELOW_FLOOR` | médiane des 7 jours nulle, ou sous le plancher |
+
+### Effet mesuré de la même heure
+
+58 actifs, 3 250 quarts d'heure (34 jours), bougies publiques MEXC lues le 2026-12-25, plancher appliqué. Pour chaque quart
+d'heure, on prend le multiple médian des actifs, puis sa médiane pour chaque heure UTC. Sans effet horaire, les deux
+premières colonnes seraient égales.
+
+| Référence | Heure la plus creuse | Heure la plus pleine | Actifs à ×2 ou plus, selon l'heure | Habitude ÷ médiane 7 jours |
+| --- | --- | --- | --- | --- |
+| 7 jours, toutes heures (avant) | ×0,58 | ×1,45 | 5,4 à 19,1 | 1 |
+| même heure, sans borne | ×0,81 | ×0,99 | 8,2 à 11,9 | 0,02 à 4,43 |
+| **même heure, bornée (retenue)** | ×0,81 | ×0,99 | 8,3 à 11,9 | 0,5 à 2 |
+
+La borne ne coûte rien à la correction et limite les faux premiers. Exemple réel, HOME_USDT le 2026-12-25 à 04:45 UTC : volume
+réveillé depuis trois jours, 1 107 USDT de médiane à cette heure contre 18 594 sur 7 jours, soit ×23,7 sans borne, ×2,8 avec,
+×1,4 avant. En moyenne, 18 des 20 premiers restent ceux de l'ancienne règle. Mesure descriptive : elle ne dit rien d'un gain.
 
 ## Chaîne
 
@@ -84,7 +100,13 @@ Ce seuil de 3 min convient à l'observation. Il est à réévaluer avant tout us
 ## Limites
 
 - Le nouveau classement arrive environ deux minutes après la fin du quart d'heure.
-- L'effet horaire n'est pas corrigé : à une heure creuse, beaucoup de multiples sont sous ×1.
+- Seule l'heure est corrigée. Le week-end et les jours fériés restent comparés aux 7 derniers jours : tout le marché
+  peut alors paraître faible. 63 quarts d'heure font une référence plus bruitée que 672.
+- À une heure creuse, le volume habituel peut descendre à 5 000 USDT (moitié du plancher) : un multiple élevé peut alors
+  venir d'un montant modeste, visible sur la carte.
+- Fichier de la règle précédente (`market-radar/2`) : le collecteur le reconstruit, l'API et l'interface le refusent.
+  Installer le collecteur puis l'API et l'interface dans la foulée. Les rangs de l'historique relevés avant
+  l'installation suivent l'ancienne règle ; ils sortent de l'écran en 24 h.
 - MEXC ouvre chaque bougie à la clôture précédente : la variation part donc de cette clôture.
 - L'étiquette TradFi vient de MEXC et n'est pas vérifiée ailleurs.
 - Le Spot, et un classement sur 5 min ou 1 h, ne sont pas branchés. Bougies : [contrat séparé](EX_MKT_04_BOUGIES.md).

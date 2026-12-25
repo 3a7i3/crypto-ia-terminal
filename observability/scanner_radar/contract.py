@@ -1,4 +1,4 @@
-"""Contrat ``market-radar/2`` : validé par le producteur avant écriture et par l'API avant service."""
+"""Contrat ``market-radar/3`` : validé par le producteur avant écriture et par l'API avant service."""
 
 from __future__ import annotations
 
@@ -6,12 +6,17 @@ import math
 import re
 from fractions import Fraction
 
-SCHEMA = "market-radar/2"
+SCHEMA = "market-radar/3"
 MINUTE_MS = 60_000
 WINDOW_MINUTES = 15
 WINDOW_MS = WINDOW_MINUTES * MINUTE_MS
-REFERENCE_WINDOWS = 672  # 7 jours de quarts d'heure
-FLOOR_USDT = 10_000  # médiane minimale par quart d'heure pour entrer au classement
+REFERENCE_WINDOWS = 672  # 7 jours de quarts d'heure : sert au plancher
+# Volume habituel : pour chacun des 7 jours précédents, le même quart d'heure et les 4 de chaque côté (± 1 h).
+SAME_HOUR_OFFSETS = tuple(96 * day + near for day in range(1, 8) for near in range(-4, 5))
+SAME_HOUR_WINDOWS = len(SAME_HOUR_OFFSETS)
+USUAL_BOUND = 2  # l'habitude à cette heure reste entre la moitié et le double de la médiane des 7 jours
+HISTORY_WINDOWS = max(SAME_HOUR_OFFSETS)  # le quart d'heure le plus ancien utilisé
+FLOOR_USDT = 10_000  # médiane minimale par quart d'heure, sur 7 jours, pour entrer au classement
 MAX_BYTES = 2_000_000
 # Ordre d'affichage des actifs hors classement : les pannes d'abord, le simple manque de volume en dernier.
 REASONS = (
@@ -25,11 +30,11 @@ REASONS = (
 SYMBOL = re.compile(r"[A-Z0-9]{1,24}_USDT")
 _DECIMAL = re.compile(r"\d{1,20}(\.\d{1,20})?")
 _DOC = {
-    "schema", "venue", "product", "window", "reference_windows", "floor_usdt",
+    "schema", "venue", "product", "window", "reference_windows", "same_hour_windows", "floor_usdt",
     "generated_ms", "coverage", "rows",
 }  # fmt: skip
 _ROW = {
-    "symbol", "base", "quote", "rank", "multiple", "volume_usdt", "median_usdt",
+    "symbol", "base", "quote", "rank", "multiple", "volume_usdt", "usual_usdt", "median_7d_usdt",
     "price", "change_pct", "open", "closes", "observation", "status", "reason",
 }  # fmt: skip
 
@@ -52,15 +57,17 @@ def _instant(value) -> bool:
 
 
 def ratio(row: dict) -> Fraction:
-    """Multiple exact : volume du quart d'heure ÷ médiane, sans passage par un nombre flottant."""
-    return Fraction(row["volume_usdt"]) / Fraction(row["median_usdt"])
+    """Multiple exact : volume du quart d'heure ÷ volume habituel à cette heure, sans passage par un nombre flottant."""
+    return Fraction(row["volume_usdt"]) / Fraction(row["usual_usdt"])
 
 
 def _ranked(row: dict) -> None:
     _need(row["reason"] is None and type(row["rank"]) is int, "ranked.rank")
-    for name in ("volume_usdt", "median_usdt"):
+    for name in ("volume_usdt", "usual_usdt", "median_7d_usdt"):
         _need(isinstance(row[name], str) and _DECIMAL.fullmatch(row[name]) is not None, f"ranked.{name}")
-    _need(Fraction(row["median_usdt"]) >= FLOOR_USDT, "ranked.median_usdt")
+    usual, week = Fraction(row["usual_usdt"]), Fraction(row["median_7d_usdt"])
+    _need(week >= FLOOR_USDT, "ranked.median_7d_usdt")
+    _need(week / USUAL_BOUND <= usual <= week * USUAL_BOUND, "ranked.usual_usdt")
     _need(type(row["multiple"]) is float and row["multiple"] == float(ratio(row)), "ranked.multiple")
     _need(row["change_pct"] is not None and row["observation"] is not None, "ranked.facts")
     closes = row["closes"]
@@ -96,7 +103,7 @@ def _row(row, seen: set) -> None:
         _ranked(row)
     else:
         _need(row["status"] == "EXCLUDED" and row["reason"] in REASONS, "excluded.reason")
-        unranked = ("rank", "multiple", "volume_usdt", "median_usdt", "open")
+        unranked = ("rank", "multiple", "volume_usdt", "usual_usdt", "median_7d_usdt", "open")
         _need(all(row[name] is None for name in unranked), "excluded.rank")
 
 
@@ -118,8 +125,9 @@ def coverage(rows: list, unclassified: int) -> dict:
 
 def validate(doc) -> dict:
     _need(isinstance(doc, dict) and set(doc) == _DOC, "doc.fields")
-    fixed = (doc["schema"], doc["venue"], doc["product"], doc["reference_windows"], doc["floor_usdt"])
-    _need(fixed == (SCHEMA, "MEXC", "PERP", REFERENCE_WINDOWS, FLOOR_USDT), "doc.identity")
+    _need((doc["schema"], doc["venue"], doc["product"]) == (SCHEMA, "MEXC", "PERP"), "doc.identity")
+    rule = (doc["reference_windows"], doc["same_hour_windows"], doc["floor_usdt"])
+    _need(rule == (REFERENCE_WINDOWS, SAME_HOUR_WINDOWS, FLOOR_USDT), "doc.rule")
     window = doc["window"]
     _need(isinstance(window, dict) and set(window) == {"start_ms", "end_ms", "minutes"}, "window.fields")
     start, end = window["start_ms"], window["end_ms"]

@@ -10,7 +10,20 @@ from __future__ import annotations
 from decimal import Decimal
 from statistics import median
 
-from .contract import FLOOR_USDT, REFERENCE_WINDOWS, SCHEMA, WINDOW_MINUTES, WINDOW_MS, coverage, ratio, sort_key
+from .contract import (
+    FLOOR_USDT,
+    HISTORY_WINDOWS,
+    REFERENCE_WINDOWS,
+    SAME_HOUR_OFFSETS,
+    SAME_HOUR_WINDOWS,
+    SCHEMA,
+    USUAL_BOUND,
+    WINDOW_MINUTES,
+    WINDOW_MS,
+    coverage,
+    ratio,
+    sort_key,
+)
 
 WINDOW_S = WINDOW_MS // 1000
 SETTLE_MS = 15_000  # délai laissé à MEXC pour publier la bougie qui vient de fermer
@@ -82,13 +95,17 @@ def _is_usdt(candle: tuple, size) -> bool:
     return base * low * (1 - _TOLERANCE) <= amount <= base * high * (1 + _TOLERANCE)
 
 
-def assess(quarters: dict, start_ms: int, contract_size) -> tuple[Decimal | None, str | None]:
-    """``(médiane des 672 fenêtres, None)`` ou ``(None, motif)``. Une fenêtre absente n'est jamais un volume nul."""
+def assess(quarters: dict, start_ms: int, contract_size) -> tuple[tuple | None, str | None]:
+    """``((volume habituel à cette heure, médiane des 7 jours), None)`` ou ``(None, motif)``.
+
+    Le premier donne le multiple, la seconde l'entrée au classement. Une fenêtre absente n'est jamais
+    un volume nul. L'habitude à cette heure est bornée par la médiane des 7 jours : un actif qui vient de changer
+    de régime (volume × 20 depuis trois jours) n'a pas d'habitude horaire et ferait un faux premier."""
     start = start_ms // 1000
     observed = quarters.get(start)
     if observed is None:
         return None, "WINDOW_INCOMPLETE"
-    past = [quarters.get(start - WINDOW_S * i) for i in range(1, REFERENCE_WINDOWS + 1)]
+    past = [quarters.get(start - WINDOW_S * i) for i in range(1, HISTORY_WINDOWS + 1)]
     if None in past:
         return None, "HISTORY_SHORT"
     if type(contract_size) is int:
@@ -97,12 +114,14 @@ def assess(quarters: dict, start_ms: int, contract_size) -> tuple[Decimal | None
         return None, "UNIT_UNKNOWN"
     if not all(_is_usdt(c, contract_size) for c in (observed, *past)):
         return None, "UNIT_UNKNOWN"
-    usual = median(c[5] for c in past)
-    if usual == 0:
+    week = median(c[5] for c in past[:REFERENCE_WINDOWS])
+    if week == 0:
         return None, "MEDIAN_ZERO"
-    if usual < FLOOR_USDT:
+    if week < FLOOR_USDT:
         return None, "BELOW_FLOOR"
-    return usual, None
+    same_hour = median(past[i - 1][5] for i in SAME_HOUR_OFFSETS)
+    usual = min(max(same_hour, week / USUAL_BOUND), week * USUAL_BOUND)
+    return (usual, week), None
 
 
 def minute_closes(minutes: dict, start_ms: int, observed: tuple) -> tuple[list, bool]:
@@ -120,7 +139,10 @@ def minute_closes(minutes: dict, start_ms: int, observed: tuple) -> tuple[list, 
 
 
 def row(symbol: str, reason: str | None = None, *, usual=None, observed=None, closes=()) -> dict:
-    """Ligne publiée. Variation = clôture / ouverture − 1 ; amplitude = plus haut / plus bas − 1."""
+    """Ligne publiée ; ``usual`` vient de ``assess``.
+
+    Variation = clôture / ouverture − 1 ; amplitude = plus haut / plus bas − 1.
+    """
     base, quote = symbol.split("_")
     change = spread = None
     if observed is not None:
@@ -135,7 +157,8 @@ def row(symbol: str, reason: str | None = None, *, usual=None, observed=None, cl
         "rank": None,
         "multiple": None,
         "volume_usdt": format(observed[5], "f") if ranked else None,
-        "median_usdt": format(usual, "f") if ranked else None,
+        "usual_usdt": format(usual[0], "f") if ranked else None,
+        "median_7d_usdt": format(usual[1], "f") if ranked else None,
         "price": None,
         "change_pct": change,
         "open": float(observed[0]) if ranked else None,
@@ -179,6 +202,7 @@ def publication(rows: list, latest: dict, start_ms: int, generated_ms: int, uncl
         "product": "PERP",
         "window": {"start_ms": start_ms, "end_ms": start_ms + WINDOW_MS, "minutes": WINDOW_MINUTES},
         "reference_windows": REFERENCE_WINDOWS,
+        "same_hour_windows": SAME_HOUR_WINDOWS,
         "floor_usdt": FLOOR_USDT,
         "generated_ms": generated_ms,
         "coverage": coverage(placed, unclassified),

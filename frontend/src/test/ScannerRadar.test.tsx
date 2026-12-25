@@ -146,7 +146,7 @@ describe("Scanner Radar, source pilotée", () => {
 /** Publication réelle simulée : `count` actifs classés, puis un actif sous le plancher. */
 const served = (over: Record<string, unknown> = {}, count = 2) => {
   const base = RADAR_DEMO.rows[1];
-  const rows = Array.from({ length: count }, (_, i) => ({ ...base, symbol: `A${i}_USDT`, base: `A${i}`, rank: i + 1, multiple: 9 - i / 10, price: { value: "1.50", observed_ms: END }, observation: { kind: "price_range", pct: 0.62 }, volume_usdt: "900000", median_usdt: "100000" }));
+  const rows = Array.from({ length: count }, (_, i) => ({ ...base, symbol: `A${i}_USDT`, base: `A${i}`, rank: i + 1, multiple: 9 - i / 10, price: { value: "1.50", observed_ms: END }, observation: { kind: "price_range", pct: 0.62 }, volume_usdt: "900000", usual_usdt: "100000", median_7d_usdt: "120000" }));
   const out = { ...base, symbol: "BAS_USDT", base: "BAS", rank: null, multiple: null, open: null, closes: [], observation: null, status: "EXCLUDED", reason: "BELOW_FLOOR" };
   return { ...RADAR_DEMO, generated_ms: END + 20_000, served_ms: END + 30_000, late: false,
     coverage: { contracts: count + 1, read: count + 1, ranked: count, unclassified: 0 }, rows: [...rows, out], ...over };
@@ -209,8 +209,8 @@ describe("Scanner Radar, lecture réelle", () => {
     const doc = served();
     expect(parseRadar(doc).rows).toHaveLength(3);
     const change = (i: number, over: object) => ({ ...doc, rows: doc.rows.map((r, j) => j === i ? { ...r, ...over } : r) });
-    for (const bad of [null, {}, { ...doc, schema: "market-radar/1" }, { ...doc, rows: [] }, { ...doc, rows: [...doc.rows].reverse() }, { ...doc, served_ms: undefined },
-      change(0, { observation: { kind: "large_trades", side: "buy", count: 3 } }), change(1, { symbol: "A0_USDT" }), change(0, { multiple: null }), change(0, { open: null }), change(0, { volume_usdt: 900_000 }),
+    for (const bad of [null, {}, { ...doc, schema: "market-radar/2" }, { ...doc, same_hour_windows: undefined }, { ...doc, rows: [] }, { ...doc, rows: [...doc.rows].reverse() }, { ...doc, served_ms: undefined },
+      change(0, { observation: { kind: "large_trades", side: "buy", count: 3 } }), change(1, { symbol: "A0_USDT" }), change(0, { multiple: null }), change(0, { open: null }), change(0, { volume_usdt: 900_000 }), change(0, { median_7d_usdt: null }),
       change(0, { price: { value: 1.5, observed_ms: END } }), change(2, { reason: null }), change(2, { multiple: 1 })]) expect(() => parseRadar(bad)).toThrow();
   });
 

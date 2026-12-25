@@ -116,12 +116,12 @@ export const ScannerRadar: React.FC = () => {
       ]} />
     </div>
     <section className="mk-panel" aria-labelledby="mk-unusual">
-      <div><h2 id="mk-unusual">Activité inhabituelle</h2><p>Volume des 15 min / médiane sur 7 jours</p></div>
+      <div><h2 id="mk-unusual">Activité inhabituelle</h2><p>Volume des 15 min / habituel à cette heure</p></div>
       <button type="button" className="mk-settings-button" aria-label="Réglages du scanner" aria-expanded={settings} aria-controls="mk-settings"
         onClick={() => setSettings(!settings)}><Icon name="sliders" size={30} /></button>
       {settings && <div className="mk-settings" id="mk-settings">
-        <p>×2 veut dire : deux fois le volume habituel d’un quart d’heure. Le dernier quart d’heure terminé est comparé à la médiane des 672 précédents.</p>
-        <p>Univers : contrats perpétuels crypto en USDT. Un volume habituel sous 10 000 USDT par quart d’heure reste hors classement.</p>
+        <p>×2 veut dire : deux fois le volume habituel de l’actif à cette heure de la journée. L’habitude est la médiane des 7 derniers jours, à la même heure, une heure avant et après comprises. Elle reste entre la moitié et le double de la médiane de toute la semaine.</p>
+        <p>Univers : contrats perpétuels crypto en USDT. Un actif reste hors classement si son volume médian sur 7 jours est sous 10 000 USDT par quart d’heure.</p>
         <Link to={MEO_PATH}>Diagnostic du carnet (MEO)</Link>
       </div>}
     </section>
