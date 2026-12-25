@@ -6,6 +6,7 @@ précédent en cas d'échec. Aucune clé, aucun ordre, aucun changement PAPER, a
 | Étape | Commande | Ce qui change | Retour arrière |
 |---|---|---|---|
 | 1. Collecteur | `sudo bash install.sh <sha>` | compte `cat-market`, `/opt/cat-market-radar`, une passe par minute à la seconde 20 | `sudo bash install.sh --uninstall` |
+| 1 bis. Transactions | `sudo bash market_tape/install.sh <sha>` | `/opt/cat-market-tape`, service continu `cat-market-tape` (compte `cat-market`) | `sudo bash market_tape/install.sh --uninstall` |
 | 2. API et interface | `sudo bash bascule.sh <sha>` | les deux drop-ins `…-main.conf` et `42-market-radar.conf`, redémarrage de l'API et du web | `sudo bash bascule.sh --rollback` |
 | 3. Profondeur | `sudo bash profondeur.sh <sha>` | un drop-in pour `cat-meo-perp-depth`, un pour `cat-meo-observatory` (format B03) | `sudo bash profondeur.sh --rollback` |
 
@@ -20,7 +21,10 @@ commit) et `DIST_SHA256SUMS`.
 - Les bougies vivent en mémoire (`/run`). Après un redémarrage du serveur, elles reviennent à la première passe.
 - Les relevés de positions ouvertes (`/var/lib/cat-market-radar/contexte`, 30 jours) ne se rattrapent pas : MEXC n'en
   publie pas d'historique connu. Une mise à jour ou un retour arrière les garde.
-- Une mise à jour lance l'étape 1 puis l'étape 2. L'étape 2 s'arrête si le collecteur ne publie pas encore le contexte.
+- Une mise à jour lance l'étape 1, l'étape 1 bis puis l'étape 2. L'étape 2 s'arrête si l'un des deux collecteurs ne publie
+  pas encore.
+- Les transactions (`/var/lib/cat-market-tape`, 8 jours, quelques centaines de Mio) commencent à l'installation. Chaque redémarrage du
+  service laisse un trou de quelques secondes, visible à l'écran.
 - Le classement et les anciennes versions restent sur le disque. Rien n'est effacé par un retour arrière.
 
 ## Surveillance

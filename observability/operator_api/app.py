@@ -991,6 +991,18 @@ def get_market_context():
         return JSONResponse({"error_code": str(exc)}, status_code=503, headers=headers)
 
 
+@app.get("/api/operator/v1/market/tape/{view}")
+def get_market_tape(view: str, request: Request):
+    """EX-MKT-10 : transactions, footprint, profil, dérivés et comparaison de six exchanges. GET seul."""
+    from observability.operator_api.market_tape_reader import TapeUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(view, dict(request.query_params)), headers=headers)
+    except TapeUnavailable as exc:
+        return JSONResponse({"error_code": exc.code}, status_code=exc.status, headers=headers)
+
+
 @app.get("/api/operator/v1/meo/indicators")
 def get_meo_indicators(asset: str = "BTC", timeframe: str = "1h", group: str = "all"):
     """MEO-INST-01 : indicateurs par catégorie, un consensus par indicateur (médiane des plateformes vérifiées)
