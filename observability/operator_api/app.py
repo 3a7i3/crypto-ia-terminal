@@ -979,6 +979,18 @@ def get_market_candles(symbol: str = "", interval: str = ""):
         return JSONResponse({"error_code": exc.code, "read_ms": exc.read_ms}, status_code=exc.status, headers=headers)
 
 
+@app.get("/api/operator/v1/market/context")
+def get_market_context():
+    """EX-MKT-06 : positions ouvertes, financement et historique du classement. GET seul, sans calcul."""
+    from observability.operator_api.market_context_reader import ContextUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(), headers=headers)
+    except ContextUnavailable as exc:
+        return JSONResponse({"error_code": str(exc)}, status_code=503, headers=headers)
+
+
 @app.get("/api/operator/v1/meo/indicators")
 def get_meo_indicators(asset: str = "BTC", timeframe: str = "1h", group: str = "all"):
     """MEO-INST-01 : indicateurs par catégorie, un consensus par indicateur (médiane des plateformes vérifiées)

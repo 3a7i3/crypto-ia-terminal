@@ -10,7 +10,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist
 const out = path.resolve(root, "../artifacts/market-retirement");
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
 // Lectures exactes de chaque écran : ni source en plus, ni source oubliée. Les bougies restent propres à Microstructure.
-const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", RADAR_API] };
+const CONTEXT_API = "/api/operator/v1/market/context";
+const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API], historique: [CONTEXT_API] };
 // Fond de page et fond de carte de l'application (appearance.css) ; Marché n'a pas de couleurs à lui (décision du 2026-12-25).
 const PAGE = { light: "rgb(237, 241, 245)", dark: "rgb(0, 0, 0)" }, CARD = { light: "rgb(255, 255, 255)", dark: "rgb(18, 18, 20)" };
 const origin = "http://127.0.0.1:4173";
@@ -38,7 +39,7 @@ try {
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(String(e)));
     for (const [old, target, view] of [["flow", "/meo", "meo"], ["venues", "/meo", "meo"], ["meo", "/meo", "meo"],
-      ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/microstructure/BTC_USDT", "microstructure"]]) {
+      ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/microstructure/BTC_USDT", "microstructure"], ["historique", "/historique", "historique"]]) {
       requests.length = 0;
       await page.goto(`${origin}/paper-live/market${old && "/" + old}`);
       await page.waitForURL(`${origin}/paper-live/market${target}`);

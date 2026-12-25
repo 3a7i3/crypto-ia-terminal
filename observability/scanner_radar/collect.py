@@ -1,11 +1,12 @@
 """Une passe bornée de lecture publique MEXC, puis remplacement atomique d'un seul fichier.
 
-Usage : ``python -m observability.scanner_radar.collect --output FICHIER [--candles DOSSIER]``, une fois
-par minute. ``--candles`` publie aussi les bougies des actifs classés, avant le classement : la passe longue
-du quart d'heure ne les retarde donc pas.
+Usage : ``python -m observability.scanner_radar.collect --output FICHIER [--candles DOSSIER] [--context
+DOSSIER]``, une fois par minute. ``--candles`` publie aussi les bougies des actifs classés, avant le classement : la passe longue
+du quart d'heure ne les retarde donc pas. ``--context`` garde un relevé par quart d'heure (positions ouvertes, prix,
+rangs) et publie le contexte des classés, après le classement : sa panne ne retient jamais celui-ci.
 La passe relit tous les volumes quand un quart d'heure vient de fermer ; sinon elle ne lit que les
-prix et les contrats restés en panne. Aucune clé, aucun ordre, aucune archive : après un arrêt, la
-passe suivante reconstruit tout depuis MEXC.
+prix et les contrats restés en panne. Aucune clé, aucun ordre. Après un arrêt, la passe suivante
+reconstruit le classement et les bougies depuis MEXC ; un relevé de contexte manqué reste manquant.
 
 Une seule passe à la fois : la passe du quart d'heure dure plus d'une minute. Un lancement qui trouve une passe
 en cours s'arrête aussitôt, sans appel réseau ni écriture, avec le code 0 ; le lancement suivant reprend.
@@ -29,7 +30,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 
-from . import bars_collect, compute
+from . import bars_collect, compute, context_collect
 from .contract import MAX_BYTES, REFERENCE_WINDOWS, SYMBOL, ContractError, validate
 
 BASE = "https://contract.mexc.com/api/v1/contract/"
@@ -205,17 +206,19 @@ def _lock(path: Path) -> int:
 
 
 @contextmanager
-def single_pass(output: Path, candles: Path | None):
+def single_pass(output: Path, candles: Path | None, context: Path | None = None):
     """Verrou du noyau sur chaque destination, rendu même après un arrêt brutal. Le fichier de verrou reste
-    en place : le supprimer laisserait deux passes verrouiller deux fichiers différents. Un dossier de bougies
+    en place : le supprimer laisserait deux passes verrouiller deux fichiers différents. Un dossier
     demandé est toujours verrouillé : absent ou inutilisable, il refuse la passe (INT-02)."""
     paths = [output.with_name(f".{output.name}.lock")]
-    if candles is not None:
-        if not os.path.isdir(candles):
-            raise DestinationInvalid(f"dossier de bougies absent ou invalide : {candles}")
-        if not os.access(candles, os.W_OK | os.X_OK):
-            raise DestinationInvalid(f"dossier de bougies non accessible en écriture : {candles}")
-        paths.append(candles / ".lock")
+    for label, folder in (("de bougies", candles), ("du contexte", context)):
+        if folder is None:
+            continue
+        if not os.path.isdir(folder):
+            raise DestinationInvalid(f"dossier {label} absent ou invalide : {folder}")
+        if not os.access(folder, os.W_OK | os.X_OK):
+            raise DestinationInvalid(f"dossier {label} non accessible en écriture : {folder}")
+        paths.append(folder / ".lock")
     held: list = []
     try:
         for path in paths:
@@ -234,10 +237,11 @@ def main(argv=None, client: Client | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--candles", type=Path, help="dossier existant, un fichier par actif classé")
+    parser.add_argument("--context", type=Path, help="dossier existant et durable, un relevé par quart d'heure")
     args = parser.parse_args(argv)
     try:
         # Le fichier précédent est lu sous le verrou : une passe ne repart jamais d'un état dépassé.
-        with single_pass(args.output, args.candles):
+        with single_pass(args.output, args.candles, args.context):
             return _run(args, client or Client())
     except PassRunning:
         print("RADAR_PASS_SKIPPED une passe est déjà en cours", file=sys.stderr)
@@ -248,6 +252,7 @@ def main(argv=None, client: Client | None = None) -> int:
 
 
 def _run(args, client: Client) -> int:
+    client = context_collect.Heard(client)
     previous = load(args.output)
     failed: list = []
 
@@ -270,11 +275,18 @@ def _run(args, client: Client) -> int:
         written += candles(ranked(doc) - ranked(previous))
         bars_collect.prune(args.candles, ranked(doc), time.time_ns() // 1_000_000)
         summary.update(candles_written=written, candles_failed=failed)
+    broken = failed and not written
+    if args.context is not None:
+        try:
+            now = time.time_ns() // 1_000_000
+            summary["context"] = context_collect.publish(client, args.context, doc, RETRY, write, now)
+        except (OSError, ValueError, ArithmeticError) as exc:
+            print(f"CONTEXT_PASS_FAILED {exc}", file=sys.stderr)
+            broken = True
     print(json.dumps(summary))
     if failed and not written:
         print("CANDLES_PASS_FAILED", file=sys.stderr)
-        return 1
-    return 0
+    return 1 if broken else 0
 
 
 if __name__ == "__main__":

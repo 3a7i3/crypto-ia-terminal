@@ -96,4 +96,5 @@ Ce seuil de 3 min convient à l'observation. Il est à réévaluer avant tout us
   collecte avant de déplacer ou de vider ce dossier.
 - Cadence conseillée : une passe par minute, à la seconde 20, juste après le délai de clôture du quart d'heure. Une
   passe de 120 s au plus garde bougies et prix sous leur limite de 3 min ; au-delà, l'écran affiche le retard.
+- Positions ouvertes, financement et historique : [contrat séparé](EX_MKT_06_CONTEXTE.md).
 - À décider avant installation : compte et unité systemd, supervision, place sur le VPS.

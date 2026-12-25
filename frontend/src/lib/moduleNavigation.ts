@@ -29,7 +29,7 @@ export const MODULES: {
   {
     to: "/paper-live/market",
     label: "Marché",
-    description: "Scanner Radar et Microstructure · perpétuels MEXC",
+    description: "Scanner Radar, Microstructure et Historique · perpétuels MEXC",
     icon: "market",
     testId: "tab-market",
   },
