@@ -111,41 +111,7 @@
   position: relative;
   z-index: 70;
 }
-.app-brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  text-decoration: none;
-  color: var(--heading);
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  flex-shrink: 0;
-}
-.app-brand b {
-  font-weight: 400;
-  color: var(--text-sec);
-}
-.app-brand small {
-  display: block;
-  font-size: 10px;
-  color: var(--text-muted);
-  font-weight: 450;
-  letter-spacing: 0.03em;
-  margin-top: 2px;
-}
-.app-brand-symbol {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--accent-dim);
-  color: var(--accent);
-}
 .app-current {
-  border-left: 1px solid var(--bg-border);
-  padding-left: 24px;
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -710,16 +676,6 @@
     height: 38px;
     border: 0;
     background: transparent;
-  }
-  .app-brand {
-    font-size: 13px;
-    gap: 8px;
-  }
-  .app-brand small {
-    font-size: 9px;
-  }
-  .app-brand-symbol {
-    display: none;
   }
   .app-readonly {
     display: none;

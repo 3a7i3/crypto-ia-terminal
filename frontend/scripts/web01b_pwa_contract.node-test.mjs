@@ -157,7 +157,7 @@ test("service-worker registration keeps same-session replacement reload armed wi
 });
 
 
-test("brand URLs carry content identity and agree across PWA, document, header and precache", async () => {
+test("brand URLs carry content identity and agree across PWA, document and precache", async () => {
   const manifest = JSON.parse(await readFile(path.join(PUBLIC, "manifest.webmanifest"), "utf8"));
   const { listeners, precached } = await loadWorkerHarness();
   let installed;
@@ -178,8 +178,9 @@ test("brand URLs carry content identity and agree across PWA, document, header a
     const match = document.match(new RegExp('rel="' + rel + '"\\s+href="([^"]+)"'));
     assert.equal(match?.[1], primary, rel + " must use the same content-addressed icon");
   }
+  // 2026-12-25, décision de Mathieu : plus de nom ni de logo dans la barre du haut.
   const frame = await readFile(path.join(SRC, "shells", "AppFrame.tsx"), "utf8");
-  assert.ok(frame.includes('src="' + primary + '"'), "header must use the versioned PWA icon");
+  assert.ok(!frame.includes("<img") && !frame.includes("/icons/"), "header must not show the brand any more");
 });
 
 // M1-D2-PWA: release identity and upgrade/rollback lifecycle proof.

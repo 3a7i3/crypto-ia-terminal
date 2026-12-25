@@ -75,8 +75,8 @@ try {
         await page.waitForURL(/\/paper-live\/market$/);
         assert(await page.getByTestId("module-home").count() === 0 && await page.getByTestId("market-view").count() === 0, `${name}: withdrawn view mounted`);
       }
-      // EX-MKT-04: the Market screen keeps its modules in a drawer at every width.
-      const drawer = width === 390 || testid === "market-workspace";
+      // 2026-12-25: Market shares the application frame again; only the phone width folds the modules.
+      const drawer = width === 390;
       if(drawer) await page.getByRole("button",{name:"Ouvrir les modules"}).click();
       const modules=page.getByRole("navigation",{name:"Modules de la machine"});
       // 2026-12-09: Accueil, Marché, Pilote, Positions, Wallet, Système (Laboratoire out of the menu).

@@ -10,7 +10,7 @@ export const validPair = (value: string | null | undefined): value is string => 
 export const scannerPath = (pair?: string | null) => pair ? `${SCANNER_PATH}?${PAIR_PARAM}=${pair}` : SCANNER_PATH;
 export const microPath = (pair: string) => `${MARKET_BASE}/microstructure/${pair}`;
 
-/** Marché occupe tout l'écran, sauf le diagnostic MEO, qui garde le cadre commun de l'application. */
+/** Scanner Radar ou Microstructure ; le diagnostic MEO garde sa propre présentation. */
 export function isMarketScreen(pathname: string): boolean {
   if (pathname !== MARKET_BASE && !pathname.startsWith(MARKET_BASE + "/")) return false;
   return !["meo", "venues", "flow"].includes(pathname.slice(MARKET_BASE.length + 1).split("/")[0]);
