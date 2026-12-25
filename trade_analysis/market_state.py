@@ -24,6 +24,8 @@ Strictement passif (ADR-0007).
 
 from __future__ import annotations
 
+from typing import Optional
+
 from trade_analysis.models import (
     AggressiveFlow,
     LiquidityDynamics,
@@ -34,16 +36,21 @@ from trade_analysis.models import (
 
 def classify_state(
     flow: AggressiveFlow,
-    liquidity: LiquidityDynamics,
+    liquidity: Optional[LiquidityDynamics],
     resistance: MarketResistance,
     price_change_bps: float,
-) -> tuple[MarketStateLabel, float, dict]:
+) -> tuple[Optional[MarketStateLabel], Optional[float], dict]:
     """
     Classifie l'etat du marche a partir des 3 dimensions.
 
     Returns :
         (label, confidence, components)
         components = dict des scores intermediaires pour audit.
+
+    Sans liquidite ou sans pression connue, aucun etat n'est publie :
+    (None, None, components). Le score d'un etat ignore ne peut pas etre
+    compare aux autres, donc le "meilleur" des etats restants serait
+    artificiel. Seul QUIET, qui ne depend que du volume total, reste possible.
     """
     scores: dict[MarketStateLabel, float] = {}
     components: dict[str, float] = {}
@@ -57,10 +64,8 @@ def classify_state(
     fragility = resistance.fragility_score
     disp_bps = resistance.price_displacement_bps
 
-    canc_bid = liquidity.cancellation_rate_bid
-    canc_ask = liquidity.cancellation_rate_ask
-    ask_removed = liquidity.ask_removed_usd
-    bid_removed = liquidity.bid_removed_usd
+    canc_bid = liquidity.cancellation_rate_bid if liquidity else None
+    canc_ask = liquidity.cancellation_rate_ask if liquidity else None
 
     components["pressure_ratio"] = pr
     components["absorption"] = absorption
@@ -74,6 +79,12 @@ def classify_state(
         scores[MarketStateLabel.QUIET] = 0.9
         best = max(scores, key=scores.get)
         return best, scores[best], components
+
+    if pr is None or canc_bid is None or canc_ask is None:
+        return None, None, components
+
+    ask_removed = liquidity.ask_removed_usd
+    bid_removed = liquidity.bid_removed_usd
 
     # --- ACCUMULATION: buy pressure + absorption + stable price ---
     if pr > 0.55 and absorption > 0.5 and abs(price_change_bps) < 10:

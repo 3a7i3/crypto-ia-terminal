@@ -70,6 +70,8 @@ class FlowAnalyzer:
         self._prev_sell_rate: float = 0.0
 
     def update(self, trade: NormalizedTrade) -> AggressiveFlow | None:
+        if trade.timestamp_ms is None or trade.size is None:
+            return None  # ni fenetre ni valeur : non mesurable
         self._trades.append(trade)
         cutoff = trade.timestamp_ms - self.window_ms
         while self._trades and self._trades[0].timestamp_ms < cutoff:
@@ -100,7 +102,7 @@ class FlowAnalyzer:
         if trade.side == "buy":
             self._current_bucket.buy_usd += val_usd
             self._current_bucket.buy_count += 1
-        else:
+        elif trade.side == "sell":
             self._current_bucket.sell_usd += val_usd
             self._current_bucket.sell_count += 1
 
@@ -111,6 +113,8 @@ class FlowAnalyzer:
         sell_count = 0
         large_buy = 0
         large_sell = 0
+        unknown_vol = 0.0
+        unknown_count = 0
 
         for t in self._trades:
             val = t.price * t.size
@@ -119,24 +123,34 @@ class FlowAnalyzer:
                 buy_count += 1
                 if val >= self.large_order_usd:
                     large_buy += 1
-            else:
+            elif t.side == "sell":
                 sell_vol += val
                 sell_count += 1
                 if val >= self.large_order_usd:
                     large_sell += 1
+            else:
+                unknown_vol += val
+                unknown_count += 1
 
         buy_avg = buy_vol / buy_count if buy_count > 0 else 0.0
         sell_avg = sell_vol / sell_count if sell_count > 0 else 0.0
 
-        total = buy_vol + sell_vol
-        pressure = buy_vol / total if total > 0 else 0.5
+        # Le volume sans sens n'est attribue a personne : il borne la pression.
+        total = buy_vol + sell_vol + unknown_vol
+        p_min = buy_vol / total if total > 0 else None
+        p_max = (buy_vol + unknown_vol) / total if total > 0 else None
+        pressure = p_min if unknown_vol == 0 else None
 
-        if pressure > 0.55:
+        if p_min is None:
+            dominant = "unknown"
+        elif p_min > 0.55:
             dominant = "buy"
-        elif pressure < 0.45:
+        elif p_max < 0.45:
             dominant = "sell"
-        else:
+        elif p_min >= 0.45 and p_max <= 0.55:
             dominant = "neutral"
+        else:
+            dominant = "unknown"
 
         window_s = self.window_ms / 1000.0
         buy_rate = buy_vol / window_s if window_s > 0 else 0.0
@@ -162,12 +176,17 @@ class FlowAnalyzer:
             sell_acceleration=sell_accel,
             dominant_side=dominant,
             pressure_ratio=pressure,
+            unknown_volume_usd=unknown_vol,
+            unknown_count=unknown_count,
+            pressure_ratio_min=p_min,
+            pressure_ratio_max=p_max,
         )
 
     @property
-    def current_buy_pressure(self) -> float:
-        if not self._trades:
-            return 0.5
+    def current_buy_pressure(self) -> float | None:
+        """None sans transaction ou si une part du volume est sans sens."""
+        if not self._trades or any(t.side not in ("buy", "sell") for t in self._trades):
+            return None
         buy = sum(t.price * t.size for t in self._trades if t.side == "buy")
         total = sum(t.price * t.size for t in self._trades)
-        return buy / total if total > 0 else 0.5
+        return buy / total if total > 0 else None
