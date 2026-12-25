@@ -14,6 +14,8 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+from observability.market_tape import orders as books
+from observability.market_tape import traders as wallets
 from observability.market_tape import views
 from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
 from observability.market_tape.sources import READERS
@@ -33,6 +35,7 @@ SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
 MAP_ROWS = 64
 CACHE_SIZE = 48
+WALL, WALL_MINUTES, WALL_WITHIN_PCT = 5, 5, 2.0  # murs retenus comme repères du footprint
 
 
 class TapeUnavailable(Exception):
@@ -199,7 +202,13 @@ class Window:
                 "start_ms": self.start, "end_ms": self.end}  # fmt: skip
 
 
+COUNTED = ("buy", "sell", "delta", "count", "max", "min", "cvd")
+
+
 def _plain(bar: dict, *without: str) -> dict:
+    # Rien lu et lecture incomplète : la quantité est inconnue, elle ne vaut pas zéro.
+    if bar["gaps"] and not bar["levels"]:
+        return {key: None if key in COUNTED else value for key, value in bar.items() if key not in without}
     return {
         key: round(value) if key in ("buy", "sell", "delta", "max", "min", "cvd") else value
         for key, value in bar.items()
@@ -296,15 +305,16 @@ def footprint(ask: Request) -> dict:
     for bar in bars:
         out.append({**_plain(bar, "big"), "levels": _cells(bar["levels"])})
     return {
-        **window.head(ask), "price_step": step, "ratio": ratio, "bars": out, "readings": marks,
+        **window.head(ask), "price_step": step, "group": window.group, "ratio": ratio, "bars": out, "readings": marks,
         "profile": [[y, round(volume)] for y, volume in sorted(total.items())], "area": area,
         "day": {"from_ms": midnight, "gaps": views.missing(window.spans, midnight, window.end)},
-        "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step),
+        "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step,
+                                _wall_marks(ask, window.sources, step), _liquidation_marks(ask, step)),
         "oi_sources": oi["sources"],
     }  # fmt: skip
 
 
-def _landmarks(marks: dict, price, step: float) -> dict:
+def _landmarks(marks: dict, price, step: float, *others: dict[int, str]) -> dict:
     """Prix le plus souvent désigné par les lectures, de chaque côté du dernier prix ; à égalité, le plus proche."""
     found: dict[int, set] = {}
     for kind in ("unfinished", "naked_poc"):
@@ -313,6 +323,9 @@ def _landmarks(marks: dict, price, step: float) -> dict:
     for zone in marks["zones"]:
         if zone["until"] is None:
             found.setdefault(zone["high"] if zone["side"] == "buy" else zone["low"], set()).add("zone")
+    for other in others:
+        for level, kind in other.items():
+            found.setdefault(level, set()).add(kind)
     if price is None:
         return {"above": None, "below": None}
     at = math.floor(price / step + 1e-9)
@@ -552,23 +565,176 @@ def venues(ask: Request) -> dict:
     }  # fmt: skip
 
 
+def _orders(ask: Request, name: str) -> dict | None:
+    """Carnets publiés par le collecteur ; ``None`` tant qu'il n'y en a pas."""
+    try:
+        doc = _json(ask.live / f"{name}-{ask.symbol}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None
+        raise
+    if doc.get("schema") != books.SCHEMA or doc.get("symbol") != ask.symbol or not doc["unit"] > 0:
+        raise TapeUnavailable("TAPE_INVALID")
+    return doc
+
+
+def _current_books(ask: Request) -> tuple[dict | None, dict]:
+    """Carnets encore frais, par exchange. Un relevé plus vieux qu'une minute n'est plus un carnet actuel."""
+    doc = _orders(ask, "carnet")
+    if doc is None or ask.now - doc["written_ms"] > LATE_AFTER_MS:
+        return doc, {}
+    return doc, {name: row for name, row in doc["venues"].items() if ask.now - row["at"] <= 2 * LATE_AFTER_MS}
+
+
+def _wall_marks(ask: Request, sources, step: float) -> dict[int, str]:
+    """Murs présents depuis au moins cinq relevés, à moins de 2 % du prix, au niveau de prix du footprint."""
+    doc, found = _current_books(ask)
+    held = _orders(ask, "carnets") if found else None
+    if not held or held["unit"] != doc["unit"]:
+        return {}
+    found = {name: row for name, row in found.items() if name in sources}
+    return {
+        math.floor(wall["level"] * doc["unit"] / step + 1e-9): "wall"
+        for wall in books.walls(found, held["minutes"], WALL, doc["unit"])
+        if wall["minutes"] >= WALL_MINUTES and abs(wall["distance_pct"]) <= WALL_WITHIN_PCT
+    }
+
+
+def _liquidation_marks(ask: Request, step: float) -> dict[int, str]:
+    """De chaque côté du prix, à moins de 2 %, le niveau où le plus d'argent serait liquidé parmi les adresses lues."""
+    doc = _traders(ask)
+    asset = ask.symbol.removesuffix("_USDT")
+    if doc is None or asset not in doc["marks"]:
+        return {}
+    sides: dict[int, dict[int, float]] = {1: {}, -1: {}}
+    for row in wallets.listed(doc, asset):
+        if row["distance_pct"] is not None and abs(row["distance_pct"]) <= WALL_WITHIN_PCT:
+            held, y = sides[1 if row["distance_pct"] > 0 else -1], math.floor(row["liquidation"] / step + 1e-9)
+            held[y] = held.get(y, 0.0) + row["usd"]
+    return {max(held, key=held.__getitem__): "liquidation" for held in sides.values() if held}
+
+
+def orders(ask: Request) -> dict:
+    """Carnet actuel par niveau de prix, une heure de relevés à la minute, et murs."""
+    group, strength = int(ask.number("step", 1, 1, 100_000)), ask.number("strength", 5, 2, 50)
+    doc, found = _current_books(ask)
+    if doc is None:
+        raise TapeUnavailable("TAPE_ORDERS_MISSING")
+    asked = ask.choice("source", ("ALL", *VENUES), "ALL")
+    if asked != "ALL" and asked not in ask.listed:
+        raise TapeUnavailable("TAPE_VENUE_WITHOUT_ASSET", 404)
+    sources = ask.listed if asked == "ALL" else [asked]
+    found = {name: found[name] for name in sources if name in found}
+    unit, held = doc["unit"], _orders(ask, "carnets") or {"minutes": [], "unit": doc["unit"]}
+    minutes = held["minutes"] if held["unit"] == unit else []
+    middle = views.middle([(row["bid"] + row["ask"]) / 2 for row in found.values()])
+    bands = []
+    for i, share in enumerate(books.BANDS_PCT):
+        counted = [name for name, row in found.items() if row["bands"][i]]
+        buy, sell = (sum(found[name]["bands"][i][side] for name in counted) for side in (0, 1))
+        bands.append({
+            "pct": share, "buy": buy, "sell": sell, "venues": counted,
+            "buy_pct": 100 * buy / (buy + sell) if buy + sell else None,
+        })  # fmt: skip
+    history = []
+    for at, past, price in minutes:
+        kept = {name: past[name] for name in sources if name in past}
+        history.append([at, price if kept else None, [row[:3] for row in books.rows(kept, group)]])
+    return {
+        "symbol": ask.symbol, "symbols": ask.symbols, "source": asked, "sources": sources, "listed": ask.listed,
+        "reference": reference(sources), "until_ms": ask.until, "price_step": unit * group, "unit": unit, "middle": middle,
+        "read": [{"venue": name, "at_ms": row["at"], "bid": row["bid"], "ask": row["ask"],
+                  "low": row["first"] * unit, "high": (row["first"] + len(row["buy"])) * unit} for name, row in found.items()],
+        "missing": [name for name in sources if name not in found],
+        "rows": books.rows(found, group), "bands": bands, "minutes": history, "strength": strength,
+        "walls": books.walls(found, minutes, strength, unit)[:24],
+    }  # fmt: skip
+
+
+def _traders(ask: Request) -> dict | None:
+    try:
+        doc = _json(ask.live / "traders.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None
+        raise
+    if doc.get("schema") != wallets.SCHEMA:
+        raise TapeUnavailable("TAPE_INVALID")
+    return doc
+
+
+def traders(ask: Request) -> dict:
+    """Positions publiques d'adresses Hyperliquid sur un actif, filtrées puis additionnées ici."""
+    doc, asset = _traders(ask), ask.symbol.removesuffix("_USDT")
+    if doc is None:
+        raise TapeUnavailable("TAPE_TRADERS_MISSING")
+    if asset not in doc["marks"]:
+        raise TapeUnavailable("TAPE_VENUE_WITHOUT_ASSET", 404)
+    side = ask.choice("side", ("all", "long", "short"), "all")
+    event = ask.choice("event", ("all", "open", "increase", "reduce", "flip", "close"), "all")
+    address = ask.params.get("address", "").lower()
+    if any(letter not in "0123456789abcdefx" for letter in address):
+        raise _bad()
+    lowest = {name: ask.number(f"min_{name}", 0, 0, 1e15) for name in ("usd", "quantity", "leverage")}
+    pnl = [ask.number(name, default, -1e15, 1e15) for name, default in (("min_pnl", -1e15), ("max_pnl", 1e15))]
+    near = ask.number("max_distance", 1e9, 0, 1e9)
+    mark, everyone = doc["marks"][asset], wallets.listed(doc, asset)
+
+    def kept(row: dict) -> bool:
+        return (
+            address in row["address"] and side in ("all", row["side"])
+            and (event == "all" or bool(row["event"]) and row["event"][0] == event)
+            and row["usd"] >= lowest["usd"] and abs(row["quantity"]) >= lowest["quantity"] and row["leverage"] >= lowest["leverage"]
+            and (row["pnl"] is None or pnl[0] <= row["pnl"] <= pnl[1])
+            and (near >= 1e9 or row["distance_pct"] is not None and abs(row["distance_pct"]) <= near)
+        )  # fmt: skip
+
+    found = [row for row in everyone if kept(row)]
+    held = [row for row in found if row["side"]]
+    window = Window(ask, rows=None)
+    prices = [(bar["h"], bar["l"]) for bar in window.bars if bar["h"] is not None]
+    chart = None
+    if prices:
+        high, low = max(h for h, _ in prices), min(low for _, low in prices)
+        room = (high - low or high * 0.001) * 0.35
+        high, low = high + room, low - room
+        chart = {"low": low, "high": high, **wallets.entries(held, low, high, 32)}
+    long = sum(row["usd"] for row in held if row["side"] == "long")
+    total = sum(row["usd"] for row in held)
+    return {
+        **window.head(ask), "bars": [_plain(bar, "levels", "poc", "max", "min", "big") for bar in window.bars],
+        "price": mark["price"], "max_leverage": mark["max_leverage"], "maintenance_pct": 50 / mark["max_leverage"],
+        "read_ms": doc["read_ms"], "collected_since_ms": doc["since_ms"], "checked": doc["checked"],
+        "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS, "smallest_usd": doc["smallest_usd"],
+        "accounts": len(everyone), "rows": found, "entries": chart,
+        "zones": {side: wallets.zones(held, side, mark["price"]) for side in ("long", "short")},
+        "bands": wallets.bands(held, mark["price"]), "unliquidated": sum(row["distance_pct"] is None for row in held),
+        "long_usd": long, "short_usd": total - long, "long_pct": 100 * long / total if total else None, "held": len(held),
+    }  # fmt: skip
+
+
+LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders}  # changent plusieurs fois par minute : pas de cache
 VIEWS = {
-    "live": live, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
+    **LIVE_VIEWS, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
     "derivatives": derivatives, "venues": venues,
 }  # fmt: skip
-PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days")
+PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days",
+          "step", "strength", "side", "event", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 
 
 def read(view: str, params: dict, now_ms: int | None = None) -> dict:
-    if view not in VIEWS or any(name not in PARAMS or len(value) > 40 for name, value in params.items()):
+    if view not in VIEWS or any(name not in PARAMS or len(value) > 42 for name, value in params.items()):
         raise _bad()
     now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
     try:
         ask = Request(params, now)
         if view == "live":
             body = live(ask)
+        elif view in LIVE_VIEWS:
+            with _lock:
+                body = LIVE_VIEWS[view](ask)
         else:
             key = (view, str(ask.live), ask.minute, tuple(ask.listed), tuple(sorted(params.items())))
             with _lock:

@@ -94,6 +94,10 @@ hours = [validate(json.loads(path.read_bytes())) for path in live.glob("*_USDT.*
 seen = {venue for hour in hours for venue, found in hour["venues"].items() if found["minutes"]}
 assert not missing and seen >= set(state["venues"]), f"pas encore lus : {missing or sorted(set(state['venues']) - seen)}"
 print("exchanges lus", {name: len(venue["contracts"]) for name, venue in state["venues"].items()})
+# Carnets et adresses : dits, sans bloquer. Une source absente s'affiche comme telle à l'écran.
+print("carnets lus", [name for name, venue in state["venues"].items() if (venue.get("orders_ms") or 0) >= start])
+traders = state.get("traders") or {}
+print("adresses Hyperliquid", "lues" if (traders.get("read_ms") or 0) >= start else f"pas encore lues ({traders.get('error')})")
 PY
 }
 ok=0

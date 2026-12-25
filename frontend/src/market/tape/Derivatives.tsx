@@ -47,7 +47,7 @@ const Home: React.FC<{ doc: DerivDoc; go: Go }> = ({ doc, go }) => {
   const reading = caseOf(doc), rate = doc.funding.per_day_pct, { long, short, known, venues } = doc.liquidations, length = lengthOf(doc);
   const box = (question: string, answer: React.ReactNode, detail: React.ReactNode, why: string, view: string) => <Block title={question}><b className="mk-big">{answer}</b><p>{detail}</p><p className="mk-note">{why}</p><button type="button" className="mk-link" onClick={() => go(view)}>Voir le détail →</button></Block>;
   return <><Block title={`En clair, sur ${length}`} note="Dérivés : les paris à crédit. Un long gagne si le prix monte, un short s’il baisse.">
-    <p className="mk-lead">{reading ? `${reading[3]} ` : ""}{rate !== null && `${payer(rate)}. `}{long !== short && `Il y a eu plus de ${long > short ? "longs" : "shorts"} liquidés que de ${long > short ? "shorts" : "longs"}${venues.length ? ` sur ${names(venues)}` : ""}.`}</p>
+    <p className="mk-lead">{reading ? `${reading[3]} ` : ""}{rate !== null && `${payer(rate)}. `}{known && long !== short && `Il y a eu plus de ${long > short ? "longs" : "shorts"} liquidés que de ${long > short ? "shorts" : "longs"}${venues.length ? ` sur ${names(venues)}` : ""}.`}</p>
     {!reading && <Waiting />}<DerivChart doc={doc} liquidations /></Block>
     <div className="mk-panels">
       {box("Combien d’argent est engagé ?", doc.oi.usdt === null ? "Pas encore lu" : `${usd(doc.oi.usdt)} $`, doc.oi.window_pct === null ? "Variation pas encore connue" : <><Pct value={doc.oi.window_pct} /> sur {length}, en quantité</>, "C’est l’Open Interest : la valeur des positions encore ouvertes. Chaque long a un short en face.", "positions")}
@@ -79,8 +79,9 @@ const Funding: React.FC<{ doc: DerivDoc }> = ({ doc }) => {
 };
 
 const SCALE = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
-const Heat: React.FC<{ map: NonNullable<DerivDoc["map"]>; width: number; height: number }> = ({ map, width, height }) => {
-  const canvas = useRef<HTMLCanvasElement>(null), rows = map.longs.length, biggest = Math.max(1, ...map.columns.flat());
+/** `columns` : une colonne par instant, du prix le plus bas au plus haut. */
+export const Heat: React.FC<{ map: { columns: number[][] }; width: number; height: number }> = ({ map, width, height }) => {
+  const canvas = useRef<HTMLCanvasElement>(null), rows = map.columns[0]?.length ?? 1, biggest = Math.max(1, ...map.columns.flat());
   useEffect(() => {
     const context = canvas.current?.getContext?.("2d");
     if (!context) return;

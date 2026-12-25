@@ -74,7 +74,7 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     await settle();
     if (view === "scanner") expect([...new Set(urls())]).toEqual([RADAR_API]);
     else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT"]); // le classement sert à la liste des paires
-    else if (view === "traders") expect(urls()).toEqual([]); // aucune source : rien n'est lu ni simulé
+    else if (view === "traders") expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set(["live", "traders"].map(name => `/api/operator/v1/market/tape/${name}`)));
     else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual(TAPE_VIEWS[view].map(name => TAPE + name))
     else if (view === "historique") expect([...new Set(urls())]).toEqual([CONTEXT_API]);
     else expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth?contract=3", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);

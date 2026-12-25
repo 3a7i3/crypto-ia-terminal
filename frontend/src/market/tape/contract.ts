@@ -25,7 +25,8 @@ export interface LiveDoc {
   venues: { venue: Venue; listed: boolean; contract: string | null; trades_ms: number | null; read_ms: number | null; derivatives_ms: number | null }[];
 }
 export interface FlowWindow { minutes: number; buy: number; sell: number; count: number; price_pct: number | null; rate: number | null; gaps: Venue[] }
-export interface MicroBar extends Ohlc { buy: number; sell: number; delta: number; count: number; big: [number, number, number, 0 | 1, Venue] | null }
+/** Quantités `null` : bougie jamais lue, donc inconnue et non nulle. */
+export interface MicroBar extends Ohlc { buy: number | null; sell: number | null; delta: number | null; count: number | null; big: [number, number, number, 0 | 1, Venue] | null }
 export interface MicroTape extends Head, Bars {
   bars: MicroBar[]; flow: FlowWindow[]; largest: Execution[];
   zones: { step: number; gaps: Venue[]; rows: { level: number; sell: number; buy: number; share_pct: number }[] };
@@ -35,7 +36,7 @@ export interface ExecutionsDoc extends Head { start_ms: number; end_ms: number; 
 /** rang de prix, ventes, achats : le bas du niveau vaut rang × price_step */
 export type Level = [number, number, number];
 export interface FootBar extends Ohlc {
-  buy: number; sell: number; delta: number; max: number; min: number; count: number; cvd: number; vwap: number | null; sigma: number | null;
+  buy: number | null; sell: number | null; delta: number | null; max: number | null; min: number | null; count: number | null; cvd: number | null; vwap: number | null; sigma: number | null;
   poc: number | null; oi_delta: number | null; levels: Level[]; /** rang, côté vente, côté achat */ imbalance: Level[];
 }
 export interface Readings {
@@ -48,7 +49,7 @@ export interface Readings {
 export interface Area { poc: number; vah: number; val: number }
 export interface Landmark { level: number; why: string[]; distance_pct: number }
 export interface FootDoc extends Head, Bars {
-  price_step: number; ratio: number; bars: FootBar[]; readings: Readings; profile: [number, number][]; area: Area | null;
+  /** price_step en pas du carnet */ group: number; price_step: number; ratio: number; bars: FootBar[]; readings: Readings; profile: [number, number][]; area: Area | null;
   day: { from_ms: number; gaps: Venue[] }; landmarks: { above: Landmark | null; below: Landmark | null }; oi_sources: Venue[];
 }
 export interface ProfileColumn {
@@ -77,13 +78,37 @@ export interface VenuesDoc extends Head {
   rows: VenueRow[];
   carry: { capital: number; fee: number; slip: number; days: number; cost: number; pairs: { long: Venue; short: Venue; per_day_bp: number; gross: number; net: number }[] };
 }
+/** Rang, achats, ventes, nombre d'exchanges qui ne publient pas cette tranche. */
+export type BookRow = [number, number, number, number];
+export interface OrdersDoc {
+  symbol: string; symbols: string[]; source: Source; sources: Venue[]; listed: Venue[]; reference: Venue; until_ms: number; late: boolean; served_ms: number;
+  price_step: number; unit: number; middle: number | null; missing: Venue[]; strength: number;
+  read: { venue: Venue; at_ms: number; bid: number; ask: number; low: number; high: number }[];
+  rows: BookRow[]; bands: { pct: number; buy: number; sell: number; buy_pct: number | null; venues: Venue[] }[];
+  /** minute, prix du milieu, tranches [rang, achats, ventes] */ minutes: [number, number | null, [number, number, number][]][];
+  walls: { venue: Venue; side: "buy" | "sell"; price: number; usdt: number; minutes: number; distance_pct: number }[];
+}
+export type TraderEvent = "open" | "increase" | "reduce" | "flip" | "close";
+export interface TraderRow {
+  address: string; read_ms: number; since_ms: number; equity: number | null; /** null : position fermée */ side: "long" | "short" | null;
+  quantity: number; entry: number; usd: number; pnl: number | null; leverage: number; cross: boolean; margin: number | null;
+  liquidation: number | null; distance_pct: number | null; event: [TraderEvent, number] | null;
+}
+export interface TraderBand { side: 1 | -1; from_pct: number; open: boolean; usd: number; count: number; near: number; far: number }
+export interface TradersDoc extends Head, Bars {
+  bars: Ohlc[]; price: number; max_leverage: number; maintenance_pct: number; read_ms: number; collected_since_ms: number | null; checked: number; stale: boolean;
+  smallest_usd: number; accounts: number; held: number; rows: TraderRow[]; bands: TraderBand[]; unliquidated: number;
+  entries: { low: number; high: number; long: number[]; short: number[]; above: number; below: number; outside: number } | null;
+  /** prix moyen, montant, adresses */ zones: Record<"long" | "short", [number, number, number][]>; long_usd: number; short_usd: number; long_pct: number | null;
+}
 export interface TapeDocs {
+  orders: OrdersDoc; traders: TradersDoc;
   live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; venues: VenuesDoc;
 }
 export type TapeView = keyof TapeDocs;
 const LISTS: Record<TapeView, string[]> = {
   live: ["recent", "venues"], micro: ["bars", "flow", "largest"], executions: ["largest"], footprint: ["bars", "profile"],
-  profile: ["columns"], derivatives: ["bars", "venues"], venues: ["rows"],
+  orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands"], profile: ["columns"], derivatives: ["bars", "venues"], venues: ["rows"],
 };
 /** Contrôle d'entrée : version, actif demandé, heure et tableaux attendus. */
 export function isTape<V extends TapeView>(body: unknown, view: V, symbol: string): body is TapeDocs[V] {

@@ -2,12 +2,13 @@
 
 import json
 import math
+import threading
 from decimal import Decimal as D
 
 import pytest
 from fastapi.testclient import TestClient
 
-from observability.market_tape import cells, collect, sources, views
+from observability.market_tape import cells, collect, orders, sources, traders, views
 from observability.operator_api import app as api_app
 from observability.operator_api import market_tape_reader as reader
 from observability.scanner_radar.compute import SourceInvalid
@@ -358,7 +359,7 @@ def test_footprint_adds_up(served):
     for interval, (_, count) in views.INTERVALS.items():
         doc = served("footprint", interval=interval)
         assert len(doc["bars"]) == count and doc["end_ms"] % doc["step_ms"] == 0
-        for bar in doc["bars"]:
+        for bar in (bar for bar in doc["bars"] if bar["delta"] is not None):
             assert abs(sum(row[2] - row[1] for row in bar["levels"]) - bar["delta"]) <= len(bar["levels"]) + 1
             assert bar["min"] <= bar["delta"] <= bar["max"]
             if bar["levels"]:
@@ -366,7 +367,7 @@ def test_footprint_adds_up(served):
     assert doc["bars"][0]["o"] is None and "OKX" in doc["bars"][0]["gaps"]  # 4 h : la collecte n'existait pas encore
     doc = served("footprint")
     assert doc["reference"] == "OKX" and doc["bars"][-1]["gaps"] == ["HTX"] and doc["bars"][0]["gaps"] == []
-    assert sum(volume for _, volume in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"]), abs=99)
+    assert sum(volume for _, volume in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"] if b["buy"] is not None), abs=99)
     assert served("footprint", source="OKX")["bars"][-1]["gaps"] == []
 
 
@@ -450,3 +451,249 @@ def test_broken_or_absent_files_are_errors(served, monkeypatch):
     assert served("micro", 503)["error_code"] == "TAPE_MISSING"
     monkeypatch.delenv(reader.LIVE_ENV)
     assert served("micro", 503)["error_code"] == "TAPE_NOT_CONFIGURED"
+
+
+def test_a_bar_never_read_is_unknown_not_zero(served):
+    """Capture du 2026-12-25 : les bougies d'avant l'installation affichaient un delta et un volume de 0."""
+    for view in ("footprint", "micro"):
+        bars = served(view, interval="4h")["bars"]
+        unread = [bar for bar in bars if bar["c"] is None]
+        assert unread and all(bar["gaps"] for bar in unread)
+        keys = ("buy", "sell", "delta", "count") + (("max", "min", "cvd") if view == "footprint" else ())
+        assert {bar[key] for bar in unread for key in keys} == {None}
+        assert all(bar[key] is not None for bar in bars if bar["c"] is not None for key in keys)
+
+
+def test_a_quiet_bar_read_in_full_stays_zero():
+    bar = {"at": 0, "buy": 0.0, "sell": 0.0, "delta": 0.0, "levels": [], "gaps": []}
+    assert reader._plain(bar)["buy"] == 0 and reader._plain({**bar, "gaps": ["OKX"]})["buy"] is None
+
+
+# ── Carnets d'ordres ─────────────────────────────────────────────────────────
+def test_every_venue_gives_the_same_book_shape():
+    rows = {
+        "MEXC": {"bids": [[D(100), D(20), 3]], "asks": [[D(101), D(10), 1]]},
+        "OKX": [{"bids": [["100", "20", "3"]], "asks": [["101", "10", "1"]]}],
+        "GATE": {"bids": [{"p": "100", "s": "20"}], "asks": [{"p": "101", "s": "10"}]},
+        "KUCOIN": {"bids": [[100, 20]], "asks": [[101, 10]]},
+        "HTX": {"tick": {"bids": [[100, 20]], "asks": [[101, 10]]}},
+        "BITGET": {"scale": "1", "bids": [[100, 20]], "asks": [[101, 10]]},
+    }
+    for name, data in rows.items():
+        client = type("Client", (), {"data": lambda self, path, plain=False, data=data: data})()
+        found = sources.READERS[name].orders(client, BTC, 1.0)
+        assert orders.levels(found["bids"], BTC) == [(100.0, 2.0)], name
+        assert orders.levels(found["asks"], BTC) == [(101.0, pytest.approx(1.01))], name
+
+
+def test_bitget_takes_the_widest_rounding_that_fits_a_bucket():
+    class Rounded:
+        def __init__(self):
+            self.asked = []
+
+        def data(self, path):
+            self.asked.append(path[-6:])
+            return {"scale": {"scale3": "100", "scale2": "10", "scale1": "5", "scale0": "0.1"}[path[-6:]]}
+
+    reader_, client = type(sources.READERS["BITGET"])(), Rounded()
+    assert reader_.orders(client, BTC, 5.0)["scale"] == "5" and client.asked == ["scale3", "scale2", "scale1"]
+    reader_.orders(client, BTC, 5.0)
+    assert client.asked[3:] == ["scale1"]  # le choix est gardé
+    assert reader_.orders(client, BTC, 7.0)["scale"] == "0.1"
+
+
+def test_a_bucket_outside_the_published_book_is_unknown():
+    book = orders.summary([(100.0, 5.0), (97.0, 7.0)], [(101.0, 3.0), (102.5, 4.0)], 1.0, HOUR)
+    # L'offre à 101 va dans la tranche 100–101 ; celle de 102,5 est dans une tranche lue en partie seulement.
+    assert (book["first"], book["buy"], book["sell"]) == (97, [7, 0, 0, 5, 0], [0, 0, 0, 3, 0])
+    assert book["bands"][0] == [0, 0] and book["bands"][-1] == [5, 3]
+    near = orders.summary([(100.0, 5.0)], [(100.1, 3.0)], 1.0, HOUR)
+    assert near["bands"] == [None] * 5 or near["bands"][-1] is None
+    assert orders.rows({"A": book, "B": {**book, "first": 99, "buy": [1], "sell": [2]}}, 1)[2] == [99, 1, 2, 0]
+    assert orders.rows({"A": book, "B": {**book, "first": 99, "buy": [1], "sell": [2]}}, 1)[0] == [97, 7, 0, 1]
+    assert [row[0] for row in orders.rows({"A": book}, 2)] == [49, 50]  # 97 seul ne fait pas une tranche de deux
+
+
+@pytest.mark.parametrize("bids, asks", [([(101.0, 1.0)], [(100.0, 1.0)]), ([(100.0, 1.0)], [(100.0, 1.0)])])
+def test_a_crossed_book_is_refused(bids, asks):
+    with pytest.raises(SourceInvalid):
+        orders.summary(bids, asks, 1.0, HOUR)
+    with pytest.raises(SourceInvalid):
+        orders.levels([], BTC)
+
+
+def test_walls_and_their_presence():
+    book = {"first": 90, "buy": [10, 10, 60, 10, 0], "sell": [0] * 5, "bid": 94.0, "ask": 95.0}
+    past = {"first": 90, "buy": [10, 10, 60, 10, 0], "sell": [0] * 5}
+    gone = {**past, "buy": [10] * 5}
+    minutes = [[0, {"A": past}, 94.5], [1, {"A": gone}, 94.5], [2, {"A": past}, 94.5], [3, {"A": past}, 94.5]]
+    (wall,) = orders.walls({"A": book}, minutes, 5, 1.0)
+    assert (wall["price"], wall["usdt"], wall["minutes"], wall["side"]) == (92.0, 60, 2, "buy")
+    assert orders.walls({"A": book}, [*minutes, [4, {}, None]], 5, 1.0)[0]["minutes"] == 0  # relevé absent
+    assert orders.walls({"A": book}, minutes, 7, 1.0) == []
+
+
+def test_htx_cancelled_trade_does_not_refuse_the_page():
+    row = {"id": 1, "ts": HOUR, "price": D(1), "amount": D(2), "direction": "buy"}
+    data = [{"data": [row, {**row, "id": 2, "direction": "cancel"}]}]
+    assert [t.key for t in sources.READERS["HTX"].page(Answers(linear_swap_ex=data), BTC, None)] == ["1"]
+
+
+# ── Adresses ─────────────────────────────────────────────────────────────────
+ONE, TWO = "0x" + "1" * 40, "0x" + "2" * 40
+
+
+def account(quantity, usd=100_000.0, liquidation="120.5", coin="BTC", kind="cross"):
+    return {
+        "marginSummary": {"accountValue": "5000.5"},
+        "assetPositions": [{"position": {
+            "coin": coin, "szi": str(quantity), "entryPx": "100", "positionValue": str(usd), "unrealizedPnl": "-3.5",
+            "leverage": {"type": kind, "value": 20}, "liquidationPx": liquidation, "marginUsed": "50",
+        }}],
+    }  # fmt: skip
+
+
+def test_positions_keep_an_unpublished_liquidation_unknown():
+    equity, found = traders.positions(account(-2, liquidation=None), ("BTC",))
+    assert equity == 5000.5 and found["BTC"]["quantity"] == -2 and found["BTC"]["liquidation"] is None
+    assert traders.positions(account(1, coin="DYDX"), ("BTC",))[1] == {}
+    with pytest.raises(ValueError):
+        traders.positions(account("nan"), ("BTC",))
+
+
+def test_events_come_from_two_readings():
+    changes = [(None, 2), (2, 3), (3, 1), (1, -1), (-1, None), (2, 2)]
+    rows = [[None if q is None else {"quantity": q} for q in pair] for pair in changes]
+    assert [traders.changed(before, now) for before, now in rows] == ["open", "increase", "reduce", "flip", "close", None]
+
+
+def follow(answers):
+    book = traders.Traders(("BTC",), threading.Event(), post=lambda body: answers[body["type"]])
+    book.info.ask = lambda weight, **body: answers[body["type"]]
+    return book
+
+
+def test_small_accounts_are_dropped_and_closed_positions_fade():
+    answers = {"clearinghouseState": account(2, usd=100)}
+    book = follow(answers)
+    book.read(ONE, HOUR)
+    assert book.accounts == {} and book.small == {ONE: HOUR} and book.checked == 1
+    answers["clearinghouseState"] = account(2)
+    book.read(TWO, HOUR)
+    assert book.accounts[TWO]["positions"]["BTC"]["event"] is None  # rien n'est connu d'avant
+    answers["clearinghouseState"] = {"marginSummary": {"accountValue": "1"}, "assetPositions": []}
+    book.read(TWO, HOUR + MIN)
+    closed = book.accounts[TWO]["positions"]["BTC"]
+    assert closed["event"] == ["close", HOUR + MIN] and closed["usd"] == 0 and closed["liquidation"] is None
+    book.read(TWO, HOUR + 2 * MIN)
+    assert book.accounts[TWO]["positions"]["BTC"]["event"] == ["close", HOUR + MIN]
+    book.read(TWO, HOUR + MIN + traders.CLOSED_MS + 1)
+    assert TWO not in book.accounts
+
+
+def test_discovery_ignores_known_small_and_malformed_addresses():
+    trades = [{"px": "100", "sz": "3", "users": [ONE.upper().replace("X", "x"), "0xzz"]}, {"px": "100", "sz": "1", "users": [ONE, TWO]}]
+    book = follow({"recentTrades": trades})
+    book.small[TWO] = HOUR
+    book.discover("BTC", HOUR + MIN)
+    assert book.queue == {ONE: 300.0} and book.next_address() == ONE
+    book.discover("BTC", HOUR + traders.AGAIN_MS)
+    assert set(book.queue) == {ONE, TWO}
+
+
+def test_only_the_largest_accounts_stay(monkeypatch):
+    monkeypatch.setattr(traders, "KEPT", 1)
+    answers = {"clearinghouseState": account(1, usd=30_000)}
+    book = follow(answers)
+    book.read(ONE, HOUR)
+    answers["clearinghouseState"] = account(1, usd=90_000)
+    book.read(TWO, HOUR)
+    assert list(book.accounts) == [TWO] and ONE in book.small
+
+
+def test_restored_accounts_keep_their_history():
+    answers = {"clearinghouseState": account(2), "metaAndAssetCtxs": [{"universe": [{"name": "BTC", "maxLeverage": 40}]}, [{"markPx": "100"}]]}
+    book = follow(answers)
+    assert book.document(HOUR) is None
+    book.read_marks()
+    book.read(ONE, HOUR)
+    again = follow({"clearinghouseState": account(3)})
+    again.restore(json.loads(json.dumps(book.document(HOUR))))
+    again.read(ONE, HOUR + MIN)
+    assert again.accounts[ONE]["positions"]["BTC"]["event"] == ["increase", HOUR + MIN] and again.accounts[ONE]["since_ms"] == HOUR
+
+
+@pytest.fixture
+def lit(served):
+    """Ajoute aux heures publiées deux carnets et trois adresses, écrits par le collecteur."""
+    tape = collect.Tape(served.state, served.live, assets=("BTC",))
+    middle = 5_000.0
+    near = orders.summary([(middle - 5 * i, 100.0) for i in range(1, 9)], [(middle + 5 * i, 50.0) for i in range(1, 9)], 1.0, CLOCK - 5_000)
+    wide = orders.summary([(4_990.0, 900.0), (4_700.0, 1.0)], [(5_010.0, 100.0), (5_300.0, 1.0)], 1.0, CLOCK - 6_000)
+    tape.orders["BTC"] = {"unit": 1.0, "venues": {"OKX": near, "HTX": wide}, "minutes": []}
+    for n in range(7):
+        tape.write_orders("BTC", CLOCK - (6 - n) * MIN if n < 6 else CLOCK)
+        if n < 6:
+            for row in tape.orders["BTC"]["venues"].values():
+                row["at"] = CLOCK - (5 - n) * MIN - 5_000
+    book = tape.traders
+    book.marks, book.since_ms, book.read_ms = {"BTC": {"price": 5_000.0, "max_leverage": 40}}, CLOCK - MIN, CLOCK - 1_000
+    held = [(ONE, 10.0, 4_900.0, 4_950.0), (TWO, -20.0, 5_005.0, 6_500.0), ("0x" + "3" * 40, 5.0, 5_004.0, None)]
+    for address, quantity, entry, liquidation in held:
+        row = {"quantity": quantity, "entry": entry, "usd": abs(quantity) * 5_000, "pnl": quantity * (5_000 - entry), "leverage": 10,
+               "cross": True, "liquidation": liquidation, "margin": 1.0, "event": None}  # fmt: skip
+        book.accounts[address] = {"since_ms": CLOCK, "read_ms": CLOCK, "equity": 9.0, "positions": {"BTC": row}}
+    tape.write(served.live / "traders.json", book.document(CLOCK))
+    return served
+
+
+def test_orders_add_up_and_name_what_is_missing(lit):
+    doc = lit("orders")
+    held = {row[0]: row for row in doc["rows"]}
+    assert doc["middle"] == 5_000 and doc["missing"] == [] and held[4_990][1:] == [1_000, 0, 0]
+    assert held[4_950][3] == 1 and 4_600 not in held  # OKX s'arrête à 4 960, aucun ne publie 4 600
+    wide = next(band for band in doc["bands"] if band["pct"] == 1.0)
+    assert wide["venues"] == ["HTX"] and (wide["buy"], wide["sell"]) == (900, 100) and wide["buy_pct"] == 90
+    assert lit("orders", source="OKX")["sources"] == ["OKX"]
+    grouped = {row[0]: row for row in lit("orders", step=10)["rows"]}
+    assert grouped[499][1] == 1_000 + 100 and lit("orders", step=10)["price_step"] == 10
+    assert len(doc["minutes"]) == 7 and doc["minutes"][-1][1] == 5_000
+
+
+def test_an_old_book_is_not_shown_as_current(lit, monkeypatch):
+    path = lit.live / "carnet-BTC_USDT.json"
+    old = json.loads(path.read_bytes())
+    path.write_text(json.dumps({**old, "written_ms": CLOCK - 61_000}))
+    doc = lit("orders")
+    assert doc["middle"] is None and doc["rows"] == [] and doc["walls"] == [] and doc["missing"] == ["OKX", "HTX"]
+    assert all(band["buy_pct"] is None for band in doc["bands"])
+    path.write_text("{}")
+    assert lit("orders", 503)["error_code"] == "TAPE_INVALID"
+    path.unlink()
+    assert lit("orders", 503)["error_code"] == "TAPE_ORDERS_MISSING"
+    lit("footprint")  # sans carnet, le footprint répond toujours
+
+
+def test_footprint_landmarks_use_walls_and_liquidations(lit):
+    assert reader._wall_marks(reader.Request({"symbol": "BTC_USDT"}, CLOCK), ["HTX"], 1.0) == {}
+    assert reader._liquidation_marks(reader.Request({"symbol": "BTC_USDT"}, CLOCK), 10.0) == {495: "liquidation"}  # 6 500 est trop loin
+    old = views.readings([], 1, 3)
+    near = reader._landmarks(old, 100.5, 1.0, {98: "wall", 103: "wall"}, {98: "liquidation"})
+    assert near["below"]["why"] == ["liquidation", "wall"] and near["above"]["why"] == ["wall"]
+
+
+def test_traders_filter_then_add(lit):
+    doc = lit("traders")
+    assert [row["side"] for row in doc["rows"]] == ["short", "long", "long"] and doc["held"] == 3
+    assert (doc["long_usd"], doc["short_usd"], doc["unliquidated"], doc["maintenance_pct"]) == (75_000, 100_000, 1, 1.25)
+    assert [(band["side"], band["from_pct"], band["usd"]) for band in doc["bands"]] == [(1, 30, 100_000), (-1, 0, 50_000)]
+    assert doc["rows"][1]["distance_pct"] == pytest.approx(-1) and doc["rows"][2]["distance_pct"] is None
+    chart = doc["entries"]
+    assert sum(chart["long"]) + sum(chart["short"]) + chart["above"] + chart["below"] == 175_000
+    long = lit("traders", side="long", max_distance=2)
+    assert [row["address"] for row in long["rows"]] == [ONE] and long["long_pct"] == 100 and long["accounts"] == 3
+    assert lit("traders", address="0x22")["held"] == 1 and lit("traders", event="open")["rows"] == []
+    for wrong in ({"side": "up"}, {"address": "<script>"}, {"min_usd": "nan"}, {"event": "x"}):
+        assert lit("traders", 400, **wrong)["error_code"] == "TAPE_BAD_REQUEST"
+    (lit.live / "traders.json").unlink()
+    assert lit("traders", 503)["error_code"] == "TAPE_TRADERS_MISSING"

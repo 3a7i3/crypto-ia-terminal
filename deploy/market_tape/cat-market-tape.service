@@ -1,4 +1,4 @@
-# EX-MKT-10 · transactions, positions ouvertes, financement et liquidations de six exchanges, en lecture publique continue.
+# EX-MKT-10 · transactions, positions ouvertes, financement et liquidations de six exchanges, carnets et adresses Hyperliquid, en lecture publique continue.
 [Unit]
 Description=CAT Market Tape - transactions publiques de six exchanges (aucune cle, aucun ordre)
 After=network-online.target

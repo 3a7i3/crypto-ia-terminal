@@ -3,8 +3,9 @@ import { nativeDecimal } from "../format";
 import { footprintPath } from "../paths";
 import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
-import { TAPE_INTERVAL_LABEL, type FootBar, type FootDoc, type Landmark } from "./contract";
+import { TAPE_INTERVAL_LABEL, type OrdersDoc, type FootBar, type FootDoc, type Landmark } from "./contract";
 import { CandleTrades } from "./FlowViews";
+import { OrderBook } from "./Orders";
 import { ProfilePanel } from "./Profile";
 import { Amount, Block, Gaps, names, num, px, Ready, ScopeBar, Segments, stamp, SubTabs, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
 
@@ -17,9 +18,10 @@ const TOOLS = [
   ["absorption", "Absorption", "Gros volume agressif à un extrême, mais clôture de l’autre côté."],
   ["naked", "POC non revisité", "Prix le plus échangé d’une bougie, pas retouché depuis."],
   ["divergence", "Divergence", "Bougie et delta de sens contraires, delta d’au moins 10 % du volume."],
+  ["carnet", "Carnet", "Ordres en attente à chaque prix, à droite du graphique. Un ordre peut être retiré à tout moment."],
 ] as const;
 type Tool = (typeof TOOLS)[number][0];
-const START: Record<Tool, boolean> = { profile: true, zones: true, vwap: true, unfinished: false, absorption: true, naked: false, divergence: true };
+const START: Record<Tool, boolean> = { profile: true, zones: true, vwap: true, unfinished: false, absorption: true, naked: false, divergence: true, carnet: false };
 const ROW = 26;
 
 interface Mark { sell: boolean; buy: boolean; zone?: "buy" | "sell"; zoneEdge?: boolean; absorbed?: boolean; naked?: boolean; open?: "high" | "low" }
@@ -68,14 +70,23 @@ const Detail: React.FC<{ doc: FootDoc; bar: FootBar; y: number; onTrades: () => 
     <button type="button" className="mk-link" onClick={onTrades}>Voir les transactions de la bougie →</button></section>;
 };
 
-export const FootTable: React.FC<{ doc: FootDoc; mode: string; tools: Record<Tool, boolean>; onPick: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void }> = ({ doc, mode, tools, onPick, onBar }) => {
+/** Ordres en attente au prix de la ligne ; sans relevé à ce prix, la quantité est inconnue. */
+const BookCell: React.FC<{ row: OrdersDoc["rows"][number] | undefined; most: number }> = ({ row, most }) => {
+  if (!row) return <td className="fp-book">—</td>;
+  const [, buy, sell, lost] = row, side = buy >= sell ? "up" : "down", value = Math.max(buy, sell);
+  return <td className="fp-book" title={lost ? "Minimum : des exchanges ne publient pas ce prix" : undefined}>{value > 0 && <><i data-way={side} style={{ width: `${100 * value / most}%` }} /><span data-way={side}>{lost ? "≥" : ""}{value >= 1e6 ? `${num(value / 1e6, 1)}M` : `${num(value / 1e3, 0)}k`}</span></>}</td>;
+};
+
+export const FootTable: React.FC<{ doc: FootDoc; mode: string; tools: Record<Tool, boolean>; onPick: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void; orders?: OrdersDoc | null }> = ({ doc, mode, tools, onPick, onBar, orders = null }) => {
   const { ref, width } = useWidth();
   const box = useRef<HTMLDivElement>(null);
   const seen = useRef<{ from: number | null; level: number | null; key: string }>({ from: null, level: null, key: "" });
   const [zoomed, setZoomed] = useSetting<number | null>(`footprint.${mode}`, null);
   const { bars, price_step: step } = doc;
-  const priceWidth = width < 700 ? 58 : 74, most = Math.max(1, Math.min(14, Math.floor((width - priceWidth) / (mode === "bid-ask" ? 82 : 46))));
-  const columns = Math.min(zoomed ?? most, most), cell = Math.floor((width - priceWidth) / columns);
+  const priceWidth = width < 700 ? 58 : 74, bookWidth = tools.carnet ? width < 700 ? 56 : 84 : 0, sides = priceWidth + bookWidth;
+  const most = Math.max(1, Math.min(14, Math.floor((width - sides) / (mode === "bid-ask" ? 82 : 46))));
+  const columns = Math.min(zoomed ?? most, most), cell = Math.floor((width - sides) / columns);
+  const book = new Map(tools.carnet && orders && Math.abs(orders.price_step / step - 1) < 1e-6 ? orders.rows.map(row => [row[0], row]) : []);
   const marks = useMemo(() => marksOf(doc, tools), [doc, tools]);
   const levels = bars.flatMap(bar => bar.levels.map(item => item[0]));
   const high = Math.max(...levels), low = Math.min(...levels);
@@ -92,22 +103,24 @@ export const FootTable: React.FC<{ doc: FootDoc; mode: string; tools: Record<Too
     const found = seen.current.from === null ? -1 : bars.findIndex(bar => bar.at === seen.current.from);
     const index = found < 0 ? bars.length - 1 : found;
     const level = seen.current.level ?? (lastPriced ? Math.floor(lastPriced.c! / step + 1e-9) : high);
-    node.scrollLeft = (index + 1) * cell - (node.clientWidth - priceWidth);
+    node.scrollLeft = (index + 1) * cell - (node.clientWidth - sides);
     node.scrollTop = (high - level + 0.5) * ROW - (node.clientHeight - 30 - 6 * 22) / 2;
-  }, [key, doc.end_ms, cell, high]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, doc.end_ms, cell, high, sides]); // eslint-disable-line react-hooks/exhaustive-deps
   const onScroll = () => {
     const node = box.current;
     if (!node || seen.current.key !== key) return;
-    const index = Math.round((node.scrollLeft + node.clientWidth - priceWidth) / cell) - 1;
+    const index = Math.round((node.scrollLeft + node.clientWidth - sides) / cell) - 1;
     seen.current.from = index >= bars.length - 1 ? null : bars[Math.max(0, index)].at;
     seen.current.level = Math.round(high + 0.5 - (node.scrollTop + (node.clientHeight - 30 - 6 * 22) / 2) / ROW);
   };
   const divergent = new Map(tools.divergence ? doc.readings.divergence.map(item => [item.bar, item.delta]) : []);
   const amount = (value: number | null) => value === null ? "—" : millions ? num(value / 1e6, 1) : num(value / 1e3, 0);
+  const signed = (value: number | null) => value === null ? "—" : <span data-way={value > 0 ? "up" : value < 0 ? "down" : undefined}>{amount(value)}</span>;
   const foot: [string, (bar: FootBar) => React.ReactNode][] = [
-    ["Delta", bar => <span data-way={bar.delta >= 0 ? "up" : "down"}>{amount(bar.delta)}</span>], ["Max", bar => amount(bar.max)], ["Min", bar => amount(bar.min)],
-    ["CVD", bar => <span data-way={bar.cvd >= 0 ? "up" : "down"}>{amount(bar.cvd)}</span>], ["Volume", bar => amount(bar.buy + bar.sell)],
-    ["ΔOI", bar => bar.oi_delta === null ? "—" : <span data-way={bar.oi_delta >= 0 ? "up" : "down"}>{amount(bar.oi_delta)}</span>]];
+    ["Delta", bar => signed(bar.delta)], ["Max", bar => amount(bar.max)], ["Min", bar => amount(bar.min)],
+    ["CVD", bar => signed(bar.cvd)], ["Volume", bar => amount(bar.buy === null || bar.sell === null ? null : bar.buy + bar.sell)],
+    ["ΔOI", bar => signed(bar.oi_delta)]];
+  const mostOrders = Math.max(1, ...[...book].filter(([y]) => y >= low && y <= high).map(([, row]) => Math.max(row[1], row[2])));
   const rows = Number.isFinite(high) ? Array.from({ length: high - low + 1 }, (_, i) => high - i) : [];
   return <div ref={ref}>
     <div className="fp-zoom"><button type="button" className="mk-tool" aria-label="Moins de bougies" disabled={columns <= 1} onClick={() => setZoomed(columns - 1)}>−</button>
@@ -115,19 +128,19 @@ export const FootTable: React.FC<{ doc: FootDoc; mode: string; tools: Record<Too
       <small>{millions ? "millions $" : "milliers $"}</small></div>
     {!rows.length ? <p className="mk-state">Aucune transaction lue sur cette période.</p> :
     <div className="fp-box mk-invert" ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label="Footprint : ventes et achats par prix, bougie par bougie">
-      <table data-mode={mode} style={{ width: priceWidth + cell * bars.length }}>
-        <colgroup><col style={{ width: priceWidth }} />{bars.map(bar => <col key={bar.at} style={{ width: cell }} />)}</colgroup>
+      <table data-mode={mode} style={{ width: sides + cell * bars.length }}>
+        <colgroup><col style={{ width: priceWidth }} />{bars.map(bar => <col key={bar.at} style={{ width: cell }} />)}{bookWidth > 0 && <col style={{ width: bookWidth }} />}</colgroup>
         <thead><tr><th scope="col">$</th>{bars.map((bar, i) => <th scope="col" key={bar.at}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{stamp(bar.at, doc.served_ms)}
-          {divergent.has(i) && <em className="fp-d" title="Divergence">D</em>}{bar.gaps.length > 0 && <em className="fp-gap" title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>)}</tr></thead>
+          {divergent.has(i) && <em className="fp-d" title="Divergence">D</em>}{bar.gaps.length > 0 && <em className="fp-gap" title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>)}{bookWidth > 0 && <th scope="col" className="fp-book">Carnet</th>}</tr></thead>
         <tbody>{rows.map(y => { const area = doc.area, tag = tools.profile && area ? y === area.poc ? "poc" : y === area.vah ? "vah" : y === area.val ? "val" : undefined : undefined;
           return <tr key={y}><th scope="row" data-area={tag}>{tools.profile && <i style={{ width: `${88 * (volumes.get(y) ?? 0) / most_volume}%` }} />}<span>{px(y * step, step)}</span></th>
-            {bars.map((bar, i) => <Cell key={bar.at} doc={doc} bar={bar} y={y} mark={marks.get(`${i}|${y}`)} mode={mode} millions={millions} vwap={tools.vwap} onPick={() => onPick(bar, y)} />)}</tr>; })}</tbody>
-        <tfoot>{foot.map(([name, value], i) => <tr key={name} style={{ "--b": foot.length - 1 - i } as React.CSSProperties}><th scope="row">{name}</th>{bars.map(bar => <td key={bar.at}>{value(bar)}</td>)}</tr>)}</tfoot>
+            {bars.map((bar, i) => <Cell key={bar.at} doc={doc} bar={bar} y={y} mark={marks.get(`${i}|${y}`)} mode={mode} millions={millions} vwap={tools.vwap} onPick={() => onPick(bar, y)} />)}{bookWidth > 0 && <BookCell row={book.get(y)} most={mostOrders} />}</tr>; })}</tbody>
+        <tfoot>{foot.map(([name, value], i) => <tr key={name} style={{ "--b": foot.length - 1 - i } as React.CSSProperties}><th scope="row">{name}</th>{bars.map(bar => <td key={bar.at}>{value(bar)}</td>)}{bookWidth > 0 && <td className="fp-book" />}</tr>)}</tfoot>
       </table></div>}
   </div>;
 };
 
-const WHY: Record<string, string> = { unfinished: "enchère inachevée", naked_poc: "POC non revisité", zone: "zone empilée" };
+const WHY: Record<string, string> = { wall: "mur du carnet", liquidation: "liquidations d’adresses", unfinished: "enchère inachevée", naked_poc: "POC non revisité", zone: "zone empilée" };
 const Near: React.FC<{ item: Landmark | null; step: number; arrow: string }> = ({ item, step, arrow }) =>
   <p>{arrow} {item ? <><b>{px(item.level * step, step)}</b> ({item.distance_pct > 0 ? "+" : ""}{num(item.distance_pct, 2)} %)<small>{item.why.map(name => WHY[name]).join(" + ")}</small></> : <small>aucun repère</small>}</p>;
 
@@ -137,20 +150,20 @@ const Strip: React.FC<{ doc: FootDoc }> = ({ doc }) => {
   const where = !area || last === null ? "—" : last >= (area.vah + 1) * step ? "Au-dessus de la zone" : last < area.val * step ? "Sous la zone" : "Dans la zone";
   return <div className="mk-strip">
     <Block title="Zone de valeur"><b>{where}</b>{area && <p>{px(area.val * step, step)} – {px((area.vah + 1) * step, step)}<small>70 % du volume · POC {px(area.poc * step, step)}</small></p>}</Block>
-    <Block title="Positions ouvertes">{known.length ? <><b><Amount value={oi} unit=" $" /></b><p><small>{known.length} dernières bougies · {names(doc.oi_sources)}</small></p></> : <p><small>{doc.step_ms < 300_000 ? "Un relevé toutes les 5 min : choisis 5 min ou plus." : "Pas encore assez de relevés."}</small></p>}</Block>
+    <Block title="Positions ouvertes">{known.length ? <><b><Amount value={oi} unit=" $" /></b><p><small>{known.length > 1 ? `${known.length} dernières bougies` : "dernière bougie"} · {names(doc.oi_sources)}</small></p></> : <p><small>{doc.step_ms < 300_000 ? "Un relevé toutes les 5 min : choisis 5 min ou plus." : "Pas encore assez de relevés."}</small></p>}</Block>
     <Block title="Repères proches"><Near item={doc.landmarks.above} step={step} arrow="↑" /><Near item={doc.landmarks.below} step={step} arrow="↓" /></Block>
     <Block title="Lectures"><p>Zones <b>{readings.zones.length}</b> · Absorptions <b>{readings.absorption.length}</b></p><p>Enchères <b>{readings.unfinished.length}</b> · Divergences <b>{readings.divergence.length}</b></p></Block>
   </div>;
 };
 
 const Cumulative: React.FC<{ doc: FootDoc }> = ({ doc }) => {
-  const { ref, width } = useWidth(), H = 120, values = doc.bars.map(bar => bar.cvd), low = Math.min(0, ...values), high = Math.max(0, ...values);
+  const { ref, width } = useWidth(), H = 120, values = doc.bars.map(bar => bar.cvd), known = values.filter((value): value is number => value !== null), low = Math.min(0, ...known), high = Math.max(0, ...known);
   const x = (i: number) => (i + 0.5) * width / values.length, y = (value: number) => 6 + (high - value) / (high - low || 1) * (H - 12);
   const day = (i: number) => Math.floor(doc.bars[i].at / 86_400_000);
-  const path = values.map((value, i) => `${i && day(i) === day(i - 1) ? "L" : "M"}${x(i).toFixed(1)} ${y(value).toFixed(1)}`).join("");
+  const path = values.map((value, i) => value === null ? "" : `${i && values[i - 1] !== null && day(i) === day(i - 1) ? "L" : "M"}${x(i).toFixed(1)} ${y(value).toFixed(1)}`).join("");
   return <Block title="Delta cumulé" note="Achats moins ventes, remis à zéro à minuit UTC.">
     <div ref={ref} className="mk-invert mk-plot"><svg width={width} height={H} role="img" aria-label="Delta cumulé"><path d={`M0 ${y(0)}H${width}`} className="mk-grid" /><path d={path} fill="none" stroke="var(--mk-accent)" strokeWidth="2.2" strokeLinejoin="round" /></svg></div>
-    <div className="mk-axis-row"><small>{stamp(doc.bars[0].at, doc.served_ms)}</small><Amount value={values[values.length - 1]} unit=" $" /><small>{stamp(doc.end_ms, doc.served_ms)} UTC</small></div>
+    <div className="mk-axis-row"><small>{stamp(doc.bars[0].at, doc.served_ms)}</small>{known.length ? <Amount value={known[known.length - 1]} unit=" $" /> : <b>—</b>}<small>{stamp(doc.end_ms, doc.served_ms)} UTC</small></div>
     {doc.day.gaps.length > 0 && <p className="mk-gap" role="note">Depuis minuit, lecture incomplète : {names(doc.day.gaps)}. Le cumul part des transactions lues.</p>}</Block>;
 };
 
@@ -160,8 +173,8 @@ const Signals: React.FC<{ doc: FootDoc }> = ({ doc }) => {
   const { bars, readings: read, price_step: step, area } = doc, last = bars[bars.length - 1];
   const at = (bar: number) => stamp(bars[bar].at, doc.served_ms), price = (level: number) => px(level * step, step), recent = <T,>(list: T[], text: (item: T) => string) => list.length ? list.slice(-3).map(text).join(", ") : "Aucune";
   const lines: [string, string, React.ReactNode][] = [
-    ["Delta de la bougie", "achats agressifs moins ventes agressives", <Amount value={last.delta} unit=" $" />],
-    ["Delta cumulé", "somme des deltas depuis minuit UTC", <Amount value={last.cvd} unit=" $" />],
+    ["Delta de la bougie", "achats agressifs moins ventes agressives", last.delta === null ? "—" : <Amount value={last.delta} unit=" $" />],
+    ["Delta cumulé", "somme des deltas depuis minuit UTC", last.cvd === null ? "—" : <Amount value={last.cvd} unit=" $" />],
     ["VWAP de séance", "prix moyen pondéré depuis minuit UTC", last.vwap === null ? "—" : `${px(last.vwap, step)} ± ${px(last.sigma, step)}`],
     ["Zone de valeur", `70 % du volume des ${bars.length} bougies`, area ? `${price(area.val)} – ${price(area.vah + 1)}` : "—"],
     ["Zones empilées", `au moins 3 déséquilibres ×${nativeDecimal(String(doc.ratio))} de suite`, recent(read.zones, z => `${z.side === "buy" ? "achats" : "ventes"} ${price(z.low)} – ${price(z.high + 1)}`)],
@@ -187,6 +200,7 @@ const Main: React.FC<{ doc: FootDoc; scope: Scope; ratio: number; setRatio: (rat
   const [trades, setTrades] = useState<number | null>(null);
   const [help, setHelp] = useState(false);
   const bar = picked && doc.bars.find(item => item.at === picked.at && item.levels.some(level => level[0] === picked.level));
+  const orders = useTape("orders", tools.carnet ? { symbol: scope.symbol, source: scope.source, step: doc.group } : null);
   const partial = [...new Set(doc.bars.slice(-12).flatMap(item => item.gaps))];
   return <>
     <details className="mk-tools"><summary>Outils</summary>
@@ -194,7 +208,7 @@ const Main: React.FC<{ doc: FootDoc; scope: Scope; ratio: number; setRatio: (rat
         <button type="button" className="mk-chip" aria-expanded={help} onClick={() => setHelp(!help)}>Règles ?</button></div>
       <Segments label="Déséquilibre minimal" value={String(ratio)} options={[["1.5", "×1,5"], ["2", "×2"], ["3", "×3"], ["4", "×4"]]} onChange={value => setRatio(Number(value))} />
       {help && <ul className="mk-rules">{TOOLS.map(([key, name, rule]) => <li key={key}><b>{name}</b> : {rule}</li>)}<li>Ces lectures décrivent le passé. Aucune ne prédit le prix.</li></ul>}</details>
-    <FootTable doc={doc} mode={scope.view} tools={tools} onPick={(item, level) => { setTrades(null); setPicked({ at: item.at, level }); }} onBar={item => { setPicked(null); setTrades(item.at); }} />
+    <FootTable doc={doc} orders={orders.kind === "ready" ? orders.doc : null} mode={scope.view} tools={tools} onPick={(item, level) => { setTrades(null); setPicked({ at: item.at, level }); }} onBar={item => { setPicked(null); setTrades(item.at); }} />
     {bar && picked && <Detail doc={doc} bar={bar} y={picked.level} onClose={() => setPicked(null)} onTrades={() => { setTrades(bar.at); setPicked(null); }} />}
     {trades !== null && <CandleTrades scope={scope} from={trades} to={trades + doc.step_ms} onClose={() => setTrades(null)} />}
     <p className="mk-note mk-pad">{{ "bid-ask": "Ventes à gauche, achats à droite.", delta: "Achats moins ventes, par prix.", clusters: "Volume total, par prix." }[scope.view]} Cadre : déséquilibre. Trait bleu : prix le plus échangé. Bougie de {VENUE_LABEL[doc.reference]}, volumes de {doc.sources.length > 1 ? `${doc.sources.length} exchanges` : names(doc.sources)}. Touche une case ou une heure pour le détail.</p>
@@ -202,7 +216,7 @@ const Main: React.FC<{ doc: FootDoc; scope: Scope; ratio: number; setRatio: (rat
     <Strip doc={doc} />
     <ProfilePanel scope={scope} />
     <Cumulative doc={doc} />
-    <Block title="Carnet d’ordres"><p className="mk-missing">Pas encore branché. Il arrivera dans la prochaine livraison.</p></Block>
+    <OrderBook symbol={scope.symbol} source={scope.source} />
   </>;
 };
 
