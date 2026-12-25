@@ -214,10 +214,11 @@ class TestLMIEngine:
             if r:
                 pf = r
         assert pf is not None
-        # liquidite neutre (pas d'orderbook) mais flow/resistance/state presents
+        # Sans carnet la liquidite est indisponible : ni zero, ni classement.
         assert pf.flow.buy_volume_usd > 0
-        assert pf.liquidity.bid_consumed_usd == 0.0
-        assert pf.state in MarketStateLabel
+        assert pf.liquidity is None
+        assert pf.state is None
+        assert pf.state_confidence is None
 
     def test_full_pipeline(self):
         engine = LMIEngine(

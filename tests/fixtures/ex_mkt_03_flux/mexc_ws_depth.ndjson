@@ -1,0 +1,6 @@
+{"symbol":"BTC_USDT","data":{"cts":1799999999999,"asks":[],"bids":[[100,999,1]],"end":100,"begin":99,"version":100},"channel":"push.depth","ts":1800000000004}
+{"symbol":"BTC_USDT","data":{"cts":1800000000010,"asks":[],"bids":[[100,8,1]],"end":103,"begin":101,"version":103},"channel":"push.depth","ts":1800000000015}
+{"symbol":"BTC_USDT","data":{"cts":1800000000020,"asks":[[101,0,0]],"bids":[],"end":104,"begin":104,"version":104},"channel":"push.depth","ts":1800000000025}
+{"symbol":"BTC_USDT","data":{"cts":1800000000020,"asks":[[101,0,0]],"bids":[],"end":104,"begin":104,"version":104},"channel":"push.depth","ts":1800000000025}
+{"symbol":"BTC_USDT","data":{"cts":1800000000030,"asks":[],"bids":[[97,11,2]],"end":106,"begin":105,"version":106},"channel":"push.depth","ts":1800000000035}
+{"symbol":"BTC_USDT","data":{"cts":1800000000050,"asks":[],"bids":[[96,5,1]],"end":110,"begin":109,"version":110},"channel":"push.depth","ts":1800000000055}

@@ -145,7 +145,7 @@ class TestNormalizedOrderBook:
         assert empty_book.mid_price is None
         assert empty_book.spread is None
         assert empty_book.spread_bps is None
-        assert empty_book.imbalance(5) == 0.0
+        assert empty_book.imbalance(5) is None  # absent, pas equilibre
         assert empty_book.bid_depth(5) == 0.0
         assert empty_book.ask_depth(5) == 0.0
 
@@ -285,7 +285,7 @@ class TestOrderbookMetrics:
         assert imbalance(book_bid_heavy, 3) > 0
 
     def test_imbalance_empty_book(self, empty_book):
-        assert imbalance(empty_book, 5) == 0.0
+        assert imbalance(empty_book, 5) is None
 
     def test_weighted_mid_balanced(self, book_balanced):
         wm = weighted_mid(book_balanced, 3)
@@ -333,7 +333,7 @@ class TestOrderbookMetrics:
 
     def test_book_pressure_empty(self, empty_book):
         pr = book_pressure(empty_book)
-        assert pr["imbalance"] == 0.0
+        assert pr["imbalance"] is None
 
     def test_skew_balanced(self, book_balanced):
         assert skew(book_balanced, 3) == pytest.approx(1.0, rel=0.05)
@@ -419,25 +419,31 @@ class TestAbsorptionTracker:
         tracker = AbsorptionTracker(
             window_ms=5000, min_volume_usd=10.0, max_price_move_bps=50.0
         )
+        # 0 a 14 900 ms : fenetres [0, 5000) et [5000, 10000) closes, la
+        # troisieme reste ouverte faute de transaction posterieure.
         trades = [
-            NormalizedTrade("b", "X", i * 100, 100.0, 1.0, "buy") for i in range(20)
+            NormalizedTrade("b", "X", i * 100, 100.0, 1.0, "buy") for i in range(150)
         ]
-        events = [tracker.update(t) for t in trades if tracker.update(t) is not None]
-        # Avec seuil bas, au moins un event doit etre detecte sur 20 trades
-        # (on appelle update deux fois par trade dans ce test donc on re-teste proprement)
+        events = [e for e in map(tracker.update, trades) if e is not None]
+        assert [(e.start_ms, e.detected_at_ms) for e in events] == [
+            (0, 5000),
+            (5000, 10_000),
+        ]
+        assert [e.volume_absorbed for e in events] == [5000.0, 5000.0]
 
     def test_absorption_score_positive(self):
         tracker = AbsorptionTracker(
             window_ms=3000, min_volume_usd=100.0, max_price_move_bps=10.0
         )
         trades = [
-            NormalizedTrade("b", "X", i * 100, 100.0, 10.0, "buy") for i in range(20)
+            NormalizedTrade("b", "X", i * 100, 100.0, 10.0, "buy") for i in range(40)
         ]
         events = []
         for t in trades:
             ev = tracker.update(t)
             if ev:
                 events.append(ev)
+        assert len(events) == 1
         for ev in events:
             assert ev.absorption_score > 0
 
@@ -512,9 +518,12 @@ class TestPersistenceTracker:
                 asks=[(101.0, 1.0)],
             )
         )
-        # Selon le max_gap_ms=0, les murs de book_with_wall doivent fermer
-        # (ts=100000 - ts_last=1000 > max_gap_ms=0)
-        assert isinstance(closed, list)
+        # Le mur ferme (absent depuis plus de max_gap_ms), sans cause affirmee :
+        # rien n'atteste la continuite de ces carnets.
+        assert len(closed) >= 1
+        assert {w.fate for w in closed} == {"undetermined"}
+        assert {w.reason for w in closed} == {"CONTINUITY_NOT_ATTESTED"}
+        assert tracker.active_wall_count == 0
 
     def test_wall_lifecycle_fields(self):
         lifecycle = WallLifecycle(
@@ -620,6 +629,9 @@ class TestReplayEngine:
             list(engine.replay())
             assert engine.stats.total_events == 1
             assert engine.stats.trade_count == 1
+            # Trois lignes lues, trois sorts : aucune ne disparait.
+            assert engine.stats.lines == 3
+            assert engine.stats.fates == {"ACCEPTED": 1, "INVALID_JSON": 2}
         finally:
             os.unlink(fname)
 

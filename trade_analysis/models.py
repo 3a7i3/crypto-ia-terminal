@@ -16,6 +16,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Optional
+
+# Version du contrat LMI. 2 : sens inconnu separe, liquidite absente = null,
+# etat null quand les donnees ne permettent pas de classer. Les valeurs de la
+# version 1 reposaient sur des increments pris pour des carnets : elles ne se
+# comparent pas a celles de la version 2.
+LMI_CONTRACT = "lmi/2"
 
 
 class MarketStateLabel(Enum):
@@ -35,6 +42,10 @@ class MarketStateLabel(Enum):
     VACUUM_DOWN = "vacuum_down"
     CONFLICT = "conflict"
     QUIET = "quiet"
+
+
+def _round(value: Optional[float], digits: int) -> Optional[float]:
+    return None if value is None else round(value, digits)
 
 
 @dataclass
@@ -57,15 +68,22 @@ class AggressiveFlow:
     buy_acceleration: float
     sell_acceleration: float
 
-    dominant_side: str
-    pressure_ratio: float
+    dominant_side: str  # "buy" | "sell" | "neutral" | "unknown"
+    pressure_ratio: Optional[float]  # None si une part du volume est sans sens
+
+    unknown_volume_usd: float = 0.0
+    unknown_count: int = 0
+    pressure_ratio_min: Optional[float] = None
+    pressure_ratio_max: Optional[float] = None
 
     @property
     def total_volume_usd(self) -> float:
-        return self.buy_volume_usd + self.sell_volume_usd
+        return self.buy_volume_usd + self.sell_volume_usd + self.unknown_volume_usd
 
     @property
-    def net_flow_usd(self) -> float:
+    def net_flow_usd(self) -> Optional[float]:
+        if self.unknown_volume_usd:
+            return None
         return self.buy_volume_usd - self.sell_volume_usd
 
     def as_dict(self) -> dict:
@@ -83,7 +101,11 @@ class AggressiveFlow:
             "buy_acceleration": round(self.buy_acceleration, 4),
             "sell_acceleration": round(self.sell_acceleration, 4),
             "dominant_side": self.dominant_side,
-            "pressure_ratio": round(self.pressure_ratio, 4),
+            "pressure_ratio": _round(self.pressure_ratio, 4),
+            "unknown_volume_usd": round(self.unknown_volume_usd, 2),
+            "unknown_count": self.unknown_count,
+            "pressure_ratio_min": _round(self.pressure_ratio_min, 4),
+            "pressure_ratio_max": _round(self.pressure_ratio_max, 4),
         }
 
 
@@ -101,13 +123,36 @@ class LiquidityDynamics:
     bid_consumed_usd: float
     ask_consumed_usd: float
 
-    cancellation_rate_bid: float
-    cancellation_rate_ask: float
+    cancellation_rate_bid: Optional[float]  # None si non determinable
+    cancellation_rate_ask: Optional[float]
 
     net_liquidity_change_usd: float
+    unknown_consumed_usd: float = 0.0  # executions dont le cote est inconnu
+
+    # Les deux carnets compares : meme marche, meme session, meme epoque.
+    identity: tuple = ()
+    epoch: int = 0
+    version: Optional[int] = None
+    previous_version: Optional[int] = None
+    previous_timestamp_ms: Optional[int] = None
+    # Instant ou la mesure etait calculable : reception du dernier des elements
+    # utilises. None si une reception est inconnue.
+    available_ms: Optional[int] = None
+    conversion: str = ""  # la moins sure des deux conversions
+    doubts: tuple[str, ...] = ()  # carnets compares et transactions deduites
+    # Une transaction comptee depuis aurait du y etre retranchee. Les montants ne
+    # sont pas refaits : c'est la publication qui le dit, dans son verdict.
+    incomplete: bool = False
 
     def as_dict(self) -> dict:
         return {
+            "version": self.version,
+            "previous_version": self.previous_version,
+            "previous_timestamp_ms": self.previous_timestamp_ms,
+            "epoch": self.epoch,
+            "available_ms": self.available_ms,
+            "conversion": self.conversion or "UNKNOWN",
+            "doubts": list(self.doubts),
             "timestamp_ms": self.timestamp_ms,
             "bid_added_usd": round(self.bid_added_usd, 2),
             "bid_removed_usd": round(self.bid_removed_usd, 2),
@@ -115,9 +160,10 @@ class LiquidityDynamics:
             "ask_removed_usd": round(self.ask_removed_usd, 2),
             "bid_consumed_usd": round(self.bid_consumed_usd, 2),
             "ask_consumed_usd": round(self.ask_consumed_usd, 2),
-            "cancellation_rate_bid": round(self.cancellation_rate_bid, 4),
-            "cancellation_rate_ask": round(self.cancellation_rate_ask, 4),
+            "cancellation_rate_bid": _round(self.cancellation_rate_bid, 4),
+            "cancellation_rate_ask": _round(self.cancellation_rate_ask, 4),
             "net_liquidity_change_usd": round(self.net_liquidity_change_usd, 2),
+            "unknown_consumed_usd": round(self.unknown_consumed_usd, 2),
         }
 
 
@@ -155,23 +201,36 @@ class PressureField:
     price_change_bps: float
 
     flow: AggressiveFlow
-    liquidity: LiquidityDynamics
+    liquidity: Optional[LiquidityDynamics]  # None = indisponible, jamais 0
     resistance: MarketResistance
 
-    state: MarketStateLabel
-    state_confidence: float
+    state: Optional[MarketStateLabel]  # None = non determinable
+    state_confidence: Optional[float]
     state_components: dict = field(default_factory=dict)
+
+    # "CURRENT", "FALLBACK" (un carnet plus recent existe, mais il est posterieur
+    # a la transaction) ou "UNAVAILABLE", avec l'age de la mesure ou le motif.
+    liquidity_status: str = ""
+    liquidity_reason: str = ""
+    liquidity_age_ms: Optional[int] = None
+    # Structure, conversion, causalite et qualification, separees.
+    assessment: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
+            "contract": LMI_CONTRACT,
             "timestamp_ms": self.timestamp_ms,
             "symbol": self.symbol,
             "price": self.price,
             "price_change_bps": round(self.price_change_bps, 4),
             "flow": self.flow.as_dict(),
-            "liquidity": self.liquidity.as_dict(),
+            "liquidity": self.liquidity.as_dict() if self.liquidity else None,
+            "liquidity_status": self.liquidity_status,
+            "liquidity_reason": self.liquidity_reason,
+            "liquidity_age_ms": self.liquidity_age_ms,
+            "assessment": self.assessment,
             "resistance": self.resistance.as_dict(),
-            "state": self.state.value,
-            "state_confidence": round(self.state_confidence, 4),
+            "state": self.state.value if self.state else None,
+            "state_confidence": _round(self.state_confidence, 4),
             "state_components": self.state_components,
         }
