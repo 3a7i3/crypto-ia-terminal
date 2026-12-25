@@ -27,8 +27,9 @@ export const AppFrame: React.FC = () => {
       (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
         pathname.endsWith("/decisions") || pathname.endsWith("/finance") || pathname.endsWith("/advisor-archive"))),
   );
-  // EX-MKT-04 : Marché prend tout l'écran avec son propre en-tête ; les autres pages gardent ce cadre.
-  if (isMarketScreen(pathname)) return <MarketFrame><Outlet /></MarketFrame>;
+  // Scanner Radar et Microstructure : même cadre que les autres pages, avec leurs onglets. Ils ne lisent que leurs
+  // propres sources : le bandeau d'écarts Kraken / MEXC n'y est pas monté.
+  const market = isMarketScreen(pathname);
   return (
     <div
       className="app-frame operator-shell"
@@ -90,9 +91,9 @@ export const AppFrame: React.FC = () => {
         </nav>
       </aside>
       <main className="app-content" id="app-content" tabIndex={-1}>
-        <Outlet />
+        {market ? <MarketFrame><Outlet /></MarketFrame> : <Outlet />}
       </main>
-      {import.meta.env.MODE !== "test" && pathname !== HOME_PATH && <GapTickerBar />}
+      {import.meta.env.MODE !== "test" && pathname !== HOME_PATH && !market && <GapTickerBar />}
     </div>
   );
 };

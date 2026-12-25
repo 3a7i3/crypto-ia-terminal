@@ -18,7 +18,7 @@ const Missing: React.FC<{ title: string; reason: string }> = ({ title, reason })
 
 const Panels: React.FC<{ doc: MicroDoc; demo: boolean }> = ({ doc, demo }) => {
   const flow = value(doc.flow), zones = value(doc.zones);
-  return <>
+  return <><div className="mk-panels">
     {flow ? <section className="mk-block" aria-label={`Flux exécuté sur ${flow.minutes} minutes`}>
       <header><h3>Flux exécuté · {flow.minutes} min</h3><b>{shortAmount(flow.total_usdt)} USDT</b></header>
       <div className="mk-flow" aria-hidden="true">
@@ -34,6 +34,7 @@ const Panels: React.FC<{ doc: MicroDoc; demo: boolean }> = ({ doc, demo }) => {
       <ul className="mk-zones">{zones.rows.map(z => <li key={z.low}><span>{nativeDecimal(String(z.low))} – {nativeDecimal(String(z.high))}</span><span>{shortAmount(z.volume_usdt)} USDT</span></li>)}</ul>
     </section> : <Missing title="Zones de fort volume · 1 h" reason={doc.zones.ok ? "" : doc.zones.reason} />}
     {!demo && !doc.largeTrades.ok && <Missing title="Grosses transactions" reason={doc.largeTrades.reason} />}
+    </div>
     <p className="mk-info mk-micro-info"><Icon name="info" size={16} />Volumes exécutés{demo ? " · Données simulées" : ""}</p>
   </>;
 };

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "../App";
 import { DemoContext } from "../components/DemoContext";
 import { DemoCharts } from "./DemoCharts";
+import "../appearance.css";
 import "./demo.css";
 import { MarketSourcesContext } from "../market/sources";
 import { demoSources } from "./marketDemo";
