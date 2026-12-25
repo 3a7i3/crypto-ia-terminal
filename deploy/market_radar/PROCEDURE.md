@@ -18,6 +18,9 @@ commit) et `DIST_SHA256SUMS`.
 - Après `profondeur.sh --rollback`, elle reste à 503. Pour retrouver l'ancien écran, lancer ensuite `bascule.sh --rollback`.
 - Pour tout retirer : étape 3, puis 2, puis 1.
 - Les bougies vivent en mémoire (`/run`). Après un redémarrage du serveur, elles reviennent à la première passe.
+- Les relevés de positions ouvertes (`/var/lib/cat-market-radar/contexte`, 30 jours) ne se rattrapent pas : MEXC n'en
+  publie pas d'historique connu. Une mise à jour ou un retour arrière les garde.
+- Une mise à jour lance l'étape 1 puis l'étape 2. L'étape 2 s'arrête si le collecteur ne publie pas encore le contexte.
 - Le classement et les anciennes versions restent sur le disque. Rien n'est effacé par un retour arrière.
 
 ## Surveillance

@@ -14,6 +14,7 @@ API=crypto-operator-api.service; WEB=crypto-operator-web.service; SOCK=/run/cat-
 ACCOUNT=lecanada26; RELEASES=/home/$ACCOUNT/crypto-install/releases; WEB_RELEASES=/opt/cat-app/releases
 RUNTIME_FE=$WEB_RELEASES/CAT-FOOTPRINT-FINANCE-V6-RC1/frontend
 RADAR=/var/lib/cat-market-radar/radar.json; BARS=/run/cat-market-radar/bougies
+CONTEXT=/var/lib/cat-market-radar/contexte/contexte.json
 ETC=/etc/systemd/system; ENV_CONF=$ETC/$API.d/42-market-radar.conf
 BACKUPS=/var/backups/cat-market-radar; LAST=$BACKUPS/derniere
 BASE=http://127.0.0.1:8090
@@ -58,7 +59,7 @@ prev_api=$(dir_of "$REL_API"); prev_dist=$(dist_of "$REL_WEB")
 [[ $prev_api != "$api_dir" ]] || fail "Ce commit est déjà servi."
 [[ $(systemctl show "$API" -p WorkingDirectory --value) == "$prev_api" ]] || fail "L'API ne suit pas $REL_API."
 serves "$(sha_of "$prev_dist/index.html")" || fail "La page servie n'est pas celle de $prev_dist."
-[[ -n $(find "$RADAR" -mmin -30 2>/dev/null) && -d $BARS ]] || fail "Collecteur du Marché absent ou en retard : install.sh d'abord."
+[[ -n $(find "$RADAR" -mmin -30 2>/dev/null) && -d $BARS && -f $CONTEXT ]] || fail "Collecteur du Marché absent ou en retard : install.sh d'abord."
 
 work=$(mktemp -d); trap 'rm -rf -- "${work:?}"' EXIT
 if [[ ! -d $api_dir ]]; then
@@ -101,7 +102,8 @@ recover() {
 }
 trap recover ERR INT TERM
 put() { local t; t=$(mktemp "$1.XXXXXX"); printf '%s\n' "${@:2}" > "$t"; chmod 0644 "$t"; mv -f -- "$t" "$1"; }
-put "$ENV_CONF" "[Service]" "Environment=OPERATOR_SCANNER_RADAR_PATH=$RADAR" "Environment=OPERATOR_MARKET_CANDLES_DIR=$BARS"
+put "$ENV_CONF" "[Service]" "Environment=OPERATOR_SCANNER_RADAR_PATH=$RADAR" "Environment=OPERATOR_MARKET_CANDLES_DIR=$BARS" \
+  "Environment=OPERATOR_MARKET_CONTEXT_PATH=$CONTEXT"
 put "$REL_API" "# CAT MAIN $s12" "[Service]" "WorkingDirectory=$api_dir" "BindReadOnlyPaths=$api_dir"
 put "$REL_WEB" "# CAT MAIN $s12" "[Service]" "BindReadOnlyPaths=" "BindReadOnlyPaths=$web_rel/dist:$RUNTIME_FE/dist:rbind" \
   "BindReadOnlyPaths=$web_rel/server/web01_local_frontend_server.mjs:$RUNTIME_FE/scripts/web01_local_frontend_server.mjs:rbind"
@@ -112,6 +114,7 @@ step="démarrage de l'API"; systemctl restart "$API"; wait_ok healthy
 answers() { [[ $(code "$1") == 200 ]]; }
 for r in "${alive[@]}"; do step="route $r"; wait_ok answers "$r"; done
 step="classement du Scanner"; answers /api/operator/v1/market/scanner-radar
+step="positions et historique"; answers /api/operator/v1/market/context
 symbol=$(find "$BARS" -name '*_USDT.json' -printf '%f\n' | sort | head -1); symbol=${symbol%.json}
 step="bougies de $symbol"; answers "/api/operator/v1/market/candles?symbol=$symbol&interval=5m"
 step="lecture seule"; [[ $(code /api/operator/v1/market/scanner-radar POST) == 405 ]]

@@ -11,12 +11,13 @@ fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 REPO=https://github.com/3a7i3/crypto-ia-terminal.git
 N=cat-market-radar; ACCOUNT=cat-market; OPT=/opt/$N; ETC=/etc/systemd/system
-OUT=/var/lib/$N/radar.json; BARS=/run/$N/bougies
+OUT=/var/lib/$N/radar.json; BARS=/run/$N/bougies; CONTEXT=/var/lib/$N/contexte
 status() {
   systemctl show "$N.service" -p Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp
   echo "minuterie : $(systemctl is-active "$N.timer" || true)"
   echo "code : $(readlink "$OPT/current" || echo aucun)"
   [[ ! -f $OUT ]] || echo "classement : $(stat -c '%s o, écrit à %y' "$OUT")"
+  [[ ! -d $CONTEXT/quarts ]] || echo "relevés : $(find "$CONTEXT/quarts" -name '*.json' | wc -l) quarts d'heure gardés"
   [[ ! -d $BARS ]] || echo "bougies : $(find "$BARS" -name '*.json' | wc -l) fichiers"
 }
 case ${1:-} in
@@ -85,9 +86,10 @@ echo "Première passe réelle, cinq minutes au plus…"
 start=$(date +%s)
 systemctl start "$N.service" || { journalctl -u "$N.service" -n 15 --no-pager -o cat >&2; fail "Première passe en échec."; }
 # Le lecteur de l'API valide lui-même le fichier : même contrat, et lisible par son compte.
-runuser -u "$READER" -- env -C "$rel" /usr/bin/python3 -B -s -E - "$OUT" "$BARS" "$start" <<'PY' || fail "Publication refusée."
+runuser -u "$READER" -- env -C "$rel" /usr/bin/python3 -B -s -E - "$OUT" "$BARS" "$start" "$CONTEXT/contexte.json" <<'PY' || fail "Publication refusée."
 import json, sys
 from pathlib import Path
+from observability.scanner_radar import context
 from observability.scanner_radar.contract import validate
 out, bars, start = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 doc = validate(json.loads(out.read_bytes()))
@@ -96,6 +98,9 @@ assert doc["generated_ms"] >= start * 1000, "classement non renouvelé"
 assert files, "aucune bougie publiée"
 for path in files:
     json.loads(path.read_bytes())
+held = context.validate(json.loads(Path(sys.argv[4]).read_bytes()))
+assert held["generated_ms"] >= start * 1000 and held["assets"], "contexte non renouvelé"
+print("positions ouvertes", len(held["assets"]), "· relevés sur 24 h", held["history"]["day_read"])
 print("couverture", doc["coverage"], "· bougies", len(files))
 PY
 echo "durée de la passe : $(( $(date +%s) - start )) s"

@@ -25,7 +25,10 @@ def test_unit_paths_are_the_ones_the_installer_checks():
     start = re.search(r"^ExecStart=(.*)$", UNIT, re.M).group(1)
     assert "--output /var/lib/cat-market-radar/radar.json" in start
     assert "--candles /run/cat-market-radar/bougies" in start
-    assert "OUT=/var/lib/$N/radar.json; BARS=/run/$N/bougies" in INSTALL
+    assert "--context /var/lib/cat-market-radar/contexte" in start
+    assert "OUT=/var/lib/$N/radar.json; BARS=/run/$N/bougies; CONTEXT=/var/lib/$N/contexte\n" in INSTALL
+    # Les relevés ne se rattrapent pas : dossier durable, jamais sous /run.
+    assert "StateDirectory=cat-market-radar cat-market-radar/contexte" in UNIT
     # Le dossier des bougies doit exister avant la commande et survivre à chaque passe.
     assert "RuntimeDirectory=cat-market-radar cat-market-radar/bougies" in UNIT
     assert "RuntimeDirectoryPreserve=yes" in UNIT
@@ -55,10 +58,12 @@ def test_switch_restarts_only_the_api_and_the_web():
 
 
 def test_switch_configures_what_the_routes_read():
-    from observability.operator_api import market_candles_reader, scanner_radar_reader
+    from observability.operator_api import market_candles_reader, market_context_reader, scanner_radar_reader
 
     assert f"Environment={scanner_radar_reader.PATH_ENV}=$RADAR" in SWITCH
     assert f"Environment={market_candles_reader.PATH_ENV}=$BARS" in SWITCH
+    assert f"Environment={market_context_reader.PATH_ENV}=$CONTEXT" in SWITCH
+    assert "CONTEXT=/var/lib/cat-market-radar/contexte/contexte.json\n" in SWITCH
     assert "RADAR=/var/lib/cat-market-radar/radar.json; BARS=/run/cat-market-radar/bougies" in SWITCH
 
 

@@ -11,13 +11,13 @@ Group=cat-market
 WorkingDirectory=/opt/cat-market-radar/current
 Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/nonexistent LC_ALL=C.UTF-8 TZ=UTC
 UMask=0022
-# Classement sur disque ; bougies en memoire. Le dossier existe avant la commande et survit d'une passe a l'autre.
-StateDirectory=cat-market-radar
+# Classement et releves des positions ouvertes sur disque ; bougies en memoire. Le dossier existe avant la commande et survit d'une passe a l'autre.
+StateDirectory=cat-market-radar cat-market-radar/contexte
 StateDirectoryMode=0755
 RuntimeDirectory=cat-market-radar cat-market-radar/bougies
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
-ExecStart=/usr/bin/python3 -B -s -E -m observability.scanner_radar.collect --output /var/lib/cat-market-radar/radar.json --candles /run/cat-market-radar/bougies
+ExecStart=/usr/bin/python3 -B -s -E -m observability.scanner_radar.collect --output /var/lib/cat-market-radar/radar.json --candles /run/cat-market-radar/bougies --context /var/lib/cat-market-radar/contexte
 # La commande s'arrete d'elle-meme a 300 s.
 TimeoutStartSec=320
 # HTTPS public seulement : ni API locale, ni reseau prive, ni serveur de metadonnees.
