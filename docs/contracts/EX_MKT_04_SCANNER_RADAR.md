@@ -41,9 +41,35 @@ Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne v
    ajoute `served_ms` et `late`. Retard : 20 min après la fin de la fenêtre. Refus (503) : au-delà
    de 2 h, fichier absent, invalide, futur ou route non configurée.
 4. L'interface fait une seule lecture partagée, toutes les 30 s. Elle ignore une réponse plus ancienne
-   que celle affichée, montre au-dessus des cartes le quart d'heure observé et un avertissement si
-   des contrats n'ont pas été lus, date un prix de plus de 3 min et ne recalcule ni valeur ni ordre.
-   Elle ne bascule jamais vers la démo.
+   que celle affichée et ne recalcule ni valeur ni ordre. Elle ne bascule jamais vers la démo.
+
+## Affichage
+
+- **En haut** : actifs classés et analysés (`coverage.ranked`, `coverage.read`), période UTC, heure de publication
+  (`generated_ms`), puis deux états séparés. Un avertissement s'ajoute si des contrats n'ont pas été lus.
+
+| Classement, du plus grave au plus léger | Condition |
+| --- | --- |
+| Lecture interrompue | la dernière lecture a échoué ; heure de la dernière réponse affichée |
+| Classement en retard | `late` : quart d'heure suivant absent 20 min après la fin de la période |
+| Classement partiel | `coverage.read` < `coverage.contracts` |
+| Classement complet | aucun des cas précédents |
+
+Les prix sont comptés **sur les seuls actifs classés** (RADAR-02) : un prix récent hors classement ne compte pas.
+Récent = 180 000 ms au plus, à l'heure du serveur ; pendant une coupure, les prix continuent de vieillir.
+
+| Prix | Condition |
+| --- | --- |
+| Prix à jour | tous récents |
+| N prix anciens ou absents | au moins un récent ; nombres d'anciens et d'absents affichés |
+| Aucun prix récent | aucun récent |
+| Aucun actif classé | classement vide |
+
+Ce seuil de 3 min convient à l'observation. Il est à réévaluer avant tout usage pour une décision d'exécution rapide.
+
+- **Carte** : `volume_usdt` abrégé ; un appui long montre la valeur publiée. Un prix de plus de 3 min porte son heure.
+- **Hors classement** : section repliée, nombre d'actifs par motif, filtre et recherche. L'ordre publié est gardé.
+- **Logos** : fichiers locaux relus un par un ([règle](../../frontend/src/market/assets/README.md)), sinon trois lettres.
 
 ## Limites
 

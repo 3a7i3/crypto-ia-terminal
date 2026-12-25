@@ -43,8 +43,9 @@ export type RadarState =
   | { kind: "loading" }
   | { kind: "unavailable"; title: string; detail: string }
   /** `asOf` : heure du serveur, seule référence pour l'âge des prix.
+   *  `late` : le serveur attend encore le quart d'heure suivant, 20 min après la fin de celui-ci.
    *  `interrupted` : dernière lecture valide gardée à l'écran, avec le motif de la coupure. */
-  | { kind: "ready"; doc: RadarDoc; asOf: number; interrupted?: string };
+  | { kind: "ready"; doc: RadarDoc; asOf: number; late?: boolean; interrupted?: string };
 
 const REASONS: Record<string, string> = {
   FEED_INTERRUPTED: "Flux interrompu",
