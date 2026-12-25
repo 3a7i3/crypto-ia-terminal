@@ -27,6 +27,8 @@ const MARKET = "/paper-live/market";
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
 const CANDLES_API = "/api/operator/v1/market/candles?symbol=BTC_USDT&interval=5m";
 const CONTEXT_API = "/api/operator/v1/market/context";
+const TAPE = "/api/operator/v1/market/tape/";
+const TAPE_VIEWS: Record<string, string[]> = { footprint: ["footprint", "live"], derives: ["derivatives", "live"], exchanges: ["live", "venues"] };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const serve = (url: string): Response => {
@@ -59,7 +61,8 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20
 describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () => {
   it.each([
     ["", MARKET, "scanner"], ["/", MARKET, "scanner"], ["/radar", MARKET, "scanner"], ["/radar?product=spot-radar", MARKET, "scanner"],
-    ["/inconnue", MARKET, "scanner"], ["/historique", MARKET + "/historique", "historique"], ["/lmi", MICRO, "microstructure"], ["/microstructure", MICRO, "microstructure"],
+    ["/inconnue", MARKET, "scanner"], ["/historique", MARKET + "/historique", "historique"], ["/traders", MARKET + "/traders", "traders"], ["/footprint", MARKET + "/footprint/BTC_USDT", "footprint"], ["/derives", MARKET + "/derives/BTC_USDT", "derives"],
+    ["/exchanges/..%2F", MARKET + "/exchanges/BTC_USDT", "exchanges"], ["/lmi", MICRO, "microstructure"], ["/microstructure", MICRO, "microstructure"],
     ["/microstructure/..%2F", MICRO, "microstructure"], ["/meo", MARKET + "/meo", "meo"], ["/venues", MARKET + "/meo", "meo"], ["/flow", MARKET + "/meo", "meo"],
   ])("sends /paper-live/market%s to its view, reads only that view and adds no history entry", async (slug, target, view) => {
     at(MARKET + slug);
@@ -70,16 +73,19 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     expect(window.history.length).toBe(before);
     await settle();
     if (view === "scanner") expect([...new Set(urls())]).toEqual([RADAR_API]);
-    else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API]); // le classement sert à la liste des paires
+    else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT"]); // le classement sert à la liste des paires
+    else if (view === "traders") expect(urls()).toEqual([]); // aucune source : rien n'est lu ni simulé
+    else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual(TAPE_VIEWS[view].map(name => TAPE + name))
     else if (view === "historique") expect([...new Set(urls())]).toEqual([CONTEXT_API]);
     else expect([...new Set(urls())].sort()).toEqual(["/api/operator/v1/meo/live", "/api/operator/v1/meo/perp-depth?contract=3", "/api/operator/v1/meo/publications", "/api/operator/v1/meo/spot-overview"]);
   });
 
-  it("shows three tabs, one mounted view and no demo value without a source", async () => {
+  it("shows six tabs, one mounted view and no demo value without a source", async () => {
     at(MARKET);
     render(<App />);
     const tabs = within(screen.getByRole("navigation", { name: "Vues du marché" }));
-    expect(tabs.getByRole("link", { name: "Scanner Radar" })).toHaveAttribute("aria-current", "page");
+    expect(tabs.getByRole("link", { name: "Radar" })).toHaveAttribute("aria-current", "page");
+    expect(tabs.getAllByRole("link").map(link => link.textContent)).toEqual(["Radar", "Microstructure", "Footprint", "Dérivés", "Traders", "Exchanges"]);
     expect(await screen.findByText("Classement indisponible")).toBeInTheDocument();
     expect(screen.queryByText("DÉMO")).toBeNull();
     expect(screen.queryByText(/USDT$/)).toBeNull();
@@ -88,12 +94,14 @@ describe("Market = Scanner Radar and Microstructure, MEO as a diagnostic", () =>
     expect(screen.queryByTestId("scanner-radar")).toBeNull();
     expect(await screen.findByText("Bougies indisponibles")).toBeInTheDocument();
     await settle();
-    expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API]);
-    fireEvent.click(tabs.getByRole("link", { name: "Historique" }));
+    expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT"]);
+    fireEvent.click(tabs.getByRole("link", { name: "Radar" }));
+    const sub = within(screen.getByRole("navigation", { name: "Vues du radar" }));
+    fireEvent.click(sub.getByRole("link", { name: "Historique" }));
     expect(await screen.findByText("Historique indisponible")).toBeInTheDocument();
     expect(screen.queryByTestId("microstructure")).toBeNull();
-    expect(tabs.getByRole("link", { name: "Historique" })).toHaveAttribute("aria-current", "page");
-    expect(tabs.getByRole("link", { name: "Scanner Radar" })).not.toHaveAttribute("aria-current");
+    expect(sub.getByRole("link", { name: "Historique" })).toHaveAttribute("aria-current", "page");
+    expect(sub.getByRole("link", { name: "Classement" })).not.toHaveAttribute("aria-current");
   });
 
   it("stops the MEO collection when its diagnostic is left", async () => {

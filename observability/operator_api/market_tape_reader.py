@@ -1,0 +1,582 @@
+"""EX-MKT-10 : vues du Marché tirées des heures publiées par ``observability.market_tape.collect``. GET seul.
+
+Les règles de calcul sont dans ``observability.market_tape.views`` ; ce module choisit les fichiers, contrôle la
+demande et garde les réponses d'une même minute close. Une panne reste une erreur, jamais une vue vide.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+import time
+from collections import OrderedDict
+from pathlib import Path
+
+from observability.market_tape import views
+from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
+from observability.market_tape.sources import READERS
+from observability.market_tape.views import DAY_MS, INTERVALS, RATIOS, VENUES
+from observability.operator_api.bounded_file import read_regular_file
+from observability.scanner_radar.contract import SYMBOL
+
+STATE_ENV, LIVE_ENV = "OPERATOR_MARKET_TAPE_DIR", "OPERATOR_MARKET_TAPE_LIVE_DIR"
+MAX_BYTES = 8_000_000
+SETTLE_MS = 20_000  # délai laissé aux exchanges et au collecteur avant de tenir une minute pour close
+LATE_AFTER_MS = 60_000
+CLOCK_TOLERANCE_MS = 60_000
+FUTURE_HOUR_MS = 90 * MINUTE_MS
+REFERENCE_ORDER = ("OKX", "BITGET", "GATE", "MEXC", "KUCOIN", "HTX")
+LIQUIDATION_VENUES = tuple(name for name, reader in READERS.items() if reader.liquidations_published)
+SAMPLE_EVERY_MS = 5 * MINUTE_MS
+SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
+MAP_ROWS = 64
+CACHE_SIZE = 48
+
+
+class TapeUnavailable(Exception):
+    def __init__(self, code: str, status: int = 503):
+        super().__init__(code)
+        self.code, self.status = code, status
+
+
+def _bad() -> TapeUnavailable:
+    return TapeUnavailable("TAPE_BAD_REQUEST", 400)
+
+
+def _json(path: Path, absent: str = "TAPE_MISSING"):
+    result = read_regular_file(path, MAX_BYTES)
+    if result.error == "CHANGED_DURING_READ":
+        result = read_regular_file(path, MAX_BYTES)
+    if result.error is not None:
+        raise TapeUnavailable(absent if result.error == "MISSING" else "TAPE_UNREADABLE")
+    try:
+        doc = json.loads(result.raw)
+    except (ValueError, RecursionError):
+        raise TapeUnavailable("TAPE_INVALID") from None
+    if not isinstance(doc, dict):
+        raise TapeUnavailable("TAPE_INVALID")
+    return doc
+
+
+def _folder(name: str) -> Path:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise TapeUnavailable("TAPE_NOT_CONFIGURED")
+    return Path(value)
+
+
+class Request:
+    """Une demande contrôlée, l'état du collecteur et l'heure du serveur."""
+
+    def __init__(self, params: dict, now_ms: int):
+        self.params, self.now = params, now_ms
+        self.symbol = params.get("symbol", "")
+        if SYMBOL.fullmatch(self.symbol) is None:
+            raise _bad()
+        self.disk, self.live = _folder(STATE_ENV), _folder(LIVE_ENV)
+        self.state = _json(self.live / "etat.json")
+        written = self.state.get("written_ms")
+        if self.state.get("schema") != "market-tape-state/1" or type(written) is not int:
+            raise TapeUnavailable("TAPE_INVALID")
+        if written - now_ms > CLOCK_TOLERANCE_MS:
+            raise TapeUnavailable("TAPE_FUTURE")
+        self.late = now_ms - written > LATE_AFTER_MS
+        self.symbols = self.state["symbols"]
+        if self.symbol not in self.symbols:
+            raise TapeUnavailable("TAPE_ASSET_NOT_COLLECTED", 404)
+        self.listed = [name for name in VENUES if self.symbol in self.state["venues"][name]["contracts"]]
+        # Un collecteur arrêté laisse ses dernières minutes visibles, à leur heure, avec ``late``.
+        self.until = min(now_ms, written)
+        self.minute = (self.until - SETTLE_MS) // MINUTE_MS * MINUTE_MS
+
+    def choice(self, name: str, allowed, default):
+        value = self.params.get(name, "") or default
+        if value not in allowed:
+            raise _bad()
+        return value
+
+    def number(self, name: str, default: float, low: float, high: float) -> float:
+        try:
+            value = float(self.params.get(name, "") or default)
+        except ValueError:
+            raise _bad() from None
+        if not low <= value <= high:
+            raise _bad()
+        return value
+
+    def hours(self, start: int, end: int) -> list[dict]:
+        """Heures publiées entre deux instants ; une heure absente manque, elle ne vaut pas zéro."""
+        out = []
+        for at in range(start // HOUR_MS * HOUR_MS, end, HOUR_MS):
+            paths = [self.disk / "heures" / self.symbol / f"{at}.json"]
+            if at + FUTURE_HOUR_MS > self.now or at + FUTURE_HOUR_MS > self.until:
+                paths.insert(0, self.live / f"{self.symbol}.{at}.json")
+            for path in paths:
+                try:
+                    doc = _json(path)
+                except TapeUnavailable as exc:
+                    if exc.code == "TAPE_MISSING":
+                        continue
+                    raise
+                try:
+                    if doc.get("schema") != SCHEMA or doc["symbol"] != self.symbol or doc["hour_ms"] != at:
+                        raise ValueError("identité")
+                    out.append(validate(doc))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    raise TapeUnavailable("TAPE_INVALID") from None
+                break
+        if len({doc["tick"] for doc in out}) > 1:
+            raise TapeUnavailable("TAPE_INVALID")
+        return out
+
+    def sources(self, docs: list[dict]) -> tuple[str, list[str]]:
+        """Choix demandé et exchanges à additionner, y compris ceux qui n'ont pas répondu."""
+        known = [name for name in VENUES if name in self.listed or any(name in doc["venues"] for doc in docs)]
+        if not known:
+            raise TapeUnavailable("TAPE_EMPTY")
+        asked = self.choice("source", ("ALL", *VENUES), "ALL")
+        if asked != "ALL" and asked not in known:
+            raise TapeUnavailable("TAPE_VENUE_WITHOUT_ASSET", 404)
+        return asked, known if asked == "ALL" else [asked]
+
+    def head(self, docs: list[dict], asked: str, sources: list[str]) -> dict:
+        found = [doc["hour_ms"] for doc in docs if doc["venues"]]
+        since = min((span[0] for doc in docs for v in doc["venues"].values() for span in v["cover"][:1]), default=None)
+        return {
+            "symbol": self.symbol, "symbols": self.symbols, "source": asked, "sources": sources, "listed": self.listed,
+            "reference": reference(sources), "until_ms": self.minute, "late": self.late,
+            "since_ms": since if found else None,
+        }  # fmt: skip
+
+
+def reference(sources) -> str:
+    return next(name for name in REFERENCE_ORDER if name in sources)
+
+
+class Window:
+    """Bougies closes d'un actif et tout ce qui a servi à les calculer."""
+
+    def __init__(self, ask: Request, before: int = 0, day: bool = False, rows: int | None = 8):
+        self.interval = ask.choice("interval", INTERVALS, "5m")
+        length, self.count = INTERVALS[self.interval]
+        self.step = length * MINUTE_MS
+        self.end = ask.minute // self.step * self.step
+        self.total = self.count + before
+        self.start = self.end - self.total * self.step
+        self.load_from = self.start // DAY_MS * DAY_MS if day else self.start
+        hour = ask.minute - HOUR_MS
+        self.docs = ask.hours(min(self.load_from, hour), ask.minute)
+        if not self.docs:
+            raise TapeUnavailable("TAPE_EMPTY")
+        self.asked, self.sources = ask.sources(self.docs)
+        self.reference = reference(self.sources)
+        self.tick = self.docs[-1]["tick"]
+        self.spans = {name: views.covers(self.docs, name) for name in self.sources}
+        self.all = views.minutes(self.docs, self.sources, self.load_from, self.end)
+        self.found = [minute for minute in self.all if minute.at >= self.start]
+        self.last_hour = views.minutes(self.docs, self.sources, hour, ask.minute)
+        self.group = 1
+        if rows:
+            spread = [(m.h - m.l) for m in self._outline() if m.h > m.l]
+            self.group = views.grouping(views.middle(spread) or self.tick * rows, self.tick, rows)
+        self.price_step = self.tick * self.group
+        self.bars = views.bars(self.found, self.spans, self.reference, self.start, self.step, self.total, self.group)
+
+    def _outline(self):
+        """Hauteur de chaque bougie, avant de choisir le regroupement des prix."""
+        spans: dict[int, views.Minute] = {}
+        for minute in self.found:
+            if minute.venue != self.reference:
+                continue
+            held = spans.setdefault((minute.at - self.start) // self.step, views.Minute(0, "", [0, 0, math.inf, 0, 0, (), ()]))
+            held.h, held.l = max(held.h, minute.h), min(held.l, minute.l)
+        return spans.values()
+
+    def head(self, ask: Request) -> dict:
+        return {**ask.head(self.docs, self.asked, self.sources), "interval": self.interval, "step_ms": self.step,
+                "start_ms": self.start, "end_ms": self.end}  # fmt: skip
+
+
+def _plain(bar: dict, *without: str) -> dict:
+    return {
+        key: round(value) if key in ("buy", "sell", "delta", "max", "min", "cvd") else value
+        for key, value in bar.items()
+        if key not in without
+    }
+
+
+def _cells(rows) -> list:
+    return [[y, round(sell), round(buy)] for y, sell, buy in rows]
+
+
+# ── Vues ─────────────────────────────────────────────────────────────────────
+def live(ask: Request) -> dict:
+    """Dernières exécutions et état de chaque source. Relue toutes les quelques secondes."""
+    doc = _json(ask.live / f"{ask.symbol}.json")
+    asked = ask.choice("source", ("ALL", *VENUES), "ALL")
+    recent = [row for row in doc["recent"] if asked in ("ALL", row[1])]
+    sources = [name for name in VENUES if name in ask.listed]
+    first = reference(sources) if asked == "ALL" and sources else asked
+    last = next((row for row in reversed(recent) if row[1] == first), None)
+    return {
+        "symbol": ask.symbol, "source": asked, "late": ask.late, "reference": first, "written_ms": doc["written_ms"],
+        "price": None if last is None else {"value": last[2], "venue": last[1], "at_ms": last[0]},
+        "recent": recent[::-1],
+        "venues": [
+            {
+                "venue": name, "listed": name in ask.listed, "contract": ask.state["venues"][name]["contracts"].get(ask.symbol),
+                "trades_ms": max((row[0] for row in doc["recent"] if row[1] == name), default=None),
+                "read_ms": ask.state["venues"][name]["trades_ms"],
+                "derivatives_ms": ask.state["venues"][name]["derivatives_ms"],
+            }
+            for name in VENUES
+        ],
+    }  # fmt: skip
+
+
+def _largest(found: list[views.Minute], count: int) -> list[list]:
+    rows = [[at, minute.venue, price, usdt, side] for minute in found for at, price, usdt, side in minute.big]
+    return sorted(rows, key=lambda row: -row[3])[:count]
+
+
+def micro(ask: Request) -> dict:
+    window = Window(ask, rows=None)
+    zones = views.strong_zones(window.last_hour, window.tick)
+    return {
+        **window.head(ask),
+        "bars": [_plain(bar, "levels", "poc", "max", "min") for bar in window.bars],
+        "flow": views.flow(window.last_hour, window.spans, window.reference, ask.minute),
+        "zones": {**zones, "gaps": views.missing(window.spans, ask.minute - HOUR_MS, ask.minute)},
+        "largest": _largest(window.last_hour, 60),
+    }
+
+
+def executions(ask: Request) -> dict:
+    """Plus grosses exécutions gardées d'une bougie : cinq par minute et par exchange, pas toutes les transactions."""
+    start, end = ask.number("from", 0, 0, 1e14), ask.number("to", 0, 0, 1e14)
+    if start % MINUTE_MS or end % MINUTE_MS or not 0 < end - start <= 4 * HOUR_MS or end > ask.now:
+        raise _bad()
+    docs = ask.hours(int(start), int(end))
+    asked, sources = ask.sources(docs)
+    found = views.minutes(docs, sources, int(start), int(end))
+    spans = {name: views.covers(docs, name) for name in sources}
+    return {
+        **ask.head(docs, asked, sources), "start_ms": int(start), "end_ms": int(end),
+        "buy": round(sum(cell[1] for m in found for cell in m.cells)), "sell": round(sum(cell[2] for m in found for cell in m.cells)),
+        "count": sum(minute.count for minute in found), "gaps": views.missing(spans, int(start), int(end)),
+        "largest": _largest(found, 60),
+    }  # fmt: skip
+
+
+def footprint(ask: Request) -> dict:
+    ratio = ask.number("ratio", 3, 1.5, 4)
+    if ratio not in RATIOS:
+        raise _bad()
+    window = Window(ask, day=True)
+    bars, step = window.bars, window.price_step
+    views.with_cumulative(window.all, bars, window.step)
+    views.with_vwap(window.all, bars, window.step, window.tick)
+    marks = views.readings(bars, step, ratio)
+    held = [bar for bar in bars if bar["levels"]]
+    total: dict[int, float] = {}
+    for bar in held:
+        for y, sell, buy in bar["levels"]:
+            total[y] = total.get(y, 0.0) + sell + buy
+    area = views.value_area(sorted(total.items()))
+    oi = _held_series(_derivatives(ask), window.sources, [bar["at"] + window.step for bar in bars])
+    for bar, before, after in zip(bars, [None, *oi["quantity"]], oi["quantity"]):
+        # En quantité puis au prix de la bougie : un simple mouvement de prix ne crée pas de position.
+        # Une bougie plus courte que l'écart entre deux relevés n'a pas de variation à elle.
+        known = window.step >= SAMPLE_EVERY_MS and before is not None and after is not None and bar["c"] is not None
+        bar["oi_delta"] = round((after - before) * bar["c"]) if known else None
+    midnight = max(window.end - 1, 0) // DAY_MS * DAY_MS
+    out = []
+    for bar in bars:
+        out.append({**_plain(bar, "big"), "levels": _cells(bar["levels"])})
+    return {
+        **window.head(ask), "price_step": step, "ratio": ratio, "bars": out, "readings": marks,
+        "profile": [[y, round(volume)] for y, volume in sorted(total.items())], "area": area,
+        "day": {"from_ms": midnight, "gaps": views.missing(window.spans, midnight, window.end)},
+        "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step),
+        "oi_sources": oi["sources"],
+    }  # fmt: skip
+
+
+def _landmarks(marks: dict, price, step: float) -> dict:
+    """Prix le plus souvent désigné par les lectures, de chaque côté du dernier prix ; à égalité, le plus proche."""
+    found: dict[int, set] = {}
+    for kind in ("unfinished", "naked_poc"):
+        for item in marks[kind]:
+            found.setdefault(item["level"], set()).add(kind)
+    for zone in marks["zones"]:
+        if zone["until"] is None:
+            found.setdefault(zone["high"] if zone["side"] == "buy" else zone["low"], set()).add("zone")
+    if price is None:
+        return {"above": None, "below": None}
+    at = math.floor(price / step + 1e-9)
+
+    def best(side: int):
+        rows = [(y, kinds) for y, kinds in found.items() if side * (y - at) > 0]
+        if not rows:
+            return None
+        y, kinds = min(rows, key=lambda row: (-len(row[1]), abs(row[0] - at)))
+        return {"level": y, "why": sorted(kinds), "distance_pct": ((y + 0.5) * step / price - 1) * 100}
+
+    return {"above": best(1), "below": best(-1)}
+
+
+def profile(ask: Request) -> dict:
+    """Une colonne par plage : séances du jour, bougies d'un intervalle, ou heures choisies (UTC)."""
+    kind = ask.choice("kind", ("volume", "tpo", "delta"), "volume")
+    scope = ask.choice("range", ("sessions", "bars", "fixed"), "sessions")
+    end, today = ask.minute, ask.minute // DAY_MS * DAY_MS
+    columns: list[tuple[str, int, int]] = []
+    if kind == "tpo":
+        block = end // (12 * HOUR_MS) * 12 * HOUR_MS
+        columns = [("", block - q * 12 * HOUR_MS, min(end, block - (q - 1) * 12 * HOUR_MS)) for q in (3, 2, 1, 0)]
+    elif scope == "sessions":
+        for name, first, last in views.SESSIONS:
+            at = today + first * HOUR_MS
+            if at + 30 * MINUTE_MS > end:
+                at -= DAY_MS
+            columns.append((name, at, min(end, at + (last - first) * HOUR_MS)))
+    elif scope == "bars":
+        length, count = INTERVALS[ask.choice("interval", INTERVALS, "5m")]
+        last = end // (length * MINUTE_MS) * length * MINUTE_MS
+        columns = [("", last - count * length * MINUTE_MS, last)]
+    else:
+        first, last = int(ask.number("from", 8, 0, 23)), int(ask.number("to", 12, 1, 24))
+        if last <= first:
+            raise _bad()
+        shift = DAY_MS if today + last * HOUR_MS > end else 0
+        columns = [("", today + first * HOUR_MS - shift, today + last * HOUR_MS - shift)]
+    columns = [column for column in columns if column[2] > column[1]]
+    docs = ask.hours(min(column[1] for column in columns), end)
+    if not docs:
+        raise TapeUnavailable("TAPE_EMPTY")
+    asked, sources = ask.sources(docs)
+    first = reference(sources)
+    spans = {name: views.covers(docs, name) for name in sources}
+    tick = docs[-1]["tick"]
+    sets = [views.minutes(docs, sources, start, stop) for _, start, stop in columns]
+    prices = [(m.l, m.h) for found in sets for m in found]
+    if not prices:
+        raise TapeUnavailable("TAPE_EMPTY")
+    group = views.grouping(max(h for _, h in prices) - min(low for low, _ in prices), tick, 44)
+    step, out = tick * group, []
+    for (name, start, stop), found in zip(columns, sets):
+        first_hour = None
+        if kind == "tpo":
+            touched: dict[int, int] = {}
+            own = [minute for minute in found if minute.venue == first]
+            for at in range(start, stop, 30 * MINUTE_MS):
+                part = [minute for minute in own if at <= minute.at < at + 30 * MINUTE_MS]
+                if part:
+                    low, high = min(m.l for m in part), max(m.h for m in part)
+                    for y in range(math.floor(low / step + 1e-9), math.floor(high / step + 1e-9) + 1):
+                        touched[y] = touched.get(y, 0) + 1
+            opening = [minute for minute in own if minute.at < start + HOUR_MS]
+            if opening and views.is_covered(spans[first], start, min(stop, start + HOUR_MS)):
+                first_hour = [min(m.l for m in opening), max(m.h for m in opening)]
+            rows = [[y, 0, 0, count] for y, count in sorted(touched.items())]
+        else:
+            rows = [[y, sell, buy, sell + buy] for y, sell, buy in views.profile_rows(found, group)]
+        total = sum(row[3] for row in rows)
+        average = total / len(rows) if rows else 0
+        out.append({
+            "name": name, "start_ms": start, "end_ms": stop,
+            "running": scope == "sessions" and kind != "tpo" and stop == end or kind == "tpo" and stop == end,
+            "rows": [[y, round(sell), round(buy), round(amount)] for y, sell, buy, amount in rows],
+            "area": views.value_area([[row[0], row[3]] for row in rows]), "total": round(total),
+            "delta": round(sum(row[2] - row[1] for row in rows)), "first_hour": first_hour,
+            "high_nodes": sum(row[3] >= 1.5 * average for row in rows), "low_nodes": sum(row[3] <= 0.5 * average for row in rows),
+            "gaps": views.missing({first: spans[first]} if kind == "tpo" else spans, start, stop),
+        })  # fmt: skip
+    return {**ask.head(docs, asked, sources), "kind": kind, "range": scope, "price_step": step, "columns": out}
+
+
+def _derivatives(ask: Request) -> dict:
+    empty = {"samples": [], "liquidations": [], "liquidations_since": {}}
+    try:
+        doc = _json(ask.disk / "derives" / f"{ask.symbol}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return empty
+        raise
+    if doc.get("schema") != "market-tape-derivatives/1" or doc.get("symbol") != ask.symbol:
+        raise TapeUnavailable("TAPE_INVALID")
+    return doc
+
+
+def _held_series(doc: dict, sources, instants: list[int]) -> dict:
+    """Positions ouvertes à chaque instant, sur les exchanges présents au dernier relevé ; sinon ``None``."""
+    samples = doc["samples"]
+    last = samples[-1][1] if samples else {}
+    kept = [name for name in sources if name in last and last[name][0] and last[name][1] is not None]
+    usdt, quantity, at = [], [], 0
+    for instant in instants:
+        while at < len(samples) and samples[at][0] <= instant:
+            at += 1
+        slot, row = samples[at - 1] if at else (0, {})
+        known = kept and instant - slot <= SAMPLE_TOLERANCE_MS and all(
+            name in row and row[name][0] and row[name][1] is not None for name in kept
+        )  # fmt: skip
+        usdt.append(sum(row[name][1] for name in kept) if known else None)
+        quantity.append(sum(row[name][1] / row[name][0] for name in kept) if known else None)
+    return {"sources": kept, "usdt": usdt, "quantity": quantity}
+
+
+def _change(series: list) -> float | None:
+    before, after = series[0], series[-1]
+    return (after / before - 1) * 100 if before and after is not None else None
+
+
+def derivatives(ask: Request) -> dict:
+    lever = int(ask.number("leverage", 0, 0, 100))
+    if lever and lever not in views.LEVERAGE:
+        raise _bad()
+    length, count = INTERVALS[ask.choice("interval", INTERVALS, "5m")]
+    window = Window(ask, before=min(count, 48 * 60 // length), rows=None)
+    warm = window.total - window.count
+    bars = window.bars[warm:]
+    doc = _derivatives(ask)
+    ends = [bar["at"] + window.step for bar in bars]
+    held = _held_series(doc, window.sources, [bars[0]["at"], *ends])
+    latest = _json(ask.live / f"{ask.symbol}.json")["latest"]
+    now = doc["samples"][-1][0] if doc["samples"] else ask.minute
+    changes = {
+        str(hours): _change(_held_series(doc, window.sources, [now - hours * HOUR_MS, now])["quantity"]) for hours in (1, 4, 24)
+    }
+    venues = []
+    for name in window.sources:
+        row = latest.get(name)
+        fresh = row is not None and ask.until - row[0] <= 5 * MINUTE_MS
+        _, price, oi, rate, hours, due = row if fresh else [None] * 6
+        day = _held_series(doc, [name], [now - DAY_MS, now])["quantity"]
+        daily = views.per_day(rate, hours)
+        venues.append({
+            "venue": name, "read_ms": row[0] if fresh else None, "price": price, "oi_usdt": oi, "oi_day_pct": _change(day),
+            "rate_pct": rate, "hours": hours, "next_ms": due, "per_day_pct": daily,
+            "liquidations": name in LIQUIDATION_VENUES,
+        })  # fmt: skip
+    totals = [row["oi_usdt"] for row in venues]
+    published = [name for name in window.sources if name in LIQUIDATION_VENUES]
+    since = {name: doc["liquidations_since"].get(name) for name in published}
+    forced = [row for row in doc["liquidations"] if row[1] in published and bars[0]["at"] <= row[0] < window.end]
+    for bar in bars:
+        inside = [row for row in forced if bar["at"] <= row[0] < bar["at"] + window.step]
+        bar["long_liq"] = round(sum(row[4] for row in inside if row[2]))
+        bar["short_liq"] = round(sum(row[4] for row in inside if not row[2]))
+        bar["liq_known"] = bool(published) and all(at is not None and at <= bar["at"] for at in since.values())
+    priced = [bar for bar in bars if bar["o"] is not None]
+    chart = None
+    if priced:
+        high, low, last = max(b["h"] for b in priced), min(b["l"] for b in priced), priced[-1]["c"]
+        pad = max((high - low) * 0.3, last * 0.017)
+        chart = views.liquidation_map(window.bars, warm, low - pad, high + pad, MAP_ROWS, lever or None)
+        for name in ("columns",):
+            chart[name] = [[round(value) for value in column] for column in chart[name]]
+        chart["longs"], chart["shorts"] = [round(v) for v in chart["longs"]], [round(v) for v in chart["shorts"]]
+    history = []
+    for row in doc["samples"][:: -1][:: 8 * 12][:6]:  # un relevé toutes les huit heures, du plus récent au plus ancien
+        history.append([row[0], {name: value[2] for name, value in row[1].items() if name in window.sources}])
+    price_change = (priced[-1]["c"] / priced[0]["o"] - 1) * 100 if priced else None
+    return {
+        **window.head(ask),
+        "bars": [
+            {**{key: bar[key] for key in ("at", "o", "h", "l", "c", "gaps", "long_liq", "short_liq", "liq_known")}, "oi_usdt": oi}
+            for bar, oi in zip(bars, held["usdt"][1:])
+        ],
+        "oi": {"sources": held["sources"], "usdt": sum(v for v in totals if v is not None) if any(totals) else None,
+               "missing": [row["venue"] for row in venues if row["oi_usdt"] is None],
+               "window_pct": _change(held["quantity"]), "changes_pct": changes, "sampled_ms": now if doc["samples"] else None},
+        "price_change_pct": price_change, "venues": venues,
+        "funding": {"per_day_pct": views.middle(row["per_day_pct"] for row in venues), "history": history},
+        "liquidations": {
+            "venues": published, "since_ms": since, "long": sum(bar["long_liq"] for bar in bars),
+            "short": sum(bar["short_liq"] for bar in bars), "known": all(bar["liq_known"] for bar in bars),
+            "largest": sorted(forced, key=lambda row: -row[4])[:8],
+        },
+        "map": chart, "leverage": lever or None,
+        "hypotheses": {"shares": {str(k): v for k, v in views.LEVERAGE.items()}, "maintenance": views.MAINTENANCE},
+    }  # fmt: skip
+
+
+def venues(ask: Request) -> dict:
+    """Exchanges comparés à la même minute close, et coût d'un écart de financement."""
+    capital, fee = ask.number("capital", 10_000, 1, 1e9), ask.number("fee", 4, 0, 1000)
+    slip, days = ask.number("slip", 2, 0, 1000), ask.number("days", 7, 1, 365)
+    docs = ask.hours(ask.minute - HOUR_MS, ask.minute)
+    if not docs:
+        raise TapeUnavailable("TAPE_EMPTY")
+    asked, sources = ask.sources(docs)
+    known = [name for name in VENUES if name in sources]
+    found = views.minutes(docs, known, ask.minute - HOUR_MS, ask.minute)
+    spans = {name: views.covers(docs, name) for name in known}
+    latest = _json(ask.live / f"{ask.symbol}.json")["latest"]
+    rows = []
+    for name in known:
+        own = [minute for minute in found if minute.venue == name]
+        row = latest.get(name)
+        fresh = row is not None and ask.until - row[0] <= 5 * MINUTE_MS
+        gap = views.missing({name: spans[name]}, ask.minute - HOUR_MS, ask.minute)
+        # Dernier prix échangé avant la même minute close ; plus vieux que deux minutes, il ne se compare pas.
+        price = own[-1].c if own and ask.minute - own[-1].at <= 2 * MINUTE_MS else None
+        rows.append({
+            "venue": name, "contract": ask.state["venues"][name]["contracts"].get(ask.symbol), "price": price,
+            "volume": round(sum(c[1] + c[2] for m in own for c in m.cells)) if own else None, "complete": not gap,
+            "oi_usdt": row[2] if fresh else None, "rate_pct": row[3] if fresh else None, "hours": row[4] if fresh else None,
+            "per_day_pct": views.per_day(row[3], row[4]) if fresh else None,
+        })  # fmt: skip
+    whole = [row for row in rows if row["complete"] and row["volume"]]
+    total = sum(row["volume"] for row in whole)
+    middle, low = views.middle(row["price"] for row in rows), min((r["price"] for r in rows if r["price"]), default=None)
+    for row in rows:
+        row["share_pct"] = 100 * row["volume"] / total if row in whole else None
+        row["from_low_bp"] = (row["price"] / low - 1) * 10_000 if row["price"] else None
+        row["from_middle_bp"] = (row["price"] / middle - 1) * 10_000 if row["price"] else None
+    rates = [(row["venue"], row["per_day_pct"]) for row in rows if row["per_day_pct"] is not None]
+    cost = 4 * capital * (fee + slip) / 10_000
+    pairs = []
+    for i, first in enumerate(rates):
+        for second in rates[i + 1 :]:
+            long, short = sorted((first, second), key=lambda item: item[1])
+            gross = (short[1] - long[1]) / 100 * days * capital
+            pairs.append({"long": long[0], "short": short[0], "per_day_bp": (short[1] - long[1]) * 100, "gross": gross, "net": gross - cost})
+    pairs.sort(key=lambda pair: -pair["net"])
+    return {
+        **ask.head(docs, asked, sources), "rows": rows,
+        "carry": {"capital": capital, "fee": fee, "slip": slip, "days": days, "cost": cost, "pairs": pairs},
+    }  # fmt: skip
+
+
+VIEWS = {
+    "live": live, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
+    "derivatives": derivatives, "venues": venues,
+}  # fmt: skip
+PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days")
+_cache: OrderedDict = OrderedDict()
+_lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
+
+
+def read(view: str, params: dict, now_ms: int | None = None) -> dict:
+    if view not in VIEWS or any(name not in PARAMS or len(value) > 40 for name, value in params.items()):
+        raise _bad()
+    now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
+    try:
+        ask = Request(params, now)
+        if view == "live":
+            body = live(ask)
+        else:
+            key = (view, str(ask.live), ask.minute, tuple(ask.listed), tuple(sorted(params.items())))
+            with _lock:
+                body = _cache.get(key)
+                if body is None:
+                    body = _cache[key] = VIEWS[view](ask)
+                    while len(_cache) > CACHE_SIZE:
+                        _cache.popitem(last=False)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, ZeroDivisionError):
+        raise TapeUnavailable("TAPE_INVALID") from None
+    return {"schema": f"market-tape-{view}/1", **body, "late": ask.late, "served_ms": now}

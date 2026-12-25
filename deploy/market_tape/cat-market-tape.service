@@ -1,0 +1,53 @@
+# EX-MKT-10 · transactions, positions ouvertes, financement et liquidations de six exchanges, en lecture publique continue.
+[Unit]
+Description=CAT Market Tape - transactions publiques de six exchanges (aucune cle, aucun ordre)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=cat-market
+Group=cat-market
+WorkingDirectory=/opt/cat-market-tape/current
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/nonexistent LC_ALL=C.UTF-8 TZ=UTC
+UMask=0022
+# Heures closes sur disque, huit jours ; heure en cours en memoire, gardee d'un redemarrage a l'autre.
+StateDirectory=cat-market-tape
+StateDirectoryMode=0755
+RuntimeDirectory=cat-market-tape
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -B -s -E -m observability.market_tape.collect --state /var/lib/cat-market-tape --live /run/cat-market-tape
+Restart=always
+RestartSec=10
+# A l'arret, le service termine ses lectures puis ecrit l'heure en cours.
+TimeoutStopSec=60
+# HTTPS public seulement : ni API locale, ni reseau prive, ni serveur de metadonnees.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressAllow=127.0.0.53/32
+IPAddressDeny=127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=512M
+TasksMax=32
+CPUQuota=40%
+Nice=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cat-market-tape
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=50
+
+[Install]
+WantedBy=multi-user.target

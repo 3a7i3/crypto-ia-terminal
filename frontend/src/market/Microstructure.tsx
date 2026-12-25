@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams, Navigate } from "react-router-dom";
 import { AssetLogo } from "./AssetLogo";
 import { candlesFreshness } from "./candlesClient";
@@ -6,11 +6,15 @@ import { CandleChart } from "./CandleChart";
 import { Choice } from "./Choice";
 import { baseOf, nativeDecimal, pairLabel, shortAmount, signedAmount, signedPct, utcTime } from "./format";
 import { Icon } from "./icons";
-import { INTERVAL_LABEL, INTERVALS, isInterval, type MicroDoc, type Sourced } from "./microContract";
+import { INTERVAL_LABEL, INTERVALS, isInterval, type CandleBlock, type LargeTrade, type MicroDoc, type Sourced, type ZoneBlock } from "./microContract";
 import { DEFAULT_PAIR, INTERVAL_PARAM, microPath, validPair } from "./paths";
 import { PositionsBlock } from "./PositionsBlock";
 import { VENUE_LABEL } from "./radarContract";
 import { useMarketSources } from "./sources";
+import { useTape, type TapeState } from "./tape/client";
+import { TAPE_ASSETS, type MicroTape } from "./tape/contract";
+import { CandleTrades, FlowPanel, FlowViews, RecentTrades, ZonesPanel } from "./tape/FlowViews";
+import { ScopeBar, SubTabs, useScope } from "./tape/ui";
 
 const toneOf = (text: string) => text.startsWith("+") ? "up" : text.startsWith("\u2212") ? "down" : "flat";
 const Signed: React.FC<{ text: string }> = ({ text }) => <b className="mk-change" data-dir={toneOf(text)}>{text}</b>;
@@ -53,9 +57,31 @@ export const Microstructure: React.FC = () => {
     setParams(previous => { const query = new URLSearchParams(previous); query.set(INTERVAL_PARAM, next); return query; }, { replace: true })} />;
 };
 
+const VIEWS: [string, string][] = [["ensemble", "Vue d’ensemble"], ["ruban", "Ruban"], ["cotes", "Achats / ventes"], ["grosses", "Grosses transactions"]];
+
+/** Bulles : les cinq plus grosses exécutions des bougies affichées, à l'heure de leur bougie. */
+export function bubblesOf(candles: CandleBlock | undefined, tape: MicroTape | undefined): LargeTrade[] {
+  if (!candles || !tape) return [];
+  const index = new Map(candles.rows.map((row, i) => [row.open_ms, i]));
+  return tape.bars.flatMap(bar => bar.big && index.has(bar.at) ? [{ index: index.get(bar.at)!, side: bar.big[3] ? "buy" as const : "sell" as const, volume_usdt: bar.big[2] }] : [])
+    .sort((a, b) => b.volume_usdt - a.volume_usdt).slice(0, 5);
+}
+const zonesOf = (tape: MicroTape | undefined): ZoneBlock | undefined => tape && { minutes: 60, rows: tape.zones.rows.map(zone => ({
+  low: zone.level * tape.zones.step, high: (zone.level + 1) * tape.zones.step, volume_usdt: zone.buy + zone.sell, side: zone.buy >= zone.sell ? "buy" : "sell" })) };
+
+const LivePanels: React.FC<{ symbol: string; tape: TapeState<MicroTape>; scope: ReturnType<typeof useScope> }> = ({ symbol, tape, scope }) => <div className="mk-panels">
+  {tape.kind === "ready" ? <><FlowPanel doc={tape.doc} /><ZonesPanel doc={tape.doc} /><RecentTrades scope={scope} /></>
+    : <Missing title="Flux, zones et transactions" reason={!TAPE_ASSETS.includes(symbol) ? `lus en continu pour ${TAPE_ASSETS.map(baseOf).join(", ")} seulement` : tape.kind === "loading" ? "lecture en cours" : tape.detail} />}
+  <PositionsBlock symbol={symbol} /></div>;
+
 const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]; onInterval: (value: string) => void }> = ({ symbol, interval, onInterval }) => {
   const { demo, useMicro, useRadar } = useMarketSources();
   const state = useMicro(symbol, interval);
+  const scope = useScope(symbol, VIEWS.map(([key]) => key));
+  const collected = !demo && TAPE_ASSETS.includes(symbol);
+  const tape = useTape("micro", collected ? { symbol, source: scope.source, interval } : null);
+  const flow = tape.kind === "ready" ? tape.doc : undefined;
+  const [opened, setOpened] = useState<{ from: number; step: number } | null>(null);
   const radar = useRadar();
   const navigate = useNavigate();
   const doc = state.kind === "ready" ? state.doc : null;
@@ -65,6 +91,11 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const pairs = listed.includes(symbol) ? listed : [symbol, ...listed];
   const candles = doc ? value(doc.candles) : undefined;
   const day = doc ? value(doc.change_24h_pct) : undefined;
+  const bubbles = demo ? undefined : bubblesOf(candles, flow);
+  const tabs = !demo && <SubTabs label="Vues de microstructure" views={VIEWS} current={scope.view} />;
+  if (!demo && scope.view !== "ensemble") return <div className="mk-micro" data-testid="microstructure">
+    <ScopeBar scope={scope} path={microPath} interval={false} />{tabs}
+    {collected ? <FlowViews scope={scope} tape={tape} /> : <LivePanels symbol={symbol} tape={tape} scope={scope} />}</div>;
   return <div className="mk-micro" data-testid="microstructure">
     <div className="mk-micro-head">
       <AssetLogo base={baseOf(symbol)} />
@@ -75,20 +106,22 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
       <div className="mk-micro-price"><strong>{doc?.price ? nativeDecimal(doc.price.value) : "—"}</strong>
         <small>{fresh && freshLine?.warn ? <span className="mk-old-price">prix de {utcTime(fresh.price_minute_ms)} UTC</span> : day === undefined ? "24 h indisponible" : <><Signed text={signedPct(day)} /> <span data-dir={toneOf(signedPct(day))} className="mk-change">sur 24 h</span></>}</small></div>
     </div>
+    {tabs}
     <section className="mk-block mk-chart-block" aria-label="Bougies">
       <div className="mk-intervals" role="group" aria-label="Intervalle des bougies">{INTERVALS.map(item =>
         <button type="button" key={item} className="mk-interval" aria-pressed={item === interval} disabled={state.kind === "unavailable"} onClick={() => onInterval(item)}><span>{INTERVAL_LABEL[item]}</span></button>)}</div>
       {state.kind === "loading" && <p className="mk-state mk-chart-wait" role="status">Lecture des bougies…</p>}
       {state.kind === "unavailable" && <div className="mk-state" role="status"><strong>{state.title}</strong><p>{state.detail}</p></div>}
       {doc && (candles ? <>
-        <CandleChart key={interval} block={candles} price={doc.price?.value ?? null} zones={value(doc.zones)} trades={value(doc.largeTrades)}
+        <CandleChart key={interval} block={candles} price={doc.price?.value ?? null} zones={demo ? value(doc.zones) : zonesOf(flow)} trades={demo ? value(doc.largeTrades) : bubbles}
+          onTrade={demo || !candles.step_ms ? undefined : index => setOpened({ from: candles.rows[index].open_ms, step: candles.step_ms! })}
           label={`Bougies ${INTERVAL_LABEL[interval]} de ${pairLabel(symbol)}, volumes exécutés en USDT sous les prix`}
           footer={freshLine && <p data-warn={freshLine.warn} role="status">{freshLine.text}</p>} />
         <ul className="mk-legend"><li data-side="buy">{candles.aggressorColours ? "Achats agressifs" : "Bougie en hausse"}</li><li data-side="sell">{candles.aggressorColours ? "Ventes agressives" : "Bougie en baisse"}</li></ul>
       </> : <p className="mk-missing">Bougies indisponibles · {doc.candles.ok ? "" : doc.candles.reason}</p>)}
     </section>
-    {doc ? <Panels doc={doc} demo={demo} />
-      : state.kind === "unavailable" && <div className="mk-panels"><PositionsBlock symbol={symbol} /></div>}
+    {opened && <CandleTrades key={opened.from} scope={scope} from={opened.from} to={opened.from + opened.step} onClose={() => setOpened(null)} />}
+    {demo ? doc && <Panels doc={doc} demo={demo} /> : (doc || state.kind === "unavailable") && <LivePanels symbol={symbol} tape={tape} scope={scope} />}
     <button type="button" className="mk-cta" disabled aria-describedby="mk-alert-reason"><Icon name="alert" size={22} />Créer une alerte de prix</button>
     <p className="mk-cta-reason" id="mk-alert-reason">Indisponible : l’application est en lecture seule.</p>
   </div>;

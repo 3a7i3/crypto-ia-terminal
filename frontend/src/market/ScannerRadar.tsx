@@ -6,12 +6,13 @@ import { Excluded } from "./Excluded";
 import { baseOf, multiple, nativeDecimal, pairLabel, plural, shortAmount, signedPct, utcTime } from "./format";
 import { Freshness, incomplete, PRICE_FRESH_MS } from "./Freshness";
 import { Icon } from "./icons";
-import { MEO_PATH, microPath, PAIR_PARAM, validPair, VENUE_PARAM } from "./paths";
+import { FAVOURITES, MEO_PATH, microPath, PAIR_PARAM, validPair, VENUE_PARAM, VIEW_PARAM } from "./paths";
 import { useLongPress } from "./longPress";
 import { session } from "./session";
 import { isVenue, reasonLabel, VENUE_LABEL, VENUES, type Observation, type RadarRow, type Venue } from "./radarContract";
 import { useMarketSources } from "./sources";
 import { Sparkline } from "./Sparkline";
+import { useSetting } from "./tape/ui";
 
 const SCROLL_KEY = "cat.market.scanner.scroll";
 const LIMIT_KEY = "cat.market.scanner.limit";
@@ -55,7 +56,7 @@ const Where: React.FC<{ row: RadarRow; venue: Venue | null }> = ({ row, venue })
   return <span className="mk-where" title={detail}>{place}{lead !== (venue ?? main.venue) && ` · prix ${VENUE_LABEL[lead]}`}</span>;
 };
 
-const Card: React.FC<{ row: RadarRow; venue: Venue | null; demo: boolean; selected: boolean; onSelect: () => void; asOf: number }> = ({ row, venue, demo, selected, onSelect, asOf }) => {
+const Card: React.FC<{ row: RadarRow; venue: Venue | null; demo: boolean; selected: boolean; onSelect: () => void; asOf: number; starred: boolean; onStar?: () => void }> = ({ row, venue, demo, selected, onSelect, asOf, starred, onStar }) => {
   const change = row.change_pct;
   // Le signe affiché décide de la couleur : « 0,00 % » reste neutre.
   const text = change === null ? "—" : signedPct(change);
@@ -85,6 +86,7 @@ const Card: React.FC<{ row: RadarRow; venue: Venue | null; demo: boolean; select
     </button>
     <Link className="mk-card-open" to={microPath(row.symbol)} onClick={onSelect} aria-label={`Ouvrir ${row.base}/${row.quote} en microstructure`}>
       <Icon name="right" size={16} stroke={3} /></Link>
+    {onStar && <button type="button" className="mk-star" aria-pressed={starred} aria-label={`${row.base} en favori`} onClick={onStar}><Icon name="star" size={18} stroke={1.8} /></button>}
   </li>;
 };
 
@@ -94,6 +96,7 @@ export const ScannerRadar: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const [settings, setSettings] = useState(false);
+  const [favourites, setFavourites] = useSetting<string[]>("favoris", []);
   const [limit, setLimit] = useState(() => Math.max(PAGE, Number(session.get(LIMIT_KEY)) || 0));
   const doc = state.kind === "ready" ? state.doc : null;
 
@@ -126,8 +129,10 @@ export const ScannerRadar: React.FC = () => {
   }, []);
 
   // La démo garde sa carte hors classement, comme la maquette ; en réel, ces actifs ont leur section.
-  const rows = !doc ? [] : venue ? onVenue(doc.rows, venue) : doc.rows.filter(row => demo || row.status === "RANKED");
-  const excluded = doc && !demo && !venue ? doc.rows.filter(row => row.status === "EXCLUDED") : [];
+  const ranked = !doc ? [] : venue ? onVenue(doc.rows, venue) : doc.rows.filter(row => demo || row.status === "RANKED");
+  const onlyStars = !demo && params.get(VIEW_PARAM) === FAVOURITES;
+  const rows = onlyStars ? ranked.filter(row => favourites.includes(row.symbol)) : ranked;
+  const excluded = doc && !demo && !venue && !onlyStars ? doc.rows.filter(row => row.status === "EXCLUDED") : [];
   const asOf = state.kind === "ready" ? state.asOf : 0;
   const more = rows.length - limit;
   const missing = doc && !demo ? incomplete(doc) : [];
@@ -167,9 +172,9 @@ export const ScannerRadar: React.FC = () => {
       <Icon name="warning" size={20} /><p><strong>Classement partiel</strong> {missing.length > 0 ? missing.join(", ") : `${doc.coverage.read} cryptos lues sur ${doc.coverage.contracts}`}. Des actifs plus actifs peuvent manquer.</p></div>}
     {doc && (rows.length
       ? <><ul className="mk-cards" aria-label="Actifs classés par activité inhabituelle">{rows.slice(0, limit).map(row =>
-        <Card key={row.symbol} row={row} venue={venue} demo={demo} asOf={asOf} selected={row.symbol === selected} onSelect={() => select(row.symbol)} />)}</ul>
+        <Card key={row.symbol} row={row} venue={venue} demo={demo} asOf={asOf} starred={favourites.includes(row.symbol)} onStar={demo ? undefined : () => setFavourites(favourites.includes(row.symbol) ? favourites.filter(item => item !== row.symbol) : [...favourites, row.symbol])} selected={row.symbol === selected} onSelect={() => select(row.symbol)} />)}</ul>
         {more > 0 && <button type="button" className="mk-more" onClick={showMore}>Afficher la suite des classés ({more})</button>}</>
-      : <p className="mk-state" role="status">{venue ? `Aucun actif classé sur ${VENUE_LABEL[venue]}.` : "Aucun actif ne remplit les conditions du classement."}</p>)}
+      : <p className="mk-state" role="status">{onlyStars ? "Aucun favori dans ce classement. Touche l’étoile d’une crypto pour l’ajouter." : venue ? `Aucun actif classé sur ${VENUE_LABEL[venue]}.` : "Aucun actif ne remplit les conditions du classement."}</p>)}
     {excluded.length > 0 && <Excluded rows={excluded} />}
     {doc && demo && <div className="mk-notes">
       {doc.rows.some(row => row.observation?.kind === "large_trades") && <p>Grosse exécution : top 1 % de l’actif sur 7 j</p>}
