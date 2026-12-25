@@ -1,0 +1,47 @@
+# EX-MKT-05 · collecteur unique du Scanner Radar et des bougies : une passe de lecture publique MEXC.
+[Unit]
+Description=CAT Market Radar - une passe (lecture publique MEXC, aucune cle, aucun ordre)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=cat-market
+Group=cat-market
+WorkingDirectory=/opt/cat-market-radar/current
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/nonexistent LC_ALL=C.UTF-8 TZ=UTC
+UMask=0022
+# Classement et releves des positions ouvertes sur disque ; bougies en memoire. Le dossier existe avant la commande et survit d'une passe a l'autre.
+StateDirectory=cat-market-radar cat-market-radar/contexte
+StateDirectoryMode=0755
+RuntimeDirectory=cat-market-radar cat-market-radar/bougies
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -B -s -E -m observability.scanner_radar.collect --output /var/lib/cat-market-radar/radar.json --candles /run/cat-market-radar/bougies --context /var/lib/cat-market-radar/contexte
+# La commande s'arrete d'elle-meme a 300 s.
+TimeoutStartSec=320
+# HTTPS public seulement : ni API locale, ni reseau prive, ni serveur de metadonnees.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressAllow=127.0.0.53/32
+IPAddressDeny=127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=512M
+TasksMax=32
+CPUQuota=50%
+Nice=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cat-market-radar
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=50
