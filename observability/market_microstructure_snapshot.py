@@ -64,6 +64,8 @@ def _detail(st, source_time):
         if name == "liquidity":
             # The unchanged engine also publishes fallback zeros before any book.
             group["observation_evidence"] = "SOURCE_VALUES_ONLY"
+        if name == "flow" and group["dominant_side"] == "unknown":
+            group["dominant_side"] = None
         result[name] = group
     return result
 
@@ -114,6 +116,10 @@ def build_microstructure_snapshot(source: Path = DEFAULT_SOURCE, *, now_fn=time.
                 row["buy_pressure_pct"] = ratio * 100
                 row["sell_pressure_pct"] = (1 - ratio) * 100
             buy, sell = _metric(flow, "buy_volume_usd"), _metric(flow, "sell_volume_usd")
+            if _metric(flow, "unknown_volume_usd"):
+                # Une part du volume n'a pas de sens connu : achats + ventes ne
+                # font pas le total. Le detail publie garde les deux parts.
+                buy = sell = None
             row.update(buy_flow_usd=buy, sell_flow_usd=sell, total_flow_usd=None if buy is None or sell is None else buy + sell,
                        resistance=_metric(resistance, "resistance_score"), fragility=_metric(resistance, "fragility_score"))
             confidence = row["state_confidence"]
