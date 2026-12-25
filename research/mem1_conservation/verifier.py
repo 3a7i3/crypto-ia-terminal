@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import gzip
 import json
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 from observability.meo_observatory import report as i1report
 from observability.meo_observatory.policy import canonical as i1_canonical
-from research.ex_mkt_02_mem0 import recompute, restore, vault as vlt
+from research.ex_mkt_02_mem0 import restore, vault as vlt
 from research.mem1_conservation import day as d
 from research.mem1_conservation.monitor import REPLAY_OK
+from research.mem1_conservation.remote import StoreError
 from research.mem1_conservation.store import EXISTS, no_hook
 
 RIGHTS = {"create": ("receipts/", "report-receipts/", "rejects/", "mirror/", "replays/", "status/verifier/"),
@@ -28,13 +31,22 @@ REVISION_MISMATCH = "REVISION_MISMATCH"
 MIRROR_DIVERGENT = "MIRROR_DIVERGENT"
 MIRROR_INCOMPLETE = "MIRROR_INCOMPLETE"
 VAULT_BEHIND_RECEIPTS = "VAULT_BEHIND_RECEIPTS"
+REPLAY_TIMEOUT = "REFUSED:TIMEOUT_600S"
 REPORT_MISMATCH = "REPORT_MISMATCH"
 REPORT_VERSION_UNKNOWN = "REPORT_VERSION_UNKNOWN"
 
 
 def run(store, vault, *, start, now_ms, hook=no_hook):
-    store, days, reports = store.role(**RIGHTS, hook=hook), [], []
-    expected = d.expected_days(start, now_ms)
+    store = store.role(**RIGHTS, hook=hook)
+    doc = {"schema": "cat-mem1-verifier-status/1", "at_ms": now_ms,
+           **run_days(store, vault, d.expected_days(start, now_ms), now_ms, hook)}
+    store.put_new(f"status/verifier/{now_ms:013d}.json", d.signed(doc))
+    return dict(doc, bytes_put=store.bytes_put)
+
+
+def run_days(store, vault, expected, now_ms, hook=no_hook):
+    """One pass over the days of one vault; writes receipts and mirror, not the status."""
+    days, reports = [], []
     try:                                           # nothing is added to a vault that forgot an accession already receipted
         _holds(store, vault)
         _sound_mirror(store, vault)                # nor beside a mirror that can no longer be restored
@@ -55,10 +67,7 @@ def run(store, vault, *, start, now_ms, hook=no_hook):
             mirror(store, vault)
         except vlt.Refusal as exc:
             fixity = {"ok": False, "refusal": str(exc)}
-    doc = {"schema": "cat-mem1-verifier-status/1", "at_ms": now_ms, "days": days, "reports": reports,
-           "vault": fixity}
-    store.put_new(f"status/verifier/{now_ms:013d}.json", d.signed(doc))
-    return dict(doc, bytes_put=store.bytes_put)
+    return {"days": days, "reports": reports, "vault": fixity}
 
 
 def _holds(store, vault):
@@ -73,6 +82,8 @@ def _guard(step, *args):
     """One day in trouble never stops the others; the reason is kept, never turned into a success."""
     try:
         state, detail = step(*args)
+    except StoreError as exc:                      # nothing is known about the object: neither absent nor refused
+        state, detail = "RETRY", str(exc)
     except vlt.Refusal as exc:
         state, detail = ("RETRY" if exc.category == vlt.WRITER_BUSY else exc.category), exc.detail or None
     return {"state": state, "detail": detail}
@@ -210,7 +221,7 @@ def _sound_mirror(store, vault):
     named and left as it is: the store cannot overwrite it, and it is evidence."""
     kept = {n: store.read(n) for n in store.list("mirror/accessions/")}     # read first: another verifier may add to both
     own = {d.accession_name(rec["seq"]): sha for rec, sha in vault.accessions()}
-    for name, raw in sorted(kept.items(), key=lambda x: not vlt.incomplete(x[1])):     # the incomplete ones first
+    for name, raw in sorted(kept.items(), key=lambda x: x[1] is not None and not vlt.incomplete(x[1])):  # incomplete first
         _same_link(name, raw, own.get(name))
 
 
@@ -284,12 +295,14 @@ def _same_as_minutes(store, vault, day, files, name):
         raise vlt.Refusal(REPORT_MISMATCH, f"{name}:" + ",".join(wrong))
 
 
-def replay(store, vault, work, *, now_ms):
+def replay(store, vault, work, *, now_ms, mirror_dir=None):
     """Restore the store mirror into new directories, recompute there in fresh interpreters, compare twice.
 
     ``current``: the restored chain must end at the head the verifier's vault holds (sequence and SHA-256), contain
     every receipted accession and give the result of that head. ``historical``: an older reference must still give
-    its own result; it says nothing about the last deposit. Only a verified current head becomes a reference."""
+    its own result; it says nothing about the last deposit. Only a verified current head becomes a reference.
+    ``mirror_dir``: a copy of the mirror already downloaded by the caller (remote store)."""
+    mirror_dir = Path(mirror_dir) if mirror_dir else store.root / "objects" / "mirror"
     store, work = store.role(**RIGHTS), Path(work)
     work.mkdir(parents=True, exist_ok=False)
     current, historical, head, days = None, None, {"seq": None, "sha256": None}, []
@@ -301,16 +314,16 @@ def replay(store, vault, work, *, now_ms):
         older = [n for n in store.list("replays/reference-") if n < own]
         reference = store.read(own)
         if reference is None:
-            recompute.write_outputs(recompute.recompute(vault), work / "head")
+            _recompute(vault.root, work / "head")
             reference = (work / "head" / "report.json").read_bytes()
-        current = _drill(store, reference, work / "current")
+        current = _drill(mirror_dir, reference, work / "current")
         if current["status"] in REPLAY_OK:
             chain = vlt.Vault(work / "current" / "vault").accessions()
             if (chain[-1][0]["seq"], chain[-1][1]) != (head["seq"], head["sha256"]):
                 current["status"] = "HEAD_MISMATCH"
             days = sorted(it["key"][7:] for r, _sha in chain for it in r["items"] if it["key"].startswith("I1_DAY/"))
         if older:
-            historical = _drill(store, store.read(older[-1]), work / "historical")
+            historical = _drill(mirror_dir, store.read(older[-1]), work / "historical")
         status = next((x["status"] for x in (current, historical) if x and x["status"] not in REPLAY_OK), current["status"])
         if status in REPLAY_OK:
             store.put_new(own, reference)
@@ -324,9 +337,25 @@ def replay(store, vault, work, *, now_ms):
     return doc
 
 
-def _drill(store, reference, work):
+def _recompute(vault_root, out):
+    """The MEM-0 command in its own interpreter: a dense full month needs about 1.1 GiB, given back when it ends."""
+    runner = ("import sys; sys.path.insert(0, sys.argv[1]); "
+              "from research.ex_mkt_02_mem0.__main__ import main; sys.exit(main(sys.argv[2:]))")
+    try:
+        p = subprocess.run([sys.executable, "-I", "-B", "-c", runner, str(d.ROOT), "recompute", "--vault", str(vault_root),
+                            "--out", str(out)], capture_output=True, text=True, env={}, timeout=600)
+    except subprocess.TimeoutExpired:
+        raise vlt.Refusal("TIMEOUT_600S", "REFERENCE") from None
+    if p.returncode:
+        raise vlt.Refusal("REFERENCE_NOT_COMPUTED", p.stdout.strip()[-200:])
+
+
+def _drill(mirror_dir, reference, work):
     ref = work.with_name(work.name + "-reference.json")
     ref.write_bytes(reference)
-    r = restore.drill(store.root / "objects" / "mirror", ref, work)
+    try:
+        r = restore.drill(mirror_dir, ref, work)
+    except subprocess.TimeoutExpired:              # the MEM-0 limit is kept; going over it is a result, not a crash
+        r = {"status": REPLAY_TIMEOUT}
     return {"status": r["status"], "detail": r.get("detail"), "result_sha256": r.get("result_sha256"),
             "reference_sha256": vlt.sha256(reference)}

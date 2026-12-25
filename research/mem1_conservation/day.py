@@ -27,7 +27,7 @@ LEDGER_INCOMPATIBLE = "LEDGER_INCOMPATIBLE"
 AWAITING_PROOF = (LEDGER_ABSENT, NO_SEALED_EVENT)
 
 ROOT = Path(__file__).resolve().parents[2]
-CODE = tuple(f"research/mem1_conservation/{m}.py" for m in ("store", "day", "producer", "verifier", "monitor")) + (
+CODE = tuple(f"research/mem1_conservation/{m}.py" for m in ("store", "day", "producer", "verifier", "monitor", "remote", "months", "cloud")) + (
     "research/ex_mkt_02_mem0/vault.py", "research/ex_mkt_02_mem0/bundle.py")
 
 
@@ -169,7 +169,7 @@ def read_chain(store):
     shas, records = [], []
     for name in store.list("mirror/accessions/"):
         raw = store.read(name)
-        if name != accession_name(len(shas) + 1):
+        if raw is None or name != accession_name(len(shas) + 1):     # listed, then gone or replaced: not there any more
             return shas, records, "LINK_LOST"
         if vlt.incomplete(raw):
             return shas, records, "LINK_INCOMPLETE"
