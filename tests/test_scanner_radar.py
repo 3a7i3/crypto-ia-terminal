@@ -31,30 +31,69 @@ def candle(amount, price=10):
 
 
 def history(now=480, usual=100, scale=1000):
-    past = {S - 900 * i: candle(usual * scale) for i in range(1, 673)}
+    past = {S - 900 * i: candle(usual * scale) for i in range(1, 677)}
     return {**past, S: candle(now * scale)}
 
 
 # ── Calcul ──────────────────────────────────────────────────────────────────
 
 
-def test_mandate_example_672_windows_of_100_and_480_now():
-    assert compute.assess(history(), START, 1) == (D(100_000), None)
-    row = compute.row("A_USDT", usual=D(100), observed=candle(480), closes=[10.0] * 15)
-    assert (row["volume_usdt"], row["median_usdt"], row["multiple"]) == ("480", "100", 4.8)
+def test_mandate_example_usual_100_and_480_now():
+    assert compute.assess(history(), START, 1) == ((D(100_000), D(100_000)), None)
+    row = compute.row("A_USDT", usual=(D(100), D(100)), observed=candle(480), closes=[10.0] * 15)
+    assert (row["volume_usdt"], row["usual_usdt"], row["multiple"]) == ("480", "100", 4.8)
 
 
 def test_observed_window_is_not_in_its_own_reference():
     quarters = history(now=10**6)
-    assert compute.assess(quarters, START, 1)[0] == D(100_000)
-    del quarters[S - 900 * 672]  # la plus ancienne compte
-    quarters[S - 900 * 673] = candle(100_000)  # hors des 7 jours : ne la remplace pas
+    assert compute.assess(quarters, START, 1)[0] == (D(100_000), D(100_000))
+    del quarters[S - 900 * 676]  # la plus ancienne compte
+    quarters[S - 900 * 677] = candle(100_000)  # trop ancienne : ne la remplace pas
     assert compute.assess(quarters, START, 1) == (None, "HISTORY_SHORT")
 
 
+def by_hour(quiet, busy, now):
+    """Sept jours où l'actif échange ``quiet`` autour de l'heure observée (± 1 h) et ``busy`` le reste du temps."""
+    near = {96 * day + k for day in range(1, 8) for k in range(-4, 5)}
+    return {**{S - 900 * i: candle(quiet if i in near else busy) for i in range(1, 677)}, S: candle(now)}
+
+
+def test_the_multiple_compares_with_the_same_hour_and_the_floor_with_the_week():
+    assert len(contract.SAME_HOUR_OFFSETS) == contract.SAME_HOUR_WINDOWS == 63
+    assert (min(contract.SAME_HOUR_OFFSETS), contract.HISTORY_WINDOWS) == (92, 676)
+    # Heure creuse : 60 000 est normal à cette heure, alors que l'ancienne règle donnait ×0,6.
+    usual, reason = compute.assess(by_hour(60_000, 100_000, 60_000), START, 1)
+    assert (usual, reason) == ((D(60_000), D(100_000)), None)
+    # Heure pleine : le même volume que d'habitude n'est plus « inhabituel ».
+    assert compute.assess(by_hour(150_000, 100_000, 150_000), START, 1)[0] == (D(150_000), D(100_000))
+    # L'entrée au classement dépend des 7 jours, pas de l'heure.
+    assert compute.assess(by_hour(9_000, 10_000, 1), START, 1) == ((D(9_000), D(10_000)), None)
+    assert compute.assess(by_hour(90_000, 9_999, 1), START, 1) == (None, "BELOW_FLOOR")
+
+
+@pytest.mark.parametrize("near, usual", [(0, 50_000), (49_999, 50_000), (50_001, 50_001), (199_999, 199_999), (10**7, 200_000)])
+def test_the_usual_volume_stays_within_a_factor_two_of_the_week(near, usual):
+    """HOME_USDT, 2026-12-25 : 1 107 à cette heure pour 18 594 sur 7 jours donnait un faux ×23,7."""
+    assert compute.assess(by_hour(near, 100_000, 1), START, 1) == ((D(usual), D(100_000)), None)
+
+
+def test_the_hours_just_before_do_not_change_the_multiple():
+    """Une hausse déjà en cours ne relève pas l'habitude : le jour même n'y entre pas."""
+    quarters = history()
+    quarters.update({S - 900 * i: candle(10**7) for i in range(1, 92)})
+    assert compute.assess(quarters, START, 1)[0][0] == D(100_000)
+
+
+def test_a_file_of_the_previous_rule_is_rebuilt_not_reused(tmp_path):
+    old = document()
+    old["schema"] = "market-radar/2"
+    (tmp_path / "radar.json").write_text(json.dumps(old))
+    assert collect.load(tmp_path / "radar.json") is None
+
+
 def test_zero_observed_volume_is_a_ranked_zero():
-    assert compute.assess(history(now=0), START, 1) == (D(100_000), None)
-    row = compute.row("A_USDT", usual=D(100_000), observed=candle(0), closes=[10.0] * 15)
+    assert compute.assess(history(now=0), START, 1) == ((D(100_000), D(100_000)), None)
+    row = compute.row("A_USDT", usual=(D(100_000), D(100_000)), observed=candle(0), closes=[10.0] * 15)
     assert (row["status"], row["multiple"]) == ("RANKED", 0.0)
 
 
@@ -63,7 +102,7 @@ def test_zero_observed_volume_is_a_ranked_zero():
     [
         (lambda q: q.pop(S), "WINDOW_INCOMPLETE"),
         (lambda q: q.pop(S - 900 * 300), "HISTORY_SHORT"),
-        (lambda q: [q.pop(S - 900 * i) for i in range(100, 673)], "HISTORY_SHORT"),
+        (lambda q: [q.pop(S - 900 * i) for i in range(100, 677)], "HISTORY_SHORT"),
         (lambda q: q.update({k: candle(0) for k in q if k != S}), "MEDIAN_ZERO"),
         (lambda q: q.update({k: candle(9_999) for k in q if k != S}), "BELOW_FLOOR"),
     ],
@@ -76,7 +115,7 @@ def test_reasons(change, reason):
 
 def test_floor_is_inclusive():
     quarters = {**{k: candle(10_000) for k in history()}, S: candle(20_000)}
-    assert compute.assess(quarters, START, 1) == (D(10_000), None)
+    assert compute.assess(quarters, START, 1) == ((D(10_000), D(10_000)), None)
 
 
 @pytest.mark.parametrize("size", [None, 0, 10, D("0.1"), "1"])
@@ -191,7 +230,7 @@ def test_prices_are_native_and_timestamped():
 def ranked(symbol, multiple):
     observed = (D(100), D(103), D(99), D("101.5"), D(1), D(multiple) * 100_000)
     closes = [100.5] * 14 + [101.5]
-    return compute.row(symbol, usual=D(100_000), observed=observed, closes=closes)
+    return compute.row(symbol, usual=(D(100_000), D(100_000)), observed=observed, closes=closes)
 
 
 def test_multiples_equal_as_floats_are_still_ranked_exactly():
@@ -212,7 +251,7 @@ def test_curve_cannot_contradict_the_change():
     """RADAR-01 : la hausse entre l'ouverture et la première minute manquait à la courbe."""
     observed = (D(100), D(103), D(99), D("101.5"), D(1), D(10**6))
     closes = [102.0] * 14 + [101.5]  # descend entre les clôtures, monte depuis l'ouverture
-    row = compute.row("A_USDT", usual=D(100_000), observed=observed, closes=closes)
+    row = compute.row("A_USDT", usual=(D(100_000), D(100_000)), observed=observed, closes=closes)
     assert row["closes"][-1] < row["closes"][0] and row["change_pct"] > 0
     assert row["open"] == 100.0 and row["closes"][-1] > row["open"]
     doc = contract.validate(compute.publication([row], {}, START, NOW, 0))
@@ -255,7 +294,12 @@ BREAKS = {
     "gros achats": lambda d: d["rows"][0].update(observation={"kind": "large_trades", "count": 3}),
     "volume": lambda d: d["rows"][0].update(volume_usdt="1"),
     "volume flottant": lambda d: d["rows"][0].update(volume_usdt=300_000.0),
-    "sous le plancher": lambda d: d["rows"][0].update(volume_usdt="3", median_usdt="1"),
+    "sous le plancher": lambda d: d["rows"][0].update(median_7d_usdt="9999.9"),
+    "habitude nulle": lambda d: d["rows"][0].update(usual_usdt="0"),
+    "habitude trop basse": lambda d: d["rows"][0].update(usual_usdt="49999", multiple=300_000 / 49_999),
+    "habitude trop haute": lambda d: d["rows"][1].update(usual_usdt="200001", multiple=200_000 / 200_001),
+    "sans médiane des 7 jours": lambda d: d["rows"][0].update(median_7d_usdt=None),
+    "ancienne règle": lambda d: d.update(schema="market-radar/2"),
     "ouverture absente": lambda d: d["rows"][0].update(open=None),
     "volume d'un exclu": lambda d: d["rows"][2].update(volume_usdt="1"),
     "infini": lambda d: d["rows"][0].update(multiple=float("inf")),

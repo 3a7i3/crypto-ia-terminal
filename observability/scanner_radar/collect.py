@@ -31,7 +31,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from . import bars_collect, compute, context_collect
-from .contract import MAX_BYTES, REFERENCE_WINDOWS, SYMBOL, ContractError, validate
+from .contract import HISTORY_WINDOWS, MAX_BYTES, SYMBOL, ContractError, validate
 
 BASE = "https://contract.mexc.com/api/v1/contract/"
 TIMEOUT_S = 10
@@ -96,7 +96,7 @@ class Client:
 
 def read_contract(client: Client, symbol: str, size, start_ms: int) -> dict:
     start = start_ms // 1000
-    first = start - REFERENCE_WINDOWS * compute.WINDOW_S
+    first = start - HISTORY_WINDOWS * compute.WINDOW_S
     try:
         quarters = compute.candles(client.data(f"kline/{symbol}?interval=Min15&start={first}&end={start}"))
         observed = quarters.get(start)

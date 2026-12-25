@@ -12,9 +12,11 @@ export interface RadarRow {
   quote: string;
   rank: number | null;
   multiple: number | null;
-  /** Volume de la fenêtre et médiane de référence, en USDT, chaînes exactes : le rang en découle. */
+  /** Volume de la fenêtre et volume habituel à cette heure, en USDT, chaînes exactes : le rang en découle.
+   *  La médiane des 7 jours décide seulement de l’entrée au classement. */
   volume_usdt: string | null;
-  median_usdt: string | null;
+  usual_usdt: string | null;
+  median_7d_usdt: string | null;
   /** Chaîne native de la source : aucune décimale n'est ajoutée ni retirée. */
   price: { value: string; observed_ms: number } | null;
   change_pct: number | null;
@@ -28,11 +30,12 @@ export interface RadarRow {
 }
 
 export interface RadarDoc {
-  schema: "market-radar/2";
+  schema: "market-radar/3";
   venue: "MEXC";
   product: "PERP";
   window: { start_ms: number; end_ms: number; minutes: 15 };
   reference_windows: 672;
+  same_hour_windows: 63;
   generated_ms: number;
   /** `read` < `contracts` : lecture partielle, donc classement partiel. */
   coverage: { contracts: number; read: number; ranked: number; unclassified: number };
