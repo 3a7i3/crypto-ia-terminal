@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
 import { GapTickerBar } from "../components/GapTickerBar";
-import { MarketClocks } from "../components/MarketClocks";
+import { UtcClock } from "../components/UtcClock";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
 import { HOME_PATH, MODULES } from "../lib/moduleNavigation";
@@ -58,7 +58,7 @@ export const AppFrame: React.FC = () => {
         <span className="app-current">
           {active?.label ?? "Exploration"}
         </span>
-        <MarketClocks />
+        <UtcClock />
         <AppearanceSettings />
       </header>
       <aside
