@@ -954,6 +954,19 @@ def get_perp_depth(contract: str = ""):
     return JSONResponse(data, headers=headers)
 
 
+@app.get("/api/operator/v1/market/scanner-radar")
+def get_scanner_radar():
+    """EX-MKT-04 : classement MEXC perpétuels publié par observability.scanner_radar. GET seul, sans calcul."""
+    from observability.operator_api.scanner_radar_reader import RadarUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(), headers=headers)
+    except RadarUnavailable as exc:
+        body = {"error_code": exc.code, "last_window_end_ms": exc.last_window_end_ms}
+        return JSONResponse(body, status_code=503, headers=headers)
+
+
 @app.get("/api/operator/v1/meo/indicators")
 def get_meo_indicators(asset: str = "BTC", timeframe: str = "1h", group: str = "all"):
     """MEO-INST-01 : indicateurs par catégorie, un consensus par indicateur (médiane des plateformes vérifiées)

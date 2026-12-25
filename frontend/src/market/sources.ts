@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Interval, MicroState } from "./microContract";
+import { useLiveRadar } from "./radarClient";
 import type { RadarState } from "./radarContract";
 
 /** Sources du domaine Marché. La démo n'est fournie que par une entrée de démonstration séparée ;
@@ -14,11 +15,6 @@ export interface MarketSources {
   useMicro: (symbol: string, interval: Interval) => MicroState;
 }
 
-const RADAR_PENDING: RadarState = {
-  kind: "unavailable",
-  title: "Scanner pas encore branché",
-  detail: "Le classement des perpétuels MEXC n’est pas encore publié par l’application.",
-};
 const MICRO_PENDING: MicroState = {
   kind: "unavailable",
   title: "Microstructure pas encore branchée",
@@ -27,7 +23,7 @@ const MICRO_PENDING: MicroState = {
 export const LIVE_SOURCES: MarketSources = {
   demo: false,
   initialPair: null,
-  useRadar: () => RADAR_PENDING,
+  useRadar: useLiveRadar,
   useMicro: () => MICRO_PENDING,
 };
 export const MarketSourcesContext = createContext<MarketSources>(LIVE_SOURCES);

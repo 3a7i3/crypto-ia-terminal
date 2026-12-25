@@ -9,12 +9,14 @@ const END = Date.UTC(2026, 11, 23, 14, 30);
 const at = { observed_ms: END };
 const row = (symbol: string, rank: number | null, multiple: number | null, price: string, change: number | null,
   closes: number[], observation: RadarRow["observation"]): RadarRow => ({
-  symbol, base: symbol.split("_")[0], quote: "USDT", rank, multiple, price: { value: price, ...at }, change_pct: change, closes, observation,
+  symbol, base: symbol.split("_")[0], quote: "USDT", rank, multiple, price: { value: price, ...at }, change_pct: change,
+  volume_usdt: null, median_usdt: null, open: closes[0] ?? null, closes, observation,
   status: rank === null ? "EXCLUDED" : "RANKED", reason: rank === null ? "FEED_INTERRUPTED" : null,
 });
 export const RADAR_DEMO: RadarDoc = {
-  schema: "market-radar/1", venue: "MEXC", product: "PERP",
-  window: { start_ms: END - 15 * 60_000, end_ms: END, minutes: 15 }, reference_windows: 672,
+  schema: "market-radar/2", venue: "MEXC", product: "PERP",
+  window: { start_ms: END - 15 * 60_000, end_ms: END, minutes: 15 }, reference_windows: 672, generated_ms: END,
+  coverage: { contracts: 5, read: 4, ranked: 4, unclassified: 0 },
   rows: [
     row("SOL_USDT", 1, 4.8, "142.60", 2.1, [139.72, 139.95, 139.81, 140.12, 140.05, 140.55, 140.98, 140.86, 141.12, 141.45, 141.38, 141.62, 141.95, 141.88, 142.6], { kind: "large_trades", side: "buy", count: 3 }),
     row("BTC_USDT", 2, 3.2, "50250.0", 0.04, [50231, 50238, 50226, 50240, 50229, 50222, 50234, 50229, 50243, 50252, 50236, 50242, 50230, 50244, 50250], { kind: "aggressor_share", side: "buy", pct: 60 }),
@@ -79,7 +81,7 @@ export function demoSources(scenario: string): MarketSources {
   const missing = { kind: "unavailable" as const, title: "Source simulée indisponible", detail: "Aucune valeur de repli n’est affichée." };
   return {
     marker: MARKET_DEMO_MARKER, demo: true, initialPair: "BTC_USDT",
-    useRadar: () => scenario === "missing" ? missing : { kind: "ready", doc: RADAR_DEMO, ...(scenario === "stale" ? { interrupted: "Mise à jour interrompue · dernière lecture 14:30 UTC" } : {}) },
+    useRadar: () => scenario === "missing" ? missing : { kind: "ready", doc: RADAR_DEMO, asOf: END, ...(scenario === "stale" ? { interrupted: "Mise à jour interrompue · dernière lecture 14:30 UTC" } : {}) },
     useMicro: (symbol, interval) => scenario === "missing" ? missing : microDemo(symbol, interval),
   };
 }

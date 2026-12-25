@@ -1,0 +1,55 @@
+# EX-MKT-04 · Scanner Radar : contrat `market-radar/2`
+
+Classement des perpétuels MEXC par activité inhabituelle. Observation seulement :
+ni signal, ni ordre, ni lien avec PAPER. Règles validées par Mathieu le
+2026-12-24 (05:39Z). **Source seulement : rien n'est installé.**
+
+## Calcul
+
+| Élément | Règle |
+| --- | --- |
+| Univers | contrats MEXC ouverts, cotés et réglés en USDT, sans l'étiquette TradFi (`conceptPlate`). Sans champ d'étiquettes, le contrat est compté dans `coverage.unclassified`. |
+| Volume | `amount` des bougies 15 min, en USDT. Admis seulement s'il tient entre `vol × contractSize × low` et `× high`, pour les 673 bougies. |
+| Multiple | dernier quart d'heure UTC clos ÷ médiane des 672 précédents, sans recouvrement. `volume_usdt` et `median_usdt` sont publiés en chaînes exactes ; `multiple` est leur rapport arrondi au flottant, pour l'affichage. |
+| Plancher | médiane ≥ 10 000 USDT ; en dessous, l'actif reste visible hors classement. |
+| Ordre | rapport exact `volume_usdt ÷ median_usdt` décroissant, puis symbole. Deux rapports distincts restent ordonnés même si leurs flottants sont égaux. |
+| Variation | (clôture ÷ ouverture − 1) × 100 du même quart d'heure. |
+| Amplitude | (plus haut ÷ plus bas − 1) × 100. Seule observation publiée : grosses exécutions et agressivité attendent P3. |
+| Mini-courbe | `open`, puis 15 clôtures d'une minute : 16 points, du même prix de départ que la variation (RADAR-01). Le contrat refuse une courbe qui ne redonne pas la variation. |
+| Accord des minutes | les 15 minutes doivent redonner le volume, l'ouverture, le plus haut, le plus bas et la clôture du quart d'heure ; sinon `WINDOW_INCOMPLETE`. |
+| Prix | dernier prix, en chaîne native, avec l'heure donnée par MEXC. |
+
+Exemple de contrôle : 672 volumes de 100 et un volume de 480 donnent ×4,8.
+Un volume nul observé est un vrai ×0 ; une fenêtre ou une minute absente ne vaut jamais zéro.
+
+| Motif hors classement | Sens |
+| --- | --- |
+| `FEED_INTERRUPTED` | contrat non lu pendant la passe ; relu à la minute suivante |
+| `WINDOW_INCOMPLETE` | quart d'heure absent, minute manquante ou sommes différentes ; relu à la minute suivante |
+| `HISTORY_SHORT` | moins de 672 fenêtres : actif récent ou trou |
+| `UNIT_UNKNOWN` | volume incompatible avec des USDT |
+| `MEDIAN_ZERO`, `BELOW_FLOOR` | médiane nulle, ou sous le plancher |
+
+## Chaîne
+
+1. `python -m observability.scanner_radar.collect --output FICHIER`, prévu une fois par minute.
+   Après un quart d'heure clos (délai de 15 s), la passe relit tout : environ 600 appels publics,
+   9 par seconde au plus. Sinon elle lit seulement les prix, en un appel.
+2. Un seul fichier d'environ 160 Ko, remplacé d'un bloc. Aucune archive : après un arrêt, la passe
+   suivante reconstruit tout. Une passe en échec sort en erreur et laisse le fichier précédent.
+3. `GET /api/operator/v1/market/scanner-radar` lit `OPERATOR_SCANNER_RADAR_PATH`, valide le contrat et
+   ajoute `served_ms` et `late`. Retard : 20 min après la fin de la fenêtre. Refus (503) : au-delà
+   de 2 h, fichier absent, invalide, futur ou route non configurée.
+4. L'interface fait une seule lecture partagée, toutes les 30 s. Elle ignore une réponse plus ancienne
+   que celle affichée, montre au-dessus des cartes le quart d'heure observé et un avertissement si
+   des contrats n'ont pas été lus, date un prix de plus de 3 min et ne recalcule ni valeur ni ordre.
+   Elle ne bascule jamais vers la démo.
+
+## Limites
+
+- Le nouveau classement arrive environ deux minutes après la fin du quart d'heure.
+- L'effet horaire n'est pas corrigé : à une heure creuse, beaucoup de multiples sont sous ×1.
+- MEXC ouvre chaque bougie à la clôture précédente : la variation part donc de cette clôture.
+- L'étiquette TradFi vient de MEXC et n'est pas vérifiée ailleurs.
+- Microstructure, 5 min, 1 h et Spot ne sont pas branchés.
+- À décider avant installation : compte et unité systemd, supervision, place sur le VPS.
