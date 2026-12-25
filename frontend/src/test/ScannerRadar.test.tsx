@@ -426,7 +426,7 @@ describe("Microstructure, fondations", () => {
     fireEvent.click(screen.getByRole("button", { name: "Paire : BTC/USDT" }));
     fireEvent.click(screen.getByRole("button", { name: "SOL/USDT" }));
     await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`${MARKET}/microstructure/SOL_USDT?intervalle=1h`));
-    expect(screen.getAllByText(/^Indisponible · /)).toHaveLength(2);
+    expect(screen.getAllByText(/^Indisponible · /)).toHaveLength(3); // flux, zones, positions ouvertes
   });
 });
 

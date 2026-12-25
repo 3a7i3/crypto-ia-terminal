@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { useLiveMicro } from "./candlesClient";
+import { useLiveContext, type ContextState } from "./contextClient";
 import type { Interval, MicroState } from "./microContract";
 import { useLiveRadar } from "./radarClient";
 import type { RadarState } from "./radarContract";
@@ -14,6 +15,7 @@ export interface MarketSources {
   initialPair: string | null;
   useRadar: () => RadarState;
   useMicro: (symbol: string, interval: Interval) => MicroState;
+  useMarketContext: () => ContextState;
 }
 
 export const LIVE_SOURCES: MarketSources = {
@@ -21,6 +23,7 @@ export const LIVE_SOURCES: MarketSources = {
   initialPair: null,
   useRadar: useLiveRadar,
   useMicro: useLiveMicro,
+  useMarketContext: useLiveContext,
 };
 export const MarketSourcesContext = createContext<MarketSources>(LIVE_SOURCES);
 export const useMarketSources = () => useContext(MarketSourcesContext);

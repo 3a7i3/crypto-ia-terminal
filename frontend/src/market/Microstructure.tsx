@@ -8,6 +8,7 @@ import { baseOf, nativeDecimal, pairLabel, shortAmount, signedAmount, signedPct,
 import { Icon } from "./icons";
 import { INTERVAL_LABEL, INTERVALS, isInterval, type MicroDoc, type Sourced } from "./microContract";
 import { DEFAULT_PAIR, INTERVAL_PARAM, microPath, validPair } from "./paths";
+import { PositionsBlock } from "./PositionsBlock";
 import { useMarketSources } from "./sources";
 
 const toneOf = (text: string) => text.startsWith("+") ? "up" : text.startsWith("\u2212") ? "down" : "flat";
@@ -19,6 +20,7 @@ const Missing: React.FC<{ title: string; reason: string }> = ({ title, reason })
 const Panels: React.FC<{ doc: MicroDoc; demo: boolean }> = ({ doc, demo }) => {
   const flow = value(doc.flow), zones = value(doc.zones);
   return <><div className="mk-panels">
+    <PositionsBlock symbol={doc.symbol} />
     {flow ? <section className="mk-block" aria-label={`Flux exécuté sur ${flow.minutes} minutes`}>
       <header><h3>Flux exécuté · {flow.minutes} min</h3><b>{shortAmount(flow.total_usdt)} USDT</b></header>
       <div className="mk-flow" aria-hidden="true">
@@ -84,7 +86,8 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
         <ul className="mk-legend"><li data-side="buy">{candles.aggressorColours ? "Achats agressifs" : "Bougie en hausse"}</li><li data-side="sell">{candles.aggressorColours ? "Ventes agressives" : "Bougie en baisse"}</li></ul>
       </> : <p className="mk-missing">Bougies indisponibles · {doc.candles.ok ? "" : doc.candles.reason}</p>)}
     </section>
-    {doc && <Panels doc={doc} demo={demo} />}
+    {doc ? <Panels doc={doc} demo={demo} />
+      : state.kind === "unavailable" && <div className="mk-panels"><PositionsBlock symbol={symbol} /></div>}
     <button type="button" className="mk-cta" disabled aria-describedby="mk-alert-reason"><Icon name="alert" size={22} />Créer une alerte de prix</button>
     <p className="mk-cta-reason" id="mk-alert-reason">Indisponible : l’application est en lecture seule.</p>
   </div>;

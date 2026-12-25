@@ -177,6 +177,25 @@
 .mk-zones li + li { border-top: 1px solid var(--mk-line); }
 .mk-missing { margin-top: 4px; font-size: 14px; color: var(--mk-amber); }
 .mk-chart-block .mk-missing { padding: 8px; }
+.mk-block dl.mk-measures, .mk-measures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; padding: 0; border: 0; }
+.mk-block .mk-measures > div, .mk-measures > div { display: block; padding: 5px 2px; border-radius: 8px; background: var(--mk-soft-bg); text-align: center; font-size: 14px; line-height: 19px; }
+.mk-measures dt { font-size: 12px; line-height: 15px; color: var(--mk-soft); }
+.mk-measures dd { font-weight: 600; white-space: nowrap; }
+.mk-frame .mk-measures dd:not([data-state="READ"]) { font-size: 13px; font-weight: 500; color: var(--mk-soft); }
+.mk-frame .mk-measures dd[data-state="ABSENT"] { color: var(--mk-amber); }
+.mk-frame .mk-source { margin-top: 6px; font-size: 13px; line-height: 18px; color: var(--mk-soft); }
+.mk-frame .mk-source[data-warn] { color: var(--mk-amber); }
+
+/* Historique du classement */
+.mk-frame .mk-history-source { margin: 9px 8px 0; }
+.mk-frame .mk-entry a { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 12px 14px; }
+.mk-entry .mk-multiple { translate: none; }
+.mk-entry-name { flex: 1 1 0; min-width: 0; }
+.mk-entry-name b { overflow-wrap: anywhere; }
+.mk-entry-price { text-align: right; white-space: nowrap; }
+.mk-entry small { display: block; line-height: 16px; }
+.mk-entry .mk-measures { flex: 1 0 100%; }
 .mk-micro-info { padding: 3px 5px 0; }
+@media (max-width: 480px) { .mk-frame .mk-tabs { gap: 6px; } .mk-frame .mk-tabs a { padding-inline: 9px; font-size: 14px; } }
 @media (max-width: 371px) { .mk-spark { width: 62px; } }
 @media (max-width: 300px) { .mk-tabs { gap: 8px; } }

@@ -83,7 +83,7 @@ export const CandleChart: React.FC<{
   const text = (v: number) => nativeDecimal(v.toFixed(decimals(step)));
   const tagText = last === null ? "" : nativeDecimal(live ? price! : String(last));
   // La marge des prix suit la longueur des libellés : un actif à cinq décimales reste lisible.
-  const axis = drawable ? Math.max(45, Math.max(...[text(min), text(max), tagText].map(t => t.length)) * 7.2 + 6) : 45;
+  const axis = drawable ? Math.max(45, Math.max(...[text(min), text(max), tagText].map(t => t.length)) * 7.6 + 8) : 45;
   const right = width - axis, slot = (right - LEFT) / (seen.count + 3.5);
   const x = (n: number) => LEFT + (n - seen.start + 0.75) * slot;
   const maxVolume = Math.max(...visible.map(({ row }) => row.amount_usdt ?? 0));

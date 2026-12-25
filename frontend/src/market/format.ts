@@ -12,8 +12,8 @@ export function nativeDecimal(value: string): string {
 const fixed = (value: number, digits: number) => nativeDecimal(Math.abs(value).toFixed(digits));
 export const multiple = (value: number) => "×" + fixed(value, 1);
 /** Un écart qui s'arrondit à zéro n'a pas de signe. */
-export function signedPct(value: number): string {
-  const text = fixed(value, 2);
+export function signedPct(value: number, digits = 2): string {
+  const text = fixed(value, digits);
   return (/[1-9]/.test(text) ? (value > 0 ? "+" : MINUS) : "") + text + NBSP + "%";
 }
 /** Montant abrégé en milliers ou millions ; la valeur exacte reste dans l'infobulle. */
