@@ -94,7 +94,7 @@ describe("Bandeau des horloges", () => {
 
   it("montre cinq horloges et passe à l'ouverture tout seul", () => {
     render(<MarketClocks />);
-    expect(clock("utc")).toHaveTextContent("UTC14:29Machinetoi \u22125 h");
+    expect(clock("utc")).toHaveTextContent("UTC14:29Machinelive \u22125 h");
     expect(clock("new-york")).toHaveTextContent("New York09:29Ferméeouvre 1 min");
     expect(clock("londres")).toHaveTextContent("Londres14:29Ouverteferme 2 h 01");
     expect(clock("chine")).toHaveTextContent("Chine22:29Fermée");

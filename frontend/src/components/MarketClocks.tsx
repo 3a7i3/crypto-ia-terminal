@@ -86,7 +86,7 @@ export const MarketClocks: React.FC = () => {
         <span className="clock-city">UTC</span>
         <span className="clock-time">{wallClock(now, "UTC").time}</span>
         <span className="clock-state">Machine</span>
-        <span className="clock-next">toi {offset}</span>
+        <span className="clock-next">{offset === "même heure" ? offset : `live ${offset}`}</span>
       </span>
       {clocks.map((c) => <span className="clock" key={c.key} data-testid={`clock-${c.key}`} data-state={c.status?.state ?? "none"}>
         <span className="clock-city">{c.label}</span>
