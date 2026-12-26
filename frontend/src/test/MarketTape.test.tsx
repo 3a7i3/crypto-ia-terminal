@@ -293,3 +293,39 @@ describe("Traders", () => {
     expect(text()).toContain("pas encore publié de positions"); expect(document.querySelector("table")).toBeNull();
   });
 });
+
+describe("Cryptos suivies par le Radar", () => {
+  const at = Date.now() - 20 * 60_000;
+  const assets = (...names: string[]) => ({ schema: "market-tape-assets/1", fixed: ["BTC_USDT", "LINK_USDT"], top: 10, multiple: 2, stay_ms: 3_600_000, radar_read: true, late: false, served_ms: Date.now(),
+    followed: names.map((name, i) => ({ symbol: `${name}_USDT`, since_ms: at, seen_ms: at, rank: i + 1 })) });
+  const rename = (name: string) => { for (const doc of Object.values(docs)) if (doc.symbol) doc.symbol = `${name}_USDT`; };
+  it("lit les transactions d'une crypto que le serveur a fait entrer, et dit pourquoi", async () => {
+    rename("FOGO"); docs.assets = assets("AT", "FOGO");
+    await open("microstructure/FOGO_USDT");
+    expect(last("micro").get("symbol")).toBe("FOGO_USDT");
+    expect(text()).toMatch(/Suivie grâce au Radar depuis \d\d:\d\d UTC · n° 2 à /);
+    expect(screen.getByRole("region", { name: "Achats et ventes" })).toBeInTheDocument();
+    clean();
+  });
+  it("ne demande rien pour une crypto non lue et explique la règle", async () => {
+    docs.assets = assets("AT");
+    await open("microstructure/FOGO_USDT");
+    expect(asked.some(url => url.includes("/tape/micro"))).toBe(false);
+    expect(text()).toContain("pas lus en ce moment. Une crypto est lue dès qu’elle entre dans les dix premières du Radar");
+  });
+  it("propose les cryptos fixes puis celles du Radar, et garde les fixes sans la liste", async () => {
+    docs.assets = assets("AT");
+    await open("footprint/LINK_USDT");
+    fireEvent.click(screen.getByRole("button", { name: "Crypto : LINK" }));
+    expect(within(screen.getByRole("list", { name: "Crypto" })).getAllByRole("button").map(item => item.textContent)).toEqual(["BTC", "LINK", "ATRadar n° 1"]);
+    cleanup(); delete docs.assets;
+    await open("footprint/LINK_USDT");
+    fireEvent.click(screen.getByRole("button", { name: "Crypto : LINK" }));
+    expect(within(screen.getByRole("list", { name: "Crypto" })).getAllByRole("button")).toHaveLength(10);
+  });
+  it("les adresses restent limitées aux cryptos fixes", async () => {
+    docs.assets = assets("AT");
+    await open("traders?paire=LINK_USDT");
+    expect(asked.some(url => url.endsWith("/tape/assets"))).toBe(false);
+  });
+});

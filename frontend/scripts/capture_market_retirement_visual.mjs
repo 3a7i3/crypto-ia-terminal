@@ -13,8 +13,8 @@ const CONTEXT_API = "/api/operator/v1/market/context";
 // RADAR_API est lu partout par le bandeau des gros mouvements. EX-MKT-10 : transactions des six exchanges ; Traders ne lit rien tant que sa source n'est pas branchée.
 const TAPE = "/api/operator/v1/market/tape/";
 const CHAIN = "/api/operator/v1/chain-health", PILOTE = "/api/operator/v1/pilote/state", DEPTH = "/api/operator/v1/meo/perp-depth";
-const READS = { scanner: [CHAIN, CONTEXT_API, RADAR_API, PILOTE], machine: [CHAIN, CONTEXT_API, RADAR_API, DEPTH, PILOTE], books: [RADAR_API, TAPE + "live", DEPTH], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API, TAPE + "micro"],
-  footprint: [RADAR_API, TAPE + "footprint", TAPE + "live"], derives: [RADAR_API, TAPE + "derivatives", TAPE + "live"], exchanges: [RADAR_API, TAPE + "live", TAPE + "venues"], traders: [RADAR_API, TAPE + "live", TAPE + "traders"] };
+const READS = { scanner: [CHAIN, CONTEXT_API, RADAR_API, PILOTE], machine: [CHAIN, CONTEXT_API, RADAR_API, DEPTH, PILOTE], books: [RADAR_API, TAPE + "assets", TAPE + "live", DEPTH], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API, TAPE + "assets", TAPE + "micro"],
+  footprint: [RADAR_API, TAPE + "assets", TAPE + "footprint", TAPE + "live"], derives: [RADAR_API, TAPE + "assets", TAPE + "derivatives", TAPE + "live"], exchanges: [RADAR_API, TAPE + "assets", TAPE + "live", TAPE + "venues"], traders: [RADAR_API, TAPE + "live", TAPE + "traders"] };
 // Fond de page et fond de carte de l'application (appearance.css) ; Marché n'a pas de couleurs à lui (décision du 2026-12-25).
 const PAGE = { light: "rgb(237, 241, 245)", dark: "rgb(0, 0, 0)" }, CARD = { light: "rgb(255, 255, 255)", dark: "rgb(18, 18, 20)" };
 const origin = "http://127.0.0.1:4173";

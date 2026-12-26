@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./icons";
 
-export interface Option { value: string; label: string; /** Motif affiché : l'option est alors désactivée. */ unavailable?: string }
+export interface Option { value: string; label: string; /** Motif affiché : l'option est alors désactivée. */ unavailable?: string; /** Précision, à côté du nom. */ note?: string }
 /** Menu court. Une option indisponible reste visible, désactivée, avec son motif. */
 export const Choice: React.FC<{
   name: string; value: string; options: Option[]; onChange: (value: string) => void; className?: string; children?: React.ReactNode;
@@ -25,7 +25,7 @@ export const Choice: React.FC<{
       {options.map(option => <li key={option.value}>
         <button type="button" className="mk-option" aria-pressed={option.value === value} disabled={!!option.unavailable}
           onClick={() => { onChange(option.value); close(); }}>
-          <span>{option.label}</span>{option.unavailable && <small>{option.unavailable}</small>}
+          <span>{option.label}</span>{(option.unavailable ?? option.note) && <small>{option.unavailable ?? option.note}</small>}
         </button></li>)}
     </ul>}
   </div>;

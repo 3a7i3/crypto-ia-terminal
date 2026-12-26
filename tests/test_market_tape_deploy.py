@@ -20,7 +20,7 @@ def test_no_other_service_is_touched():
 
 def test_same_folders_everywhere():
     start = re.search(r"^ExecStart=(.*)$", UNIT, re.MULTILINE).group(1)
-    assert start.endswith("--state /var/lib/cat-market-tape --live /run/cat-market-tape")
+    assert start.endswith("--state /var/lib/cat-market-tape --live /run/cat-market-tape --radar /var/lib/cat-market-radar/radar.json")
     assert "STATE=/var/lib/$N; LIVE=/run/$N\n" in INSTALL
     assert "TAPE=/var/lib/cat-market-tape; TAPE_LIVE=/run/cat-market-tape\n" in SWITCH
     assert "OPERATOR_MARKET_TAPE_DIR=$TAPE" in SWITCH and "OPERATOR_MARKET_TAPE_LIVE_DIR=$TAPE_LIVE" in SWITCH

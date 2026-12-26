@@ -101,6 +101,6 @@ suite("Venue publication through real offline producer/reader/API", () => {
     const requests = fetchMock.mock.calls.map(([url]) => String(url));
     expect(requests.length).toBeGreaterThan(0);
     expect(requests.some(url => url.endsWith("/venue-comparison"))).toBe(false);
-    expect(requests.every(url => url.startsWith("/api/operator/v1/meo/") || url.startsWith("/api/operator/v1/market/tape/live"))).toBe(true);
+    expect(requests.every(url => url.startsWith("/api/operator/v1/meo/") || /^\/api\/operator\/v1\/market\/tape\/(assets$|live)/.test(url))).toBe(true);
   });
 });

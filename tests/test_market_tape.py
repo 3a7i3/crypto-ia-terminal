@@ -106,7 +106,7 @@ def test_catch_up_pages_back_to_the_last_known_trade():
 
 
 def taken(*steps):
-    book, feed = collect.Book("BTC"), collect.Feed("OKX", BTC)
+    book, feed = (book := collect.Book("BTC")), collect.Feed("OKX", BTC, book)
     for trades, joined, asked in steps:
         book.take(feed, trades, joined, asked)
     return book
@@ -177,7 +177,7 @@ def test_restart_does_not_count_twice(folders, monkeypatch):
     trades = [trade(n, now - 60_000 + n * 10_000) for n in range(6)]
     for expected in (6, 6):
         tape = collect.Tape(*folders, assets=("BTC",))
-        tape.books["BTC"].take(collect.Feed("OKX", BTC), trades, False, now)
+        tape.books["BTC"].take(collect.Feed("OKX", BTC, tape.books["BTC"]), trades, False, now)
         tape.flush(everything=True)
         doc = json.loads((folders[0] / "heures/BTC_USDT" / f"{HOUR}.json").read_text())
         assert sum(row[4] for row in doc["venues"]["OKX"]["minutes"].values()) == expected
@@ -187,7 +187,7 @@ def test_closed_hour_goes_to_disk_and_old_hours_leave(folders, monkeypatch):
     clock = [HOUR + 59 * MIN]
     monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
     tape = collect.Tape(*folders, assets=("BTC",))
-    feed, book = collect.Feed("OKX", BTC), tape.books["BTC"]
+    feed, book = collect.Feed("OKX", BTC, tape.books["BTC"]), tape.books["BTC"]
     book.take(feed, [trade(1, clock[0] - 5)], False, clock[0])
     tape.flush()
     closed = folders[0] / "heures/BTC_USDT" / f"{HOUR}.json"
@@ -439,6 +439,29 @@ def test_refusals(served, monkeypatch):
     assert late["late"] and late["until_ms"] == HOUR + 40 * MIN  # les vues s'arrêtent à la dernière écriture
     monkeypatch.setattr(reader.time, "time_ns", lambda: (CLOCK - 10 * MIN) * 1_000_000)
     assert served("micro", 503)["error_code"] == "TAPE_FUTURE"
+
+
+def test_assets_name_what_the_radar_brought_in(served):
+    def ask(status=200, query=""):
+        response = served.client.get(f"/api/operator/v1/market/tape/assets{query}")
+        assert response.status_code == status and response.headers["cache-control"] == "no-store"
+        return response.json()
+
+    assert (ask()["fixed"], ask()["followed"], ask()["late"]) == (["BTC_USDT"], [], False)
+    state = json.loads((served.live / "etat.json").read_text())
+    rows = {"AAA_USDT": (HOUR, 4), "CCC_USDT": (HOUR + MIN, 2), "BBB_USDT": (HOUR + MIN, 1)}
+    state["symbols"] += list(rows)
+    state["followed"] = {name: {"since_ms": HOUR, "seen_ms": seen, "rank": rank} for name, (seen, rank) in rows.items()}
+    state["radar_error"] = [HOUR, "OSError"]
+    (served.live / "etat.json").write_text(json.dumps(state))
+    doc = ask()
+    assert doc["fixed"] == ["BTC_USDT"] and [row["symbol"][:3] for row in doc["followed"]] == ["BBB", "CCC", "AAA"]
+    assert doc["radar_read"] is False and doc["top"] == 10
+    assert ask(400, "?symbol=BTC_USDT")["error_code"] == "TAPE_BAD_REQUEST"
+    del state["followed"], state["radar_error"]  # collecteur d'avant
+    state["symbols"] = ["BTC_USDT"]
+    (served.live / "etat.json").write_text(json.dumps(state))
+    assert ask()["followed"] == []
 
 
 def test_broken_or_absent_files_are_errors(served, monkeypatch):

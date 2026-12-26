@@ -157,7 +157,7 @@ describe("App", () => {
     expect(await screen.findByRole("region", { name: "Marché par actif" })).toBeInTheDocument();
     expect(screen.queryByTestId("scanner-radar")).toBeNull();
     await waitFor(() => expect(urls().length).toBeGreaterThan(0));
-    expect(urls().every((u) => u.startsWith("/api/operator/v1/meo/perp-depth") || u.startsWith("/api/operator/v1/market/tape/live"))).toBe(true);
+    expect(urls().every((u) => u.startsWith("/api/operator/v1/meo/perp-depth") || /^\/api\/operator\/v1\/market\/tape\/(assets$|live)/.test(u))).toBe(true);
   });
 
   it("keeps MARKET independent of missing Advisor and reports that absence on Positions", async () => {

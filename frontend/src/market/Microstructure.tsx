@@ -11,10 +11,10 @@ import { DEFAULT_PAIR, INTERVAL_PARAM, microPath, validPair } from "./paths";
 import { PositionsBlock } from "./PositionsBlock";
 import { VENUE_LABEL } from "./radarContract";
 import { useMarketSources } from "./sources";
-import { useTape, type TapeState } from "./tape/client";
-import { TAPE_ASSETS, type MicroTape } from "./tape/contract";
+import { useTape, useTapeAssets, type TapeState } from "./tape/client";
+import { TAPE_ASSETS, type Followed, type MicroTape } from "./tape/contract";
 import { CandleTrades, FlowPanel, FlowViews, RecentTrades, ZonesPanel } from "./tape/FlowViews";
-import { ScopeBar, SubTabs, useScope, VenueChoice } from "./tape/ui";
+import { NOT_READ, ScopeBar, stamp, SubTabs, useScope, VenueChoice } from "./tape/ui";
 
 const toneOf = (text: string) => text.startsWith("+") ? "up" : text.startsWith("\u2212") ? "down" : "flat";
 const Signed: React.FC<{ text: string }> = ({ text }) => <b className="mk-change" data-dir={toneOf(text)}>{text}</b>;
@@ -69,16 +69,23 @@ export function bubblesOf(candles: CandleBlock | undefined, tape: MicroTape | un
 const zonesOf = (tape: MicroTape | undefined): ZoneBlock | undefined => tape && { minutes: 60, rows: tape.zones.rows.map(zone => ({
   low: zone.level * tape.zones.step, high: (zone.level + 1) * tape.zones.step, volume_usdt: zone.buy + zone.sell, side: zone.buy >= zone.sell ? "buy" : "sell" })) };
 
-const LivePanels: React.FC<{ symbol: string; tape: TapeState<MicroTape>; scope: ReturnType<typeof useScope> }> = ({ symbol, tape, scope }) => <div className="mk-panels">
+/** Pourquoi cette crypto est lue, et depuis quand. */
+const FollowNote: React.FC<{ item: Followed }> = ({ item }) => <p className="mk-note mk-followed" role="note">
+  Suivie grâce au Radar depuis {stamp(item.since_ms, Date.now())} UTC · n° {item.rank} à {utcTime(item.seen_ms)} UTC</p>;
+
+const LivePanels: React.FC<{ symbol: string; tape: TapeState<MicroTape>; scope: ReturnType<typeof useScope>; read: boolean }> = ({ symbol, tape, scope, read }) => <div className="mk-panels">
   {tape.kind === "ready" ? <><FlowPanel doc={tape.doc}><VenueChoice scope={scope} /></FlowPanel><ZonesPanel doc={tape.doc} /><RecentTrades scope={scope} /></>
-    : <Missing title="Flux, zones et transactions" reason={!TAPE_ASSETS.includes(symbol) ? `lus en continu pour ${TAPE_ASSETS.map(baseOf).join(", ")} seulement` : tape.kind === "loading" ? "lecture en cours" : tape.detail} />}
+    : <Missing title="Flux, zones et transactions" reason={!read ? `pas lus en ce moment. ${NOT_READ}` : tape.kind === "loading" ? "lecture en cours" : tape.detail} />}
   <PositionsBlock symbol={symbol} /></div>;
 
 const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]; onInterval: (value: string) => void }> = ({ symbol, interval, onInterval }) => {
   const { demo, useMicro, useRadar } = useMarketSources();
   const state = useMicro(symbol, interval);
   const scope = useScope(symbol, VIEWS.map(([key]) => key));
-  const collected = !demo && TAPE_ASSETS.includes(symbol);
+  const assets = useTapeAssets(!demo), follow = assets.followed.find(item => item.symbol === symbol);
+  // Les cryptos fixes n'attendent pas la liste ; une autre est donnée pour lue seulement si le serveur la nomme.
+  const collected = !demo && (assets.symbols.includes(symbol) || TAPE_ASSETS.includes(symbol));
+  const read = collected || (!demo && assets.loading);
   const tape = useTape("micro", collected ? { symbol, source: scope.source, interval } : null);
   const flow = tape.kind === "ready" ? tape.doc : undefined;
   const [opened, setOpened] = useState<{ from: number; step: number } | null>(null);
@@ -95,7 +102,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const tabs = !demo && <SubTabs label="Vues de microstructure" views={VIEWS} current={scope.view} />;
   if (!demo && scope.view !== "ensemble") return <div className="mk-micro" data-testid="microstructure">
     <ScopeBar scope={scope} path={microPath} interval={false} />{tabs}
-    {collected ? <FlowViews scope={scope} tape={tape} /> : <LivePanels symbol={symbol} tape={tape} scope={scope} />}</div>;
+    {collected ? <FlowViews scope={scope} tape={tape} /> : <LivePanels symbol={symbol} tape={tape} scope={scope} read={read} />}</div>;
   return <div className="mk-micro" data-testid="microstructure">
     <div className="mk-micro-head">
       <AssetLogo base={baseOf(symbol)} />
@@ -106,6 +113,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
       <div className="mk-micro-price"><strong>{doc?.price ? nativeDecimal(doc.price.value) : "—"}</strong>
         <small>{fresh && freshLine?.warn ? <span className="mk-old-price">prix de {utcTime(fresh.price_minute_ms)} UTC</span> : day === undefined ? "24 h indisponible" : <><Signed text={signedPct(day)} /> <span data-dir={toneOf(signedPct(day))} className="mk-change">sur 24 h</span></>}</small></div>
     </div>
+    {follow && <FollowNote item={follow} />}
     {tabs}
     <section className="mk-block mk-chart-block" aria-label="Bougies">
       <div className="mk-intervals" role="group" aria-label="Intervalle des bougies">{INTERVALS.map(item =>
@@ -121,7 +129,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
       </> : <p className="mk-missing">Bougies indisponibles · {doc.candles.ok ? "" : doc.candles.reason}</p>)}
     </section>
     {opened && <CandleTrades key={opened.from} scope={scope} from={opened.from} to={opened.from + opened.step} onClose={() => setOpened(null)} />}
-    {demo ? doc && <Panels doc={doc} demo={demo} /> : (doc || state.kind === "unavailable") && <LivePanels symbol={symbol} tape={tape} scope={scope} />}
+    {demo ? doc && <Panels doc={doc} demo={demo} /> : (doc || state.kind === "unavailable") && <LivePanels symbol={symbol} tape={tape} scope={scope} read={read} />}
     <button type="button" className="mk-cta" disabled aria-describedby="mk-alert-reason"><Icon name="alert" size={22} />Créer une alerte de prix</button>
     <p className="mk-cta-reason" id="mk-alert-reason">Indisponible : l’application est en lecture seule.</p>
   </div>;
