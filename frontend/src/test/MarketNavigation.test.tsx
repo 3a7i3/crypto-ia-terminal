@@ -1,5 +1,5 @@
 // Market navigation. EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec
-// Microstructure en second onglet. 2026-12-26 : les carnets du Terminal MEO sont une vue d'Exchanges, l'Accueil la vue Machine.
+// Microstructure en second onglet. 2026-12-26 : les carnets du Terminal MEO sont une vue d'Exchanges, l'Accueil la ligne Machine du Radar, réuni en un seul bloc.
 // Remplace le choix du 2026-12-08 (Terminal MEO seul). L'ancien Scanner spot reste archivé.
 // Les tests du Scanner tournent sur le composant archivé (ArchivedScanner).
 // LOCAL TEST FIXTURES ONLY: every response below is either a committed test
@@ -63,19 +63,19 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20
 describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges", () => {
   it.each([
     ["", MARKET, "scanner"], ["/", MARKET, "scanner"], ["/radar", MARKET, "scanner"], ["/radar?product=spot-radar", MARKET, "scanner"],
-    ["/inconnue", MARKET, "scanner"], ["/historique", MARKET + "/historique", "historique"], ["/traders", MARKET + "/traders", "traders"], ["/footprint", MARKET + "/footprint/BTC_USDT", "footprint"], ["/derives", MARKET + "/derives/BTC_USDT", "derives"],
+    ["/inconnue", MARKET, "scanner"], ["/historique", MARKET, "scanner"], ["/traders", MARKET + "/traders", "traders"], ["/footprint", MARKET + "/footprint/BTC_USDT", "footprint"], ["/derives", MARKET + "/derives/BTC_USDT", "derives"],
     ["/exchanges/..%2F", MARKET + "/exchanges/BTC_USDT", "exchanges"], ["/lmi", MICRO, "microstructure"], ["/microstructure", MICRO, "microstructure"],
-    ["/microstructure/..%2F", MICRO, "microstructure"], ["/meo", BOOKS, "exchanges"], ["/venues", BOOKS, "exchanges"], ["/flow", BOOKS, "exchanges"], ["/machine", MARKET + "/machine", "machine"],
+    ["/microstructure/..%2F", MICRO, "microstructure"], ["/meo", BOOKS, "exchanges"], ["/venues", BOOKS, "exchanges"], ["/flow", BOOKS, "exchanges"], ["/machine", MARKET, "machine"],
   ])("sends /paper-live/market%s to its view, reads only that view and adds no history entry", async (slug, target, view) => {
     at(MARKET + slug);
     const before = window.history.length;
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("market-panel")).toHaveAttribute("data-market-view", view));
+    await waitFor(() => expect(screen.getByTestId("market-panel")).toHaveAttribute("data-market-view", view === "machine" ? "scanner" : view));
     await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(target));
     expect(window.history.length).toBe(before);
     await settle();
-    if (view === "scanner") expect([...new Set(urls())].sort()).toEqual([CHAIN_API, RADAR_API, PILOTE_API]);
-    else if (view === "machine") expect([...new Set(urls())].sort()).toEqual([CHAIN_API, DEPTH_API, PILOTE_API]);
+    if (view === "scanner") expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CONTEXT_API, RADAR_API, PILOTE_API]);
+    else if (view === "machine") expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CONTEXT_API, RADAR_API, DEPTH_API, PILOTE_API]); // détail déplié
     else if (["/meo", "/venues", "/flow"].includes(slug)) {
       expect(window.location.search).toBe("?vue=carnets");
       expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set([DEPTH_API.split("?")[0], TAPE + "live"]));
@@ -102,12 +102,11 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
     await settle();
     expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT", PILOTE_API]);
     fireEvent.click(tabs.getByRole("link", { name: "Radar" }));
-    const sub = within(screen.getByRole("navigation", { name: "Vues du radar" }));
-    fireEvent.click(sub.getByRole("link", { name: "Historique" }));
-    expect(await screen.findByText("Historique indisponible")).toBeInTheDocument();
+    expect(await screen.findByText(/^Historique indisponible/)).toBeInTheDocument();
     expect(screen.queryByTestId("microstructure")).toBeNull();
-    expect(sub.getByRole("link", { name: "Historique" })).toHaveAttribute("aria-current", "page");
-    expect(sub.getByRole("link", { name: "Classement" })).not.toHaveAttribute("aria-current");
+    // 2026-12-26 (décision Mathieu) : un seul bloc, sans sous-onglets ni favoris.
+    expect(screen.queryByRole("navigation", { name: "Vues du radar" })).toBeNull();
+    expect(screen.queryByText(/favori/i)).toBeNull();
   });
 
   it("reads the spot universe and the BTC reports only once opened, and stops everything when left", async () => {
@@ -159,7 +158,7 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
     expect(urls().some((u) => u.includes("/burn-in"))).toBe(false);
   });
 
-  it("a swipe to the left opens the domains, a swipe to the right or a tap outside closes them; a chart keeps its own gesture", async () => {
+  it("a swipe to the right opens the domains, a swipe to the left, the cross or a tap outside closes them; a chart keeps its own gesture", async () => {
     at(MARKET);
     render(<App />);
     const main = await screen.findByTestId("scanner-radar"), side = document.getElementById("module-sidebar")!;
@@ -167,13 +166,14 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
       fireEvent.touchStart(target, { touches: [{ clientX: from, clientY: 300 }], changedTouches: [{ clientX: from, clientY: 300 }] });
       fireEvent.touchEnd(target, { touches: [], changedTouches: [{ clientX: to, clientY: 300 + down }] });
     };
-    swipe(main, 500, 380, 200); expect(side).not.toHaveClass("is-open"); // défilement
+    swipe(main, 380, 500, 200); expect(side).not.toHaveClass("is-open"); // défilement
     swipe(main, 10, 200); swipe(main, window.innerWidth - 5, 400); expect(side).not.toHaveClass("is-open"); // bords : geste Retour d'Android
-    swipe(main, 500, 380); expect(side).toHaveClass("is-open");
-    swipe(main, 380, 500); expect(side).not.toHaveClass("is-open");
-    swipe(main, 500, 380); fireEvent.click(document.querySelector(".domain-veil")!); expect(side).not.toHaveClass("is-open");
+    swipe(main, 380, 500); expect(side).toHaveClass("is-open");
+    swipe(main, 500, 380); expect(side).not.toHaveClass("is-open");
+    swipe(main, 380, 500); fireEvent.click(document.querySelector(".domain-veil")!); expect(side).not.toHaveClass("is-open");
+    swipe(main, 380, 500); fireEvent.click(screen.getByRole("button", { name: "Fermer la liste" })); expect(side).not.toHaveClass("is-open");
     const chart = document.createElement("div"); chart.className = "mk-chart"; main.append(chart);
-    swipe(chart, 500, 380); expect(side).not.toHaveClass("is-open");
+    swipe(chart, 380, 500); expect(side).not.toHaveClass("is-open");
     chart.remove();
   });
 });

@@ -979,6 +979,18 @@ def get_market_candles(symbol: str = "", interval: str = ""):
         return JSONResponse({"error_code": exc.code, "read_ms": exc.read_ms}, status_code=exc.status, headers=headers)
 
 
+@app.get("/api/operator/v1/market/signals")
+def get_market_signals():
+    """EX-MKT-14 : volume en plus, propagation et cycle de vie du classement. GET seul, sans calcul."""
+    from observability.operator_api.market_signals_reader import SignalsUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(), headers=headers)
+    except SignalsUnavailable as exc:
+        return JSONResponse({"error_code": str(exc)}, status_code=503, headers=headers)
+
+
 @app.get("/api/operator/v1/market/context")
 def get_market_context():
     """EX-MKT-06 : positions ouvertes, financement et historique du classement. GET seul, sans calcul."""

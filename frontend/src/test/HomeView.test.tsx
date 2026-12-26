@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { MachineLine, MachineView } from "../views/HomeView";
+import { LINE, MachineDetail, useMachine } from "../views/HomeView";
+
+const MachineView = () => <MachineDetail machine={useMachine()} />;
+const MachineLine = () => { const { overall, controls } = useMachine(); return <p data-testid="machine-line" data-status={overall}>{LINE[overall]}{controls}</p>; };
 
 // 2026-12-26 — vue Machine du Marché (ancien Accueil). LOCAL TEST FIXTURE (synthétique), jamais une preuve runtime.
 const H = 3_600_000;
@@ -74,12 +77,11 @@ describe("Vue Machine · la machine en un coup d'œil", () => {
       "/api/operator/v1/chain-health": 1, "/api/operator/v1/pilote/state": 1, "/api/operator/v1/meo/perp-depth?contract=3": 1 })));
   });
 
-  it("la ligne du Radar suit la pire étape et mène au détail, qui nomme les contrôles en défaut", async () => {
+  it("la ligne du Radar suit la pire étape ; le détail nomme les contrôles en défaut", async () => {
     serve({ "/api/operator/v1/chain-health": [200, chain("DOWN")] });
     render(<MemoryRouter><MachineLine /></MemoryRouter>);
     await waitFor(() => expect(screen.getByTestId("machine-line").dataset.status).toBe("DOWN"));
     expect(screen.getByTestId("machine-line")).toHaveTextContent("Machine : étape arrêtée5/7 contrôles OK");
-    expect(screen.getByTestId("machine-line")).toHaveAttribute("href", "/paper-live/market/machine");
     cleanup(); show();
     const list = await screen.findByRole("list", { name: "Contrôles à regarder" });
     expect(within(list).getAllByRole("listitem").map(item => item.textContent)).toEqual(["meo_live en retard", "pilote_tick arrêté"]);

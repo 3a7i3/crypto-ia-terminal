@@ -17,7 +17,7 @@ export function ownsHorizontal(target: EventTarget | null): boolean {
   return false;
 }
 
-/** Vers la gauche : ouvre la liste des domaines à droite. Vers la droite : la referme. */
+/** Vers la droite : ouvre la liste des domaines à gauche. Vers la gauche : la referme. */
 export function useDomainSwipe(open: boolean, setOpen: (open: boolean) => void) {
   const latest = useRef({ open, setOpen });
   latest.current = { open, setOpen };
@@ -30,7 +30,7 @@ export function useDomainSwipe(open: boolean, setOpen: (open: boolean) => void) 
     const end = (event: TouchEvent) => {
       const touch = event.changedTouches[0], way = from && touch && swipeOf(from, { x: touch.clientX, y: touch.clientY, at: event.timeStamp }, window.innerWidth);
       from = null;
-      if (way && (way === "left") !== latest.current.open) latest.current.setOpen(way === "left");
+      if (way && (way === "right") !== latest.current.open) latest.current.setOpen(way === "right");
     };
     const cancel = () => { from = null; };
     window.addEventListener("touchstart", start, { passive: true });

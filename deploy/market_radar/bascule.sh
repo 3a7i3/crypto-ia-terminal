@@ -118,6 +118,7 @@ answers() { [[ $(code "$1") == 200 ]]; }
 for r in "${alive[@]}"; do step="route $r"; wait_ok answers "$r"; done
 step="classement du Scanner"; answers /api/operator/v1/market/scanner-radar
 step="positions et historique"; answers /api/operator/v1/market/context
+step="signaux du Radar"; answers /api/operator/v1/market/signals
 symbol=$(find "$BARS" -name '*_USDT.json' -printf '%f\n' | sort | head -1); symbol=${symbol%.json}
 step="bougies de $symbol"; answers "/api/operator/v1/market/candles?symbol=$symbol&interval=5m"
 for view in live micro footprint profile derivatives venues; do

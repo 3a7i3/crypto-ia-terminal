@@ -1,8 +1,8 @@
-/* Bandeau des gros mouvements : fixe, tout en haut du domaine Marché. L'en-tête se cale dessous. */
-.app-frame:has(> .moves-bar) { --moves-h: calc(36px + env(safe-area-inset-top, 0px)); padding-top: var(--moves-h); }
-html:has(.moves-bar) { scroll-padding-top: 132px; }
-.moves-bar { position: fixed; inset-inline: 0; top: 0; z-index: 75; display: flex; align-items: stretch; box-sizing: border-box; block-size: var(--moves-h);
-  padding-top: env(safe-area-inset-top, 0px); border-bottom: 1px solid var(--ui-line); background: var(--ui-surface); color: var(--ui-ink); }
+/* Bandeau des gros mouvements : fixe, en bas du domaine Marché (Mathieu, 2026-12-26). Le contenu s'arrête au-dessus. */
+.app-frame:has(> .moves-bar) { --moves-h: calc(36px + env(safe-area-inset-bottom, 0px)); padding-bottom: var(--moves-h); }
+html:has(.moves-bar) { scroll-padding-bottom: 48px; }
+.moves-bar { position: fixed; inset-inline: 0; bottom: 0; z-index: 60; display: flex; align-items: stretch; box-sizing: border-box; block-size: var(--moves-h);
+  padding-bottom: env(safe-area-inset-bottom, 0px); border-top: 1px solid var(--ui-line); background: var(--ui-surface); color: var(--ui-ink); }
 .app-frame .moves-label { display: flex; align-items: center; padding: 0 12px; background: var(--ui-blue); color: var(--ui-surface) !important;
   font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .moves-window { flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; container-type: inline-size; }

@@ -16,7 +16,7 @@ export const AppFrame: React.FC = () => {
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
-  // 2026-12-26 (Mathieu) : glisser le doigt vers la gauche au milieu de l'écran ouvre la même liste, à droite.
+  // 2026-12-26 (Mathieu) : la liste s'ouvre à gauche ; glisser le doigt vers la droite au milieu de l'écran l'ouvre aussi.
   useDomainSwipe(menuOpen, setMenuOpen);
   useEffect(() => {
     setMenuOpen(false);
@@ -46,7 +46,6 @@ export const AppFrame: React.FC = () => {
       <a className="app-skip" href="#app-content">
         Aller au contenu
       </a>
-      {import.meta.env.MODE !== "test" && market && <MarketMovesBar />}
       <header className="app-topbar">
         <button
           className="icon-button mobile-menu-toggle"
@@ -69,6 +68,7 @@ export const AppFrame: React.FC = () => {
         id="module-sidebar"
         className={`app-sidebar ${menuOpen ? "is-open" : ""}`}
       >
+        <button type="button" className="icon-button drawer-close" aria-label="Fermer la liste" onClick={() => { setMenuOpen(false); toggle.current?.focus(); }}><AppIcon name="close" /></button>
         <nav aria-label="Modules de la machine">
           {MODULES.map((m) => (
             <NavLink
@@ -91,6 +91,7 @@ export const AppFrame: React.FC = () => {
       <main className="app-content" id="app-content" tabIndex={-1}>
         {market ? <MarketFrame><Outlet /></MarketFrame> : <Outlet />}
       </main>
+      {import.meta.env.MODE !== "test" && market && <MarketMovesBar />}
     </div>
   );
 };

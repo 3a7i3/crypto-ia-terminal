@@ -33,7 +33,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import bars_collect, compute, context_collect, volumes
+from . import bars_collect, compute, context_collect, signals, volumes
 from .contract import MAX_BYTES, RETRY, VENUE_NAMES, WINDOW_MS, ContractError, interrupted, validate
 from .venues import VENUES
 
@@ -363,6 +363,14 @@ def _run(args, clients: dict) -> int:
     except PassFailed as exc:
         print(f"RADAR_PASS_FAILED {exc}", file=sys.stderr)
         return 1
+    broken_signals = False
+    if args.context is not None:
+        # Écrits avant le classement : l'écran qui voit un nouveau classement trouve déjà ses signaux.
+        try:
+            signals.publish(args.context, doc, args.output.with_name(VOLUMES), write)
+        except (OSError, ValueError, ArithmeticError, KeyError) as exc:
+            print(f"SIGNALS_PASS_FAILED {exc!r}", file=sys.stderr)
+            broken_signals = True
     write(args.output, doc)
     read = {v["venue"]: [v["read"], v["contracts"]] for v in doc["venues"]}
     summary = {"window_end_ms": doc["window"]["end_ms"], **doc["coverage"], "venues": read}
@@ -370,7 +378,7 @@ def _run(args, clients: dict) -> int:
         written += candles(followed(doc) - followed(previous))
         bars_collect.prune(args.candles, {m.symbol for m in followed(doc)}, time.time_ns() // 1_000_000)
         summary.update(candles_written=written, candles_failed=failed)
-    broken = failed and not written
+    broken = broken_signals or (failed and not written)
     if args.context is not None:
         try:
             now = time.time_ns() // 1_000_000

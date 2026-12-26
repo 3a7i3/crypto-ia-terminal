@@ -89,7 +89,7 @@ systemctl start "$N.service" || { journalctl -u "$N.service" -n 15 --no-pager -o
 runuser -u "$READER" -- env -C "$rel" /usr/bin/python3 -B -s -E - "$OUT" "$BARS" "$start" "$CONTEXT/contexte.json" <<'PY' || fail "Publication refusée."
 import json, sys
 from pathlib import Path
-from observability.scanner_radar import context
+from observability.scanner_radar import context, signals
 from observability.scanner_radar.contract import validate
 out, bars, start = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 doc = validate(json.loads(out.read_bytes()))
@@ -100,6 +100,9 @@ for path in files:
     json.loads(path.read_bytes())
 held = context.validate(json.loads(Path(sys.argv[4]).read_bytes()))
 assert held["generated_ms"] >= start * 1000 and held["assets"], "contexte non renouvelé"
+told = signals.validate(json.loads(Path(sys.argv[4]).with_name(signals.NAME).read_bytes()))
+assert told["window_end_ms"] == doc["window"]["end_ms"], "signaux non renouvelés"
+print("signaux", told["market"]["unusual"], "inhabituelles sur", told["market"]["ranked"])
 print("positions ouvertes", len(held["assets"]), "· relevés sur 24 h", held["history"]["day_read"])
 print("couverture", doc["coverage"], "· bougies", len(files))
 print("contrats lus", {v["venue"]: f'{v["read"]}/{v["contracts"]}' for v in doc["venues"]})

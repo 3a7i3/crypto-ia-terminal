@@ -149,7 +149,7 @@ describe("App", () => {
     expect(await screen.findByTestId("scanner-radar")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "MEO" })).toBeNull();
     expect(urls().some((u) => u.includes("/meo/") || u.includes("snapshot"))).toBe(false);
-    expect(new Set(urls())).toEqual(new Set(["/api/operator/v1/market/scanner-radar", "/api/operator/v1/chain-health", "/api/operator/v1/pilote/state"]));
+    expect(new Set(urls())).toEqual(new Set(["/api/operator/v1/market/scanner-radar", "/api/operator/v1/market/context", "/api/operator/v1/chain-health", "/api/operator/v1/pilote/state"]));
     cleanup();
     fetchMock.mockClear();
     window.history.replaceState({}, "", "/paper-live/market/meo");
