@@ -11,7 +11,7 @@ fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 MARK=/etc/cat-vm-transfer; IN=/var/tmp/cat-transfert; ARC=$IN/transfert-cat.tar.gz
 # Moteur PAPER : version corrigée qui ne relit plus toute l'archive à chaque heure (PR #724).
-ENGINE_SHA=0e4a55b549f7779c4e53e9d26b8780bcfc968db2
+ENGINE_SHA=6f1a08d60eb986e086f25d9d8ddcb1491ca800c4
 ACCOUNT=lecanada26; MDL=/home/$ACCOUNT/mdl; ETC=/etc/systemd/system
 [[ -e $MARK || ! -d /opt/cat-app ]] || fail "Une machine CAT est déjà installée ici : ce n'est pas la nouvelle VM."
 [[ $(. /etc/os-release; echo "$VERSION_ID") == 22.04 ]] || fail "Ubuntu 22.04 requis (Python 3.10)."
