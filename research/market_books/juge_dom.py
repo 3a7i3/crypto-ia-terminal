@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 from fractions import Fraction
 from pathlib import Path
@@ -49,12 +51,17 @@ def expected(row, book, step: Fraction, unit: Fraction, aligned: bool, sell: boo
 
 
 def main() -> int:
-    root, turns = Path(os.environ[dom.ROOT_ENV]) / "carnets", int(sys.argv[1]) if len(sys.argv) > 1 else 5
+    source_dir, turns = Path(os.environ[dom.ROOT_ENV]) / "carnets", int(sys.argv[1]) if len(sys.argv) > 1 else 5
     checked = wrong = 0
     spent = []
     for _ in range(turns):
+        copy = tempfile.TemporaryDirectory()  # les deux calculs lisent la même copie, figée
+        root = Path(copy.name) / "carnets"
+        shutil.copytree(source_dir, root, ignore=shutil.ignore_patterns("*.gz", ".*"))
+        os.environ[dom.ROOT_ENV] = copy.name
+        dom._tails.clear()
+        now = time.time_ns() // 1_000_000
         for symbol in ("BTC_USDT", "ETH_USDT", "SOL_USDT"):
-            now = time.time_ns() // 1_000_000 - 1500  # secondes déjà écrites en entier
             unit, books, fills = rows_of(root, symbol, now)
             for source in ("ALL", *VENUES):
                 for group in ("1", "2", "5"):
@@ -62,9 +69,6 @@ def main() -> int:
                     doc = dom.read({"symbol": symbol, "source": source, "step": group}, now)
                     spent.append(time.perf_counter() - began)
                     names = [n for n in (VENUES if source == "ALL" else [source]) if n in books and now - books[n][1] <= dom.FRESH_MS]
-                    tail = dom._tails[root, symbol]
-                    if any(tail.books[n][-1] != books[n] for n in names):
-                        continue  # une ligne plus récente a été lue entre-temps
                     for sell, side in ((True, doc["asks"]), (False, doc["bids"])):
                         for row in side:
                             found = [expected(row, books[n], unit * int(group), unit, source == "ALL", sell) for n in names]
@@ -76,6 +80,7 @@ def main() -> int:
                     for name, buy in (("bought_60s", 1), ("sold_60s", 0)):
                         checked += 1
                         wrong += abs(doc["measures"][name] - sum(f[4] for f in minute if f[5] == buy)) > 1
+        copy.cleanup()
         time.sleep(1)
     print(json.dumps({"comparaisons": checked, "écarts": wrong, "lecture_ms": round(1000 * sum(spent) / len(spent), 1), "pire_ms": round(1000 * max(spent), 1)}, ensure_ascii=False))
     return wrong > 0
