@@ -67,8 +67,9 @@ def select(versions, asset, feed, t, cutoff):
         return stamp, None, reason
 
 
-def freeze(asset, t, grouped, calculated_ms):
-    cutoff = t + DELAY
+def freeze(asset, t, grouped, calculated_ms, *, delay=DELAY):
+    check(delay in (DELAY, 4 * MINUTE), "DELAY")
+    cutoff = t + delay
     check(
         integer(calculated_ms) and calculated_ms >= cutoff, "CALCULATION_BEFORE_FREEZE"
     )
