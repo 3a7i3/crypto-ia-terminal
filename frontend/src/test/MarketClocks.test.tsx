@@ -94,25 +94,25 @@ describe("Bandeau des horloges", () => {
 
   it("montre cinq horloges et passe à l'ouverture tout seul", () => {
     render(<MarketClocks />);
-    expect(clock("utc")).toHaveTextContent("UTC14:29Machinelive \u22125 h");
-    expect(clock("new-york")).toHaveTextContent("New York09:29Ferméeouvre 1 min");
-    expect(clock("londres")).toHaveTextContent("Londres14:29Ouverteferme 2 h 01");
-    expect(clock("chine")).toHaveTextContent("Chine22:29Fermée");
-    expect(clock("mine")).toHaveTextContent("Live sync09:29Fermée");
+    expect(clock("utc")).toHaveTextContent("UTC14:29live \u22125 hMachine");
+    expect(clock("new-york")).toHaveTextContent("New York09:29UTC \u22125 hFerméeouvre 1 min");
+    expect(clock("londres")).toHaveTextContent("Londres14:29= UTCOuverteferme 2 h 01");
+    expect(clock("chine")).toHaveTextContent("Chine22:29UTC +8 hFermée");
+    expect(clock("mine")).toHaveTextContent("Live sync09:29UTC \u22125 hFermée");
     act(() => { vi.advanceTimersByTime(31_000); });
-    expect(clock("new-york")).toHaveTextContent("09:30Ouverteferme 6 h 30");
+    expect(clock("new-york")).toHaveTextContent("09:30UTC \u22125 hOuverteferme 6 h 30");
   });
   it("suit l'appareil quand son fuseau change en voyage", () => {
     render(<MarketClocks />);
     zone = "Asia/Dubai";
     act(() => { vi.advanceTimersByTime(31_000); });
-    expect(clock("mine")).toHaveTextContent("Live sync18:30Dubaï");
+    expect(clock("mine")).toHaveTextContent("Live sync18:30UTC +4 hDubaï");
   });
   it("mémorise la ville choisie, puis revient en automatique", () => {
     render(<MarketClocks />);
     fireEvent.click(screen.getByRole("button", { name: "Horloges des marchés" }));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "tokyo" } });
-    expect(clock("mine")).toHaveTextContent("Tokyo23:29Fermée");
+    expect(clock("mine")).toHaveTextContent("Tokyo23:29UTC +9 hFermée");
     expect(readPlace()).toBe("tokyo");
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "device" } });
     expect(clock("mine")).toHaveTextContent("Live sync09:29");

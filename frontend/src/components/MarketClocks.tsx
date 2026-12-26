@@ -28,6 +28,8 @@ const NOTE = { holiday: "Jour férié", weekend: "Week-end", early: "Séance éc
 const dayName = (ms: number, zone: string) =>
   new Intl.DateTimeFormat("fr-FR", { timeZone: zone, weekday: "long", day: "numeric", month: "long" }).format(ms);
 
+const fromUtc = (offset: string) => offset === "même heure" ? "= UTC" : `UTC ${offset}`;
+
 type Clock = { key: string; label: string; city: string; zone: string; exchange: Exchange | null; status: SessionState | null };
 
 function verb(c: Clock, s: SessionState): string {
@@ -85,12 +87,13 @@ export const MarketClocks: React.FC = () => {
       <span className="clock" data-testid="clock-utc" data-state="none">
         <span className="clock-city">UTC</span>
         <span className="clock-time">{wallClock(now, "UTC").time}</span>
+        <span className="clock-utc">{offset === "même heure" ? offset : `live ${offset}`}</span>
         <span className="clock-state">Machine</span>
-        <span className="clock-next">{offset === "même heure" ? offset : `live ${offset}`}</span>
       </span>
       {clocks.map((c) => <span className="clock" key={c.key} data-testid={`clock-${c.key}`} data-state={c.status?.state ?? "none"}>
         <span className="clock-city">{c.label}</span>
         <span className="clock-time">{wallClock(now, c.zone).time}</span>
+        <span className="clock-utc">{fromUtc(utcOffset(now, c.zone))}</span>
         <span className="clock-state">{c.status ? STATE[c.status.state] : c.city}</span>
         {c.status && <span className="clock-next"><span className="clock-verb">{verb(c, c.status)} </span>{duration(c.status.next - now)}</span>}
       </span>)}
