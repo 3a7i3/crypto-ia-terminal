@@ -65,6 +65,8 @@ quatre semaines d'historique, frais compris.
 Essai du 2026-12-26 sur `cat-workers01`, sans installation, à basse priorité :
 
 - **Justesse.** Pendant 100 secondes, les 20 meilleurs prix de chaque côté sont comparés au carnet publié par HTTPS au même
-  numéro : 42 comparaisons sur MEXC, OKX, Gate et KuCoin, toutes identiques. Outil : `research/market_books/juge.py`.
-- **Charge.** LOAD
+  numéro : 42 comparaisons sur MEXC, OKX, Gate et KuCoin, toutes identiques. HTX et Bitget
+  n'ont pas de numéro commun aux deux voies : 36 lectures sur 43 sont identiques à un de nos états récents sur dix prix de
+  chaque côté, les 7 autres en diffèrent de 1 à 8 lignes, sans que la cause soit établie. Outil : `research/market_books/juge.py`.
+- **Charge.** Sept minutes sur les six exchanges : aucun trou, environ 9 % d'un processeur et 60 Mo. Limites du service : 30 % et 256 Mo.
 - **Place.** Environ 14 Ko par seconde avant compression, 2,4 après : 0,2 Go par jour, donc 12 Go pour 60 jours.
