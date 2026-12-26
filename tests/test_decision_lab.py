@@ -1297,3 +1297,58 @@ def test_tick_archives_each_roster_it_reads(tmp_path, monkeypatch):
     assert archived.read_bytes() == (root / "roster.json").read_bytes()
     last = _json.loads((root / "decisions.jsonl").read_text().splitlines()[-1])
     assert last["provenance"] == {"code_sha": "d" * 40, "roster_sha256": sha}
+
+
+def test_tick_loads_only_useful_states_with_identical_decisions(tmp_path, monkeypatch):
+    """L'archive MEO entière dépassait la mémoire du tick (oom-kill du 2026-12-25) : lire moins, décider pareil."""
+    from research.decision_lab import paper
+
+    doc = json.loads(_candles(tmp_path, 130).read_text())
+    ends = [r["ts_ms"] + H for r in doc["timeframes"]["1h"]]
+    states = _states(
+        tmp_path,
+        # Bornes comprises : 0, 5 et 10 minutes d'âge servent, 15 minutes est périmé.
+        [e - 300_000 - age for e in ends[95:] for age in (0, 300_000, 600_000, 900_000)]
+        + [ends[100] - 300_000 + 1_500_000],
+    )
+    monkeypatch.setattr(paper, "_now_ms", lambda: ends[-1])
+    loads = []
+    real = inputs.load_meo_states
+    monkeypatch.setattr(
+        inputs,
+        "load_meo_states",
+        lambda *a: loads.append(real(*a)) or loads[-1],
+    )
+
+    def run(name):
+        root = tmp_path / name
+        monkeypatch.setenv("OBS_LOG_ROOT", str(root / "logs"))
+        loads.clear()
+        # Le troisième passage rattrape 20 heures manquées, un second actif arrive au dernier.
+        for n in (100, 101, 121, 122):
+            files = []
+            for sym in ("BTC/USDT", "ETH/USDT")[: 2 if n == 122 else 1]:
+                cut = dict(doc, symbol=sym, timeframes=dict(doc["timeframes"]))
+                cut["timeframes"]["1h"] = doc["timeframes"]["1h"][:n]
+                f = tmp_path / f"{name}-{n}-{sym[:3]}.json"
+                f.write_text(json.dumps(cut))
+                files.append(str(f))
+            assert (
+                paper.main(
+                    ["tick", "--multi", "--root", str(root), "--meo-states"]
+                    + [str(states), "--candles", *files]
+                )
+                == 0
+            )
+        assert paper.verify(root) == []
+        files = ("decisions.jsonl", "ledger.jsonl", "orders.jsonl", "book.json")
+        written = {f: (root / f).read_bytes() for f in files if (root / f).exists()}
+        return written, [len(x.states) for x in loads]
+
+    light, n_light = run("light")
+    monkeypatch.setattr(paper, "states_since", lambda *a: None)
+    full, n_full = run("full")
+    assert light == full
+    decisions = [json.loads(x) for x in light["decisions.jsonl"].splitlines()[1:]]
+    assert b"VERIFIED" in light["decisions.jsonl"] and len(decisions) > 22
+    assert max(n_light) < min(n_full) and n_light[-1] < n_light[0]

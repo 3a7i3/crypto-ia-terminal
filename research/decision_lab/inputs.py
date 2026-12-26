@@ -104,8 +104,11 @@ def load_candles(path) -> FrozenCandles:
     )
 
 
-def load_meo_states(root) -> StateLoad:
-    """Lit ledger.jsonl (ou index.json) et ne garde que les états dont l'empreinte correspond au fichier."""
+def load_meo_states(root, since_ms=None) -> StateLoad:
+    """Lit ledger.jsonl (ou index.json) et ne garde que les états dont l'empreinte correspond au fichier.
+
+    since_ms : premier instant à décider. Les états déjà périmés à cet instant ne sont pas lus : _meo_at les
+    refuserait, et l'archive entière (288 états par jour) finit par dépasser la mémoire du tick."""
     root = Path(root)
     out = StateLoad()
     ledger, index = root / "ledger.jsonl", root / "index.json"
@@ -118,6 +121,11 @@ def load_meo_states(root) -> StateLoad:
     else:
         return out
     for e in entries:
+        if (
+            since_ms is not None
+            and e["bucket_start_ms"] + MEO_BUCKET_MS + MEO_MAX_AGE_MS < since_ms
+        ):
+            continue
         path = root / e["file"]
         if not path.exists():
             out.rejected[e["file"]] = "MISSING"
