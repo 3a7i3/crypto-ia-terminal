@@ -14,13 +14,13 @@ import { useMarketSources } from "./sources";
 import { Sparkline } from "./Sparkline";
 import { useSetting } from "./tape/ui";
 
-const SCROLL_KEY = "cat.market.scanner.scroll";
+export const SCROLL_KEY = "cat.market.scanner.scroll";
 const LIMIT_KEY = "cat.market.scanner.limit";
 /** Cartes montrées d'abord ; la suite, dans le même ordre, s'ouvre à la demande. */
-const PAGE = 20;
+export const PAGE = 20;
 const ALL = "tous";
 
-function observationText(o: Observation | null): string {
+export function observationText(o: Observation | null): string {
   if (!o) return "—";
   const buy = o.kind !== "price_range" && o.side === "buy";
   switch (o.kind) {
@@ -31,7 +31,7 @@ function observationText(o: Observation | null): string {
 }
 
 /** Montant abrégé ; l'appui long montre la valeur publiée, que les lecteurs d'écran lisent toujours. */
-const Volume: React.FC<{ usdt: string; exact: boolean }> = ({ usdt, exact }) => {
+export const Volume: React.FC<{ usdt: string; exact: boolean }> = ({ usdt, exact }) => {
   const full = `${nativeDecimal(usdt)}\u00a0USDT`;
   return <span className="mk-volume" title={full}>Volume 15 min <b aria-hidden="true">{exact ? full : `${shortAmount(Number(usdt))}\u00a0USDT`}</b><span className="mk-sr">{full}</span></span>;
 };
@@ -47,7 +47,7 @@ export function onVenue(rows: RadarRow[], venue: Venue): RadarRow[] {
 
 const share = (pct: number) => pct > 0 && pct < 1 ? "moins de 1\u00a0%" : `${Math.round(pct)}\u00a0%`;
 /** Où la crypto s'échange. Le prix et la courbe viennent d'un seul exchange, nommé quand ce n'est pas le premier. */
-const Where: React.FC<{ row: RadarRow; venue: Venue | null }> = ({ row, venue }) => {
+export const Where: React.FC<{ row: RadarRow; venue: Venue | null }> = ({ row, venue }) => {
   if (!row.lead || !row.venues.length) return null;
   const main = row.venues[0], lead = row.lead.venue, own = venue && row.venues.find(item => item.venue === venue);
   const place = own ? `${share(own.share_pct)} du volume des ${row.venues.length > 1 ? `${row.venues.length} exchanges` : "exchanges lus"}`

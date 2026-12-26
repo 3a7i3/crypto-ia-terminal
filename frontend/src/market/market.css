@@ -405,3 +405,46 @@
 .mk-frame .mk-follow[aria-pressed="true"] { color: var(--mk-amber); }
 .mk-table span[data-near], .mk-linked span[data-near] { color: var(--mk-amber); font-weight: 650; }
 .mk-block.mk-linked dl.mk-measures { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+
+/* EX-MKT-13 · Radar en un seul bloc : machine, classement et historique dans la même carte */
+.mk-rb { border-radius: var(--mk-radius); background: var(--mk-card); overflow: clip; }
+.mk-frame .mk-rb-machine .mk-machine { box-sizing: border-box; width: 100%; min-height: 48px; margin: 0; padding: 0 16px; border-bottom: 1px solid var(--mk-line); }
+.mk-frame .mk-rb [aria-expanded="true"] > .mk-icon:last-child { rotate: 180deg; }
+.mk-rb-machine > div { padding: 14px 16px; border-bottom: 1px solid var(--mk-line); background: var(--mk-soft-bg); }
+.mk-rb-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 8px 0 16px; }
+.mk-frame .mk-rb-head h2 { font-size: 19px; line-height: 24px; font-weight: 700; }
+.mk-frame .mk-rb-head p { font-size: 14px; color: var(--mk-soft); }
+.mk-rb-help { margin: 8px 16px 0; padding: 10px 12px; border-radius: 12px; background: var(--mk-soft-bg); font-size: 14px; }
+.mk-frame .mk-rb-help p + p { margin-top: 6px; }
+.mk-rb-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 0 16px; }
+.mk-rb-state { white-space: nowrap; font-size: 13.5px; font-weight: 560; color: var(--mk-soft); text-align: right; }
+.mk-rb-state::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+.mk-rb-state[data-tone="ok"] { color: var(--mk-up); }
+.mk-rb-state[data-tone="warn"] { color: var(--mk-amber); }
+.mk-rb-state[data-tone="bad"] { color: var(--mk-down); }
+.mk-frame .mk-rb-note { padding: 4px 16px 10px; font-size: 14px; color: var(--mk-soft); }
+.mk-rb-row { border-top: 1px solid var(--mk-line); }
+.mk-rb-row[data-open] { background: var(--mk-soft-bg); }
+.mk-frame .mk-rb-main { display: grid; grid-template-columns: 20px 33px minmax(82px, 1fr) minmax(0, 56px) auto 48px; align-items: center; gap: 9px; box-sizing: border-box; width: 100%; min-height: 60px; padding: 8px 14px 8px 10px; }
+.mk-rb-rank { font-size: 13px; color: var(--mk-soft); text-align: right; }
+.mk-rb-name b { display: block; font-size: 15.5px; line-height: 19px; font-weight: 640; overflow-wrap: anywhere; }
+.mk-frame .mk-rb-name small { display: block; line-height: 15px; }
+.mk-rb-main .mk-spark { width: 100%; }
+.mk-rb-price { text-align: right; white-space: nowrap; }
+.mk-rb-price b { display: block; font-size: 15px; line-height: 19px; font-weight: 640; }
+.mk-rb-price .mk-change { font-size: 13px; line-height: 16px; font-weight: 560; }
+.mk-rb-price small { display: block; }
+.mk-rb-multiple { font-size: 16px; font-weight: 700; color: var(--mk-accent); text-align: right; white-space: nowrap; }
+.mk-rb-detail { padding: 0 16px 14px; }
+.mk-rb-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; }
+.mk-rb-facts .mk-volume { flex: none; }
+.mk-frame .mk-rb-label { margin-top: 12px; font-size: 14px; font-weight: 600; }
+.mk-frame .mk-rb-label small { display: block; font-size: 13px; font-weight: 400; }
+.mk-rb .mk-rb-detail .mk-measures > div { background: var(--mk-card); }
+.mk-frame .mk-rb-fold { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 100%; min-height: 48px; padding: 0 16px; border-top: 1px solid var(--mk-line); font-size: 15px; font-weight: 600; }
+.mk-rb-past li { padding: 12px 16px; border-top: 1px solid var(--mk-line); }
+.mk-frame .mk-rb-past li a { display: flex; align-items: center; gap: 9px; min-height: 40px; }
+.mk-frame .mk-rb-past li a small { margin-left: auto; font-size: 13px; }
+.mk-frame .mk-rb-machine .home-headline { display: none; }
+.mk-rb .mk-excluded { margin: 0; border-top: 1px solid var(--mk-line); border-radius: 0; background: none; }
+.mk-frame .mk-rb .mk-excluded-head { padding: 0 16px; font-size: 15px; font-weight: 600; }
