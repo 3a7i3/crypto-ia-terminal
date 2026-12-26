@@ -1,0 +1,17 @@
+[Unit]
+Description=CAT DATA-04 · capacités de cette VM (lecture /proc et /sys)
+[Service]
+Type=oneshot
+User=lecanada26
+Group=lecanada26
+WorkingDirectory=/opt/cat-host-capacity/current
+ExecStart=/usr/bin/python3 -I observability/host_capacity.py --host cat-operators --role operator --out /var/lib/cat-host-capacity
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/cat-host-capacity
+CPUQuota=5%
+MemoryMax=64M
+TimeoutStartSec=30

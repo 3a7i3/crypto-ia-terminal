@@ -1,0 +1,10 @@
+[Unit]
+Description=CAT operator web — socket réservée à tailscaled (root)
+[Socket]
+ListenStream=/run/cat-operator-web.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

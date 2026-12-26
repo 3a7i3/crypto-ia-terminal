@@ -1,0 +1,19 @@
+[Unit]
+Description=MEO public perpetual depth
+After=network-online.target
+[Service]
+User=lecanada26
+StateDirectory=cat-meo-depth
+WorkingDirectory=/opt/cat-meo-perp-depth/current
+ExecStart=/home/lecanada26/flux-btc-multi-lab/venv/bin/python -B -s -E -m observability.perp_depth /var/lib/cat-meo-depth/books.json
+Restart=always
+RestartSec=20
+RuntimeMaxSec=6h
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+MemoryMax=1200M
+CPUQuota=75%
+[Install]
+WantedBy=multi-user.target
