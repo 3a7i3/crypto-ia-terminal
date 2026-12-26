@@ -7,7 +7,7 @@
 # Ne touche ni l'API, ni le web, ni un autre service. Un échec remet l'état précédent.
 set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
-[[ $(hostname -s) == cat-operators ]] || fail "VM différente de cat-operators."
+[[ $(hostname -s) =~ ^cat-(operators|workers01)$ ]] || fail "VM différente de cat-operators et cat-workers01."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 REPO=https://github.com/3a7i3/crypto-ia-terminal.git
 N=cat-market-radar; ACCOUNT=cat-market; OPT=/opt/$N; ETC=/etc/systemd/system

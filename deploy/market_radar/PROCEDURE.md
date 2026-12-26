@@ -1,4 +1,4 @@
-# EX-MKT-05 · mise en service du Marché sur `cat-operators`
+# EX-MKT-05 · mise en service du Marché sur `cat-operators` (depuis le 2026-12-26 : `cat-workers01`)
 
 L'opérateur lance chaque script lui-même (CLAUDE.md §3). Chaque étape vérifie son résultat et revient seule à l'état
 précédent en cas d'échec. Aucune clé, aucun ordre, aucun changement PAPER, aucun `git pull` sur le serveur.
