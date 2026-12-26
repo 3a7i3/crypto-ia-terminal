@@ -25,7 +25,7 @@ import "../market-venues.css";
 import "../market-navigation.css";
 
 // EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec Microstructure en
-// second onglet. 
+// second onglet.
 // 2026-12-26 (décision Mathieu) : plus de page MEO séparée. Ses carnets sont une vue d'Exchanges, et l'Accueil
 // est devenu la vue Machine du Radar. Une seule vue est montée à la fois.
 
