@@ -42,7 +42,6 @@ html .app-frame .app-content .home .home-headline {color:var(--ui-ink);font-size
 html .app-frame .home .home-hero{color:var(--ui-ink)}
 html .app-frame .home .home-hero small[data-tone=down]{color:var(--ui-down)}
 html .app-frame .home .home-hero small[data-tone=up]{color:var(--ui-up)}
-html .app-frame .gap-bar-label{color:var(--ui-surface)!important}
 .am :is(.am-tabs,.am-assets,.am-bands) button[aria-pressed=true]{color:var(--ui-blue)!important;border-color:var(--ui-blue)!important}
 html .app-content :is(.meo-terminal,.pilote,.orders,.wallet,.sys-block,.am){max-width:none;max-inline-size:none;min-width:0;border-radius:18px}
 @media (max-width:760px), (max-width:1050px) and (any-pointer:coarse) {

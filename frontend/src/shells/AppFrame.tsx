@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
-import { GapTickerBar } from "../components/GapTickerBar";
 import { MarketClocks } from "../components/MarketClocks";
+import { MarketMovesBar } from "../components/MarketMovesBar";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
-import { HOME_PATH, MODULES } from "../lib/moduleNavigation";
+import { MODULES } from "../lib/moduleNavigation";
+import { useDomainSwipe } from "../lib/useDomainSwipe";
+import "../components/domain-drawer.css";
 import { MarketFrame } from "../market/MarketFrame";
 import { isMarketScreen } from "../market/paths";
 
@@ -14,11 +16,12 @@ export const AppFrame: React.FC = () => {
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  // 2026-12-26 (Mathieu) : glisser le doigt vers la gauche au milieu de l'écran ouvre la même liste, à droite.
+  useDomainSwipe(menuOpen, setMenuOpen);
   useEffect(() => {
     setMenuOpen(false);
     document.getElementById("app-content")?.focus({ preventScroll: true });
   }, [pathname]);
-  // 2026-12-09 : l'Accueil est une page à part entière (vue machine) et prend l'état actif comme les autres.
   const active = MODULES.find(
     (m) =>
       m.to === pathname ||
@@ -28,8 +31,7 @@ export const AppFrame: React.FC = () => {
       (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
         pathname.endsWith("/decisions") || pathname.endsWith("/finance") || pathname.endsWith("/advisor-archive"))),
   );
-  // Scanner Radar et Microstructure : même cadre que les autres pages, avec leurs onglets. Ils ne lisent que leurs
-  // propres sources : le bandeau d'écarts Kraken / MEXC n'y est pas monté.
+  // Marché : même cadre que les autres pages, avec ses onglets et le bandeau des gros mouvements.
   const market = isMarketScreen(pathname);
   return (
     <div
@@ -44,6 +46,7 @@ export const AppFrame: React.FC = () => {
       <a className="app-skip" href="#app-content">
         Aller au contenu
       </a>
+      {import.meta.env.MODE !== "test" && market && <MarketMovesBar />}
       <header className="app-topbar">
         <button
           className="icon-button mobile-menu-toggle"
@@ -61,6 +64,7 @@ export const AppFrame: React.FC = () => {
         <MarketClocks />
         <AppearanceSettings />
       </header>
+      {menuOpen && <div className="domain-veil" aria-hidden="true" onClick={() => setMenuOpen(false)} />}
       <aside
         id="module-sidebar"
         className={`app-sidebar ${menuOpen ? "is-open" : ""}`}
@@ -87,7 +91,6 @@ export const AppFrame: React.FC = () => {
       <main className="app-content" id="app-content" tabIndex={-1}>
         {market ? <MarketFrame><Outlet /></MarketFrame> : <Outlet />}
       </main>
-      {import.meta.env.MODE !== "test" && pathname !== HOME_PATH && !market && <GapTickerBar />}
     </div>
   );
 };

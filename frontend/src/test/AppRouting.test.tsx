@@ -21,16 +21,15 @@ describe("Module workspace routing", () => {
   // (ModuleHome, six cards). Decision D-C5: Market stays the home during M1 and
   // the Direction home is not promoted (ModuleHome stays in the sources, unrouted).
   // Preserved: one home, one primary navigation, no scores or burn-in surface.
-  it("opens one home with six modules and one primary navigation", async () => {
+  it("opens Marché with five modules and one primary navigation", async () => {
     render(<App />);
-    await screen.findByTestId("home-view");
-    // 2026-12-09 (simplification) : l'Accueil est la vue « la machine en un coup d'œil ».
-    expect(window.location.pathname).toBe("/paper-live/overview");
+    await screen.findByTestId("scanner-radar");
+    // 2026-12-26 (décision Mathieu) : l'Accueil est supprimé, l'application s'ouvre sur Marché.
+    expect(window.location.pathname).toBe("/paper-live/market");
     expect(screen.queryByTestId("module-home")).toBeNull();
     const primary = screen.getAllByRole("navigation", { name: "Modules de la machine" });
     expect(primary).toHaveLength(1);
-    // Accueil, Marché, Pilote, Positions, Système (Laboratoire hors du menu depuis 2026-12-09).
-    expect(within(primary[0]).getAllByRole("link")).toHaveLength(6);
+    expect(within(primary[0]).getAllByRole("link").map(link => link.textContent)).toEqual(["Marché", "Pilote", "Positions", "Wallet", "Système"]);
     expect(screen.queryByText("Ordres & Burn-in")).toBeNull();
     expect(screen.queryByTestId("tab-scores")).toBeNull();
   });
@@ -50,12 +49,12 @@ describe("Module workspace routing", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
-    // 2026-12-09: the home reads the chain health, the Pilote state and the MEO market state only.
-    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3"].includes(url))).toBe(true);
+    // 2026-12-26: the home is the Radar: its ranking, the chain health and the Pilote state only.
+    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/market/scanner-radar"].includes(url))).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
-    expect(screen.getByTestId("home-view")).not.toHaveTextContent(
+    expect(screen.getByTestId("scanner-radar")).not.toHaveTextContent(
       "Capital disponible",
     );
   });
@@ -65,7 +64,7 @@ describe("Module workspace routing", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/meo/perp-depth?contract=3"]));
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/market/scanner-radar"]));
     for (const url of new Set(urls)) expect(urls.filter(u=>u===url).length).toBeLessThanOrEqual(2);
   });
 
@@ -74,7 +73,7 @@ describe("Module workspace routing", () => {
   // through the single primary navigation. Preserved: Décisions opens its own route.
   it("opens the owned source from a home card", async () => {
     render(<App />);
-    await screen.findByTestId("home-view");
+    await screen.findByTestId("scanner-radar");
     fireEvent.click(
       within(
         screen.getByRole("navigation", { name: "Modules de la machine" }),
@@ -87,7 +86,8 @@ describe("Module workspace routing", () => {
   // -> /direction. Decisions D-C1/D-C5: they land on the canonical Market Radar route.
   // Preserved: obsolete routes redirect and never request burn-in.
   it.each([
-    ["/paper-live", "/paper-live/overview"],
+    ["/paper-live", "/paper-live/market"],
+    ["/paper-live/overview", "/paper-live/market/machine"],
     ["/paper-live/burn-in", "/paper-live/portfolio"],
     ["/paper-live/scores", "/paper-live/system"],
   ])("redirects obsolete %s to %s", async (from, to) => {

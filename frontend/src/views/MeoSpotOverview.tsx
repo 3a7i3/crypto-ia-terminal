@@ -123,16 +123,6 @@ function MarketStatePanel({ state, loadSealed, refreshMs }: { state: MarketState
   </section>;
 }
 
-/** 2026-12-09 (lot 4) : bandeau défilant des écarts entre plateformes, façon notifications d'exchange.
- *  Ne montre que les paires où il se passe quelque chose : écart brut positif (opportunité apparente) ou
- *  milieux de fourchette décalés d'au moins TICKER_MIN_BP. Valeurs du producteur, jamais recalculées. */
-export const TICKER_MIN_BP = 10;
-export function tickerRows(rows: SpotRow[], size = 16): SpotRow[] {
-  return rows.filter(r => (r.gap_bp ?? 0) > 0 || Math.abs(r.mid_diff_bp ?? 0) >= TICKER_MIN_BP)
-    .sort((a, b) => Math.abs(b.mid_diff_bp ?? b.gap_bp ?? 0) - Math.abs(a.mid_diff_bp ?? a.gap_bp ?? 0) || a.pair.localeCompare(b.pair))
-    .slice(0, size);
-}
-
 /** 2026-12-09 (lot 3) : écart médian entre plateformes dans le temps, un point par état scellé de 5 min.
  *  Valeurs du producteur, jamais recalculées ; un état non vérifié ou sans mesure n'est pas tracé (trou visible). */
 function SealedTrend({ states }: { states: SealedState[] }) {

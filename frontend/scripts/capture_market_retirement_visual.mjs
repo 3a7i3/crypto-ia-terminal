@@ -1,6 +1,5 @@
 // Production-build proof: old Market links land on the right view and only that view reads its sources.
-// EX-MKT-04 (2026-12-24, décision Mathieu): Marché = Scanner Radar + Microstructure ; le Terminal MEO
-// reste un diagnostic à /meo. Les anciennes sources retirées ne sont jamais relues.
+// 2026-12-26 (décision Mathieu) : /meo, /venues et /flow ouvrent les carnets dans Exchanges ; l'ancien Accueil est la vue Machine. Les anciennes sources retirées ne sont jamais relues.
 import { chromium } from "playwright";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -11,10 +10,11 @@ const out = path.resolve(root, "../artifacts/market-retirement");
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
 // Lectures exactes de chaque écran : ni source en plus, ni source oubliée. Les bougies restent propres à Microstructure.
 const CONTEXT_API = "/api/operator/v1/market/context";
-// EX-MKT-10 : transactions des six exchanges ; Traders ne lit rien tant que sa source n'est pas branchée.
+// RADAR_API est lu partout par le bandeau des gros mouvements. EX-MKT-10 : transactions des six exchanges ; Traders ne lit rien tant que sa source n'est pas branchée.
 const TAPE = "/api/operator/v1/market/tape/";
-const READS = { scanner: [RADAR_API], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API, TAPE + "micro"], historique: [CONTEXT_API],
-  footprint: [TAPE + "footprint", TAPE + "live"], derives: [TAPE + "derivatives", TAPE + "live"], exchanges: [TAPE + "live", TAPE + "venues"], traders: [TAPE + "live", TAPE + "traders"] };
+const CHAIN = "/api/operator/v1/chain-health", PILOTE = "/api/operator/v1/pilote/state", DEPTH = "/api/operator/v1/meo/perp-depth";
+const READS = { scanner: [CHAIN, RADAR_API, PILOTE], machine: [CHAIN, RADAR_API, DEPTH, PILOTE], books: [RADAR_API, TAPE + "live", DEPTH], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API, TAPE + "micro"], historique: [CONTEXT_API, RADAR_API],
+  footprint: [RADAR_API, TAPE + "footprint", TAPE + "live"], derives: [RADAR_API, TAPE + "derivatives", TAPE + "live"], exchanges: [RADAR_API, TAPE + "live", TAPE + "venues"], traders: [RADAR_API, TAPE + "live", TAPE + "traders"] };
 // Fond de page et fond de carte de l'application (appearance.css) ; Marché n'a pas de couleurs à lui (décision du 2026-12-25).
 const PAGE = { light: "rgb(237, 241, 245)", dark: "rgb(0, 0, 0)" }, CARD = { light: "rgb(255, 255, 255)", dark: "rgb(18, 18, 20)" };
 const origin = "http://127.0.0.1:4173";
@@ -41,7 +41,7 @@ try {
     });
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(String(e)));
-    for (const [old, target, view] of [["flow", "/meo", "meo"], ["venues", "/meo", "meo"], ["meo", "/meo", "meo"],
+    for (const [old, target, view, reads = view] of [...["flow", "venues", "meo"].map(old => [old, "/exchanges/BTC_USDT?vue=carnets", "exchanges", "books"]), ["machine", "/machine", "machine"],
       ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/microstructure/BTC_USDT", "microstructure"], ["historique", "/historique", "historique"],
       ["footprint", "/footprint/BTC_USDT", "footprint"], ["derives", "/derives/BTC_USDT", "derives"], ["exchanges", "/exchanges/BTC_USDT", "exchanges"], ["traders", "/traders", "traders"]]) {
       requests.length = 0;
@@ -49,25 +49,26 @@ try {
       await page.waitForURL(`${origin}/paper-live/market${target}`);
       await page.getByTestId("market-panel").waitFor();
       assert(await page.getByTestId("market-panel").getAttribute("data-market-view") === view, `${old}: wrong Market view`);
-      if (view === "meo") await page.getByRole("heading", { name: "MEO" }).waitFor();
-      else {
+      {
         await page.waitForTimeout(150);
-        assert(await page.getByTestId("gap-bar").count() === 0, "the price-gap bar reads another source on the Market screen");
         assert(await page.locator(".app-topbar").count() === 1 && await page.getByRole("button", { name: "Paramètres de l’application" }).count() === 1, "Market lost the application header or its settings");
         assert(await page.getByText("DÉMO", { exact: true }).count() === 0, "demo badge in production");
         assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");
-        assert([...new Set(requests)].sort().join(" ") === READS[view].join(" "), `${view}: Market screen read ${requests.join(" ")}`);
+        assert([...new Set(requests)].sort().join(" ") === READS[reads].join(" "), `${reads}: Market screen read ${requests.join(" ")}`);
         assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === PAGE[theme], "Market does not follow the application theme");
-        assert(await page.locator(".mk-panel, .mk-chart-block, .mk-scope, .mk-block").first().evaluate(node => getComputedStyle(node).backgroundColor) === CARD[theme], "Market card is not an application card");
-        await page.screenshot({ path: path.join(out, `${theme}-${width}-${view}.png`) });
+        assert(await page.locator(".mk-panel, .mk-chart-block, .mk-scope, .mk-block, .home-card").first().evaluate(node => getComputedStyle(node).backgroundColor) === CARD[theme], "Market card is not an application card");
+        await page.screenshot({ path: path.join(out, `${theme}-${width}-${reads}.png`) });
       }
       assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning|spot-radar|scanner-universe|market-microstructure/.test(u)), "retired source requested");
-      assert(view !== "meo" || requests.every(u => u.startsWith("/api/operator/v1/meo/")), "Market read a non-MEO source");
+      // Bandeau des gros mouvements : en haut de toutes les pages du Marché, sans valeur quand sa source manque.
+      const bar = page.getByTestId("moves-bar"), box = await bar.boundingBox();
+      assert(box?.y === 0 && box.width >= width - 20 && !(await bar.innerText()).includes("%"), `${old}: moves bar misplaced or fabricated`);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
     }
     await page.goto(`${origin}/paper-live/wallet`);
     // 2026-12-09 : /paper-live/wallet est de nouveau un domaine (Wallet), plus une redirection.
     await page.getByRole("heading", { name: "Wallet", exact: true }).waitFor();
+    assert(await page.getByTestId("moves-bar").count() === 0, "the moves bar left the Market domain");
     assert(await page.locator("html").getAttribute("data-theme") === theme, "Market changed the application theme");
     assert(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === PAGE[theme], "Market and Wallet do not share the same background");
     assert(errors.length === 0, `page errors: ${errors.join(" | ")}`);

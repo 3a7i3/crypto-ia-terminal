@@ -1,12 +1,14 @@
-import React from "react";
-import { exchangesPath } from "../paths";
+import React, { useState } from "react";
+import { AssetMarket, BOOK_ASSETS } from "../../views/AssetMarket";
+import { MeoTerminalRoute } from "../../views/MeoTerminalView";
+import { BOOKS, exchangesPath } from "../paths";
 import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
 import type { VenuesDoc } from "./contract";
 import { Amount, Block, names, num, px, Ready, ScopeBar, stamp, SubTabs, Table, usd, useScope, useSetting } from "./ui";
-import { signedPct } from "../format";
+import { baseOf, signedPct } from "../format";
 
-const VIEWS: [string, string][] = [["comparaison", "Comparaison"], ["ecarts", "Écarts"], ["arbitrage", "Arbitrage"], ["instruments", "Instruments"]];
+const VIEWS: [string, string][] = [["comparaison", "Comparaison"], [BOOKS, "Carnets en direct"], ["ecarts", "Écarts"], ["arbitrage", "Arbitrage"], ["instruments", "Instruments"]];
 const COSTS = { capital: 10_000, fee: 4, slip: 2, days: 7 };
 type Costs = typeof COSTS;
 const FIELDS: [keyof Costs, string, number, number][] = [["capital", "Montant par jambe $", 1, 1e9], ["fee", "Frais (pb)", 0, 1000], ["slip", "Glissement (pb)", 0, 1000], ["days", "Jours", 1, 365]];
@@ -22,12 +24,20 @@ const Carry: React.FC<{ doc: VenuesDoc; costs: Costs; setCosts: (costs: Costs) =
     {unknown.length > 0 && <p className="mk-note">Sans {names(unknown)} : taux ou période de financement non publié.</p>}</Block>;
 };
 
+/** Carnets des huit exchanges, lus à la seconde (ancien Terminal MEO). L'univers spot et les rapports ne sont lus qu'une fois ouverts. */
+const Books: React.FC<{ symbol: string }> = ({ symbol }) => {
+  const [open, setOpen] = useState(false), base = baseOf(symbol);
+  return <>{BOOK_ASSETS.includes(base) ? <AssetMarket locked={base} />
+    : <Block title="Carnets en direct"><p className="mk-missing">Lus à la seconde pour {BOOK_ASSETS.join(", ")} seulement.</p></Block>}
+    <details className="mk-block mk-tools" onToggle={event => setOpen(event.currentTarget.open)}><summary>Univers spot et rapports BTC</summary>{open && <MeoTerminalRoute embedded />}</details></>;
+};
+
 export const Exchanges: React.FC<{ symbol: string }> = ({ symbol }) => {
   const scope = useScope(symbol, VIEWS.map(([key]) => key));
   const [costs, setCosts] = useSetting<Costs>("arbitrage", COSTS);
-  const state = useSteady(useTape("venues", { symbol, ...(scope.view === "arbitrage" ? costs : {}) }), symbol);
+  const state = useSteady(useTape("venues", scope.view === BOOKS ? null : { symbol, ...(scope.view === "arbitrage" ? costs : {}) }), symbol);
   return <div data-testid="exchanges"><ScopeBar scope={scope} path={exchangesPath} interval={false} venues={false} /><SubTabs label="Vues des exchanges" views={VIEWS} current={scope.view} />
-    <Ready state={state}>{doc => {
+    {scope.view === BOOKS ? <Books symbol={symbol} /> : <Ready state={state}>{doc => {
       const minute = `Minute close à ${stamp(doc.until_ms, doc.served_ms)} UTC`, late = doc.rows.filter(row => !row.complete).map(row => row.venue);
       if (scope.view === "arbitrage") return <Carry doc={doc} costs={costs} setCosts={setCosts} />;
       if (scope.view === "ecarts") return <Block title="Écarts de prix" note={`${minute}. 1 pb = 0,01 %. Derniers prix échangés avant la même minute, pas des prix d’achat immédiat.`}>
@@ -38,5 +48,5 @@ export const Exchanges: React.FC<{ symbol: string }> = ({ symbol }) => {
         <Table label="Comparaison des exchanges" head={["Exchange", "Prix $", "Volume 1 h $", "Part", "Positions $", "Financement / j"]} rows={doc.rows.map(row => [VENUE_LABEL[row.venue], px(row.price), row.volume === null ? "—" : `${row.complete ? "" : "≥ "}${usd(row.volume)}`,
           row.share_pct === null ? "—" : `${num(row.share_pct)} %`, usd(row.oi_usdt), row.per_day_pct === null ? "—" : signedPct(row.per_day_pct, 4)])} />
         {late.length > 0 && <p className="mk-gap" role="note">Dernière heure incomplète pour {names(late)} : volume minimum, exclu des parts.</p>}</Block>;
-    }}</Ready></div>;
+    }}</Ready>}</div>;
 };

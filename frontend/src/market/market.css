@@ -136,7 +136,7 @@
 .mk-interval:disabled { cursor: default; opacity: .55; }
 .mk-chart { width: 100%; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .mk-chart:focus-visible { outline: 2px solid var(--mk-accent); outline-offset: 1px; border-radius: 4px; }
-.mk-chart-wait { min-height: 330px; }
+.mk-chart-wait { min-height: min(56vh, 860px); }
 .mk-cursor line { stroke: var(--mk-text); stroke-width: 1; stroke-dasharray: 2 3; }
 .mk-readout { padding: 3px 8px 6px; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .mk-readout p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; color: var(--mk-soft); }
@@ -259,6 +259,25 @@
 .mk-ladder i { height: 16px; background: var(--mk-up); }
 .mk-ladder i[data-side="sell"] { background: var(--mk-down); }
 .mk-ladder b { text-align: right; font-weight: 500; }
+
+/* EX-MKT-12 · achats et ventes par durée, état de la machine, carnets en direct */
+.mk-flows > li + li { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--mk-line); }
+.mk-flows > li > p { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--mk-soft); }
+.mk-flows > li > p > b { min-width: 46px; color: var(--mk-text); font-weight: 700; }
+.mk-frame .mk-machine { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 0 8px; padding: 0 8px; font-size: 14.5px; font-weight: 600; color: var(--mk-text); }
+.mk-machine::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--mk-soft); }
+.mk-machine[data-status="OK"]::before { background: var(--mk-up); }
+.mk-machine[data-status="LATE"]::before { background: var(--mk-amber); }
+.mk-machine[data-status="DOWN"]::before { background: var(--mk-down); }
+.mk-machine small { margin-left: auto; white-space: nowrap; font-weight: 500; }
+.mk-frame .home-trouble { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-frame .home-trouble li { padding: 5px 10px; border: 1px solid var(--st); border-radius: 9px; font-size: 13.5px; }
+.mk-frame .home-trouble span { color: var(--st); }
+.mk-frame .home-details summary { min-height: 44px; display: flex; align-items: center; color: var(--mk-accent); font-size: 14px; cursor: pointer; }
+.mk-frame .am { border: 0; border-radius: var(--mk-radius); padding: 14px 16px; }
+.mk-frame .am-hero { margin: 0 0 12px; }
+.mk-frame .am svg { max-height: 220px; }
+.mk-frame .meo-terminal { margin: 0; padding: 0; border: 0; }
 
 /* Footprint */
 .mk-tools summary { padding: 11px 8px; color: var(--mk-accent); font-size: 14.5px; font-weight: 640; cursor: pointer; }

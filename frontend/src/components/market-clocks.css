@@ -1,6 +1,6 @@
 /* Horloges de marché : dans la barre du haut sur grand écran, sur leur propre ligne au téléphone.
    Elles restent visibles pendant le défilement ; au téléphone, seule leur ligne reste, le menu et les réglages défilent. */
-.app-frame .app-topbar { position: sticky; top: 0; }
+.app-frame .app-topbar { position: sticky; top: var(--moves-h, 0px); }
 html { scroll-padding-top: 96px; }
 .market-clocks { position: relative; flex: 0 1 560px; min-width: 0; margin-inline: auto; }
 .app-frame .market-clocks .clock-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; min-height: 44px; padding: 4px 0;
@@ -14,7 +14,7 @@ html { scroll-padding-top: 96px; }
 .market-clocks .clock-state { font-size: 12px; font-weight: 600; color: var(--ui-muted); }
 .market-clocks [data-state="open"] .clock-state, .market-clocks b[data-state="open"] { color: var(--ui-up); }
 .market-clocks [data-state="pause"] .clock-state, .market-clocks b[data-state="pause"] { color: var(--ui-gold); }
-.clock-panel { max-height: calc(100dvh - 170px); overflow-y: auto; overscroll-behavior: contain; position: absolute; z-index: 80; inset-inline: 0; top: calc(100% + 6px); padding: 14px; border: 1px solid var(--ui-line);
+.clock-panel { max-height: calc(100dvh - 170px - var(--moves-h, 0px)); overflow-y: auto; overscroll-behavior: contain; position: absolute; z-index: 80; inset-inline: 0; top: calc(100% + 6px); padding: 14px; border: 1px solid var(--ui-line);
   border-radius: 14px; background: var(--ui-surface); color: var(--ui-ink); box-shadow: 0 12px 32px rgba(0, 0, 0, .24); font-size: 14px; }
 .clock-panel ul { display: grid; gap: 12px; list-style: none; }
 .clock-panel li { padding-bottom: 12px; border-bottom: 1px solid var(--ui-line); }
@@ -26,8 +26,8 @@ html { scroll-padding-top: 96px; }
   background: var(--ui-soft); color: var(--ui-ink); font-size: 16px; }
 @media (min-width: 761px) { .app-topbar .market-clocks .clock-time { font-size: 16px; line-height: 1.1; } }
 @media (max-width: 760px), (max-width: 1050px) and (any-pointer: coarse) {
-  html .app-frame .app-topbar { flex-wrap: wrap; row-gap: 4px; top: -58px; }
+  html .app-frame .app-topbar { flex-wrap: wrap; row-gap: 4px; top: calc(var(--moves-h, 0px) - 58px); }
   .app-topbar .market-clocks { order: 9; flex: 1 0 100%; margin-inline: 0; }
 }
-html[data-layout="mobile"] .app-frame .app-topbar { flex-wrap: wrap; row-gap: 4px; top: -58px; }
+html[data-layout="mobile"] .app-frame .app-topbar { flex-wrap: wrap; row-gap: 4px; top: calc(var(--moves-h, 0px) - 58px); }
 html[data-layout="mobile"] .app-topbar .market-clocks { order: 9; flex: 1 0 100%; margin-inline: 0; }

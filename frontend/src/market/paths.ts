@@ -1,7 +1,7 @@
-import { MARKET_BASE, MARKET_MEO_PATH } from "../lib/moduleNavigation";
+import { MARKET_BASE } from "../lib/moduleNavigation";
 
 export const SCANNER_PATH = MARKET_BASE;
-export const MEO_PATH = MARKET_MEO_PATH;
+export const MACHINE_PATH = MARKET_BASE + "/machine";
 export const HISTORY_PATH = MARKET_BASE + "/historique";
 export const DEFAULT_PAIR = "BTC_USDT";
 export const PAIR_PARAM = "paire";
@@ -15,13 +15,14 @@ export const scannerPath = (pair?: string | null) => pair ? `${SCANNER_PATH}?${P
 export const microPath = (pair: string) => `${MARKET_BASE}/microstructure/${pair}`;
 export const footprintPath = (pair: string) => `${MARKET_BASE}/footprint/${pair}`;
 export const derivativesPath = (pair: string) => `${MARKET_BASE}/derives/${pair}`;
+export const BOOKS = "carnets";
 export const exchangesPath = (pair: string) => `${MARKET_BASE}/exchanges/${pair}`;
 
 export const FAVOURITES = "favoris";
 export const favouritesPath = (pair?: string | null) => `${scannerPath(pair)}${pair ? "&" : "?"}${VIEW_PARAM}=${FAVOURITES}`;
 
-/** Toutes les vues du Marché ; le diagnostic MEO garde sa propre présentation. */
-export function isMarketScreen(pathname: string): boolean {
-  if (pathname !== MARKET_BASE && !pathname.startsWith(MARKET_BASE + "/")) return false;
-  return !["meo", "venues", "flow"].includes(pathname.slice(MARKET_BASE.length + 1).split("/")[0]);
-}
+/** Carnets en direct des huit exchanges : ils remplacent la page MEO séparée. */
+export const booksPath = (pair: string) => `${exchangesPath(pair)}?${VIEW_PARAM}=${BOOKS}`;
+
+/** Toutes les vues du Marché partagent le même cadre. */
+export const isMarketScreen = (pathname: string): boolean => pathname === MARKET_BASE || pathname.startsWith(MARKET_BASE + "/");

@@ -6,7 +6,7 @@ import { Excluded } from "./Excluded";
 import { baseOf, multiple, nativeDecimal, pairLabel, plural, shortAmount, signedPct, utcTime } from "./format";
 import { Freshness, incomplete, PRICE_FRESH_MS } from "./Freshness";
 import { Icon } from "./icons";
-import { FAVOURITES, MEO_PATH, microPath, PAIR_PARAM, validPair, VENUE_PARAM, VIEW_PARAM } from "./paths";
+import { FAVOURITES, microPath, PAIR_PARAM, validPair, VENUE_PARAM, VIEW_PARAM } from "./paths";
 import { useLongPress } from "./longPress";
 import { session } from "./session";
 import { isVenue, reasonLabel, VENUE_LABEL, VENUES, type Observation, type RadarRow, type Venue } from "./radarContract";
@@ -161,7 +161,6 @@ export const ScannerRadar: React.FC = () => {
         <p>Univers : contrats perpétuels crypto en USDT. Les volumes de MEXC, OKX, Bitget, Gate, KuCoin et HTX sont additionnés. Binance et Bybit n’y sont pas : le serveur, aux États-Unis, ne reçoit pas leurs données.</p>
         <p>Le prix, la courbe et les bougies viennent de l’exchange où la crypto s’échange le plus d’habitude. Un exchange dont le prix s’en écarte de plus de 20&nbsp;% n’est pas compté.</p>
         <p>Un actif reste hors classement si son volume médian sur 7 jours est sous 10 000 USDT par quart d’heure.</p>
-        <Link to={MEO_PATH}>Diagnostic du carnet (MEO)</Link>
       </div>}
     </section>
     {state.kind === "loading" && <p className="mk-state" role="status">Lecture du classement…</p>}

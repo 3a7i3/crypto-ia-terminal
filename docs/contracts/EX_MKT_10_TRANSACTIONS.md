@@ -96,8 +96,8 @@ Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.
 
 ## Écran
 
-Six onglets : Radar (Classement, Historique, Favoris), Microstructure (Vue d'ensemble, Ruban, Achats / ventes, Grosses
-transactions), Footprint avec le Profil, Dérivés, Traders, Exchanges. L'écran met en forme ce que l'API publie ; il ne
+Six onglets : Radar (Classement, Historique, Favoris, Machine), Microstructure (Vue d'ensemble avec les achats et ventes,
+Ruban, Grosses transactions), Footprint avec le Profil, Dérivés, Traders, Exchanges. L'écran met en forme ce que l'API publie ; il ne
 recalcule ni volume, ni delta, ni zone. Les graphiques prennent le thème inverse de la page.
 
 - Une lecture incomplète est nommée par exchange, et la bougie porte « ! ». Une variation de positions sur une bougie

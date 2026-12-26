@@ -190,15 +190,19 @@ describe("Écran Microstructure réel", () => {
     expect(screen.queryByTestId("reticule")).toBeNull();
   });
 
-  it("boutons et clavier font la même chose", async () => {
+  it("sans boutons de zoom : clavier et molette avec Ctrl", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "Zoom avant" }));
+    expect(screen.queryByRole("button", { name: /Zoom/ })).toBeNull();
+    fireEvent.keyDown(chart(), { key: "+" });
     expect(bars()).toBe(42);
-    fireEvent.click(screen.getByRole("button", { name: "Zoom arrière" }));
+    fireEvent.keyDown(chart(), { key: "-" });
     expect(bars()).toBe(59);
+    expect(fireEvent.wheel(chart(), { deltaY: -50 })).toBe(true); // la page défile
+    expect(bars()).toBe(59);
+    expect(fireEvent.wheel(chart(), { deltaY: -50, ctrlKey: true })).toBe(false);
+    expect(bars()).toBeLessThan(42);
     for (let i = 0; i < 8; i++) fireEvent.keyDown(chart(), { key: "-" });
     expect(bars()).toBe(200);
-    expect(screen.getByRole("button", { name: "Zoom arrière" })).toBeDisabled();
     fireEvent.keyDown(chart(), { key: "ArrowLeft" }); fireEvent.keyDown(chart(), { key: "ArrowLeft" });
     expect(readout()).toContain("24/12 09:35 UTC");
     fireEvent.keyDown(chart(), { key: "Escape" });

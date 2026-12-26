@@ -31,7 +31,7 @@ import { ResearchStrategyBoardView } from "./views/ResearchStrategyBoardView";
 import { ResearchLabView } from "./views/ResearchLabView";
 import { LabExperimentRegistry } from "./views/LabExperimentRegistry";
 import { HOME_PATH } from "./lib/moduleNavigation";
-import { HomeView } from "./views/HomeView";
+import { MACHINE_PATH } from "./market/paths";
 
 // M1-C1 (EO-022, D-C5): Market stays the home during M1. Former entry points land
 // on the canonical Radar route with replace, keeping their query so historical
@@ -49,8 +49,8 @@ const App: React.FC = () => (
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/paper-live" element={<PaperLiveShell />}>
           <Route index element={<HomeRedirect />} />
-          {/* 2026-12-09 : l'Accueil est la vue « la machine en un coup d'œil ». */}
-          <Route path="overview" element={<HomeView />} />
+          {/* 2026-12-26 : l'Accueil est supprimé ; un ancien favori ouvre la vue Machine du Marché. */}
+          <Route path="overview" element={<Navigate to={MACHINE_PATH} replace />} />
           <Route path="market/*" element={<MarketRoute />} />
           <Route path="portfolio" element={<PortfolioRoute />} />
           <Route path="advisor-archive" element={<AdvisorPortfolioRoute />} />

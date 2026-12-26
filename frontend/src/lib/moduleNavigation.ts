@@ -4,11 +4,10 @@ import type { IconName } from "../components/AppIcon";
 // shell can link to them without changing the stylesheet order of the bundle.
 export const MARKET_BASE = "/paper-live/market";
 export const MARKET_RADAR_PATH = MARKET_BASE + "/radar"; // ancien lien : redirige vers MARKET_BASE
-// EX-MKT-04 (2026-12-24) : Marché s'ouvre sur le Scanner Radar ; le Terminal MEO devient un diagnostic secondaire.
-export const MARKET_MEO_PATH = MARKET_BASE + "/meo";
+export const MARKET_MEO_PATH = MARKET_BASE + "/meo"; // ancien lien : redirige vers les carnets d'Exchanges
 export const MARKET_HOME_PATH = MARKET_BASE;
-// 2026-12-09 (simplification) : l'Accueil est la vue « la machine en un coup d'œil ».
-export const HOME_PATH = "/paper-live/overview";
+// 2026-12-26 (décision Mathieu) : l'Accueil est supprimé ; l'application s'ouvre sur Marché, qui a repris ses éléments utiles.
+export const HOME_PATH = MARKET_HOME_PATH;
 
 export const MODULES: {
   to: string;
@@ -18,18 +17,9 @@ export const MODULES: {
   testId: string;
 }[] = [
   {
-    // M1-C1 (EO-022, D-C5): Market is the home during M1; the Accueil shortcut opens
-    // the canonical Radar route directly. Market keeps the active state.
-    to: HOME_PATH,
-    label: "Accueil",
-    description: "La machine en un coup d'œil",
-    icon: "home",
-    testId: "tab-overview",
-  },
-  {
     to: "/paper-live/market",
     label: "Marché",
-    description: "Scanner Radar, Microstructure et Historique · perpétuels MEXC",
+    description: "Scanner Radar, Microstructure, Footprint, Dérivés, Traders et Exchanges",
     icon: "market",
     testId: "tab-market",
   },
