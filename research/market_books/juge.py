@@ -1,22 +1,23 @@
-"""Juge : le carnet tenu en continu est-il celui que l'exchange publie par HTTPS au même numéro ? + bilan de charge.
-Usage : juge.py ETAT LIVE SECONDES"""
-import collections, json, sys, threading, time
+"""Juge : le carnet tenu en continu est-il celui que l'exchange publie par HTTPS au même numéro (HTX et Bitget : à la même milliseconde) ? + bilan de charge.
+Usage : juge.py ETAT LIVE SECONDES [juge [EXCHANGE,...]]"""
+import collections, sys, threading, time
 from pathlib import Path
 from observability.market_books import collect, depth, record
 S, L, N = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3]); S.mkdir(parents=True, exist_ok=True); L.mkdir(exist_ok=True)
 KEEP, saved = {}, depth.Depth.apply
 def apply(self, b, a, last, at):
     saved(self, b, a, last, at); h = KEEP.setdefault(id(self), collections.OrderedDict())
-    h[last] = (sorted(self.bids.items(), reverse=True)[:50], sorted(self.asks.items())[:50])
-    while len(h) > 400: h.popitem(last=False)
+    h[last] = h[at] = (sorted(self.bids.items(), reverse=True)[:50], sorted(self.asks.items())[:50])
+    while len(h) > 800: h.popitem(last=False)
 JUDGE = len(sys.argv) > 4
 if JUDGE: depth.Depth.apply = apply
-r = collect.Recorder(S, L); t0 = time.time(); threading.Timer(N, r.stop.set).start(); res = collections.Counter(); ex = {}
+r = collect.Recorder(S, L, tuple(sys.argv[5].split(",")) if len(sys.argv) > 5 else tuple(collect.FEEDS)); t0 = time.time(); threading.Timer(N, r.stop.set).start(); res = collections.Counter(); ex = {}
 U = {"OKX": lambda c, i: (lambda d: (d["seqId"], d))(c.data(f"market/books?instId={i.contract}&sz=100")[0]), "GATE": lambda c, i: (lambda d: (d["id"], d))(c.data(f"order_book?contract={i.contract}&limit=100&interval=0&with_id=true")),
-     "HTX": lambda c, i: (lambda d: (d["version"], d))(c.data(f"linear-swap-ex/market/depth?contract_code={i.contract}&type=step0", plain=True)["tick"])}
+     "HTX": lambda c, i: (lambda d: (d["ts"], d))(c.data(f"linear-swap-ex/market/depth?contract_code={i.contract}&type=step0", plain=True)["tick"]),
+     "BITGET": lambda c, i: (lambda d: (d["ts"], d))(c.data(f"merge-depth?productType=usdt-futures&symbol={i.contract}&limit=max&precision=scale0"))}
 def judge():
     cs = {x.name: collect.Client(collect.VENUES[x.name], collect.Pace(.3)) for x in r.readers}
-    while not r.stop.wait(4):
+    while not r.stop.wait(2):
         for x in r.readers:
             for line in list(x.lines.values()):
                 try:
