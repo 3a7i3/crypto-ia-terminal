@@ -22,6 +22,7 @@ import argparse
 import itertools
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import asdict
@@ -235,7 +236,11 @@ class PaperEngine:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.multi = multi
-        self.epoch = EPOCH_MULTI if multi else EPOCH_ID
+        # Le dossier porte l'identité de l'epoch (tick.env) : deux machines n'écrivent jamais sous le même nom.
+        if multi and re.fullmatch(r"MDL-PAPER-[0-9]{2}", self.root.name):
+            self.epoch = self.root.name
+        else:
+            self.epoch = EPOCH_MULTI if multi else EPOCH_ID
         self.cfg = cfg or (
             multi_config()
             if multi

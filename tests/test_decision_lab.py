@@ -1330,7 +1330,7 @@ def test_tick_loads_only_useful_states_with_identical_decisions(tmp_path, monkey
             for sym in ("BTC/USDT", "ETH/USDT")[: 2 if n == 122 else 1]:
                 cut = dict(doc, symbol=sym, timeframes=dict(doc["timeframes"]))
                 cut["timeframes"]["1h"] = doc["timeframes"]["1h"][:n]
-                f = tmp_path / f"{name}-{n}-{sym[:3]}.json"
+                f = tmp_path / f"{name[:4]}-{n}-{sym[:3]}.json"
                 f.write_text(json.dumps(cut))
                 files.append(str(f))
             assert (
@@ -1345,10 +1345,12 @@ def test_tick_loads_only_useful_states_with_identical_decisions(tmp_path, monkey
         written = {f: (root / f).read_bytes() for f in files if (root / f).exists()}
         return written, [len(x.states) for x in loads]
 
-    light, n_light = run("light")
+    light, n_light = run("light/MDL-PAPER-05")
     monkeypatch.setattr(paper, "states_since", lambda *a: None)
-    full, n_full = run("full")
+    full, n_full = run("full/MDL-PAPER-05")
     assert light == full
+    # L'identité publiée est celle du dossier de l'epoch, pas une constante du code.
+    assert json.loads(light["decisions.jsonl"].splitlines()[0])["label"] == "MDL-PAPER-05"
     decisions = [json.loads(x) for x in light["decisions.jsonl"].splitlines()[1:]]
     assert b"VERIFIED" in light["decisions.jsonl"] and len(decisions) > 22
     assert max(n_light) < min(n_full) and n_light[-1] < n_light[0]
