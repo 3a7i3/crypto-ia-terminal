@@ -31,6 +31,7 @@ CLOCK_TOLERANCE_MS = 60_000
 FUTURE_HOUR_MS = 90 * MINUTE_MS
 REFERENCE_ORDER = ("OKX", "BITGET", "GATE", "MEXC", "KUCOIN", "HTX")
 LIQUIDATION_VENUES = tuple(name for name, reader in READERS.items() if reader.liquidations_published)
+ACTIVITY_BARS = 20
 SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
 MAP_ROWS = 64
@@ -297,6 +298,16 @@ def executions(ask: Request) -> dict:
     }  # fmt: skip
 
 
+def _activity(bars: list[dict]) -> dict | None:
+    """Volume de la dernière bougie contre la médiane des vingt d'avant : agitation, pas sens. ``None`` dès qu'il en manque une."""
+    held = bars[-ACTIVITY_BARS - 1 :]
+    if len(held) <= ACTIVITY_BARS or any(bar["gaps"] or bar["buy"] is None or bar["sell"] is None for bar in held):
+        return None
+    *before, last = (bar["buy"] + bar["sell"] for bar in held)
+    usual = views.middle(before)
+    return {"relative_volume": round(last / usual, 3), "bars": ACTIVITY_BARS} if usual > 0 else None
+
+
 def footprint(ask: Request) -> dict:
     ratio = ask.number("ratio", 3, 1.5, 4)
     if ratio not in RATIOS:
@@ -324,6 +335,7 @@ def footprint(ask: Request) -> dict:
         out.append({**_plain(bar, "big"), "levels": _cells(bar["levels"])})
     return {
         **window.head(ask), "price_step": step, "group": window.group, "ratio": ratio, "bars": out, "readings": marks,
+        "activity": _activity(bars),
         "profile": [[y, round(volume)] for y, volume in sorted(total.items())], "area": area,
         "day": {"from_ms": midnight, "gaps": views.missing(window.spans, midnight, window.end)},
         "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step,
