@@ -22,6 +22,7 @@ import argparse
 import itertools
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import asdict
@@ -146,6 +147,44 @@ def _read_jsonl(path: Path) -> list:
     return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
 
 
+def _iter_jsonl(path: Path):
+    """Une ligne à la fois : le journal des décisions grossit de plusieurs Mo par jour."""
+    if path.exists():
+        with path.open(encoding="utf-8") as f:
+            for x in f:
+                if x.strip():
+                    yield json.loads(x)
+
+
+def _journal_ends(path: Path) -> tuple[dict | None, dict | None, int]:
+    """(première ligne, dernière ligne, nombre de lignes) du journal."""
+    first = last = None
+    n = 0
+    for n, last in enumerate(_iter_jsonl(path), 1):
+        first = first or last
+    return first, last, n
+
+
+def states_since(root, candles) -> int | None:
+    """Premier instant que le prochain tick peut décider : le plus ancien « dernier passage » des actifs suivis.
+
+    Un actif jamais vu démarre à sa dernière bougie. None = inconnu, tout est lu."""
+    series = {c.symbol: c for c in candles}
+    book = Path(root) / "book.json"
+    meta = json.loads(book.read_text())["meta"] if book.exists() else {}
+    lasts = dict(meta.get("last_by_symbol") or {})
+    if meta.get("last_as_of_ms") is not None and not lasts:
+        return meta["last_as_of_ms"]
+    starts = []
+    for sym, c in series.items():
+        rows = c.timeframes["1h"]
+        if lasts.get(sym) is not None:
+            starts.append(lasts[sym])
+        elif rows:
+            starts.append(rows[-1]["ts_ms"] + H)
+    return min(starts) if starts else None
+
+
 def _append(path: Path, rows) -> None:
     """Ajout seul, forcé sur disque avant de passer au fichier suivant (une coupure ne perd pas un ajout déjà fait)."""
     if rows:
@@ -197,7 +236,11 @@ class PaperEngine:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.multi = multi
-        self.epoch = EPOCH_MULTI if multi else EPOCH_ID
+        # Le dossier porte l'identité de l'epoch (tick.env) : deux machines n'écrivent jamais sous le même nom.
+        if multi and re.fullmatch(r"MDL-PAPER-[0-9]{2}", self.root.name):
+            self.epoch = self.root.name
+        else:
+            self.epoch = EPOCH_MULTI if multi else EPOCH_ID
         self.cfg = cfg or (
             multi_config()
             if multi
@@ -278,8 +321,8 @@ class PaperEngine:
         book, meta = self._load_book()
         first = not self.ledger_path.exists()
         n_events = 0 if first else len(book.events)
-        lines = _read_jsonl(self.decisions_path)
-        if not lines:
+        head, tail, n_lines = _journal_ends(self.decisions_path)
+        if head is None:
             manifest = {
                 "schema": RUN_SCHEMA,
                 "label": self.epoch,
@@ -293,11 +336,12 @@ class PaperEngine:
                 "code_sha": self.code_sha,
             }
             manifest["run_id"] = sha256(encode(manifest))[:16]
-            lines = [journal.seal(manifest, journal.GENESIS)]
-            new_lines = list(lines)
+            head = tail = journal.seal(manifest, journal.GENESIS)
+            n_lines = 1
+            new_lines = [head]
         else:
             new_lines = []
-        run_id, seq = lines[0]["run_id"], len(lines) - 1
+        run_id, seq = head["run_id"], n_lines - 1
         lasts = dict(meta.get("last_by_symbol") or {})
         if meta.get("last_as_of_ms") is not None and not lasts and len(series) == 1:
             lasts[next(iter(series))] = meta["last_as_of_ms"]
@@ -329,7 +373,7 @@ class PaperEngine:
                 age = (now_ms - (rows[-1]["ts_ms"] + H)) / H if rows else float("inf")
                 if age > self.cfg.max_data_age_h:
                     book.stale[sym] = round(age, 2) if rows else None
-        prev = lines[-1]["entry_sha256"]
+        prev = tail["entry_sha256"]
         provenance = {
             "code_sha": self.code_sha,
             "roster_sha256": roster["roster_sha256"] if roster else None,
@@ -422,7 +466,7 @@ class PaperEngine:
                 if last in idx_by[sym]
                 else None
             )
-        state = self.projection(book, mark, decided, lines[0])
+        state = self.projection(book, mark, decided, head)
         main_sym = "BTC/USDT" if "BTC/USDT" in series else next(iter(series))
         state["candles_1h"] = [
             {k: r[k] for k in ("ts_ms", "open", "high", "low", "close")}
@@ -708,7 +752,7 @@ class PaperEngine:
 
 def verify(root) -> list:
     root = Path(root)
-    problems = journal.verify_chain(_read_jsonl(root / "decisions.jsonl"))
+    problems = journal.verify_chain(_iter_jsonl(root / "decisions.jsonl"))
     events = [_event_from_dict(d) for d in _read_jsonl(root / "ledger.jsonl")]
     if not events:
         return problems + ["ledger vide"]
@@ -718,7 +762,7 @@ def verify(root) -> list:
         problems.append("PnL réalisé du livre ≠ project()")
     if abs(st.available_cash - book["cash"]) > 1e-6:
         problems.append("cash du livre ≠ project()")
-    decisions = {x["entry_sha256"] for x in _read_jsonl(root / "decisions.jsonl")}
+    decisions = {x["entry_sha256"] for x in _iter_jsonl(root / "decisions.jsonl")}
     for e in events:
         if e.decision_id and e.decision_id not in decisions:
             problems.append(f"{e.event_id}: décision introuvable")
@@ -911,7 +955,7 @@ def main(argv=None) -> int:
         ) as exc:  # tableau invalide : on l'ignore et on le dit, jamais d'arrêt du tick
             print(f"ROSTER-REJECTED {exc}")
     load = (
-        inputs.load_meo_states(args.meo_states)
+        inputs.load_meo_states(args.meo_states, states_since(args.root, loaded))
         if args.meo_states
         else inputs.StateLoad()
     )

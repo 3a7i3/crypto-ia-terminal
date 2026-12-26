@@ -1,0 +1,23 @@
+[Unit]
+Description=CAT MEO observatoire : rapport quotidien J-1
+[Service]
+Type=oneshot
+User=lecanada26
+Group=lecanada26
+WorkingDirectory=/opt/cat-meo-observatory/current
+ExecStart=/usr/bin/python3 -B -s -E -m observability.meo_observatory report --base /var/lib/cat-meo-observatory
+TimeoutStartSec=120
+Nice=10
+CPUQuota=20%
+MemoryMax=256M
+StateDirectory=cat-meo-observatory
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=true
+SyslogIdentifier=cat-meo-observatory-report
