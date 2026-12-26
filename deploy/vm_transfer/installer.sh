@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # VM-TRANSFER-01, sur la NOUVELLE VM — installe la machine avec des données neuves, de l'une des deux façons.
 #   sudo bash installer.sh neuve                 tout depuis GitHub, sans rien prendre à l'ancienne VM (peut être relancé)
-#   sudo bash installer.sh adresse               ensuite : connecte Tailscale et donne l'adresse de l'app
+#   sudo bash installer.sh adresse [compte]      ensuite : connecte Tailscale et donne l'adresse de l'app
 # ou, depuis l'archive de exporter.sh :
 #   sudo bash installer.sh acces                 installe Tailscale et donne le lien de connexion
 #   sudo bash installer.sh recevoir              reçoit l'archive envoyée par l'ancienne VM
@@ -27,9 +27,13 @@ ts_name() { # adresse Tailscale de cette VM, vide si elle n'est pas connectée
   tailscale status --json 2> /dev/null | /usr/bin/python3 -I -c 'import json,sys
 d=json.load(sys.stdin); n=(d.get("Self") or {}).get("DNSName","").rstrip(".")
 print(n if d.get("BackendState","Running")=="Running" and n.endswith(".ts.net") else "")' 2> /dev/null || true; }
+ts_login() { # compte Tailscale auquel cette VM est rattachée
+  tailscale status --json 2> /dev/null | /usr/bin/python3 -I -c 'import json,sys
+d=json.load(sys.stdin); print(d["User"][str(d["Self"]["UserID"])]["LoginName"])' 2> /dev/null || true; }
 publish() {
-  tailscale serve --bg --https=443 unix:/run/cat-operator-web.sock > /dev/null
-  ! grep -qx cat-or-live-web.service "$MARK/actives" || tailscale serve --bg --https=8443 http://127.0.0.1:18908 > /dev/null
+  # Sur un réseau où la publication n'est pas permise, la commande affiche un lien et attend sans fin.
+  timeout 240 tailscale serve --bg --https=443 unix:/run/cat-operator-web.sock || fail "Publication Tailscale refusée. Envoie une capture."
+  ! grep -qx cat-or-live-web.service "$MARK/actives" || tailscale serve --bg --https=8443 http://127.0.0.1:18908
 }
 
 case ${1:-} in
@@ -44,11 +48,14 @@ acces)
 adresse)
   [[ -f $MARK/installe ]] || fail "Installer d'abord la machine : sudo bash installer.sh neuve"
   command -v tailscale > /dev/null || { curl -fsSL https://tailscale.com/install.sh -o /root/tailscale-install.sh; sh /root/tailscale-install.sh > /dev/null; }
-  if [[ -z $(ts_name) || ${2:-} == --autre-compte ]]; then
+  want=${2:-} # compte Tailscale attendu, facultatif
+  if [[ -z $(ts_name) || ( -n $want && $(ts_login) != "$want" ) ]]; then
     tailscale logout 2> /dev/null || true
-    echo "Ouvre le lien ci-dessous et connecte-toi avec le même compte Tailscale que ton téléphone."
+    echo "Ouvre le lien ci-dessous et connecte-toi à Tailscale${want:+ avec le compte $want}."
     tailscale up --hostname=cat-operators-2
+    for _ in $(seq 1 15); do [[ -n $(ts_name) ]] && break; sleep 1; done
   fi
+  [[ -z $want || $(ts_login) == "$want" ]] || fail "Connecté avec $(ts_login) au lieu de $want. Relance la même commande et change de compte sur la page Tailscale."
   name=$(ts_name); [[ -n $name ]] || fail "Tailscale n'est pas connecté."
   publish
   echo "ADRESSE-OK https://$name"
@@ -250,7 +257,8 @@ systemctl enable -q crypto-operator-api.service crypto-operator-web.socket crypt
 systemctl start crypto-operator-api.service || { journalctl -u crypto-operator-api -n 15 --no-pager -o cat >&2; fail "L'API ne démarre pas."; }
 systemctl start crypto-operator-web.socket crypto-operator-web.service || { journalctl -u crypto-operator-web -n 15 --no-pager -o cat >&2; fail "L'interface ne démarre pas."; }
 install -m 0644 "$meta/routes" "$meta/actives" "$meta/version" "$MARK/"
-name=$(ts_name); [[ -z $name ]] || publish
+# « neuve » laisse Tailscale à « adresse » : le compte connecté peut ne pas être le bon.
+name=; [[ $1 == neuve ]] || { name=$(ts_name); publish; }
 
 echo "6/6 Pilote PAPER $epoch"
 # Sans tableau de stratégies, le moteur les autoriserait toutes : la fabrique passe donc avant le premier tick.
