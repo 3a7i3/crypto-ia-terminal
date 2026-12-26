@@ -439,3 +439,33 @@
 .mk-rb-venues li { display: grid; grid-template-columns: 76px 52px 1fr; align-items: baseline; padding: 3px 0; font-size: 14px; color: var(--mk-soft); }
 .mk-rb-venues li[data-state="ACTIVE"] { color: var(--mk-text); }
 .mk-rb-venues li[data-state="ACTIVE"] b { color: var(--mk-accent); }
+
+/* EX-MKT-18 · DOM + Tape */
+.mk-dom-columns { display: grid; gap: 8px; margin-top: 8px; }
+.mk-dom-columns[data-wide] { grid-template-columns: 1.15fr 1fr; align-items: start; }
+.mk-dom { box-sizing: border-box; min-width: 0; padding: 10px 8px; border-radius: 12px; }
+.mk-dom header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 6px; }
+.mk-frame .mk-dom h3 { margin: 0; font-size: 17px; }
+.mk-frame .mk-dom small { color: var(--mk-soft); font-size: 13px; }
+.mk-frame .mk-dom table { table-layout: fixed; width: 100%; border-collapse: collapse; margin: 4px 0 0; }
+.mk-frame .mk-dom :is(th, td) { position: relative; box-sizing: border-box; height: 25px; padding: 0 4px; border: 0; background: none; color: var(--mk-text); font-size: 13.5px; font-weight: 500; text-align: right; text-transform: none; letter-spacing: normal; white-space: nowrap; }
+.mk-frame .mk-dom :is(th, td):first-child { text-align: left; }
+.mk-frame .mk-dom thead th { border-bottom: 1px solid var(--mk-line); color: var(--mk-soft); font-size: 12.5px; }
+.mk-dom td span { position: relative; }
+.mk-dom td i { position: absolute; inset: 1px 0 1px auto; border-radius: 3px 0 0 3px; background: var(--mk-buy-bg); }
+.mk-dom [data-side="sell"] td i { background: var(--mk-sell-bg); }
+.mk-frame .mk-dom [data-side="buy"] th { color: var(--mk-up); }
+.mk-frame .mk-dom [data-side="sell"] th { color: var(--mk-down); }
+.mk-frame .mk-dom tbody[data-side] td:nth-child(3) { color: var(--mk-soft); }
+.mk-frame .mk-dom tr[data-wall] { outline: 1px solid var(--mk-amber); outline-offset: -1px; }
+.mk-frame .mk-dom tr[data-wall] td:nth-child(3) b { color: var(--mk-amber); font-weight: 650; }
+.mk-frame .mk-dom tr[data-big] > * { background: var(--mk-soft-bg); font-weight: 650; }
+.mk-frame .mk-dom .mk-dom-gap > * { height: 32px; border-block: 1px solid var(--mk-line); font-weight: 650; }
+.mk-dom-balance { padding: 0 4px 4px; }
+.mk-dom-balance p { display: flex; justify-content: space-between; font-size: 14px; }
+.mk-dom-balance div { height: 6px; margin: 5px 0; overflow: hidden; border-radius: 6px; background: var(--mk-down); }
+.mk-dom-balance div span { display: block; height: 100%; background: var(--mk-up); }
+.mk-dom-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
+.mk-dom-facts dt { font-size: 14px; color: var(--mk-soft); }
+.mk-dom-facts dd { margin: 0; font-size: 17px; font-weight: 650; }
+.mk-dom-facts small { display: block; font-size: 13px; font-weight: 400; }

@@ -7,9 +7,11 @@ import { TAPE_INTERVAL_LABEL, type OrdersDoc, type FootBar, type FootDoc, type L
 import { CandleTrades } from "./FlowViews";
 import { OrderBook } from "./Orders";
 import { ProfilePanel } from "./Profile";
+import { DomTape } from "./Dom";
 import { Amount, Block, Gaps, names, num, px, Ready, ScopeBar, Segments, stamp, SubTabs, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
 
-const VIEWS: [string, string][] = [["bid-ask", "Bid × Ask"], ["delta", "Delta"], ["clusters", "Clusters"], ["signaux", "Signaux"]];
+const DOM = "dom";
+const VIEWS: [string, string][] = [["bid-ask", "Bid × Ask"], [DOM, "DOM + Tape"], ["delta", "Delta"], ["clusters", "Clusters"], ["signaux", "Signaux"]];
 const TOOLS = [
   ["profile", "Profil", "Volume des bougies affichées, derrière les prix, avec les limites de la zone de valeur (VAH, VAL) et le prix le plus échangé (POC)."],
   ["zones", "Zones empilées", "Au moins trois déséquilibres de suite, prolongés tant que le prix ne les traverse pas."],
@@ -226,8 +228,8 @@ const Main: React.FC<{ doc: FootDoc; scope: Scope; ratio: number; setRatio: (rat
 export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
   const scope = useScope(symbol, VIEWS.map(([key]) => key));
   const [ratio, setRatio] = useSetting("footprint.ratio", 3);
-  const state = useSteady(useTape("footprint", { symbol, source: scope.source, interval: scope.interval, ratio }), `${symbol}|${scope.source}|${scope.interval}`);
-  return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} />
+  const state = useSteady(useTape("footprint", scope.view === DOM ? null : { symbol, source: scope.source, interval: scope.interval, ratio }), `${symbol}|${scope.source}|${scope.interval}`);
+  return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} interval={scope.view !== DOM} />
     <SubTabs label="Vues du footprint" views={VIEWS} current={scope.view} />
-    <Ready state={state}>{doc => scope.view === "signaux" ? <Signals doc={doc} /> : <Main doc={doc} scope={scope} ratio={ratio} setRatio={setRatio} />}</Ready></div>;
+    {scope.view === DOM ? <DomTape symbol={symbol} source={scope.source} /> : <Ready state={state}>{doc => scope.view === "signaux" ? <Signals doc={doc} /> : <Main doc={doc} scope={scope} ratio={ratio} setRatio={setRatio} />}</Ready>}</div>;
 };

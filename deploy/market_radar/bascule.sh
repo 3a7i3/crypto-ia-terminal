@@ -16,6 +16,7 @@ RUNTIME_FE=$WEB_RELEASES/CAT-FOOTPRINT-FINANCE-V6-RC1/frontend
 RADAR=/var/lib/cat-market-radar/radar.json; BARS=/run/cat-market-radar/bougies
 CONTEXT=/var/lib/cat-market-radar/contexte/contexte.json
 TAPE=/var/lib/cat-market-tape; TAPE_LIVE=/run/cat-market-tape
+BOOKS=/var/lib/cat-market-books; BOOKS_LIVE=/run/cat-market-books
 ETC=/etc/systemd/system; ENV_CONF=$ETC/$API.d/42-market-radar.conf
 BACKUPS=/var/backups/cat-market-radar; LAST=$BACKUPS/derniere
 BASE=http://127.0.0.1:8090
@@ -106,7 +107,8 @@ trap recover ERR INT TERM
 put() { local t; t=$(mktemp "$1.XXXXXX"); printf '%s\n' "${@:2}" > "$t"; chmod 0644 "$t"; mv -f -- "$t" "$1"; }
 put "$ENV_CONF" "[Service]" "Environment=OPERATOR_SCANNER_RADAR_PATH=$RADAR" "Environment=OPERATOR_MARKET_CANDLES_DIR=$BARS" \
   "Environment=OPERATOR_MARKET_CONTEXT_PATH=$CONTEXT" \
-  "Environment=OPERATOR_MARKET_TAPE_DIR=$TAPE" "Environment=OPERATOR_MARKET_TAPE_LIVE_DIR=$TAPE_LIVE"
+  "Environment=OPERATOR_MARKET_TAPE_DIR=$TAPE" "Environment=OPERATOR_MARKET_TAPE_LIVE_DIR=$TAPE_LIVE" \
+  "Environment=OPERATOR_MARKET_BOOKS_DIR=$BOOKS" "Environment=OPERATOR_MARKET_BOOKS_LIVE_DIR=$BOOKS_LIVE"
 put "$REL_API" "# CAT MAIN $s12" "[Service]" "WorkingDirectory=$api_dir" "BindReadOnlyPaths=$api_dir"
 put "$REL_WEB" "# CAT MAIN $s12" "[Service]" "BindReadOnlyPaths=" "BindReadOnlyPaths=$web_rel/dist:$RUNTIME_FE/dist:rbind" \
   "BindReadOnlyPaths=$web_rel/server/web01_local_frontend_server.mjs:$RUNTIME_FE/scripts/web01_local_frontend_server.mjs:rbind"
@@ -127,6 +129,7 @@ done
 # Carnets et adresses : contrôlés quand le collecteur les publie ; sinon l'écran dit la panne.
 [[ ! -f $TAPE_LIVE/carnet-BTC_USDT.json ]] || { step="carnets"; answers "/api/operator/v1/market/tape/orders?symbol=BTC_USDT"; }
 [[ ! -f $TAPE_LIVE/traders.json ]] || { step="adresses"; answers "/api/operator/v1/market/tape/traders?symbol=BTC_USDT"; }
+[[ ! -f $BOOKS_LIVE/etat.json ]] || { step="DOM en direct"; answers "/api/operator/v1/market/tape/dom?symbol=BTC_USDT"; }
 step="lecture seule"; [[ $(code /api/operator/v1/market/scanner-radar POST) == 405 ]]
 
 step="démarrage de l'interface"; systemctl restart "$WEB"; wait_ok serves "$(sha_of "$here/dist/index.html")"
