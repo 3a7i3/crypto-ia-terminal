@@ -41,11 +41,11 @@ try {
   assert((await home.getByTestId("machine-line").innerText()).includes("incomplet"),"Absence fabricated a running machine");
   assert(await home.locator('[data-status="OK"]').count()===0,"Absence fabricated a state on time");
   // Vite development runs React StrictMode mount effects twice. Production
-  // runs once; the home reads only its ranking, the chain health and the Pilote state.
+  // runs once; the home reads only its ranking and its history, the chain health and the Pilote state.
   // The moves bar shares the ranking of the radar.
   const bootCounts=[...new Set(requests)].map(key=>[key,requests.filter(r=>r===key).length]);
   assert(requests.includes("GET /api/operator/v1/market/scanner-radar") && bootCounts.every(([,n])=>n>=1&&n<=2),"Home bounded boot fetches changed: "+JSON.stringify(requests));
-  assert(requests.every(r=>["GET /api/operator/v1/chain-health","GET /api/operator/v1/pilote/state","GET /api/operator/v1/market/scanner-radar"].includes(r)),"Home reads another owner's source: "+JSON.stringify(requests));
+  assert(requests.every(r=>["GET /api/operator/v1/chain-health","GET /api/operator/v1/pilote/state","GET /api/operator/v1/market/scanner-radar","GET /api/operator/v1/market/context"].includes(r)),"Home reads another owner's source: "+JSON.stringify(requests));
   assert(!/Capital disponible|Burn-in|\bPF\b|Win Rate/.test(await home.innerText()),"Home duplicated domain data");
   for(const [label,theme]of [["Sombre","dark"],["Clair","light"]]){
    await page.getByRole("button",{name:"Paramètres de l’application"}).click();await page.getByRole("radio",{name:label,exact:true}).check();

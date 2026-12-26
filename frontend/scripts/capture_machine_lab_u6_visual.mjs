@@ -70,7 +70,7 @@ try {
         `${name}: navigation failed`,
       );
       await page.getByTestId(testid).waitFor();
-      if (testid === "home-view") await page.waitForURL(/\/paper-live\/market\/machine$/);
+      if (testid === "home-view") await page.waitForURL(/\/paper-live\/market\?machine=1$/);
       if (testid === "market-workspace") {
         await page.waitForURL(/\/paper-live\/market$/);
         assert(await page.getByTestId("module-home").count() === 0 && await page.getByTestId("market-view").count() === 0, `${name}: withdrawn view mounted`);

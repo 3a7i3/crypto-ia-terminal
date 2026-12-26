@@ -32,7 +32,7 @@ const Machine: React.FC = () => {
   const [params] = useSearchParams();
   const [open, setOpen] = useState(params.has(MACHINE_PARAM));
   return <div className="mk-rb-machine">
-    <button type="button" className="mk-machine" data-status={machine.overall} aria-expanded={open} aria-controls="mk-rb-machine" onClick={() => setOpen(!open)}>
+    <button type="button" className="mk-machine" data-testid="machine-line" data-status={machine.overall} aria-expanded={open} aria-controls="mk-rb-machine" onClick={() => setOpen(!open)}>
       <span role="status">{LINE[machine.overall]}</span><small>{machine.controls}</small><Icon name="down" size={16} /></button>
     {open && <div id="mk-rb-machine"><MachineDetail machine={machine} /></div>}
   </div>;
