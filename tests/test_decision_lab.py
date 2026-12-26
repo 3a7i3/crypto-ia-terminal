@@ -287,12 +287,14 @@ def test_archive_states_write_once_and_sha_checked(tmp_path):
     root = _states(tmp_path, [T0, T0 + 300_000])
     dst = tmp_path / "archive"
     assert mdl_collect.cmd_archive(root, dst)["copied"] == 2
-    assert mdl_collect.cmd_archive(root, dst) == {
+    again = mdl_collect.cmd_archive(root, dst)
+    assert {k: again[k] for k in ("copied", "already", "missing", "sha_mismatch")} == {
         "copied": 0,
         "already": 2,
         "missing": 0,
         "sha_mismatch": 0,
     }
+    assert again["status"] == "UP_TO_DATE"
     from observability.meo_spot_overview import seal_state
 
     seal_state(
@@ -1297,3 +1299,42 @@ def test_tick_archives_each_roster_it_reads(tmp_path, monkeypatch):
     assert archived.read_bytes() == (root / "roster.json").read_bytes()
     last = _json.loads((root / "decisions.jsonl").read_text().splitlines()[-1])
     assert last["provenance"] == {"code_sha": "d" * 40, "roster_sha256": sha}
+
+
+def test_duplicate_bucket_is_refused_and_falls_back(tmp_path):
+    """MKT-01B F6 : deux versions d'une même tranche ne sont jamais départagées en silence."""
+    as_of = T0 + 10 * H
+    root = _states(tmp_path, [as_of - 600_000, as_of - 300_000])
+    ledger = root / "ledger.jsonl"
+    lines = ledger.read_text().splitlines()
+    last = json.loads(lines[-1])
+    orig = root / last["file"]
+    twin = orig.with_name(orig.stem + "-v2.json")
+    doc = json.loads(orig.read_text())
+    doc["state"]["level"] = "AGITE"
+    data = json.dumps(doc).encode()
+    twin.write_bytes(data)
+    from hashlib import sha256
+
+    v2 = {**last, "file": str(Path(last["file"]).with_name(twin.name)), "sha256": sha256(data).hexdigest()}
+    ledger.write_text("\n".join([*lines, lines[-1], json.dumps(v2)]) + "\n")  # + une ligne répétée à l'identique
+    load = inputs.load_meo_states(root)
+    assert sorted(load.rejected.values()) == ["DUPLICATE_BUCKET", "DUPLICATE_BUCKET"]
+    assert [s.bucket_start_ms for s in load.states] == [as_of - 600_000]
+    # une ligne répétée seule n'est pas une seconde version
+    ledger.write_text("\n".join([*lines, lines[-1]]) + "\n")
+    load = inputs.load_meo_states(root)
+    assert not load.rejected and len(load.states) == 2
+
+
+def test_a2_archive_in_tick_admits_only_finished_bucket(tmp_path):
+    """A2 : copie à HH:02 juste avant le calcul de T=HH:00 → tranche HH-5min retenue, jamais une tranche future."""
+    from research.decision_lab.collect import mdl_collect
+
+    c = inputs.load_candles(_candles(tmp_path))
+    as_of = inputs.build_cases(c)[0].as_of_ms
+    root = _states(tmp_path, [as_of - 300_000, as_of])  # la tranche HH:00 est scellée vers HH:00:12 (< HH:02)
+    dst = tmp_path / "archive"
+    assert mdl_collect.cmd_archive(root, dst)["copied"] == 2
+    case = inputs.build_cases(c, inputs.load_meo_states(dst).states)[0]
+    assert case.meo_status == "VERIFIED" and case.meo.bucket_start_ms == as_of - 300_000
