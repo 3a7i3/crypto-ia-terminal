@@ -2,14 +2,14 @@
    Elles restent visibles pendant le défilement ; au téléphone, seule leur ligne reste, le menu et les réglages défilent. */
 .app-frame .app-topbar { position: sticky; top: 0; }
 html { scroll-padding-top: 96px; }
-.market-clocks { position: relative; flex: 0 1 560px; min-width: 0; margin-inline: auto; }
-.app-frame .market-clocks .clock-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; min-height: 44px; padding: 4px 0;
+.market-clocks { position: relative; flex: 0 1 680px; min-width: 0; margin-inline: auto; }
+.app-frame .market-clocks .clock-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: 100%; min-height: 44px; padding: 4px 0;
   border: 0; border-radius: 12px; background: transparent; color: var(--ui-ink); cursor: pointer; text-align: center; }
 .app-frame .market-clocks .clock-strip:hover { background: var(--ui-soft); }
-.market-clocks .clock { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding-inline: 2px; line-height: 1.25; }
+.market-clocks .clock { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); min-width: 0; padding-inline: 2px; line-height: 1.25; }
 .market-clocks .clock + .clock { border-inline-start: 1px solid var(--ui-line); }
 .market-clocks .clock > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.market-clocks .clock-city, .market-clocks .clock-next { color: var(--ui-muted); font-size: 12px; }
+.market-clocks .clock-city, .market-clocks .clock-utc, .market-clocks .clock-next { color: var(--ui-muted); font-size: 12px; }
 .market-clocks .clock-time { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .market-clocks .clock-state { font-size: 12px; font-weight: 600; color: var(--ui-muted); }
 .market-clocks [data-state="open"] .clock-state, .market-clocks b[data-state="open"] { color: var(--ui-up); }
@@ -24,7 +24,15 @@ html { scroll-padding-top: 96px; }
 .clock-choice { display: grid; gap: 6px; margin-block: 12px 8px; font-weight: 600; }
 .clock-choice select { min-height: 44px; width: 100%; padding: 8px 10px; border: 1px solid var(--ui-line); border-radius: 9px;
   background: var(--ui-soft); color: var(--ui-ink); font-size: 16px; }
-@media (min-width: 761px) { .app-topbar .market-clocks .clock-time { font-size: 16px; line-height: 1.1; } }
+/* Cinq horloges sur un petit téléphone : l'état dit déjà « Fermée » ou « Ouverte », la durée suffit. */
+@media (max-width: 560px) { .market-clocks .clock-verb { display: none; } }
+@media (min-width: 761px) {
+  /* La barre a une hauteur fixe : l'écart avec l'UTC se place à côté de l'heure. */
+  .app-topbar .market-clocks .clock { grid-template-columns: auto auto; justify-content: center; align-items: baseline; column-gap: 6px; }
+  .app-topbar .market-clocks .clock > span { grid-column: 1 / -1; }
+  .app-topbar .market-clocks .clock > .clock-time { grid-column: 1; font-size: 16px; line-height: 1.1; }
+  .app-topbar .market-clocks .clock > .clock-utc { grid-column: 2; }
+}
 @media (max-width: 760px), (max-width: 1050px) and (any-pointer: coarse) {
   html .app-frame .app-topbar { flex-wrap: wrap; row-gap: 4px; top: -58px; }
   .app-topbar .market-clocks { order: 9; flex: 1 0 100%; margin-inline: 0; }

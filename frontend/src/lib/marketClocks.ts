@@ -98,6 +98,14 @@ export function wallClock(ms: number, zone: string): { date: string; time: strin
   const p = Object.fromEntries(format(zone).formatToParts(ms).map((x) => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }
+/** Décalage d'un fuseau par rapport à UTC : « −6 h », « +5 h 30 », « même heure ». */
+export function utcOffset(ms: number, zone: string): string {
+  const seen = wallClock(ms, zone);
+  const minutes = Math.round((Date.parse(`${seen.date}T${seen.time}:00Z`) - Math.floor(ms / MINUTE) * MINUTE) / MINUTE);
+  if (!minutes) return "même heure";
+  const size = Math.abs(minutes), rest = size % 60;
+  return `${minutes < 0 ? "\u2212" : "+"}${Math.floor(size / 60)} h${rest ? ` ${String(rest).padStart(2, "0")}` : ""}`;
+}
 /** Instant où l'horloge murale du fuseau affiche cette date et cette heure (heure d'été comprise). */
 export function instant(date: string, time: string, zone: string): number {
   const wanted = Date.parse(`${date}T${time}:00Z`);
@@ -153,7 +161,7 @@ export function duration(ms: number): string {
   return h ? `${h} h ${String(m).padStart(2, "0")}` : `${m} min`;
 }
 
-// ── Quatrième horloge ──────────────────────────────────────────────────────
+// ── Horloge au choix ──────────────────────────────────────────────────────
 export type Place = { id: string; city: string; zone: string; exchange: ExchangeId | null };
 const place = (id: string, city: string, zone: string): Place => ({ id, city, zone, exchange: null });
 export const PLACES: readonly Place[] = [
@@ -164,7 +172,7 @@ export const PLACES: readonly Place[] = [
   place("sao-paulo", "São Paulo", "America/Sao_Paulo"), place("casablanca", "Casablanca", "Africa/Casablanca"),
   place("dubai", "Dubaï", "Asia/Dubai"), place("bombay", "Bombay", "Asia/Kolkata"), place("bangkok", "Bangkok", "Asia/Bangkok"),
   place("singapour", "Singapour", "Asia/Singapore"), place("seoul", "Séoul", "Asia/Seoul"),
-  place("sydney", "Sydney", "Australia/Sydney"), place("utc", "UTC", "UTC"),
+  place("sydney", "Sydney", "Australia/Sydney"),
 ];
 /** Fuseaux d'un même pays rattachés à sa bourse ; un fuseau absent de cette table n'a pas de bourse suivie. */
 const LOCAL_EXCHANGE: Record<ExchangeId, readonly string[]> = {
