@@ -48,12 +48,15 @@ while read -r was r; do
   # Inventaire des décisions d'octobre, volontairement laissé sur l'ancienne VM.
   [[ $r != */storage ]] || { ok "route $r : non reprise, comme prévu"; continue; }
   now=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://127.0.0.1:8090$r")
-  [[ $was != 200 || $now == 200 ]] || later "route $r : HTTP $now ici, 200 sur l'ancienne VM"
+  [[ $was != 200 || $now == 200 ]] || later "route $r : HTTP $now, 200 attendu"
 done < "$MARK/routes"
 code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --unix-socket /run/cat-operator-web.sock http://localhost/)
 [[ $code == 200 ]] && ok "page de l'app" || ko "page de l'app : HTTP $code"
-name=$(tailscale status --json | /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
-[[ $(tailscale serve status 2>/dev/null | grep -c '^|-- / proxy') -ge 2 ]] && ok "adresse https://$name" || ko "publication Tailscale incomplète"
+name=$(tailscale status --json 2>/dev/null | /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null)
+want=1; ! grep -qx cat-or-live-web.service "$MARK/actives" || want=2
+if [[ $name != *.ts.net ]]; then later "adresse de l'app : lancer « sudo bash installer.sh adresse »"
+elif [[ $(tailscale serve status 2>/dev/null | grep -c '^|-- / proxy') -ge $want ]]; then ok "adresse https://$name"
+else ko "publication Tailscale incomplète"; fi
 
 echo "Ressources"
 free -m | awk '/^Mem/ {printf "  mémoire  %d Mo utilisés sur %d\n", $3, $2}'
