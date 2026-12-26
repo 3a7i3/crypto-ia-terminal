@@ -62,7 +62,8 @@ try {
         await page.screenshot({ path: path.join(out, `${theme}-${width}-${view}.png`) });
       }
       assert(!requests.some(u => /market-flow|venue-comparison|derivatives-stress|derivatives-positioning|spot-radar|scanner-universe|market-microstructure/.test(u)), "retired source requested");
-      assert(view !== "meo" || requests.every(u => u.startsWith("/api/operator/v1/meo/")), "Market read a non-MEO source");
+      // Seule autre lecture admise sur /meo : la bande du bas, tirée du classement du Scanner Radar.
+      assert(view !== "meo" || requests.every(u => u.startsWith("/api/operator/v1/meo/") || u === RADAR_API), "MEO read an unexpected source");
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
     }
     await page.goto(`${origin}/paper-live/wallet`);
