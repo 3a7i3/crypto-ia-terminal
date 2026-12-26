@@ -14,9 +14,9 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+from observability.market_tape import follow, views
 from observability.market_tape import orders as books
 from observability.market_tape import traders as wallets
-from observability.market_tape import views
 from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
 from observability.market_tape.sources import READERS
 from observability.market_tape.views import DAY_MS, INTERVALS, RATIOS, VENUES
@@ -70,6 +70,30 @@ def _folder(name: str) -> Path:
     return Path(value)
 
 
+def _state(live: Path, now_ms: int) -> tuple[dict, bool]:
+    """État publié par le collecteur, et vrai s'il est arrêté."""
+    state = _json(live / "etat.json")
+    written = state.get("written_ms")
+    if state.get("schema") != "market-tape-state/1" or type(written) is not int:
+        raise TapeUnavailable("TAPE_INVALID")
+    if written - now_ms > CLOCK_TOLERANCE_MS:
+        raise TapeUnavailable("TAPE_FUTURE")
+    return state, now_ms - written > LATE_AFTER_MS
+
+
+def assets(now_ms: int) -> dict:
+    """Cryptos lues en ce moment : les fixes, puis celles que le Radar a fait entrer, avec leur dernier rang."""
+    state, late = _state(_folder(LIVE_ENV), now_ms)
+    followed = state.get("followed", {})  # absent d'un collecteur plus ancien : cryptos fixes seulement
+    rows = [{"symbol": name, "since_ms": row["since_ms"], "seen_ms": row["seen_ms"], "rank": row["rank"]} for name, row in followed.items()]
+    return {
+        "fixed": [name for name in state["symbols"] if name not in followed],
+        "followed": sorted(rows, key=lambda row: (-row["seen_ms"], row["rank"])),
+        "top": follow.TOP, "multiple": follow.MULTIPLE, "stay_ms": follow.STAY_MS, "late": late,
+        "radar_read": state.get("radar_error") is None,
+    }  # fmt: skip
+
+
 class Request:
     """Une demande contrôlée, l'état du collecteur et l'heure du serveur."""
 
@@ -79,19 +103,13 @@ class Request:
         if SYMBOL.fullmatch(self.symbol) is None:
             raise _bad()
         self.disk, self.live = _folder(STATE_ENV), _folder(LIVE_ENV)
-        self.state = _json(self.live / "etat.json")
-        written = self.state.get("written_ms")
-        if self.state.get("schema") != "market-tape-state/1" or type(written) is not int:
-            raise TapeUnavailable("TAPE_INVALID")
-        if written - now_ms > CLOCK_TOLERANCE_MS:
-            raise TapeUnavailable("TAPE_FUTURE")
-        self.late = now_ms - written > LATE_AFTER_MS
+        self.state, self.late = _state(self.live, now_ms)
         self.symbols = self.state["symbols"]
         if self.symbol not in self.symbols:
             raise TapeUnavailable("TAPE_ASSET_NOT_COLLECTED", 404)
         self.listed = [name for name in VENUES if self.symbol in self.state["venues"][name]["contracts"]]
         # Un collecteur arrêté laisse ses dernières minutes visibles, à leur heure, avec ``late``.
-        self.until = min(now_ms, written)
+        self.until = min(now_ms, self.state["written_ms"])
         self.minute = (self.until - SETTLE_MS) // MINUTE_MS * MINUTE_MS
 
     def choice(self, name: str, allowed, default):
@@ -669,7 +687,7 @@ def traders(ask: Request) -> dict:
     if doc is None:
         raise TapeUnavailable("TAPE_TRADERS_MISSING")
     if asset not in doc["marks"]:
-        raise TapeUnavailable("TAPE_VENUE_WITHOUT_ASSET", 404)
+        raise TapeUnavailable("TAPE_TRADERS_NOT_READ", 404)
     side = ask.choice("side", ("all", "long", "short"), "all")
     event = ask.choice("event", ("all", "open", "increase", "reduce", "flip", "close"), "all")
     address = ask.params.get("address", "").lower()
@@ -725,10 +743,12 @@ _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeur
 
 
 def read(view: str, params: dict, now_ms: int | None = None) -> dict:
-    if view not in VIEWS or any(name not in PARAMS or len(value) > 42 for name, value in params.items()):
+    if view not in (*VIEWS, "assets") or (view == "assets" and params) or any(name not in PARAMS or len(value) > 42 for name, value in params.items()):
         raise _bad()
     now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
     try:
+        if view == "assets":
+            return {"schema": "market-tape-assets/1", **assets(now), "served_ms": now}
         ask = Request(params, now)
         if view == "live":
             body = live(ask)

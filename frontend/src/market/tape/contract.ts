@@ -5,7 +5,7 @@ export const TAPE_URL = "/api/operator/v1/market/tape/";
 export const TAPE_INTERVALS = ["1m", "5m", "15m", "1h", "4h"] as const;
 export type TapeInterval = (typeof TAPE_INTERVALS)[number];
 export const TAPE_INTERVAL_LABEL: Record<TapeInterval, string> = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "1h": "1 h", "4h": "4 h" };
-/** Actifs lus en continu : `live`, chaque vue publie la liste exacte. */
+/** Actifs toujours lus ; `assets` publie la liste du moment, avec ceux que le Radar a fait entrer. */
 export const TAPE_ASSETS = ["BTC", "ETH", "SOL", "XRP", "DOGE", "SUI", "ADA", "TAO", "HYPE", "LINK"].map(asset => `${asset}_USDT`);
 export type Source = "ALL" | Venue;
 
@@ -101,18 +101,23 @@ export interface TradersDoc extends Head, Bars {
   entries: { low: number; high: number; long: number[]; short: number[]; above: number; below: number; outside: number } | null;
   /** prix moyen, montant, adresses */ zones: Record<"long" | "short", [number, number, number][]>; long_usd: number; short_usd: number; long_pct: number | null;
 }
+/** `since_ms` : entrée dans la lecture ; `seen_ms` : fin du dernier quart d'heure en tête du Radar, au rang `rank`. */
+export interface Followed { symbol: string; since_ms: number; seen_ms: number; rank: number }
+export interface AssetsDoc { fixed: string[]; followed: Followed[]; top: number; multiple: number; stay_ms: number; radar_read: boolean; late: boolean; served_ms: number }
 export interface TapeDocs {
+  assets: AssetsDoc;
   orders: OrdersDoc; traders: TradersDoc;
   live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; venues: VenuesDoc;
 }
 export type TapeView = keyof TapeDocs;
 const LISTS: Record<TapeView, string[]> = {
+  assets: ["fixed", "followed"],
   live: ["recent", "venues"], micro: ["bars", "flow", "largest"], executions: ["largest"], footprint: ["bars", "profile"],
   orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands"], profile: ["columns"], derivatives: ["bars", "venues"], venues: ["rows"],
 };
 /** Contrôle d'entrée : version, actif demandé, heure et tableaux attendus. */
 export function isTape<V extends TapeView>(body: unknown, view: V, symbol: string): body is TapeDocs[V] {
   const doc = body as Record<string, unknown> | null;
-  return !!doc && doc.schema === `market-tape-${view}/1` && doc.symbol === symbol && Number.isFinite(doc.served_ms) && typeof doc.late === "boolean"
+  return !!doc && doc.schema === `market-tape-${view}/1` && (view === "assets" || doc.symbol === symbol) && Number.isFinite(doc.served_ms) && typeof doc.late === "boolean"
     && LISTS[view].every(name => Array.isArray(doc[name]));
 }

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { isTape, TAPE_URL, type TapeDocs, type TapeView } from "./contract";
+import { isTape, TAPE_ASSETS, TAPE_URL, type Followed, type TapeDocs, type TapeView } from "./contract";
 
 const TIMEOUT_MS = 20_000;
 /** Sans réponse depuis ce délai, les valeurs gardées à l'écran sont retirées. */
 const REFUSE_AFTER_MS = 10 * 60_000;
-export const REFRESH_MS: Record<TapeView, number> = { live: 3_000, orders: 5_000, traders: 15_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, venues: 30_000, executions: 0 };
+export const REFRESH_MS: Record<TapeView, number> = { assets: 30_000, live: 3_000, orders: 5_000, traders: 15_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, venues: 30_000, executions: 0 };
 
 export type TapeState<T> =
   | { kind: "loading" }
@@ -14,8 +14,9 @@ export type TapeState<T> =
 
 const DETAIL: Record<string, string> = {
   TAPE_NOT_CONFIGURED: "La lecture des transactions n’est pas encore installée sur le serveur.",
-  TAPE_ASSET_NOT_COLLECTED: "Les transactions de cette crypto ne sont pas lues en continu.",
+  TAPE_ASSET_NOT_COLLECTED: "Les transactions de cette crypto ne sont pas lues en ce moment.",
   TAPE_VENUE_WITHOUT_ASSET: "Cet exchange n’a pas de contrat lu pour cette crypto.",
+  TAPE_TRADERS_NOT_READ: "Les adresses ne sont lues que pour les cryptos fixes.",
   TAPE_ORDERS_MISSING: "Le serveur n’a pas encore publié de carnet d’ordres.",
   TAPE_TRADERS_MISSING: "Le serveur n’a pas encore publié de positions d’adresses.",
   TAPE_MISSING: "Le serveur n’a encore rien publié.",
@@ -46,7 +47,7 @@ export function createTapeStore<V extends TapeView>(view: V, query: string) {
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), TIMEOUT_MS);
     try {
-      const response = await fetch(`${TAPE_URL}${view}?${query}`, { signal: abort.signal, cache: "no-store" });
+      const response = await fetch(`${TAPE_URL}${view}${query && `?${query}`}`, { signal: abort.signal, cache: "no-store" });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new TapeError(String((body as { error_code?: unknown } | null)?.error_code ?? "HTTP"));
       if (!isTape(body, view, symbol)) throw new TapeError("CONTRACT");
@@ -89,6 +90,15 @@ export function useTape<V extends TapeView>(view: V, params: TapeParams | null):
   const query = params && tapeQuery(params);
   const store = useMemo(() => query === null ? null : createTapeStore(view, query), [view, query]);
   return useSyncExternalStore(store ? store.subscribe : IDLE.subscribe, store ? store.get : () => IDLE_STATE);
+}
+
+const NONE: Followed[] = [];
+/** Cryptos lues en ce moment. Sans réponse, les fixes seules ; `known` dit si la liste vient du serveur. */
+export function useTapeAssets(active = true): { symbols: string[]; followed: Followed[]; known: boolean; loading: boolean } {
+  const state = useTape("assets", active ? {} : null);
+  const doc = state.kind === "ready" ? state.doc : null;
+  return useMemo(() => ({ symbols: doc ? [...doc.fixed, ...doc.followed.map(item => item.symbol)] : TAPE_ASSETS,
+    followed: doc?.followed ?? NONE, known: !!doc, loading: state.kind === "loading" }), [doc, state.kind]);
 }
 
 /** Pendant qu'un simple réglage est relu, garde la réponse précédente du même sujet (actif, source, période). */

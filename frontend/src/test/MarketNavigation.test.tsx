@@ -30,7 +30,7 @@ const CONTEXT_API = "/api/operator/v1/market/context";
 const CHAIN_API = "/api/operator/v1/chain-health", PILOTE_API = "/api/operator/v1/pilote/state", DEPTH_API = "/api/operator/v1/meo/perp-depth?contract=3";
 const BOOKS = MARKET + "/exchanges/BTC_USDT";
 const TAPE = "/api/operator/v1/market/tape/";
-const TAPE_VIEWS: Record<string, string[]> = { footprint: ["footprint", "live"], derives: ["derivatives", "live"], exchanges: ["live", "venues"] };
+const TAPE_VIEWS: Record<string, string[]> = { footprint: ["assets", "footprint", "live"], derives: ["assets", "derivatives", "live"], exchanges: ["assets", "live", "venues"] };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const serve = (url: string): Response => {
@@ -78,9 +78,9 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
     else if (view === "machine") expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CONTEXT_API, RADAR_API, DEPTH_API, PILOTE_API]); // détail déplié
     else if (["/meo", "/venues", "/flow"].includes(slug)) {
       expect(window.location.search).toBe("?vue=carnets");
-      expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set([DEPTH_API.split("?")[0], TAPE + "live"]));
+      expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set([DEPTH_API.split("?")[0], TAPE + "assets", TAPE + "live"]));
     }
-    else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT"]); // le classement sert à la liste des paires
+    else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "assets", TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT"]); // le classement sert à la liste des paires
     else if (view === "traders") expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set(["live", "traders"].map(name => `/api/operator/v1/market/tape/${name}`)));
     else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual(TAPE_VIEWS[view].map(name => TAPE + name))
     else expect([...new Set(urls())]).toEqual([CONTEXT_API]);
@@ -100,7 +100,7 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
     expect(screen.queryByTestId("scanner-radar")).toBeNull();
     expect(await screen.findByText("Bougies indisponibles")).toBeInTheDocument();
     await settle();
-    expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT", PILOTE_API]);
+    expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "assets", TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT", PILOTE_API]);
     fireEvent.click(tabs.getByRole("link", { name: "Radar" }));
     expect(await screen.findByText(/^Historique indisponible/)).toBeInTheDocument();
     expect(screen.queryByTestId("microstructure")).toBeNull();

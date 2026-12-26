@@ -4,7 +4,7 @@ import { baseOf, nativeDecimal, signedPct } from "../format";
 import { DEFAULT_PAIR, PAIR_PARAM, TRADERS_PATH, validPair } from "../paths";
 import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
-import type { TraderBand, TraderEvent, TraderRow, TradersDoc } from "./contract";
+import { TAPE_ASSETS, type TraderBand, type TraderEvent, type TraderRow, type TradersDoc } from "./contract";
 import { frameOf, PriceFrame } from "./PriceFrame";
 import { Amount, Axis, Block, clock, num, px, Ready, ScopeBar, Split, stamp, SubTabs, Table, usd, useScope, useSetting, useWidth } from "./ui";
 
@@ -83,7 +83,7 @@ export const Traders: React.FC = () => {
   const own = scope.view === "suivi", query = own ? {} : Object.fromEntries(Object.entries(filters).filter(([name, value]) => value !== EMPTY[name as keyof Filters]));
   const state = useSteady(useTape("traders", { symbol, interval: scope.interval, ...query }), `${symbol}|${scope.interval}|${own}`);
   const follow = (address: string) => setWatched(watched.includes(address) ? watched.filter(item => item !== address) : [...watched, address]);
-  return <div data-testid="traders"><ScopeBar scope={scope} path={() => TRADERS_PATH} venues={false} interval={scope.view === "entrees"} pick={next => { setPicked(null); setParams(previous => { const query = new URLSearchParams(previous); query.set(PAIR_PARAM, next); return query; }, { replace: true }); }} />
+  return <div data-testid="traders"><ScopeBar scope={scope} path={() => TRADERS_PATH} assets={TAPE_ASSETS} venues={false} interval={scope.view === "entrees"} pick={next => { setPicked(null); setParams(previous => { const query = new URLSearchParams(previous); query.set(PAIR_PARAM, next); return query; }, { replace: true }); }} />
     <SubTabs label="Vues des traders" views={VIEWS} current={scope.view} />
     {!own && <FiltersBar value={filters} onChange={setFilters} />}
     <Ready state={state}>{doc => {

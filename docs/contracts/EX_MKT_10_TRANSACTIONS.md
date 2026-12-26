@@ -9,6 +9,9 @@ réelles. Observation seulement : ni signal, ni ordre, ni lien avec PAPER, P1, P
 les adresses publiques de MEXC, OKX, Bitget, Gate, KuCoin et HTX pour dix cryptos : BTC, ETH, SOL, XRP, DOGE, SUI, ADA,
 TAO, HYPE et LINK, sur leurs perpétuels en USDT.
 
+Depuis EX-MKT-15, les premières cryptos du Radar s'y ajoutent : voir [EX_MKT_15_SUIVI_RADAR.md](EX_MKT_15_SUIVI_RADAR.md).
+Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
+
 | Donnée | Rythme | Exchanges |
 | --- | --- | --- |
 | Transactions | 2 à 15 s, selon l'activité | six |
@@ -64,6 +67,7 @@ ou 4h. Aucune route n'écrit.
 
 | Vue | Contenu |
 | --- | --- |
+| `assets` | cryptos lues en ce moment, fixes puis suivies ; seule vue sans `symbol` |
 | `live` | dernières exécutions, prix, état de chaque exchange |
 | `micro` | bougies, flux sur 1, 5, 15 et 60 min, zones de fort volume, plus grosses exécutions de l'heure |
 | `executions` | plus grosses exécutions d'une bougie (`from`, `to`) |

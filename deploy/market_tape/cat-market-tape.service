@@ -18,7 +18,7 @@ StateDirectoryMode=0755
 RuntimeDirectory=cat-market-tape
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
-ExecStart=/usr/bin/python3 -B -s -E -m observability.market_tape.collect --state /var/lib/cat-market-tape --live /run/cat-market-tape
+ExecStart=/usr/bin/python3 -B -s -E -m observability.market_tape.collect --state /var/lib/cat-market-tape --live /run/cat-market-tape --radar /var/lib/cat-market-radar/radar.json
 Restart=always
 RestartSec=10
 # A l'arret, le service termine ses lectures puis ecrit l'heure en cours.
