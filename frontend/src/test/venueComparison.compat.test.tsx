@@ -82,7 +82,8 @@ suite("Venue publication through real offline producer/reader/API", () => {
     render(<MarketVenuesView/>);await screen.findByText("Aucune publication de comparaison disponible.");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();expect(screen.getByText(/ne sont pas déclarés vides/)).toBeInTheDocument();
   });
-  // EX-MKT-04 (2026-12-24) : le Terminal MEO est un diagnostic à /market/meo. Préservé : la comparaison
+  // EX-MKT-04 (2026-12-24) : le Terminal MEO est un diagnostic. 2026-12-26 (décision Mathieu) : /market/meo ouvre
+  // les carnets d'Exchanges, le Terminal y est lu une fois ouvert. Préservé : la comparaison
   // des plateformes reste retirée et jamais lue ; une source absente reste une alerte explicite.
   it("shows an unavailable Terminal MEO without requesting the retired venue comparison", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
@@ -94,12 +95,12 @@ suite("Venue publication through real offline producer/reader/API", () => {
     render(<MemoryRouter initialEntries={["/paper-live/market/meo"]}><Routes><Route path="/paper-live/market/*" element={<MarketView />} /></Routes></MemoryRouter>);
 
     const panel = screen.getByTestId("market-panel");
-    expect(panel).toHaveAttribute("data-market-view", "meo");
+    expect(panel).toHaveAttribute("data-market-view", "exchanges");
+    fireEvent.click(within(panel).getByText("Univers spot et rapports BTC"));
     expect(await within(panel).findByText(/Flux MEO indisponible \(MARKET_SNAPSHOT_MISSING\)/)).toHaveAttribute("role", "alert");
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     const requests = fetchMock.mock.calls.map(([url]) => String(url));
     expect(requests.length).toBeGreaterThan(0);
     expect(requests.some(url => url.endsWith("/venue-comparison"))).toBe(false);
-    expect(requests.every(url => url.startsWith("/api/operator/v1/meo/"))).toBe(true);
+    expect(requests.every(url => url.startsWith("/api/operator/v1/meo/") || url.startsWith("/api/operator/v1/market/tape/live"))).toBe(true);
   });
 });
