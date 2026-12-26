@@ -2,12 +2,13 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams, Navigate } from "react-router-dom";
 import { AssetLogo } from "./AssetLogo";
 import { candlesFreshness } from "./candlesClient";
+import { LiveStudies } from "./LiveStudies";
 import { CandleChart } from "./CandleChart";
 import { Choice } from "./Choice";
 import { baseOf, nativeDecimal, pairLabel, shortAmount, signedAmount, signedPct, utcTime } from "./format";
 import { Icon } from "./icons";
 import { INTERVAL_LABEL, INTERVALS, isInterval, type CandleBlock, type LargeTrade, type MicroDoc, type Sourced, type ZoneBlock } from "./microContract";
-import { DEFAULT_PAIR, INTERVAL_PARAM, microPath, validPair } from "./paths";
+import { DEFAULT_PAIR, INTERVAL_PARAM, VENUE_PARAM, microPath, validPair } from "./paths";
 import { PositionsBlock } from "./PositionsBlock";
 import { VENUE_LABEL } from "./radarContract";
 import { useMarketSources } from "./sources";
@@ -99,6 +100,8 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const candles = doc ? value(doc.candles) : undefined;
   const day = doc ? value(doc.change_24h_pct) : undefined;
   const bubbles = demo ? undefined : bubblesOf(candles, flow);
+  const [advanced, setAdvanced] = useState<boolean | null>(null);
+  const studies = !demo && !!candles?.rows.length && (advanced ?? (collected && tape.kind !== "unavailable"));
   const tabs = !demo && <SubTabs label="Vues de microstructure" views={VIEWS} current={scope.view} />;
   if (!demo && scope.view !== "ensemble") return <div className="mk-micro" data-testid="microstructure">
     <ScopeBar scope={scope} path={microPath} interval={false} />{tabs}
@@ -115,7 +118,18 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
     </div>
     {follow && <FollowNote item={follow} />}
     {tabs}
-    <section className="mk-block mk-chart-block" aria-label="Bougies">
+    {!demo && !!candles?.rows.length && <div className="mk-intervals" aria-label="Affichage du graphique">
+      <button type="button" className="mk-interval" aria-pressed={studies} onClick={() => setAdvanced(true)}>Indicateurs V3</button>
+      <button type="button" className="mk-interval" aria-pressed={!studies} onClick={() => setAdvanced(false)}>Classique</button>
+    </div>}
+    {studies && candles ? <>
+      <LiveStudies symbol={symbol} interval={interval} candles={candles} source={scope.source}
+        venue={doc?.venue ?? "—"} flow={flow} interrupted={tape.kind === "ready" && tape.interrupted}
+        onInterval={onInterval} onSource={next => { setOpened(null); scope.set(VENUE_PARAM, next === "ALL" ? null : next); }}
+        onTrades={(from, step) => setOpened({ from, step })} />
+      {freshLine && <p data-warn={freshLine.warn} role="status">{freshLine.text}</p>}
+      {tape.kind === "unavailable" && <p className="mk-missing">{tape.detail}</p>}
+    </> : <section className="mk-block mk-chart-block" aria-label="Bougies">
       <div className="mk-intervals" role="group" aria-label="Intervalle des bougies">{INTERVALS.map(item =>
         <button type="button" key={item} className="mk-interval" aria-pressed={item === interval} disabled={state.kind === "unavailable"} onClick={() => onInterval(item)}><span>{INTERVAL_LABEL[item]}</span></button>)}</div>
       {state.kind === "loading" && <p className="mk-state mk-chart-wait" role="status">Lecture des bougies…</p>}
@@ -127,9 +141,9 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
           footer={freshLine && <p data-warn={freshLine.warn} role="status">{freshLine.text}</p>} />
         <ul className="mk-legend"><li data-side="buy">{candles.aggressorColours ? "Achats agressifs" : "Bougie en hausse"}</li><li data-side="sell">{candles.aggressorColours ? "Ventes agressives" : "Bougie en baisse"}</li></ul>
       </> : <p className="mk-missing">Bougies indisponibles · {doc.candles.ok ? "" : doc.candles.reason}</p>)}
-    </section>
+    </section>}
     {opened && <CandleTrades key={opened.from} scope={scope} from={opened.from} to={opened.from + opened.step} onClose={() => setOpened(null)} />}
-    {demo ? doc && <Panels doc={doc} demo={demo} /> : (doc || state.kind === "unavailable") && <LivePanels symbol={symbol} tape={tape} scope={scope} read={read} />}
+    {!studies && (demo ? doc && <Panels doc={doc} demo={demo} /> : (doc || state.kind === "unavailable") && <LivePanels symbol={symbol} tape={tape} scope={scope} read={read} />)}
     <button type="button" className="mk-cta" disabled aria-describedby="mk-alert-reason"><Icon name="alert" size={22} />Créer une alerte de prix</button>
     <p className="mk-cta-reason" id="mk-alert-reason">Indisponible : l’application est en lecture seule.</p>
   </div>;
