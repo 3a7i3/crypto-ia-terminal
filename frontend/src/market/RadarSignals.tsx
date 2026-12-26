@@ -16,7 +16,7 @@ function where({ spread, venues }: AssetSignal): string {
 
 /** Deuxième ligne d'une crypto : où elle en est, depuis quand, et sur combien d'exchanges. */
 export const SignalLine: React.FC<{ signal: AssetSignal; end: number }> = ({ signal, end }) => <span className="mk-rb-signal">
-  {signal.episode ? <><b data-phase={signal.episode.phase}>{PHASE[signal.episode.phase]}</b> {signal.episode.phase !== "NEW" && <>{since(signal.episode, end)} </>}· {where(signal)}</> : "Activité ordinaire"}
+  {signal.episode ? <><b data-phase={signal.episode.phase}>{PHASE[signal.episode.phase]}</b> {signal.episode.phase !== "NEW" && <>{since(signal.episode, end)} </>}· {where(signal)}</> : "Sous le seuil de ×2"}
 </span>;
 
 export const Excess: React.FC<{ usdt: string }> = ({ usdt }) => <span title={`${usdt} USDT`}>{signedAmount(Number(usdt))}</span>;

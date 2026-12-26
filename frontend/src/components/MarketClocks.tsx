@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  DEVICE, devicePlace, deviceZone, duration, EXCHANGES, FIXED, PLACES, readPlace, savePlace, sessionsOn, sessionState, wallClock,
+  DEVICE, devicePlace, deviceZone, duration, EXCHANGES, FIXED, PLACES, readPlace, savePlace, instant, sessionsOn, sessionState, utcOffset, wallClock,
   type Exchange, type SessionState,
 } from "../lib/marketClocks";
 import "./market-clocks.css";
@@ -75,22 +75,37 @@ export const MarketClocks: React.FC = () => {
     { key: "mine", label: mine.id === DEVICE ? "Live sync" : mine.city, city: mine.city, zone: mine.zone, exchange: mine.exchange && EXCHANGES[mine.exchange] },
   ].map((c) => ({ ...c, status: c.exchange && sessionState(c.exchange, now) }));
 
+  // Les heures écrites par la machine (Radar, relevés) sont en UTC : repère commun, avec l'écart vers l'appareil.
+  const offset = utcOffset(now, here);
+  const example = instant(wallClock(now, "UTC").date, "08:00", "UTC");
+
   return <div className="market-clocks" ref={root}>
     <button type="button" className="clock-strip" ref={trigger} aria-expanded={open} aria-controls="clock-panel"
       aria-label="Horloges des marchés" onClick={() => setOpen(!open)}>
+      <span className="clock" data-testid="clock-utc" data-state="none">
+        <span className="clock-city">UTC</span>
+        <span className="clock-time">{wallClock(now, "UTC").time}</span>
+        <span className="clock-state">Machine</span>
+        <span className="clock-next">toi {offset}</span>
+      </span>
       {clocks.map((c) => <span className="clock" key={c.key} data-testid={`clock-${c.key}`} data-state={c.status?.state ?? "none"}>
         <span className="clock-city">{c.label}</span>
         <span className="clock-time">{wallClock(now, c.zone).time}</span>
         <span className="clock-state">{c.status ? STATE[c.status.state] : c.city}</span>
-        {c.status && <span className="clock-next">{verb(c, c.status)} {duration(c.status.next - now)}</span>}
+        {c.status && <span className="clock-next"><span className="clock-verb">{verb(c, c.status)} </span>{duration(c.status.next - now)}</span>}
       </span>)}
     </button>
     {open && <section className="clock-panel" id="clock-panel" aria-label="Détail des horloges">
-      <ul>{clocks.map((c) => <li key={c.key}>
+      <ul><li>
+        <h2>UTC · heure de la machine<span>{wallClock(now, "UTC").time}</span></h2>
+        <p>{offset === "même heure" ? "Ton appareil est à la même heure." : <>Chez toi : <b>{offset}</b>.</>}</p>
+        <p>08:00 UTC = {[...clocks].reverse().map((c) =>
+          `${wallClock(example, c.zone).time} ${c.key === "mine" && mine.id === DEVICE ? "chez toi" : `à ${c.city}`}`).join(", ")}.</p>
+      </li>{clocks.map((c) => <li key={c.key}>
         <h2>{c.label}{c.label !== c.city && ` · ${c.city}`}<span>{wallClock(now, c.zone).time}</span></h2>
         <Detail clock={c} now={now} here={here} />
       </li>)}</ul>
-      <label className="clock-choice">Quatrième horloge
+      <label className="clock-choice">Dernière horloge
         <select value={choice} onChange={(e) => { setChoice(e.target.value); setSaved(savePlace(e.target.value)); }}>
           <option value={DEVICE}>Live sync : là où je suis ({devicePlace(here).city})</option>
           {PLACES.map((p) => <option key={p.id} value={p.id}>{p.city}{p.exchange ? ` · ${EXCHANGES[p.exchange].venue}` : ""}</option>)}

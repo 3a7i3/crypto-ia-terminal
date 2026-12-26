@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MarketClocks } from "../components/MarketClocks";
 import {
-  devicePlace, duration, EXCHANGES, instant, PLACE_KEY, readPlace, sessionsOn, sessionState, wallClock, type ExchangeId,
+  devicePlace, duration, EXCHANGES, instant, PLACE_KEY, readPlace, sessionsOn, sessionState, utcOffset, wallClock, type ExchangeId,
 } from "../lib/marketClocks";
 
 const state = (id: ExchangeId, utc: string) => {
@@ -65,6 +65,11 @@ describe("Séances des bourses", () => {
       expect(wallClock(instant(day, "09:30", zone), zone)).toEqual({ date: day, time: "09:30" });
     expect([duration(30_000), duration(3 * 3_600_000 + 5 * 60_000), duration(52 * 3_600_000)]).toEqual(["1 min", "3 h 05", "2 j 4 h"]);
   });
+  it("donne l'écart avec UTC, heure d'été et demi-heures comprises", () => {
+    const at = Date.parse("2027-01-05T14:29:30Z");
+    expect([utcOffset(at, "America/Mexico_City"), utcOffset(at, "Asia/Kolkata"), utcOffset(at, "UTC")]).toEqual(["\u22126 h", "+5 h 30", "même heure"]);
+    expect(utcOffset(Date.parse("2027-07-05T14:29:30Z"), "America/New_York")).toBe("\u22124 h");
+  });
   it("rattache l'appareil à la bourse de son pays, sans en inventer une", () => {
     expect(devicePlace("America/Vancouver")).toMatchObject({ city: "Vancouver", exchange: "toronto" });
     expect(devicePlace("Europe/Paris").exchange).toBe("paris");
@@ -87,8 +92,9 @@ describe("Bandeau des horloges", () => {
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const clock = (key: string) => screen.getByTestId(`clock-${key}`);
 
-  it("montre quatre horloges et passe à l'ouverture tout seul", () => {
+  it("montre cinq horloges et passe à l'ouverture tout seul", () => {
     render(<MarketClocks />);
+    expect(clock("utc")).toHaveTextContent("UTC14:29Machinetoi \u22125 h");
     expect(clock("new-york")).toHaveTextContent("New York09:29Ferméeouvre 1 min");
     expect(clock("londres")).toHaveTextContent("Londres14:29Ouverteferme 2 h 01");
     expect(clock("chine")).toHaveTextContent("Chine22:29Fermée");
@@ -119,6 +125,7 @@ describe("Bandeau des horloges", () => {
     fireEvent.click(button);
     const panel = screen.getByRole("region", { name: "Détail des horloges" });
     expect(within(panel).getByText(/Ferme dans 2 h 01, à 11:30 pour toi/)).toBeInTheDocument();
+    expect(within(panel).getByText("08:00 UTC = 03:00 chez toi, 16:00 à Shanghai, 08:00 à Londres, 03:00 à New York.")).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Détail des horloges" })).toBeNull();
     expect(button).toHaveFocus();

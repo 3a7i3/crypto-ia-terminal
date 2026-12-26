@@ -37,7 +37,7 @@ describe("Signaux du Radar", () => {
     expect(row("SOL")).toHaveTextContent("Accélère depuis 20:00 (18 h) · 2 exchanges sur 3");
     expect(row("SOL").textContent).toContain(`+333${S}k`);
     expect(row("ETH")).toHaveTextContent("Vient d’apparaître · OKX seul");
-    expect(row("BTC")).toHaveTextContent("Activité ordinaire");
+    expect(row("BTC")).toHaveTextContent("Sous le seuil de ×2");
     expect(row("DOGE").textContent).toContain(`${M}500`);
     expect(document.querySelector(".mk-rb-market")!.textContent).toBe(`Inhabituelles2 sur 41${S}nouvellePrix 15 min2 ↑ 2 ↓0${S}stableVolume total×1,6470${S}M USDT`);
   });
