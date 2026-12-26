@@ -4,7 +4,7 @@ Usage : ``python -m observability.market_tape.collect --state DOSSIER --live DOS
 processus : chaque exchange a trois lecteurs (transactions, dérivés, carnets) et une seule cadence d'appels.
 Dix cryptos sont toujours lues ; avec ``--radar``, les premières du Scanner Radar s'y ajoutent (``follow``).
 L'heure en cours est réécrite en mémoire (``--live``) ; une heure close part sur disque (``--state``) et y reste
-``KEEP_DAYS`` jours. Aucune clé, aucun ordre, aucune décision.
+``KEEP_DAYS`` jours. Un relevé des carnets par minute y reste ``BOOK_DAYS`` jours. Aucune clé, aucun ordre, aucune décision.
 
 Un exchange qui ne rejoint pas la dernière transaction connue laisse un trou visible dans ``cover``. Une heure
 close n'est plus modifiée cinq minutes après sa fin : une transaction qui arrive plus tard compte comme un trou.
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import gzip
 import http.client
 import json
 import os
@@ -39,6 +40,7 @@ from .traders import Traders
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "SUI", "ADA", "TAO", "HYPE", "LINK")
 KEEP_DAYS = 8
+BOOK_DAYS = 60  # relevés des carnets, un par minute
 WRITE_EVERY_S = 3.0
 DERIVATIVES_EVERY_S = 60.0
 ORDERS_EVERY_S = 15.0
@@ -271,7 +273,7 @@ class Tape:
         self.traders = Traders(assets, self.stop)
         self._traders_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
-        for part in ("heures", "derives"):
+        for part in ("heures", "derives", "carnets"):
             (state / part).mkdir(exist_ok=True)
         for book in self.books.values():
             self._restore(book)
@@ -508,6 +510,27 @@ class Tape:
         minutes.append([minute, rows, middles[len(middles) // 2]])
         held["minutes"] = [row for row in minutes if row[0] > minute - orders.MINUTES * MINUTE_MS]
         self.write(self.live / f"carnets-{symbol}.json", {**head, "minutes": held["minutes"]})
+        kept = {name: {**rows[name], "at": row["at"], "bid": row["bid"], "ask": row["ask"], "bands": row["bands"]} for name, row in found.items()}
+        self.keep_orders(symbol, {**head, "minute": minute, "venues": kept})
+
+    def keep_orders(self, symbol: str, row: dict) -> None:
+        """Une ligne par minute dans le fichier de l'heure. Une minute absente n'a pas été lue ; elle n'est pas vide."""
+        path = self.state / "carnets" / symbol / f"{row['minute'] // HOUR_MS * HOUR_MS}.jsonl"
+        path.parent.mkdir(exist_ok=True)
+        # Le retour à la ligne est devant : une ligne coupée par un arrêt brutal reste seule.
+        with path.open("ab") as stream:
+            stream.write(b"\n" + json.dumps(row, separators=(",", ":"), allow_nan=False).encode())
+
+    def pack_orders(self) -> None:
+        """Compresse les heures closes des carnets."""
+        for path in (self.state / "carnets").glob("*/*.jsonl"):
+            if not path.stem.isdigit() or int(path.stem) + HOUR_MS + LATE_MS > now_ms():
+                continue
+            draft = path.with_name(f".{path.name}.gz")
+            draft.write_bytes(gzip.compress(path.read_bytes(), 6))
+            draft.chmod(0o644)
+            draft.replace(path.with_suffix(".jsonl.gz"))
+            path.unlink()
 
     def write_derivatives(self, book: Book) -> None:
         with book.lock:
@@ -576,6 +599,10 @@ class Tape:
         for path in (self.state / "heures").glob("*/*.json"):
             if path.stem.isdigit() and int(path.stem) < oldest:
                 path.unlink(missing_ok=True)
+        for path in (self.state / "carnets").glob("*/*.jsonl*"):
+            hour = path.name.split(".")[0]
+            if hour.isdigit() and int(hour) < now_ms() - BOOK_DAYS * 24 * HOUR_MS:
+                path.unlink(missing_ok=True)
         for path in (self.state / "derives").glob("*.json"):
             if path.stem.removesuffix("_USDT") not in self.books and path.stat().st_mtime * 1000 < oldest:
                 path.unlink(missing_ok=True)
@@ -637,6 +664,7 @@ class Tape:
             self.read_radar()
             self.flush()
             if time.monotonic() - pruned > 3_600:
+                self.pack_orders()
                 self.prune()
                 pruned = time.monotonic()
         for thread in threads:

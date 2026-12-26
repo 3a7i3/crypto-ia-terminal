@@ -51,6 +51,7 @@ export interface Landmark { level: number; why: string[]; distance_pct: number }
 export interface FootDoc extends Head, Bars {
   /** price_step en pas du carnet */ group: number; price_step: number; ratio: number; bars: FootBar[]; readings: Readings; profile: [number, number][]; area: Area | null;
   day: { from_ms: number; gaps: Venue[] }; landmarks: { above: Landmark | null; below: Landmark | null }; oi_sources: Venue[];
+  /** Volume de la dernière bougie contre la médiane des précédentes ; null si une lecture manque. */ activity: { relative_volume: number; bars: number } | null;
 }
 export interface ProfileColumn {
   name: string; start_ms: number; end_ms: number; running: boolean; /** rang, ventes, achats, longueur */ rows: [number, number, number, number][];

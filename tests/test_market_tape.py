@@ -1,5 +1,6 @@
 """EX-MKT-10 : transactions, footprint, profil et dérivés réels, sans réseau."""
 
+import gzip
 import json
 import math
 import threading
@@ -201,6 +202,29 @@ def test_closed_hour_goes_to_disk_and_old_hours_leave(folders, monkeypatch):
     assert not closed.exists()
 
 
+def test_books_stay_on_disk_one_line_per_minute(folders, monkeypatch):
+    clock = [HOUR + 10 * MIN]
+    monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
+    tape = collect.Tape(*folders, assets=("BTC",))
+    row = orders.summary([(99.0, 5.0), (90.0, 1.0)], [(101.0, 7.0), (110.0, 1.0)], 1.0, clock[0])
+    tape.orders["BTC"].update(unit=1.0, venues={"OKX": row})
+    for shift in (0, 20_000, 60_000):
+        tape.write_orders("BTC", HOUR + 10 * MIN + shift)
+    path = folders[0] / "carnets/BTC_USDT" / f"{HOUR}.jsonl"
+    lines = [json.loads(line) for line in path.read_bytes().splitlines() if line]
+    assert [line["minute"] for line in lines] == [HOUR + 10 * MIN, HOUR + 11 * MIN]
+    assert lines[0]["venues"]["OKX"] == {"first": 90, "buy": row["buy"], "sell": row["sell"], "at": clock[0], "bid": 99.0, "ask": 101.0, "bands": row["bands"]}
+    raw = path.read_bytes()
+    tape.pack_orders()
+    assert path.exists()  # heure en cours
+    clock[0] = HOUR + 66 * MIN
+    tape.pack_orders()
+    assert not path.exists() and gzip.decompress(path.with_suffix(".jsonl.gz").read_bytes()) == raw
+    clock[0] = HOUR + (collect.BOOK_DAYS + 1) * views.DAY_MS
+    tape.prune()
+    assert not list(path.parent.iterdir())
+
+
 def test_samples_hold_only_values_read_in_their_slot(folders, monkeypatch):
     monkeypatch.setattr(collect, "now_ms", lambda: HOUR)
     tape = collect.Tape(*folders, assets=("BTC",))
@@ -369,6 +393,13 @@ def test_footprint_adds_up(served):
     assert doc["reference"] == "OKX" and doc["bars"][-1]["gaps"] == ["HTX"] and doc["bars"][0]["gaps"] == []
     assert sum(volume for _, volume in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"] if b["buy"] is not None), abs=99)
     assert served("footprint", source="OKX")["bars"][-1]["gaps"] == []
+
+
+def test_activity_compares_with_the_twenty_bars_before(served):
+    doc = served("footprint", source="OKX")
+    *before, last = [bar["buy"] + bar["sell"] for bar in doc["bars"][-21:]]
+    assert doc["activity"] == {"relative_volume": pytest.approx(last / sorted(before)[10], rel=0.1), "bars": 20}
+    assert served("footprint")["activity"] is None  # HTX n'est pas lu jusqu'au bout
 
 
 def test_one_venue_plus_the_other_is_everything(served):
