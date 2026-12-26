@@ -8,7 +8,7 @@ import type { TraderBand, TraderEvent, TraderRow, TradersDoc } from "./contract"
 import { frameOf, PriceFrame } from "./PriceFrame";
 import { Amount, Axis, Block, clock, num, px, Ready, ScopeBar, Split, stamp, SubTabs, Table, usd, useScope, useSetting, useWidth } from "./ui";
 
-const VIEWS: [string, string][] = [["positions", "Positions"], ["entrees", "Prix d’entrée"], ["liquidations", "Liquidations"], ["adresses", "Adresses"], ["suivi", "Suivi"]];
+const VIEWS: [string, string][] = [["positions", "Positions"], ["entrees", "Prix d’entrée"], ["liquidations", "Liquidations"], ["suivi", "Suivi"]];
 const EVENTS: Record<TraderEvent, string> = { open: "Ouverture", increase: "Augmentation", reduce: "Réduction", flip: "Inversion", close: "Fermeture" };
 const EMPTY = { address: "", side: "all", event: "all", min_usd: "", min_quantity: "", min_leverage: "", max_distance: "", min_pnl: "", max_pnl: "" };
 type Filters = typeof EMPTY;
@@ -71,6 +71,11 @@ const Bands: React.FC<{ doc: TradersDoc; pick: (row: TraderRow) => void }> = ({ 
       <button type="button" className="mk-link" onClick={() => pick(row)}>{short(row.address)}</button>, <Side side={row.side} />, liquidation(row), <Away row={row} />, usd(row.usd), row.cross ? "croisée" : "isolée"])} /></Block></>;
 };
 
+const Positions: React.FC<{ label: string; rows: TraderRow[]; doc: TradersDoc; watched: string[]; follow: (address: string) => void; pick: (row: TraderRow) => void; empty: string }> = ({ label, rows, doc, watched, follow, pick, empty }) =>
+  <Table label={label} head={["Adresse", "Sens", "Position $", "PnL latent $", "Entrée $", "Liquidation $", "Distance", "Levier", "Évolution UTC"]} empty={empty}
+    rows={rows.map(item => [<span className="mk-pair"><button type="button" className="mk-follow" aria-pressed={watched.includes(item.address)} aria-label={`Suivre ${short(item.address)}`} onClick={() => follow(item.address)}>{watched.includes(item.address) ? "★" : "☆"}</button><button type="button" className="mk-link" onClick={() => pick(item)}>{short(item.address)}</button></span>,
+      <Side side={item.side} />, item.side ? usd(item.usd) : "—", item.pnl === null ? "—" : <Amount value={item.pnl} />, px(item.entry), liquidation(item), <Away row={item} />, `×${item.leverage} ${item.cross ? "croisé" : "isolé"}`, eventOf(item, doc.served_ms)])} />;
+
 export const Traders: React.FC = () => {
   const [params, setParams] = useSearchParams(), asked = params.get(PAIR_PARAM), symbol = validPair(asked) ? asked : DEFAULT_PAIR;
   const scope = useScope(symbol, VIEWS.map(([key]) => key));
@@ -82,17 +87,17 @@ export const Traders: React.FC = () => {
     <SubTabs label="Vues des traders" views={VIEWS} current={scope.view} />
     {!own && <FiltersBar value={filters} onChange={setFilters} />}
     <Ready state={state}>{doc => {
-      const open = scope.view === "positions", rows = doc.rows.filter(row => own ? watched.includes(row.address) : !open || row.side !== null), row = doc.rows.find(item => item.address === picked);
+      const mine = own ? doc.rows.filter(row => watched.includes(row.address)) : doc.rows, rows = mine.filter(row => row.side !== null), closed = mine.filter(row => row.side === null), row = doc.rows.find(item => item.address === picked);
       const lost = own ? watched.filter(address => !doc.rows.some(item => item.address === address)) : [], pick = (item: TraderRow) => setPicked(item.address);
       return <>
         {doc.stale && <p className="mk-gap" role="status">La lecture d’Hyperliquid est arrêtée. Dernière lecture : {stamp(doc.read_ms, doc.served_ms)} UTC.</p>}
         {row && <Wallet row={row} doc={doc} followed={watched.includes(row.address)} onFollow={() => follow(row.address)} onClose={() => setPicked(null)} />}
         {scope.view === "entrees" ? <Entries doc={doc} /> : scope.view === "liquidations" ? <Bands doc={doc} pick={pick} /> :
-          <Block title={own ? "Adresses suivies" : open ? "Positions ouvertes" : "Répertoire des adresses"} note={own ? "Ta liste est gardée dans ce navigateur." : open ? "Touche une adresse pour sa fiche, ☆ pour la suivre." : "Avec les positions fermées depuis moins d’un jour."}>
-            <Table label="Positions par adresse" head={["Adresse", "Sens", "Position $", "PnL latent $", "Entrée $", "Liquidation $", "Distance", "Levier", "Évolution UTC"]} empty={own ? "Aucune adresse suivie n’a de position sur cette crypto." : "Aucune position avec ces filtres."}
-              rows={rows.slice(0, 150).map(item => [<span className="mk-pair"><button type="button" className="mk-follow" aria-pressed={watched.includes(item.address)} aria-label={`Suivre ${short(item.address)}`} onClick={() => follow(item.address)}>{watched.includes(item.address) ? "★" : "☆"}</button><button type="button" className="mk-link" onClick={() => pick(item)}>{short(item.address)}</button></span>,
-                <Side side={item.side} />, item.side ? usd(item.usd) : "—", item.pnl === null ? "—" : <Amount value={item.pnl} />, px(item.entry), liquidation(item), <Away row={item} />, `×${item.leverage} ${item.cross ? "croisé" : "isolé"}`, eventOf(item, doc.served_ms)])} />
+          <Block title={own ? "Adresses suivies" : "Positions ouvertes"} note={own ? "Ta liste est gardée dans ce navigateur." : "Touche une adresse pour sa fiche, ☆ pour la suivre."}>
+            {(rows.length > 0 || !closed.length) && <Positions label="Positions par adresse" rows={rows.slice(0, 150)} {...{ doc, watched, follow, pick }} empty={own ? "Aucune adresse suivie n’a de position sur cette crypto." : "Aucune position avec ces filtres."} />}
             {rows.length > 150 && <p className="mk-note">150 plus grosses sur {rows.length}.</p>}
+            {closed.length > 0 && <details className="mk-tools" open={!rows.length || undefined}><summary>Fermées depuis moins d’un jour ({closed.length})</summary>
+              <Positions label="Positions fermées" rows={closed.slice(0, 150)} {...{ doc, watched, follow, pick }} empty="" /></details>}
             {lost.length > 0 && <p className="mk-note">Sans position lue sur {baseOf(symbol)} : {lost.map(short).join(", ")}.</p>}</Block>}
         {!own && doc.held > 0 && <Block title="Répartition"><Split buy={doc.long_usd} sell={doc.short_usd} left="Longs" right="Shorts" /><p className="mk-note">{doc.held} position{doc.held > 1 ? "s" : ""}{doc.accounts > doc.held ? ` sur ${doc.accounts} adresses` : ""}. Dans tout le marché, chaque long a un short en face : ce partage décrit seulement les adresses lues.</p></Block>}
         <p className="mk-note mk-pad">Source : Hyperliquid, données publiques. Le serveur découvre une adresse quand elle échange une des dix cryptos, et la garde à partir de {usd(doc.smallest_usd)} $ de position, 400 au plus. {doc.checked} adresses examinées{doc.collected_since_ms !== null && ` depuis ${stamp(doc.collected_since_ms, doc.served_ms)} UTC`}. Une grosse adresse qui n’échange pas reste invisible.</p></>; }}</Ready></div>;

@@ -157,8 +157,12 @@ describe("Microstructure", () => {
     clean();
   });
   it("montre achats, ventes et grosses transactions", async () => {
-    await open("microstructure/LINK_USDT?vue=cotes");
-    expect(screen.getAllByRole("heading", { name: /^Achats et ventes/ })).toHaveLength(4);
+    docs.micro.flow[3].gaps = ["MEXC"];
+    await open("microstructure/LINK_USDT?vue=cotes"); // ancienne vue séparée : réunie à la vue d'ensemble
+    const flows = screen.getByRole("region", { name: "Achats et ventes" });
+    expect(within(flows).getAllByRole("listitem", { name: /^Achats et ventes sur/ }).map(item => item.querySelector("b")!.textContent)).toEqual(["1 min", "5 min", "15 min", "1 h"]);
+    expect(flows).toHaveTextContent("Flux sur 1 h incomplet : MEXC");
+    expect(screen.queryByRole("link", { name: "Achats / ventes" })).toBeNull();
     tab("Grosses transactions");
     expect(within(screen.getByRole("region", { name: "Plus grosses transactions" })).getAllByRole("row")).toHaveLength(41);
     fireEvent.click(screen.getByRole("button", { name: "Afficher la suite" }));
@@ -251,6 +255,15 @@ describe("Traders", () => {
     expect(screen.getByRole("region", { name: "Positions par adresse" })).toHaveTextContent("aucune");
     fireEvent.click(screen.getByRole("button", { name: /^0x/ }));
     expect(text()).toContain("ne donne pas de prix de liquidation");
+  });
+  it("réunit positions et adresses : les fermées sont repliées au même endroit", async () => {
+    const [first, ...rest] = docs.traders.rows;
+    docs.traders.rows = [...rest, { ...first, side: null, usd: 0, quantity: 0, pnl: null, liquidation: null, distance_pct: null }];
+    await open(at + "&vue=adresses");
+    expect(within(screen.getByRole("navigation", { name: "Vues des traders" })).getAllByRole("link").map(link => link.textContent)).toEqual(["Positions", "Prix d’entrée", "Liquidations", "Suivi"]);
+    expect(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("row")).toHaveLength(rest.length + 1);
+    expect(screen.getByText("Fermées depuis moins d’un jour (1)").closest("details")).not.toHaveAttribute("open");
+    clean();
   });
   it("filtre sur le serveur, jamais à l'écran", async () => {
     await open(at);

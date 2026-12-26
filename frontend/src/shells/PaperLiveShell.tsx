@@ -42,18 +42,13 @@ const CanonicalOutlet: React.FC = () => {
 };
 export const PaperLiveShell: React.FC = () => {
   const { pathname } = useLocation();
-  // EX-MKT-04 : le Scanner et Microstructure portent leur propre en-tête.
+  // EX-MKT-04 : le domaine Marché porte son propre en-tête.
   if (isMarketScreen(pathname)) return <div data-testid="paper-live-shell"><Outlet /></div>;
-  // Ici, « market » ne désigne plus que le diagnostic MEO (/meo et ses anciens liens).
   const key =
-    pathname === "/paper-live/market" || pathname.startsWith("/paper-live/market/")
-      ? "market"
-      : pathname.startsWith("/paper-live/system/")
+      pathname.startsWith("/paper-live/system/")
         ? "system"
         : (pathname.split("/").at(-1) ?? "");
   const headings: Record<string, [string, string]> = {
-    overview: ["Accueil", "Ce que fait la machine, en un coup d'œil"],
-    market: ["Marché", "Observation multi-exchange par actif"],
     pilote: ["Pilote", "Ce que la machine décide · PAPER"],
     decisions: [
       "Archive Advisor · décisions",

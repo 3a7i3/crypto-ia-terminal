@@ -141,23 +141,23 @@ describe("App", () => {
   // because its client reads headers and a byte stream.
   const urls = () => fetchMock.mock.calls.map((call) => new URL(String(call[0]), "http://127.0.0.1").pathname);
 
-  // EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar ; le Terminal MEO est
-  // un diagnostic à /meo. Préservé : chaque vue ne lit que ses propres sources, jamais Advisor ni /burn-in.
-  it("loads MARKET alone, and the MEO diagnostic alone at its own address", async () => {
+  // EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar. 2026-12-26 : il porte l'état de la machine
+  // (ancien Accueil), et /meo ouvre les carnets dans Exchanges. Préservé : chaque vue ne lit que ses propres sources, jamais Advisor ni /burn-in.
+  it("loads MARKET alone, and the MEO books alone inside Exchanges", async () => {
     window.history.replaceState({}, "", "/paper-live/market");
     render(<App />);
     expect(await screen.findByTestId("scanner-radar")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "MEO" })).toBeNull();
     expect(urls().some((u) => u.includes("/meo/") || u.includes("snapshot"))).toBe(false);
-    expect(new Set(urls())).toEqual(new Set(["/api/operator/v1/market/scanner-radar"]));
+    expect(new Set(urls())).toEqual(new Set(["/api/operator/v1/market/scanner-radar", "/api/operator/v1/chain-health", "/api/operator/v1/pilote/state"]));
     cleanup();
     fetchMock.mockClear();
     window.history.replaceState({}, "", "/paper-live/market/meo");
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "MEO" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Marché par actif" })).toBeInTheDocument();
     expect(screen.queryByTestId("scanner-radar")).toBeNull();
     await waitFor(() => expect(urls().length).toBeGreaterThan(0));
-    expect(urls().every((u) => u.startsWith("/api/operator/v1/meo/"))).toBe(true);
+    expect(urls().every((u) => u.startsWith("/api/operator/v1/meo/perp-depth") || u.startsWith("/api/operator/v1/market/tape/live"))).toBe(true);
   });
 
   it("keeps MARKET independent of missing Advisor and reports that absence on Positions", async () => {

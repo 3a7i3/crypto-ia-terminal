@@ -2,27 +2,22 @@ import React, { useState } from "react";
 import { baseOf, nativeDecimal } from "../format";
 import { VENUE_LABEL } from "../radarContract";
 import { useTape, type TapeState } from "./client";
-import type { Execution, FlowWindow, MicroTape } from "./contract";
+import type { Execution, MicroTape } from "./contract";
 import { Amount, Block, clock, Gaps, Pct, px, Ready, Segments, Split, stamp, Table, usd, useSetting, type Scope } from "./ui";
 
 const exact = (value: number) => nativeDecimal(value.toFixed(0));
 const Money: React.FC<{ row: Execution }> = ({ row }) => <b className="mk-change" data-dir={row[4] ? "up" : "down"}><span aria-hidden="true">{row[4] ? "↑" : "↓"}</span><span className="mk-sr">{row[4] ? "Achat" : "Vente"}</span> {exact(row[3])}</b>;
 const LENGTH: Record<number, string> = { 1: "1 min", 5: "5 min", 15: "15 min", 60: "1 h" };
 
-const Window: React.FC<{ item: FlowWindow }> = ({ item }) => <>
-  <Split buy={item.buy} sell={item.sell} />
-  <dl><div><dt>Volume</dt><dd>{usd(item.buy + item.sell)} $</dd></div>
-    <div><dt>Delta</dt><dd><Amount value={item.buy - item.sell} unit=" $" /></dd></div>
-    <div><dt>Prix</dt><dd><Pct value={item.price_pct} /></dd></div>
-    {item.minutes < 60 && <div><dt>Rythme / dernière heure</dt><dd>{item.rate === null ? "heure incomplète" : <b>×{nativeDecimal(item.rate.toFixed(2))}</b>}</dd></div>}</dl>
-  <Gaps venues={item.gaps} what="Flux" /></>;
-
-export const FlowPanel: React.FC<{ doc: MicroTape }> = ({ doc }) => {
-  const [length, setLength] = useSetting("flux", 15);
-  const item = doc.flow.find(entry => entry.minutes === length) ?? doc.flow[0];
-  return <Block title="Flux exécuté" note={`Minutes closes jusqu’à ${stamp(doc.until_ms, doc.served_ms)} UTC`}>
-    <Segments label="Durée du flux" value={String(item.minutes)} options={doc.flow.map(entry => [String(entry.minutes), LENGTH[entry.minutes]])} onChange={value => setLength(Number(value))} />
-    <Window item={item} /></Block>;
+/** Achats et ventes sur 1, 5, 15 minutes et 1 heure, l'un sous l'autre : la tendance se lit d'un coup d'œil. */
+export const FlowPanel: React.FC<{ doc: MicroTape; children?: React.ReactNode }> = ({ doc, children }) => {
+  const late = doc.flow.filter(item => item.gaps.length), missing = [...new Set(late.flatMap(item => item.gaps))];
+  return <Block title="Achats et ventes" note={`Minutes closes jusqu’à ${stamp(doc.until_ms, doc.served_ms)} UTC`}>{children}
+    <ul className="mk-flows">{doc.flow.map(item => <li key={item.minutes} aria-label={`Achats et ventes sur ${LENGTH[item.minutes]}`}>
+      <p><b>{LENGTH[item.minutes]}</b><span>{item.gaps.length > 0 && "≥ "}{usd(item.buy + item.sell)} $</span><span>Delta <Amount value={item.buy - item.sell} unit=" $" /></span>
+        <span>Prix <Pct value={item.price_pct} /></span>{item.rate !== null && <span>Rythme <b>×{nativeDecimal(item.rate.toFixed(2))}</b></span>}</p>
+      <Split buy={item.buy} sell={item.sell} /></li>)}</ul>
+    {late.length > 0 && <Gaps venues={missing} what={late.length === doc.flow.length ? "Flux" : `Flux sur ${late.map(item => LENGTH[item.minutes]).join(", ")}`} />}</Block>;
 };
 export const ZonesPanel: React.FC<{ doc: MicroTape }> = ({ doc }) => {
   const { step, rows, gaps } = doc.zones;
@@ -65,11 +60,10 @@ const Largest: React.FC<{ doc: MicroTape }> = ({ doc }) => {
     <Gaps venues={doc.zones.gaps} what="Relevé" /></Block>;
 };
 
-/** Ruban, achats et ventes, grosses transactions : mêmes lectures que la vue d'ensemble. */
+/** Ruban et grosses transactions : mêmes lectures que la vue d'ensemble. */
 export const FlowViews: React.FC<{ scope: Scope; tape: TapeState<MicroTape> }> = ({ scope, tape }) => {
   if (scope.view === "ruban") return <Ribbon scope={scope} />;
-  return <Ready state={tape}>{doc => scope.view === "grosses" ? <Largest doc={doc} />
-    : <div className="mk-panels">{doc.flow.map(item => <Block key={item.minutes} title={`Achats et ventes · ${LENGTH[item.minutes]}`}><Window item={item} /></Block>)}</div>}</Ready>;
+  return <Ready state={tape}>{doc => <Largest doc={doc} />}</Ready>;
 };
 
 /** Plus grosses exécutions d'une bougie close, ouvertes depuis une bulle ou une colonne. */

@@ -1,5 +1,5 @@
 import {reason,useDepth} from "./useDepth";
-// 2026-12-09 — Accueil « la machine en un coup d'œil » (simplification de l'interface, lot 2).
+// Vue Machine du Marché (2026-12-26, décision Mathieu : l'Accueil est supprimé, ses éléments utiles vivent dans Marché).
 // Présentation seule, en GET : santé de la chaîne (chain-health), état PAPER du Pilote (pilote/state)
 // et phrase d'état du marché MEO (spot-overview). Aucune valeur financière recalculée : capital, ROI
 // et drawdown viennent du Pilote ; un statut inconnu reste « inconnu », jamais « à l'heure ».
@@ -8,6 +8,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useChainHealth, type ChainLink, type LinkStatus } from "../lib/chainHealth";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
+import { booksPath, DEFAULT_PAIR, MACHINE_PATH } from "../market/paths";
 
 const dateUTC = (ms:number) => new Date(ms).toISOString().slice(0,10).split("-").reverse().join("/");
 const DAY = 86_400_000;
@@ -31,7 +32,7 @@ function stages(links: ChainLink[] | null, s: PiloteState | null, now: number): 
   const orders24 = s ? (s.recent_orders ?? []).filter(o => (o.intent === "OPEN" || o.intent === "PLACE") && o.ts_ms >= now - DAY).length : null;
   const pending = s?.pending_orders?.length ?? 0;
   return [
-    { key: "observe", title: "Observer", verb: "MEO lit le marché", to: "/paper-live/market/meo",
+    { key: "observe", title: "Observer", verb: "MEO lit le marché", to: "/paper-live/market/machine",
       status: links ? worst(meo) : "UNKNOWN",
       fact: links ? `${meo.filter(l => l.status === "OK").length} / ${meo.length} flux à l'heure` : "Chaîne illisible" },
     { key: "decide", title: "Décider", verb: "le Pilote choisit", to: "/paper-live/pilote",
@@ -149,6 +150,7 @@ function Timeline({ s, now: live, boot, failureAt }: { boot: number | null; s: P
         <title>Clôture {t.symbol ?? ""} · {t.pnl > 0 ? "+" : ""}{num(t.pnl)} USDT · {t.exit_reason} · {stamp(t.closed_ms)} UTC</title></circle>)}
     </svg></div>
     {detail && <button className="event-detail" onClick={()=>inspect("")}>{detail} ×</button>}
+    <details className="home-details"><summary>Légende et liste des événements</summary>
     <p className="home-legend">● valorisation · rouge sur Capital = échec · ▲ achat ▼ vente · ✕ ordre annulé · ● position fermée (vert gain, rouge perte) · heures UTC</p>
     <p className="home-muted">{boot ? "Démarrage VPS · "+stamp(boot)+" UTC" : "Démarrage inconnu · données disponibles"} · {s.paper_epoch_id}</p>
     <small>Historique PAPER publié · les périodes sans données restent inconnues.</small>
@@ -158,7 +160,7 @@ function Timeline({ s, now: live, boot, failureAt }: { boot: number | null; s: P
       ...cancelled.map(o => ({ t: o.cancelled_ms, kind: "Ordre annulé", detail: `${o.symbol ?? ""} · ${o.reason}` })),
       ...closed.map(c => ({ t: c.closed_ms, kind: "Position fermée", detail: `${c.symbol ?? ""} · ${c.pnl > 0 ? "+" : ""}${num(c.pnl)} USDT · ${c.exit_reason}`, tone: c.pnl > 0 ? "up" : c.pnl < 0 ? "down" : undefined })),
       ...(failureAt !== null && inside(failureAt) ? [{ t: failureAt, kind: "Tick en échec", detail: "valorisation non publiée", tone: "down" }] : []),
-    ]} ticks={ticks.length} /></div>
+    ]} ticks={ticks.length} /></div></details>
   </figure>;
 }
 
@@ -217,37 +219,56 @@ function MarketCard() {
         {sample.counts[i]===null ? "Non publié" : <><meter aria-label={asset} max={venues.length} value={sample.counts[i]!}/>{sample.counts[i]}/{venues.length}{sample.limited[i]>0 && <small> + {sample.limited[i]} en réception seule</small>}</>}
       </div>)}
     </> : <p className="home-muted">Aucun relevé récent disponible.</p>}
-    <Link className="home-more" to="/paper-live/market">Voir le marché →</Link>
+    <Link className="home-more" to={booksPath(DEFAULT_PAIR)}>Voir les carnets →</Link>
   </section>;
 }
 
-export const HomeView: React.FC = () => {
+/** État de la chaîne et du Pilote. Le titre suit la pire étape, jamais une moyenne. */
+function useMachine() {
   const chain = useChainHealth();
   const pilote = usePilote();
   const now = Date.now();
   const links = chain.status === "success" ? chain.snapshot.links : null;
   const s = pilote.kind === "connected" ? pilote.state : null;
-  const items = stages(links, s, now);
-  const overall = items.reduce<LinkStatus>((w, st) => (RANK[st.status] > RANK[w] ? st.status : w), links?.length ? worst(links) : "UNKNOWN");
-  const failure = chain.status === "success" ? chain.snapshot.stability.last_failure : null;
-  const start = chain.status === "success" ? chain.snapshot.boot_ms : null;
-  const boot = typeof start==="number" && start>0 && start<=now ? start : null;
+  const overall = stages(links, s, now).reduce<LinkStatus>((w, st) => (RANK[st.status] > RANK[w] ? st.status : w), links?.length ? worst(links) : "UNKNOWN");
   const headline = chain.status === "loading" && pilote.kind === "loading" ? "Lecture de l'état de la machine…"
     : overall === "OK" ? "Opérationnel"
     : overall === "DOWN" ? "Une étape est arrêtée ou bloquée."
     : overall === "LATE" ? "Une étape est en retard."
     : "Une partie de l'état est inconnue.";
+  const controls = links?.length ? links.filter(l => l.status === "OK").length + "/" + links.length + " contrôles OK" : "Contrôles indisponibles";
+  return { chain, pilote, now, links, s, overall, headline, controls };
+}
+
+/** Une ligne en tête du Radar : la machine va-t-elle bien ? Le détail est dans la vue Machine. */
+const LINE: Record<LinkStatus, string> = { OK: "Machine opérationnelle", LATE: "Machine : étape en retard", DOWN: "Machine : étape arrêtée", UNKNOWN: "Machine : état incomplet" };
+export const MachineLine: React.FC = () => {
+  const { overall, controls } = useMachine();
+  return <Link className="mk-machine" data-status={overall} data-testid="machine-line" to={MACHINE_PATH}>
+    <span role="status">{LINE[overall]}</span><small>{controls}</small></Link>;
+};
+
+const STATUS: Record<LinkStatus, string> = { OK: "à l'heure", LATE: "en retard", DOWN: "arrêté", UNKNOWN: "inconnu" };
+
+export const MachineView: React.FC = () => {
+  const { chain, pilote, now, links, s, overall, headline, controls } = useMachine();
+  const failure = chain.status === "success" ? chain.snapshot.stability.last_failure : null;
+  const start = chain.status === "success" ? chain.snapshot.boot_ms : null;
+  const boot = typeof start==="number" && start>0 && start<=now ? start : null;
+  const troubled = links?.filter(l => l.status !== "OK") ?? [];
   return <section className="home" data-testid="home-view" aria-label="La machine en un coup d'œil">
     <p className="home-headline" data-status={overall} role="status">
       <span aria-hidden="true" className="home-dot" />{headline}
     </p>
     <div className="health-summary">
-      <Link to="/paper-live/system">{links?.length ? links.filter(l=>l.status==="OK").length+"/"+links.length+" contrôles OK" : "Contrôles indisponibles"}</Link>
+      <Link to="/paper-live/system">{controls}</Link>
       {boot && <span>Depuis {Math.floor((now-boot)/DAY)} j {Math.floor((now-boot)/3600000)%24} h</span>}
       {s?.as_of_ms ? <span>Décision PAPER · {dateUTC(s.as_of_ms)} {hhmm(s.as_of_ms)} UTC</span> : null}
     </div>
+    {troubled.length > 0 && <ul className="home-trouble" aria-label="Contrôles à regarder">{troubled.map(l =>
+      <li key={l.key} data-status={l.status}><b>{l.label}</b> <span>{STATUS[l.status]}</span></li>)}</ul>}
     {s ? <Timeline key={s.paper_epoch_id+"-"+boot} boot={boot} s={s} now={now} failureAt={failure ? Date.parse(failure.at) : null} />
-      : <p className="home-muted">{pilote.kind === "unavailable" ? `État du Pilote indisponible (${pilote.code}) : la frise ne peut pas être tracée.` : "Lecture du Pilote…"}</p>}
+      : <p className="home-muted">{pilote.kind === "unavailable" ? `Le Pilote ne publie rien pour l'instant (${pilote.code}).` : "Lecture du Pilote…"}</p>}
     <div className="home-grid">
       {s && <CapitalCard s={s} />}
       <MarketCard />

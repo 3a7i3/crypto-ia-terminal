@@ -1,8 +1,9 @@
 import React from "react";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import { MARKET_BASE } from "../lib/moduleNavigation";
+import { MachineLine } from "../views/HomeView";
 import { Icon } from "./icons";
-import { DEFAULT_PAIR, FAVOURITES, derivativesPath, exchangesPath, favouritesPath, footprintPath, HISTORY_PATH, microPath, PAIR_PARAM, scannerPath, TRADERS_PATH, validPair, VIEW_PARAM } from "./paths";
+import { DEFAULT_PAIR, FAVOURITES, derivativesPath, exchangesPath, favouritesPath, footprintPath, HISTORY_PATH, MACHINE_PATH, microPath, PAIR_PARAM, scannerPath, TRADERS_PATH, validPair, VIEW_PARAM } from "./paths";
 import { useMarketSources } from "./sources";
 import "./market.css";
 
@@ -12,7 +13,8 @@ export const MarketFrame: React.FC<{ children: React.ReactNode }> = ({ children 
   const { pathname, search } = useLocation();
   const inside = matchPath(MARKET_BASE + "/:domain/:symbol", pathname)?.params;
   const history = matchPath(HISTORY_PATH, pathname) !== null, traders = matchPath(TRADERS_PATH, pathname) !== null;
-  const favourites = !history && new URLSearchParams(search).get(VIEW_PARAM) === FAVOURITES;
+  const machine = matchPath(MACHINE_PATH, pathname) !== null;
+  const favourites = !history && !machine && new URLSearchParams(search).get(VIEW_PARAM) === FAVOURITES;
   const domain = traders ? "traders" : inside?.domain ?? "radar";
   const asked = inside?.symbol ?? new URLSearchParams(search).get(PAIR_PARAM);
   const pair = validPair(asked) ? asked : initialPair;
@@ -28,10 +30,12 @@ export const MarketFrame: React.FC<{ children: React.ReactNode }> = ({ children 
       {tabs.map(([key, label, to]) => <Link key={key} to={to} aria-current={key === domain ? "page" : undefined}>{label}</Link>)}
     </nav>
     {domain === "radar" && <nav className="mk-subtabs" aria-label="Vues du radar">
-      <Link to={scannerPath(pair)} aria-current={!history && !favourites ? "page" : undefined}>Classement</Link>
+      <Link to={scannerPath(pair)} aria-current={!history && !machine && !favourites ? "page" : undefined}>Classement</Link>
       <Link to={HISTORY_PATH} aria-current={history ? "page" : undefined}>Historique</Link>
       <Link to={favouritesPath(pair)} aria-current={favourites ? "page" : undefined}>Favoris</Link>
+      {!demo && <Link to={MACHINE_PATH} aria-current={machine ? "page" : undefined}>Machine</Link>}
     </nav>}
+    {matchPath(MARKET_BASE, pathname) && !demo && <MachineLine />}
     {children}
   </div>;
 };

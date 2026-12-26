@@ -105,6 +105,12 @@ export const SubTabs: React.FC<{ label: string; views: [string, string][]; curre
   })}</nav>;
 };
 
+/** Un exchange ou tous : le choix suit d'une vue à l'autre. `listed` : ceux qui cotent la crypto, quand la réponse est connue. */
+export const VenueChoice: React.FC<{ scope: ReturnType<typeof useScope>; listed?: Venue[] }> = ({ scope, listed = [] }) =>
+  <Choice name="Exchange" value={scope.source} options={[{ value: "ALL", label: "Tous les exchanges" },
+    ...(["MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX"] as Venue[]).map(venue => ({ value: venue, label: VENUE_LABEL[venue], unavailable: listed.length && !listed.includes(venue) ? "ne cote pas cette crypto" : undefined }))]}
+    onChange={venue => scope.set(VENUE_PARAM, venue === "ALL" ? null : venue)} />;
+
 /** Actif, exchange et durée, puis prix en direct et état des sources. */
 export const ScopeBar: React.FC<{ scope: ReturnType<typeof useScope>; path: (symbol: string) => string; interval?: boolean; venues?: boolean; assets?: string[]; pick?: (symbol: string) => void }> = ({ scope, path, pick, interval = true, venues = true, assets = TAPE_ASSETS }) => {
   const navigate = useNavigate();
@@ -119,9 +125,7 @@ export const ScopeBar: React.FC<{ scope: ReturnType<typeof useScope>; path: (sym
     <div className="mk-scope-row">
       <Choice name="Crypto" value={scope.symbol} options={(assets.includes(scope.symbol) ? assets : [scope.symbol, ...assets]).map(symbol => ({ value: symbol, label: baseOf(symbol) }))}
         onChange={symbol => pick ? pick(symbol) : navigate({ pathname: path(symbol), search: params.toString() }, { replace: true })} />
-      {venues && <Choice name="Exchange" value={scope.source} options={[{ value: "ALL", label: "Tous les exchanges" },
-        ...(["MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX"] as Venue[]).map(venue => ({ value: venue, label: VENUE_LABEL[venue], unavailable: listed.length && !listed.some(item => item.venue === venue) ? "ne cote pas cette crypto" : undefined }))]}
-        onChange={value => scope.set(VENUE_PARAM, value === "ALL" ? null : value)} />}
+      {venues && <VenueChoice scope={scope} listed={listed.map(item => item.venue)} />}
       {interval && <Choice name="Période" value={scope.interval} className="mk-duration" options={TAPE_INTERVALS.map(value => ({ value, label: TAPE_INTERVAL_LABEL[value] }))} onChange={value => scope.set(INTERVAL_PARAM, value)} />}
     </div>
     <div className="mk-scope-row mk-scope-live">

@@ -14,7 +14,7 @@ import { useMarketSources } from "./sources";
 import { useTape, type TapeState } from "./tape/client";
 import { TAPE_ASSETS, type MicroTape } from "./tape/contract";
 import { CandleTrades, FlowPanel, FlowViews, RecentTrades, ZonesPanel } from "./tape/FlowViews";
-import { ScopeBar, SubTabs, useScope } from "./tape/ui";
+import { ScopeBar, SubTabs, useScope, VenueChoice } from "./tape/ui";
 
 const toneOf = (text: string) => text.startsWith("+") ? "up" : text.startsWith("\u2212") ? "down" : "flat";
 const Signed: React.FC<{ text: string }> = ({ text }) => <b className="mk-change" data-dir={toneOf(text)}>{text}</b>;
@@ -57,7 +57,7 @@ export const Microstructure: React.FC = () => {
     setParams(previous => { const query = new URLSearchParams(previous); query.set(INTERVAL_PARAM, next); return query; }, { replace: true })} />;
 };
 
-const VIEWS: [string, string][] = [["ensemble", "Vue d’ensemble"], ["ruban", "Ruban"], ["cotes", "Achats / ventes"], ["grosses", "Grosses transactions"]];
+const VIEWS: [string, string][] = [["ensemble", "Vue d’ensemble"], ["ruban", "Ruban"], ["grosses", "Grosses transactions"]];
 
 /** Bulles : les cinq plus grosses exécutions des bougies affichées, à l'heure de leur bougie. */
 export function bubblesOf(candles: CandleBlock | undefined, tape: MicroTape | undefined): LargeTrade[] {
@@ -70,7 +70,7 @@ const zonesOf = (tape: MicroTape | undefined): ZoneBlock | undefined => tape && 
   low: zone.level * tape.zones.step, high: (zone.level + 1) * tape.zones.step, volume_usdt: zone.buy + zone.sell, side: zone.buy >= zone.sell ? "buy" : "sell" })) };
 
 const LivePanels: React.FC<{ symbol: string; tape: TapeState<MicroTape>; scope: ReturnType<typeof useScope> }> = ({ symbol, tape, scope }) => <div className="mk-panels">
-  {tape.kind === "ready" ? <><FlowPanel doc={tape.doc} /><ZonesPanel doc={tape.doc} /><RecentTrades scope={scope} /></>
+  {tape.kind === "ready" ? <><FlowPanel doc={tape.doc}><VenueChoice scope={scope} /></FlowPanel><ZonesPanel doc={tape.doc} /><RecentTrades scope={scope} /></>
     : <Missing title="Flux, zones et transactions" reason={!TAPE_ASSETS.includes(symbol) ? `lus en continu pour ${TAPE_ASSETS.map(baseOf).join(", ")} seulement` : tape.kind === "loading" ? "lecture en cours" : tape.detail} />}
   <PositionsBlock symbol={symbol} /></div>;
 
