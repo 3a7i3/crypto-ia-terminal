@@ -16,7 +16,7 @@ while read -r u; do
   if [[ $u == cat-mdl-paper-tick.timer && $(systemctl is-active "$u") != active ]]; then
     case $(systemctl is-active cat-transfert-pilote.service) in
       activating|active) later "Pilote : la fabrique prépare le tableau de stratégies" ;;
-      *) ko "Pilote : fabrique échouée, voir ~lecanada26/mdl/factory.log" ;;
+      *) ko "Pilote pas démarré : lancer « sudo cat-transfert-pilote » et laisser la fenêtre ouverte 30 minutes" ;;
     esac; continue
   fi
   [[ $(systemctl is-active "$u") =~ ^(active|activating)$ ]] || { ko "$u arrêté"; continue; }
