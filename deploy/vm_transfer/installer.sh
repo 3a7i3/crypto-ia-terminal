@@ -59,13 +59,21 @@ Description=CAT · première préparation du Pilote PAPER (sans effet une fois l
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=!/etc/systemd/system/timers.target.wants/cat-mdl-paper-tick.timer
+StartLimitIntervalSec=1d
+StartLimitBurst=6
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/cat-transfert-pilote
 TimeoutStartSec=infinity
+# Une mise à jour automatique d'Ubuntu peut couper l'attente (systemd se relance) : reprendre une minute après.
+Restart=on-failure
+RestartSec=60
 [Install]
 WantedBy=multi-user.target
 UNITE
+  # Processeurs plus lents que prévu : 50 minutes peuvent ne pas suffire.
+  install -d -m 0755 "$ETC/cat-mdl-factory.service.d"
+  printf '[Service]\nTimeoutStartSec=3h\n' > "$ETC/cat-mdl-factory.service.d/60-duree.conf"
   systemctl daemon-reload
   systemctl enable -q cat-transfert-pilote.service
   systemctl start --no-block cat-transfert-pilote.service
