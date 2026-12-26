@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # VM-TRANSFER-01, sur la NOUVELLE VM — installe la machine avec des données neuves, de l'une des deux façons.
 #   sudo bash installer.sh neuve                 tout depuis GitHub, sans rien prendre à l'ancienne VM (peut être relancé)
+#   sudo bash installer.sh reparer               refait le Python des carnets et relance la préparation du Pilote
 #   sudo bash installer.sh adresse [compte]      ensuite : connecte Tailscale et donne l'adresse de l'app
 # ou, depuis l'archive de exporter.sh :
 #   sudo bash installer.sh acces                 installe Tailscale et donne le lien de connexion
@@ -11,7 +12,7 @@ set -Eeuo pipefail
 umask 022
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
 trap 'echo "ARRÊT — ligne $LINENO : $BASH_COMMAND. La même commande peut être relancée." >&2' ERR
-[[ $(hostname -s) == cat-operators ]] || fail "La nouvelle VM doit s'appeler cat-operators."
+[[ $(hostname -s) == cat-operators || -f /etc/cat-vm-transfer/installe ]] || fail "La nouvelle VM doit s'appeler cat-operators."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 MARK=/etc/cat-vm-transfer; IN=/var/tmp/cat-transfert; ARC=$IN/transfert-cat.tar.gz
 # Moteur PAPER : version corrigée qui ne relit plus toute l'archive à chaque heure (PR #724).
@@ -30,6 +31,45 @@ print(n if d.get("BackendState","Running")=="Running" and n.endswith(".ts.net") 
 ts_login() { # compte Tailscale auquel cette VM est rattachée
   tailscale status --json 2> /dev/null | /usr/bin/python3 -I -c 'import json,sys
 d=json.load(sys.stdin); print(d["User"][str(d["Self"]["UserID"])]["LoginName"])' 2> /dev/null || true; }
+as() { runuser -u "$ACCOUNT" -- env -C "/home/$ACCOUNT" HOME="/home/$ACCOUNT" UV_PYTHON_INSTALL_DIR="/home/$ACCOUNT/crypto-install/python" PATH=/usr/local/bin:/usr/bin:/bin "$@"; }
+python_carnets() { # le collecteur des carnets exige Python 3.11 (asyncio.timeout) ; versions relevées sur l'ancienne VM
+  local v=/home/$ACCOUNT/flux-btc-multi-lab/venv
+  if ! as "$v/bin/python" -c 'import sys, ccxt; sys.exit(sys.version_info < (3, 11) or ccxt.__version__ != "4.5.97")' 2> /dev/null; then
+    rm -rf -- "${v:?}"
+    as uv venv -q --python-preference only-managed --python 3.11 "$v"
+    as uv pip install -q --python "$v/bin/python" ccxt==4.5.97
+  fi
+  as "$v/bin/python" -c 'import asyncio, ccxt.pro; asyncio.timeout'
+}
+pilote() { # prépare le tableau de stratégies, puis lance le tick ; reprend seul après un redémarrage de la VM
+  cat > /usr/local/sbin/cat-transfert-pilote <<PILOTE
+#!/bin/bash
+set -euo pipefail
+. $MDL/tick.env
+R=$MDL/paper/\$TICK_EPOCH/roster.json
+[[ -s \$R ]] || systemctl start cat-mdl-factory.service
+[[ -s \$R ]] || { echo "Tableau de stratégies absent : le PAPER reste arrêté."; exit 1; }
+systemctl enable --now cat-mdl-paper-tick.timer
+echo PILOTE-PRET
+PILOTE
+  chmod 0755 /usr/local/sbin/cat-transfert-pilote
+  cat > "$ETC/cat-transfert-pilote.service" <<'UNITE'
+[Unit]
+Description=CAT · première préparation du Pilote PAPER (sans effet une fois le tick horaire activé)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/etc/systemd/system/timers.target.wants/cat-mdl-paper-tick.timer
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cat-transfert-pilote
+TimeoutStartSec=infinity
+[Install]
+WantedBy=multi-user.target
+UNITE
+  systemctl daemon-reload
+  systemctl enable -q cat-transfert-pilote.service
+  systemctl start --no-block cat-transfert-pilote.service
+}
 publish() {
   # Sur un réseau où la publication n'est pas permise, la commande affiche un lien et attend sans fin.
   timeout 240 tailscale serve --bg --https=443 unix:/run/cat-operator-web.sock || fail "Publication Tailscale refusée. Envoie une capture."
@@ -60,6 +100,14 @@ adresse)
   publish
   echo "ADRESSE-OK https://$name"
   exit 0 ;;
+reparer)
+  [[ -f $MARK/installe ]] || fail "Installer d'abord la machine : sudo bash installer.sh neuve"
+  systemctl stop cat-meo-perp-depth.service
+  python_carnets
+  systemctl start cat-meo-perp-depth.service
+  pilote
+  echo "REPARATION-OK. Les carnets reviennent en une minute, le premier calcul PAPER dans 30 à 60 minutes."
+  exit 0 ;;
 recevoir)
   install -d -m 0700 "$IN"
   echo "En attente de l'archive envoyée par l'ancienne VM…"
@@ -70,7 +118,7 @@ recevoir)
   echo "RECEPTION-OK empreinte $(cut -c1-12 "$ARC.sha256")"
   exit 0 ;;
 machine|neuve) ;;
-*) fail "Usage : sudo bash installer.sh neuve | adresse | acces | recevoir | machine" ;;
+*) fail "Usage : sudo bash installer.sh neuve | reparer | adresse | acces | recevoir | machine" ;;
 esac
 
 [[ ! -e $MARK/installe ]] || fail "Déjà installée. Contrôle : sudo bash controler.sh"
@@ -96,7 +144,6 @@ depuis_github() {
     id "${u%%:*}" > /dev/null 2>&1 || useradd --system --no-create-home --home-dir "${u#*:}" --shell /usr/sbin/nologin --user-group "${u%%:*}"
   done
   usermod -aG cat-obs-read cat-obs-ro
-  as() { runuser -u "$ACCOUNT" -- env -C "$H" HOME="$H" PATH=/usr/local/bin:/usr/bin:/bin "$@"; }
   get() { curl -fsSL --retry 5 --retry-delay 3 -o "$1" "$2"; echo "$3  $1" | sha256sum --quiet -c || fail "Téléchargement abîmé : ${2##*/}"; }
 
   echo "2/6 code, Python, Node et interface (environ 5 minutes)"
@@ -120,11 +167,10 @@ depuis_github() {
 
   get "$work/uv.tgz" https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967
   tar -xzf "$work/uv.tgz" -C "$work"; install -m 0755 "$work/uv-x86_64-unknown-linux-gnu/uv" /usr/local/bin/uv
-  as env UV_PYTHON_INSTALL_DIR="$C/python" uv python install -q --no-bin 3.11
-  [[ -x $V/.venv/bin/python ]] || as env UV_PYTHON_INSTALL_DIR="$C/python" uv venv -q --python-preference only-managed --python 3.11 "$V/.venv"
+  as uv python install -q --no-bin 3.11
+  [[ -x $V/.venv/bin/python ]] || as uv venv -q --python-preference only-managed --python 3.11 "$V/.venv"
   as uv pip install -q --python "$V/.venv/bin/python" -r "$C/releases/CAT-MAIN-$s12-api/deploy/app_unify_u8/requirements-operator-api.lock.txt"
-  [[ -x $H/flux-btc-multi-lab/venv/bin/python ]] || as uv venv -q --python /usr/bin/python3.10 "$H/flux-btc-multi-lab/venv"
-  as uv pip install -q --python "$H/flux-btc-multi-lab/venv/bin/python" ccxt==4.5.92
+  python_carnets
 
   get "$work/node.tgz" https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-x64.tar.gz 361718c444e49af2ca5a110c83ba6a8901143f23ab285ebbef0341f391f482a9
   tar -xzf "$work/node.tgz" -C "$work"; install -m 0755 "$work/node-v24.22.2-linux-x64/bin/node" /usr/local/bin/node
@@ -262,18 +308,7 @@ name=; [[ $1 == neuve ]] || { name=$(ts_name); publish; }
 
 echo "6/6 Pilote PAPER $epoch"
 # Sans tableau de stratégies, le moteur les autoriserait toutes : la fabrique passe donc avant le premier tick.
-cat > /usr/local/sbin/cat-transfert-pilote <<PILOTE
-#!/bin/bash
-set -euo pipefail
-R=$MDL/paper/$epoch/roster.json
-[[ -s \$R ]] || systemctl start cat-mdl-factory.service
-[[ -s \$R ]] || { echo "Tableau de stratégies absent : le PAPER reste arrêté."; exit 1; }
-systemctl enable --now cat-mdl-paper-tick.timer
-echo PILOTE-PRET
-PILOTE
-chmod 0755 /usr/local/sbin/cat-transfert-pilote
-systemctl reset-failed cat-transfert-pilote.service 2> /dev/null || true
-[[ $(systemctl is-active cat-transfert-pilote.service) =~ ^(active|activating)$ ]] || systemd-run --quiet --unit=cat-transfert-pilote --property=Type=oneshot --no-block /usr/local/sbin/cat-transfert-pilote
+pilote
 printf '%s\n' "$epoch" > "$MARK/epoch"; date -u +%FT%TZ > "$MARK/installe"
 echo "MACHINE-INSTALLEE, époque $epoch. La fabrique de stratégies travaille environ 30 minutes avant le premier calcul PAPER."
 [[ -n $name ]] && echo "Nouvelle adresse de l'app : https://$name" || echo "Dernière étape, l'adresse de l'app : sudo bash installer.sh adresse"

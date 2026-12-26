@@ -7,7 +7,7 @@
 # L'observatoire temporel lit cette publication : son format passe de HISTORICAL à B03, ses données sont gardées.
 set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
-[[ $(hostname -s) == cat-operators ]] || fail "VM différente de cat-operators."
+[[ $(hostname -s) == cat-operators || -f /etc/cat-vm-transfer/installe ]] || fail "VM différente de cat-operators."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 U=cat-meo-perp-depth.service; O=cat-meo-observatory.service; API=crypto-operator-api.service
 ETC=/etc/systemd/system; D_U=$ETC/$U.d/50-market-radar.conf; D_O=$ETC/$O.d/50-market-radar.conf
