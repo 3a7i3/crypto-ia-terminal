@@ -1,4 +1,5 @@
-"""Juge : le carnet tenu en continu est-il celui que l'exchange publie par HTTPS au même numéro (HTX et Bitget : à la même milliseconde) ? + bilan de charge.
+"""Juge : le carnet tenu en continu est-il celui que l'exchange publie par HTTPS au même numéro ? HTX et Bitget n'ont pas
+de numéro commun : il est cherché, à l'identique sur dix prix de chaque côté, parmi les états récents. + bilan de charge.
 Usage : juge.py ETAT LIVE SECONDES [juge [EXCHANGE,...]]"""
 import collections, sys, threading, time
 from pathlib import Path
@@ -26,7 +27,11 @@ def judge():
                         b, a = [(p, s * z) for p, s in g("bids")], [(p, s * z) for p, s in g("asks")]
                     elif x.feed.photo_by_https: ph = x.feed.photo(cs[x.name], line.item); q, b, a = ph.last, ph.bids, ph.asks
                     else: continue
-                    time.sleep(.6); h = KEEP.get(id(line.depth), {}).get(int(q))
+                    time.sleep(.6); held = KEEP.get(id(line.depth), {}); h = held.get(int(q))
+                    if x.name in ("HTX", "BITGET"):
+                        top = lambda bids, asks: [(p, round(s, 8)) for p, s in bids[:10] + asks[:10]]; real = top(sorted(b, reverse=True), sorted(a))
+                        near = [sum(u == v for u, v in zip(top(*state), real)) for state in list(held.values())]
+                        res[x.name, "identique à un état récent" if near and max(near) == 20 else f"au mieux {max(near, default=0)} sur 20"] += 1; continue
                     if h is None: res[x.name, "numéro non vu"] += 1; continue
                     mine = [(p, round(s, 8)) for p, s in h[0][:20] + h[1][:20]]; real = [(p, round(s, 8)) for p, s in sorted(b, reverse=True)[:20] + sorted(a)[:20]]
                     ok = mine == real; res[x.name, "identique" if ok else "différent"] += 1

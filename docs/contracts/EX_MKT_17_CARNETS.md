@@ -62,4 +62,9 @@ quatre semaines d'historique, frais compris.
 
 ## Mesures
 
-MESURES
+Essai du 2026-12-26 sur `cat-workers01`, sans installation, à basse priorité :
+
+- **Justesse.** Pendant 100 secondes, les 20 meilleurs prix de chaque côté sont comparés au carnet publié par HTTPS au même
+  numéro : 42 comparaisons sur MEXC, OKX, Gate et KuCoin, toutes identiques. Outil : `research/market_books/juge.py`.
+- **Charge.** LOAD
+- **Place.** Environ 14 Ko par seconde avant compression, 2,4 après : 0,2 Go par jour, donc 12 Go pour 60 jours.
