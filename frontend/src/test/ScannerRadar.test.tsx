@@ -11,7 +11,6 @@ import { AssetLogo, LOGOS } from "../market/AssetLogo";
 import { hourTicks, niceStep } from "../market/CandleChart";
 import { multiple, nativeDecimal, shortAmount, signedAmount, signedPct } from "../market/format";
 import { priceFreshness, rankingFreshness } from "../market/Freshness";
-import { LONG_PRESS_MS } from "../market/longPress";
 import { VENUES, type RadarDoc, type RadarState } from "../market/radarContract";
 import { createRadarStore, parseRadar, RADAR_REFRESH_MS } from "../market/radarClient";
 import { LIVE_SOURCES, MarketSourcesContext, type MarketSources } from "../market/sources";
@@ -27,23 +26,24 @@ const show = (sources: MarketSources, path = MARKET) => {
 const demo = () => demoSources("synthetic");
 const card = (symbol: string) => screen.getByTestId(`radar-card-${symbol}`);
 const order = () => screen.getAllByTestId(/^radar-card-/).map(e => e.dataset.testid!.replace("radar-card-", ""));
-const selected = () => screen.getAllByRole("button", { pressed: true }).map(e => e.textContent).join("|");
+/** Ligne dépliée. */
+const opened = () => screen.getAllByTestId(/^radar-card-/).filter(e => e.dataset.open).map(e => e.dataset.testid!.replace("radar-card-", ""));
+const tap = (symbol: string) => fireEvent.click(card(symbol).querySelector(".mk-rb-main")!);
 const fetchMock = vi.fn(async () => new Response("{}", { status: 503 }));
 beforeEach(() => { sessionStorage.clear(); fetchMock.mockClear(); vi.stubGlobal("fetch", fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Scanner Radar, démonstration", () => {
-  it("reprend les cinq cartes de la référence, dans l'ordre, avec leurs valeurs", () => {
+  it("reprend les cartes classées de la référence, dans l'ordre, avec leurs valeurs", () => {
     show(demo());
-    expect(order()).toEqual(["SOL_USDT", "BTC_USDT", "ETH_USDT", "DOGE_USDT", "SUI_USDT"]);
+    expect(order()).toEqual(["SOL_USDT", "BTC_USDT", "ETH_USDT", "DOGE_USDT"]);
+    expect(screen.getByRole("button", { name: "Hors classement (1)" })).toBeInTheDocument();
     for (const [symbol, ...texts] of [
       ["SOL_USDT", "142,60", "×4,8", `+2,10${S}%`, `3${S}gros achats`], ["BTC_USDT", `50${S}250,0`, "×3,2", `+0,04${S}%`, `60${S}% d’achats agressifs`],
       ["ETH_USDT", `2${S}840,50`, "×2,6", `${M}1,20${S}%`, `4${S}grosses ventes`], ["DOGE_USDT", "0,1452", "×1,7", `${M}0,48${S}%`, `68${S}% de ventes agressives`],
-      ["SUI_USDT", "2,18", "—", "Flux interrompu · hors classement"],
-    ]) for (const text of texts) expect(card(symbol).textContent).toContain(text);
+    ]) { tap(symbol); for (const text of texts) expect(card(symbol).textContent).toContain(text); }
     expect(screen.getByText("DÉMO")).toBeInTheDocument();
     expect(screen.getByText(/Données simulées · 14:30 UTC/)).toBeInTheDocument();
-    expect(selected()).toContain("BTC/USDT");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -56,21 +56,19 @@ describe("Scanner Radar, démonstration", () => {
     }
   });
 
-  it("touche une carte pour la sélectionner, le chevron ou le bouton pour ouvrir son détail", async () => {
+  it("déplie une ligne au toucher, une seule à la fois, et mène à sa microstructure", async () => {
     show(demo());
-    fireEvent.click(within(card("ETH_USDT")).getByRole("button"));
+    expect(opened()).toEqual([]);
+    tap("ETH_USDT");
     expect(window.location.pathname + window.location.search).toBe(`${MARKET}?paire=ETH_USDT`);
-    expect(selected()).toContain("ETH/USDT");
-    fireEvent.click(screen.getByRole("button", { name: /Voir ETH en microstructure/ }));
+    expect(opened()).toEqual(["ETH_USDT"]);
+    fireEvent.click(screen.getByRole("link", { name: /Voir ETH en microstructure/ }));
     await waitFor(() => expect(window.location.pathname).toBe(`${MARKET}/microstructure/ETH_USDT`));
     act(() => window.history.back());
     await screen.findByTestId("scanner-radar");
-    expect(selected()).toContain("ETH/USDT");
-    fireEvent.click(screen.getByRole("link", { name: "Ouvrir SOL/USDT en microstructure" }));
-    await waitFor(() => expect(window.location.pathname).toBe(`${MARKET}/microstructure/SOL_USDT`));
-    act(() => window.history.back());
-    await screen.findByTestId("scanner-radar");
-    expect(selected()).toContain("SOL/USDT");
+    expect(opened()).toEqual(["ETH_USDT"]);
+    tap("SOL_USDT"); expect(opened()).toEqual(["SOL_USDT"]);
+    tap("SOL_USDT"); expect(opened()).toEqual([]);
   });
 
   it("rend la position de défilement au retour", async () => {
@@ -78,7 +76,8 @@ describe("Scanner Radar, démonstration", () => {
     show(demo());
     Object.defineProperty(window, "scrollY", { value: 240, configurable: true });
     fireEvent.scroll(window);
-    fireEvent.click(screen.getByRole("link", { name: "Ouvrir DOGE/USDT en microstructure" }));
+    tap("DOGE_USDT");
+    fireEvent.click(screen.getByRole("link", { name: /Voir DOGE en microstructure/ }));
     await screen.findByTestId("microstructure");
     expect(scrollTo).toHaveBeenLastCalledWith(0, 0);
     act(() => window.history.back());
@@ -88,21 +87,11 @@ describe("Scanner Radar, démonstration", () => {
     scrollTo.mockRestore();
   });
 
-  it("ne propose aucun bouton factice : durées et marché sans source sont désactivés avec leur motif", () => {
-    show(demo());
-    fireEvent.click(screen.getByRole("button", { name: "Durée de la fenêtre : 15 min" }));
-    for (const name of [/^5 min/, /^1 h/]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-      expect(screen.getByRole("button", { name })).toHaveTextContent("Médiane non calculée");
-    }
-    expect(screen.getByRole("link", { name: "Journal des événements" })).toHaveAttribute("href", "/paper-live/events");
-  });
-
   it("ne remplace jamais une source absente par la démo", () => {
     show(demoSources("missing"));
     expect(screen.getByText("Source simulée indisponible")).toBeInTheDocument();
     expect(screen.queryAllByTestId(/^radar-card-/)).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /en microstructure/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /en microstructure/ })).toBeNull();
   });
 });
 
@@ -114,22 +103,22 @@ describe("Scanner Radar, source pilotée", () => {
   };
   const reversed: RadarDoc = { ...RADAR_DEMO, rows: [...RADAR_DEMO.rows].reverse() };
 
-  it("suit l'identité de la paire quand le classement change, avec ou sans choix explicite", () => {
+  it("garde la ligne ouverte quand le classement change", () => {
     const { sources, push } = sourced({ kind: "loading" });
     show(sources);
     expect(screen.getByText("Lecture du classement…")).toBeInTheDocument();
     push({ kind: "ready", doc: RADAR_DEMO, asOf: END });
-    expect(selected()).toContain("SOL/USDT");
+    tap("SOL_USDT");
     push({ kind: "ready", doc: reversed, asOf: END });
     expect(order()[0]).toBe("DOGE_USDT");
-    expect(selected()).toContain("SOL/USDT");
+    expect(opened()).toEqual(["SOL_USDT"]);
   });
 
   it("garde la dernière lecture avec le motif de coupure, date un prix ancien, puis récupère", () => {
     const { sources, push } = sourced({ kind: "ready", doc: RADAR_DEMO, asOf: END + 4 * 60_000, interrupted: "dernière à 14:30" });
     show(sources);
     expect(screen.getByText("Lecture interrompue")).toBeInTheDocument();
-    expect(screen.getByText("dernière à 14:30")).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")[0]).toHaveTextContent("Lecture interrompue, dernière à 14:30 UTC.");
     expect(card("SOL_USDT")).toHaveTextContent("à 14:30");
     push({ kind: "ready", doc: RADAR_DEMO, asOf: END + 3 * 60_000 });
     expect(screen.queryByText("Lecture interrompue")).toBeNull();
@@ -139,7 +128,9 @@ describe("Scanner Radar, source pilotée", () => {
   it("affiche un tiret pour un prix ou une observation absents, jamais zéro", () => {
     const row = { ...RADAR_DEMO.rows[0], positions: "SOL_USDT", price: null, change_pct: null, observation: null, open: null, closes: Array(15).fill(null) };
     show(sourced({ kind: "ready", doc: { ...RADAR_DEMO, rows: [row] }, asOf: END }).sources);
-    expect(card("SOL_USDT").textContent).toBe("SOL/USDTUSDT—×4,8———");
+    tap("SOL_USDT");
+    expect(card("SOL_USDT").querySelector(".mk-rb-price")!.textContent).toBe("——");
+    expect(card("SOL_USDT").querySelector(".mk-rb-facts")!.textContent).toBe("—");
   });
 });
 
@@ -155,6 +146,8 @@ const served = (over: Record<string, unknown> = {}, count = 2) => {
 };
 const share = (venue: string, share_pct: number, rank: number | null) =>
   ({ venue, contract: "A", rank, multiple: rank && 3 + rank, volume_usdt: String(share_pct * 9000), usual_usdt: "50000", median_7d_usdt: "50000", share_pct });
+/** Mode d'emploi : méthode, états et nombres exacts. */
+const howTo = () => fireEvent.click(screen.getByRole("button", { name: "Comment lire le radar" }));
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 describe("Scanner Radar, lecture réelle", () => {
@@ -164,12 +157,14 @@ describe("Scanner Radar, lecture réelle", () => {
     await screen.findByTestId("radar-card-A0_USDT");
     expect(order()).toEqual(["A0_USDT", "A1_USDT"]);
     expect(card("A0_USDT")).toHaveTextContent("×9,0");
+    tap("A0_USDT");
     expect(card("A0_USDT").textContent).toContain(`Amplitude 0,62${S}%`);
     expect(screen.getByRole("button", { name: "Hors classement (1)" })).toHaveAttribute("aria-expanded", "false");
-    expect(card("A0_USDT")).toHaveTextContent(`Volume 15 min 900${S}k${S}USDT`.replaceAll(S, " "));
-    const period = screen.getByText("14:15–14:30 UTC");
-    expect(period.parentElement!.textContent).toBe(`2${S}classés · 3${S}lusClassement complet14:15–14:30 UTCpublié à 14:30Prix à jour2/2 récents`);
-    expect(period.compareDocumentPosition(card("A0_USDT")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // au-dessus des cartes
+    expect(card("A0_USDT")).toHaveTextContent(`Volume 15 min 900${S}000${S}USDT`.replaceAll(S, " ")); // valeur exacte, dans le détail
+    expect(document.querySelector(".mk-rb-head p")!.textContent).toBe(`14:15–14:30 UTC · 2${S}classés`);
+    expect(screen.queryByText("Classement complet")).toBeNull();
+    howTo();
+    expect(document.querySelector(".mk-fresh")!.textContent).toBe(`2${S}classés · 3${S}lusClassement complet14:15–14:30 UTCpublié à 14:30Prix à jour2/2 récents`);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/DÉMO|simulées/)).toBeNull();
   });
@@ -178,7 +173,7 @@ describe("Scanner Radar, lecture réelle", () => {
     const sources: MarketSources = { ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc: served({}, 30) as unknown as RadarDoc, asOf: END }) };
     show(sources);
     expect(order()).toHaveLength(20);
-    fireEvent.click(screen.getByRole("button", { name: "Afficher la suite des classés (10)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Afficher la suite (10)" }));
     expect(order()).toHaveLength(30);
     expect(screen.queryByRole("button", { name: /Afficher la suite/ })).toBeNull();
     cleanup();
@@ -194,20 +189,21 @@ describe("Scanner Radar, lecture réelle", () => {
 
   it("dit où chaque crypto s'échange, et classe un seul exchange avec ses rangs publiés", () => {
     live();
+    howTo(); tap("A0_USDT");
     const where = (symbol: string) => card(symbol).querySelector(".mk-where")!;
     expect(where("A0_USDT").textContent).toBe(`Surtout OKX 59${S}% · 3 exchanges`);
     expect(where("A0_USDT")).toHaveAttribute("title", `OKX 59${S}%, MEXC 40${S}%, HTX moins de 1${S}%`);
     venue("MEXC");
-    expect(window.location.search).toBe("?exchange=MEXC");
+    expect(window.location.search).toBe("?paire=A0_USDT&exchange=MEXC");
     expect(order()).toEqual(["A0_USDT"]); // A1 : volume habituel trop faible sur MEXC seul
     expect(card("A0_USDT")).toHaveTextContent("×4,0");
     expect(document.querySelector(".mk-fresh p")!.textContent).toBe(`0${S}classé · 3${S}lus`); // compte publié pour MEXC
     expect(where("A0_USDT").textContent).toBe(`40${S}% du volume des 3 exchanges · prix OKX`);
     expect(screen.queryByRole("button", { name: /Hors classement/ })).toBeNull();
     venue("Gate");
-    expect(screen.getByText("Aucun actif classé sur Gate.")).toBeInTheDocument();
+    expect(screen.getByText("Aucune crypto classée sur Gate.")).toBeInTheDocument();
     venue("Tous les exchanges");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?paire=A0_USDT");
     expect(order()).toEqual(["A0_USDT", "A1_USDT"]);
   });
 
@@ -230,8 +226,8 @@ describe("Scanner Radar, lecture réelle", () => {
   it("nomme les exchanges absents et ceux qui manquent à cette lecture", () => {
     const states = served().venues.map(item => item.venue === "KUCOIN" ? { ...item, listed: false, read: 0, contracts: 0 } : item.venue === "GATE" ? { ...item, read: 3 } : item);
     live({ venues: states });
-    expect(screen.getByRole("alert")).toHaveTextContent("Classement partiel Gate 3 contrats sur 5, KuCoin non lu.");
-    expect(screen.getByText("Classement partiel", { selector: ".mk-fresh-state" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Gate 3 contrats sur 5, KuCoin non lu. Des cryptos plus actives peuvent manquer.");
+    expect(screen.getByText("Classement partiel", { selector: ".mk-rb-state" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Marché observé/ }));
     for (const name of [/^Binance/, /^Bybit/]) expect(screen.getByRole("button", { name })).toBeDisabled();
   });
@@ -240,7 +236,8 @@ describe("Scanner Radar, lecture réelle", () => {
     const doc = served({ coverage: { contracts: 541, read: 300, ranked: 2, unclassified: 0 } }) as unknown as RadarDoc;
     show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc, asOf: END }) });
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Classement partiel 300 cryptos lues sur 541. Des actifs plus actifs peuvent manquer.");
+    expect(alert).toHaveTextContent("300 cryptos lues sur 541. Des cryptos plus actives peuvent manquer.");
+    howTo();
     expect(document.querySelector(".mk-fresh p")!.textContent).toBe(`2${S}classés · 300${S}lus`);
     expect(alert.compareDocumentPosition(card("A0_USDT")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -327,25 +324,11 @@ describe("Scanner Radar, lecture réelle", () => {
 describe("Scanner Radar, améliorations validées le 24/12", () => {
   const live = (doc: unknown, over: object = {}) => show({ ...demo(), demo: false, useRadar: () => ({ kind: "ready", doc: doc as RadarDoc, asOf: END, ...over }) });
 
-  it("montre le volume abrégé, sa valeur exacte à l'appui long, et un vrai zéro", () => {
+  it("montre le volume exact et un vrai zéro", () => {
     const doc = served();
     live({ ...doc, rows: doc.rows.map((r, i) => ({ ...r, volume_usdt: ["433512.1870", "0", null][i] })) });
-    const line = (symbol: string) => card(symbol).querySelector(".mk-volume")!;
-    const volume = (symbol = "A0_USDT") => line(symbol).querySelector("b")!.textContent;
-    expect(line("A0_USDT").querySelector(".mk-sr")!.textContent).toBe(`433${S}512,1870${S}USDT`);
-    expect(volume()).toBe(`434${S}k${S}USDT`);
-    vi.useFakeTimers();
-    try {
-      const button = card("A1_USDT").querySelector<HTMLElement>(".mk-card-main")!, first = card("A0_USDT").querySelector<HTMLElement>(".mk-card-main")!;
-      const hold = (target: HTMLElement, ms: number) => { fireEvent.pointerDown(target, { button: 0 }); act(() => { vi.advanceTimersByTime(ms); }); fireEvent.pointerUp(target); fireEvent.click(target); };
-      hold(first, LONG_PRESS_MS);
-      expect(volume()).toBe(`433${S}512,1870${S}USDT`);
-      expect(window.location.search).toBe(""); // l'appui long ne sélectionne pas
-      fireEvent.pointerDown(first, { button: 0 }); fireEvent.pointerCancel(first); act(() => { vi.advanceTimersByTime(LONG_PRESS_MS); }); // défilement
-      expect(volume()).toBe(`433${S}512,1870${S}USDT`);
-      hold(button, LONG_PRESS_MS - 1);
-      expect(window.location.search).toBe("?paire=A1_USDT");
-    } finally { vi.useRealTimers(); }
+    const volume = (symbol: string) => { tap(symbol); return card(symbol).querySelector(".mk-volume b")!.textContent; };
+    expect(volume("A0_USDT")).toBe(`433${S}512,1870${S}USDT`);
     expect(volume("A1_USDT")).toBe(`0${S}USDT`);
   });
 
@@ -377,14 +360,14 @@ describe("Scanner Radar, améliorations validées le 24/12", () => {
     expect(rankingFreshness(base({ doc: partial, late: true, interrupted: "dernière à 14:30" }))).toEqual({ label: "Lecture interrompue", detail: "dernière à 14:30", tone: "bad" });
   });
 
-  it("montre les deux états et les trois nombres au-dessus des cartes", () => {
+  it("montre les deux états et les trois nombres dans le mode d’emploi", () => {
     const { doc } = aged([...Array(52).fill(0), ...Array(4).fill(600_000), null, null, null]);
-    live(doc);
+    live(doc); howTo();
     expect([...document.querySelectorAll(".mk-fresh p")].map(p => p.textContent)).toEqual([`59${S}classés · 60${S}lus`, "Classement complet", "14:15–14:30 UTC",
       "publié à 14:30", `7${S}prix anciens ou absents`, "52/59 récents", `4${S}anciens (plus de 3 min) · 3${S}absents`]);
     cleanup();
-    live(served({ coverage: { contracts: 1, read: 1, ranked: 0, unclassified: 0 } }, 0));
-    expect(screen.getByText("Aucun actif classé")).toHaveAttribute("data-tone", "none");
+    live(served({ coverage: { contracts: 1, read: 1, ranked: 0, unclassified: 0 } }, 0)); howTo();
+    expect(screen.getByText("Aucun actif classé", { selector: ".mk-fresh-state" })).toHaveAttribute("data-tone", "none");
     expect(screen.queryByText(/récents/)).toBeNull();
     expect(screen.getByRole("button", { name: "Hors classement (1)" })).toBeInTheDocument();
   });

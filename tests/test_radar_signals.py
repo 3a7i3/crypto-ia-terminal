@@ -1,10 +1,15 @@
 """EX-MKT-14 : volume en plus, propagation, cycle de vie."""
 
+import json
+import random
 from decimal import Decimal
 
 import pytest
+from fastapi.testclient import TestClient
 
-from observability.scanner_radar import compute, signals
+from observability.operator_api import app as api_app
+from observability.operator_api import market_signals_reader as reader
+from observability.scanner_radar import collect, compute, signals, volumes
 from observability.scanner_radar.contract import HISTORY_WINDOWS, WINDOW_MS
 
 END = 2_000_000 * WINDOW_MS
@@ -19,15 +24,20 @@ def _book(tail: dict) -> dict:
     }
 
 
-def _asset(tail: dict, change=0.0) -> tuple[dict, dict]:
-    book = _book(tail)
+def _radar(book: dict, change=0.0) -> dict:
     parts = {
         (v, "A"): {"reason": None, "price": Decimal(1), "amounts": [Decimal(x) for x in e["A"]["amounts"]]} for v, e in book.items()
     }
     total, venues, _, reason = compute.add_up(parts)
     assert reason is None
-    row = {"symbol": "X_USDT", "status": "RANKED", "change_pct": change, "venues": venues, **total}
-    doc = signals.publication({"window": {"start_ms": END - WINDOW_MS, "end_ms": END}, "rows": [row]}, book)
+    ratio = float(Decimal(total["volume_usdt"]) / Decimal(total["usual_usdt"]))
+    row = {"symbol": "X_USDT", "status": "RANKED", "multiple": ratio, "change_pct": change, "venues": venues, **total}
+    return {"window": {"start_ms": END - WINDOW_MS, "end_ms": END}, "rows": [row]}
+
+
+def _asset(tail: dict) -> tuple[dict, dict]:
+    book = _book(tail)
+    doc = signals.validate(signals.publication(_radar(book), book))
     return doc["assets"]["X_USDT"], doc
 
 
@@ -53,8 +63,8 @@ def test_small_exchange_is_not_judged():
 
 
 def test_unknown_quarter_stays_unknown_and_start_is_not_claimed():
-    assert signals.multiple_at([Decimal(1)] * (SPAN - 1) + [None], 0) is None
-    episode = signals._episode([Decimal(1), None, Decimal(5), Decimal(5)], END)
+    assert signals.multiples([1.0] * (SPAN - 1) + [None])[-2:] == [1.0, None]
+    episode = signals._episode([1.0, None, 5.0, 5.0], END)
     assert episode["quarters"] == 2 and episode["since_known"] is False
 
 
@@ -63,11 +73,56 @@ def test_unknown_quarter_stays_unknown_and_start_is_not_claimed():
     [([3], "NEW"), ([3, 4], "RISING"), ([3, 3], "STEADY"), ([8, 4], "FADING"), ([8, 5], "STEADY"), ([20, 4, 5], "RISING")],
 )
 def test_phase(values, expected):
-    assert signals.phase([Decimal(v) for v in values]) == expected
+    assert signals.phase(values) == expected
 
 
 def test_other_window_is_refused():
     book = _book({"OKX": ("20000", ["100000"])})
-    row = {"symbol": "X_USDT", "status": "RANKED", "venues": [{"venue": "OKX", "contract": "A"}]}
+    row = {"symbol": "X_USDT", "status": "RANKED", "venues": [{"venue": "OKX", "contract": "A"}], "volume_usdt": "1", "usual_usdt": "1"}
     with pytest.raises(ValueError):
         signals.publication({"window": {"start_ms": END, "end_ms": END + WINDOW_MS}, "rows": [row]}, book)
+
+
+def test_the_sliding_week_gives_the_rule_of_the_ranking():
+    """Le dernier multiple recalculé est exactement celui du classement, et chaque semaine glissée celle relue entière."""
+    draw = random.Random(14)
+    amounts = [round(draw.lognormvariate(9, 1), 2) for _ in range(SPAN)]
+    usual, _ = compute.habit([Decimal(str(v)) for v in amounts])
+    assert signals.multiples(amounts)[-1] == pytest.approx(amounts[-1] / float(usual))
+    for back in (1, 40, 95):
+        assert signals.multiples(amounts)[-1 - back] == signals.multiples(amounts[:-back], 1)[-1]
+
+
+def test_published_once_per_ranking_and_served_as_is(tmp_path, monkeypatch):
+    book = _book({"OKX": ("20000", ["100000"])})
+    radar, store = _radar(book), tmp_path / "volumes.json"
+    monkeypatch.setattr(volumes, "load", lambda path: book)
+    assert signals.publish(tmp_path, radar, store, collect.write) is True
+    assert signals.publish(tmp_path, radar, store, collect.write) is False
+    changed = {**radar, "rows": [{**radar["rows"][0], "change_pct": 1.0}]}
+    assert signals.publish(tmp_path, changed, store, collect.write) is True
+
+    client, url = TestClient(api_app.app), "/api/operator/v1/market/signals"
+    monkeypatch.delenv(reader.PATH_ENV, raising=False)
+    assert client.get(url).json() == {"error_code": "SIGNALS_NOT_CONFIGURED"}
+    monkeypatch.setenv(reader.PATH_ENV, str(tmp_path / "contexte.json"))
+    now = [END]
+    monkeypatch.setattr(reader.time, "time_ns", lambda: now[0] * 1_000_000)
+    answer = client.get(url)
+    assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
+    assert answer.json() == json.loads((tmp_path / signals.NAME).read_bytes())
+    now[0] = END + reader.REFUSE_AFTER_MS + 1
+    assert client.get(url).json() == {"error_code": "SIGNALS_TOO_OLD"}
+    (tmp_path / signals.NAME).write_text("{}")
+    assert client.get(url).status_code == 503 and client.get(url).json() == {"error_code": "SIGNALS_INVALID"}
+    (tmp_path / signals.NAME).unlink()
+    assert client.get(url).json() == {"error_code": "SIGNALS_MISSING"}
+    assert client.post(url).status_code == 405
+
+
+@pytest.mark.parametrize("change", [{"rank_excess": 2}, {"spread": "MANY"}, {"history": []}, {"excess_usdt": "x"}, {"rank_recent": None}])
+def test_contract_refuses(change):
+    _, doc = _asset({"OKX": ("20000", ["100000"])})
+    doc["assets"]["X_USDT"] |= change
+    with pytest.raises(ValueError):
+        signals.validate(doc)

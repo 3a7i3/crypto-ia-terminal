@@ -10,7 +10,7 @@ export interface AssetSignal {
   episode: Episode | null; episodes_24h: number; history: (number | null)[];
 }
 export interface Signals {
-  schema: "market-signals/1"; window_end_ms: number; unusual: number; venue_usual_usdt: number;
+  schema: "market-signals/1"; window_end_ms: number; basis: string; unusual: number; venue_usual_usdt: number;
   market: { ranked: number; unusual: number; new: number; up: number; down: number; flat: number; unknown: number; volume_usdt: string; usual_usdt: string; multiple: number | null };
   assets: Record<string, AssetSignal>;
 }

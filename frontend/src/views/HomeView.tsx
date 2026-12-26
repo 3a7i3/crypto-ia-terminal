@@ -8,7 +8,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useChainHealth, type ChainLink, type LinkStatus } from "../lib/chainHealth";
 import { usePilote, type PiloteState } from "../lib/piloteClient";
-import { booksPath, DEFAULT_PAIR, MACHINE_PATH } from "../market/paths";
+import { booksPath, DEFAULT_PAIR } from "../market/paths";
 
 const dateUTC = (ms:number) => new Date(ms).toISOString().slice(0,10).split("-").reverse().join("/");
 const DAY = 86_400_000;
@@ -240,17 +240,10 @@ export function useMachine() {
   return { chain, pilote, now, links, s, overall, headline, controls };
 }
 
-/** Une ligne en tête du Radar : la machine va-t-elle bien ? Le détail est dans la vue Machine. */
+/** Une ligne en tête du Radar : la machine va-t-elle bien ? Le détail se déplie dessous. */
 export const LINE: Record<LinkStatus, string> = { OK: "Machine opérationnelle", LATE: "Machine : étape en retard", DOWN: "Machine : étape arrêtée", UNKNOWN: "Machine : état incomplet" };
-export const MachineLine: React.FC = () => {
-  const { overall, controls } = useMachine();
-  return <Link className="mk-machine" data-status={overall} data-testid="machine-line" to={MACHINE_PATH}>
-    <span role="status">{LINE[overall]}</span><small>{controls}</small></Link>;
-};
-
 const STATUS: Record<LinkStatus, string> = { OK: "à l'heure", LATE: "en retard", DOWN: "arrêté", UNKNOWN: "inconnu" };
 
-export const MachineView: React.FC = () => <MachineDetail machine={useMachine()} />;
 /** Le détail seul : l'appelant a déjà lu l'état, qui n'est donc demandé qu'une fois. */
 export const MachineDetail: React.FC<{ machine: ReturnType<typeof useMachine> }> = ({ machine }) => {
   const { chain, pilote, now, links, s, overall, headline, controls } = machine;

@@ -10,12 +10,10 @@ import { admittedMexcSpot, admittedKeys, mexcSpotAssets } from "../lib/scannerUn
 import { normalizeQuery, parseCoverage, withAssetSearch } from "../lib/scannerAssetSearch";
 import React, { useEffect, useState } from "react";
 import { MemoryRouter, Navigate, Route, Routes, useInRouterContext, useParams, useSearchParams } from "react-router-dom";
-import { MachineView } from "./HomeView";
 import { MARKET_BASE } from "../lib/moduleNavigation";
 import { Microstructure } from "../market/Microstructure";
-import { booksPath, DEFAULT_PAIR, derivativesPath, exchangesPath, footprintPath, microPath, validPair } from "../market/paths";
-import { RankHistory } from "../market/RankHistory";
-import { ScannerRadar } from "../market/ScannerRadar";
+import { booksPath, DEFAULT_PAIR, derivativesPath, exchangesPath, footprintPath, MACHINE_PATH, microPath, validPair } from "../market/paths";
+import { RadarBlock } from "../market/RadarBlock";
 import { Derivatives } from "../market/tape/Derivatives";
 import { Exchanges } from "../market/tape/Exchanges";
 import { Traders } from "../market/tape/Traders";
@@ -27,7 +25,7 @@ import "../market-navigation.css";
 // EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec Microstructure en
 // second onglet.
 // 2026-12-26 (décision Mathieu) : plus de page MEO séparée. Ses carnets sont une vue d'Exchanges, et l'Accueil
-// est devenu la vue Machine du Radar. Une seule vue est montée à la fois.
+// est devenu la ligne Machine du Radar. Classement, historique et machine tiennent dans un seul bloc, sans favoris. Une seule vue est montée à la fois.
 
 export type MarketProduct = "spot" | "spot-radar" | "signals-demo";
 // Scanner refonte (2026-11-23): Bulles Intraday is retired. An old bookmark
@@ -105,16 +103,15 @@ const Pair: React.FC<{ view: React.FC<{ symbol: string }>; path: (pair: string) 
 
 const MarketWorkspace: React.FC = () => <div className="market-workspace" data-testid="market-workspace">
   <Routes>
-    <Route index element={<Panel view="scanner"><ScannerRadar /></Panel>} />
+    <Route index element={<Panel view="scanner"><RadarBlock /></Panel>} />
     <Route path="microstructure/:symbol" element={<Panel view="microstructure"><Microstructure /></Panel>} />
     <Route path="microstructure" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
     {([["footprint", Footprint, footprintPath], ["derives", Derivatives, derivativesPath], ["exchanges", Exchanges, exchangesPath]] as const).flatMap(([name, view, path]) => [
       <Route key={name} path={`${name}/:symbol`} element={<Panel view={name}><Pair view={view} path={path} /></Panel>} />,
       <Route key={`${name}/`} path={name} element={<Navigate to={path(DEFAULT_PAIR)} replace />} />])}
     <Route path="traders" element={<Panel view="traders"><Traders /></Panel>} />
-    <Route path="historique" element={<Panel view="historique"><RankHistory /></Panel>} />
     <Route path="lmi/*" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
-    <Route path="machine" element={<Panel view="machine"><MachineView /></Panel>} />
+    <Route path="machine" element={<Navigate to={MACHINE_PATH} replace />} />
     {["meo/*", "venues/*", "flow/*"].map(path => <Route key={path} path={path} element={<Navigate to={booksPath(DEFAULT_PAIR)} replace />} />)}
     <Route path="*" element={<Navigate to={MARKET_BASE} replace />} />
   </Routes>

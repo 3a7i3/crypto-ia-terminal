@@ -43,14 +43,14 @@ describe("Module workspace routing", () => {
       method: "GET",
     });
   });
-  it("home reads three sources, shares canonical metadata and never requests burn-in", async () => {
+  it("home reads four sources, shares canonical metadata and never requests burn-in", async () => {
     render(<App />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.length).toBeGreaterThan(0);
-    // 2026-12-26: the home is the Radar: its ranking, the chain health and the Pilote state only.
-    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/market/scanner-radar"].includes(url))).toBe(true);
+    // 2026-12-26: the home is the Radar: its ranking and history, the chain health and the Pilote state only.
+    expect(urls.every((url) => ["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/market/scanner-radar", "/api/operator/v1/market/context"].includes(url))).toBe(true);
     expect(urls).not.toContain("/api/operator/v1/burn-in");
     expect(urls).not.toContain("/api/operator/v1/snapshot");
     expect(urls).not.toContain("/api/operator/v1/market");
@@ -58,13 +58,13 @@ describe("Module workspace routing", () => {
       "Capital disponible",
     );
   });
-  it("keeps three source owners when StrictMode repeats development mount effects", async () => {
+  it("keeps four source owners when StrictMode repeats development mount effects", async () => {
     const { StrictMode } = await import("react");
     render(<StrictMode><App /></StrictMode>);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const urls = fetchMock.mock.calls.map(call => String(call[0]));
-    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/market/scanner-radar"]));
+    expect(new Set(urls)).toEqual(new Set(["/api/operator/v1/chain-health", "/api/operator/v1/pilote/state", "/api/operator/v1/market/scanner-radar", "/api/operator/v1/market/context"]));
     for (const url of new Set(urls)) expect(urls.filter(u=>u===url).length).toBeLessThanOrEqual(2);
   });
 
@@ -87,7 +87,7 @@ describe("Module workspace routing", () => {
   // Preserved: obsolete routes redirect and never request burn-in.
   it.each([
     ["/paper-live", "/paper-live/market"],
-    ["/paper-live/overview", "/paper-live/market/machine"],
+    ["/paper-live/overview", "/paper-live/market"],
     ["/paper-live/burn-in", "/paper-live/portfolio"],
     ["/paper-live/scores", "/paper-live/system"],
   ])("redirects obsolete %s to %s", async (from, to) => {

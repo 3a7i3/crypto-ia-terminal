@@ -1,5 +1,5 @@
 import React from "react";
-import { multiple, plural, shortAmount, signedAmount, utcTime } from "./format";
+import { multiple, nativeDecimal, plural, shortAmount, signedAmount, utcTime } from "./format";
 import { VENUE_LABEL } from "./radarContract";
 import type { AssetSignal, Episode, Phase, Signals } from "./signals";
 
@@ -38,6 +38,7 @@ const History: React.FC<{ signal: AssetSignal; end: number; unusual: number }> =
 };
 
 export const SignalDetail: React.FC<{ signal: AssetSignal; signals: Signals }> = ({ signal, signals }) => <>
+  <p className="mk-rb-small">Volume en plus <b>{nativeDecimal(signal.excess_usdt)}{"\u00a0"}USDT</b></p>
   <History signal={signal} end={signals.window_end_ms} unusual={signals.unusual} />
   {signal.episodes_24h > 1 && <p className="mk-rb-small">{plural(signal.episodes_24h, "poussée", "poussées")} au-dessus de ×{signals.unusual} en 24 h.</p>}
   <p className="mk-rb-label">Par exchange</p>

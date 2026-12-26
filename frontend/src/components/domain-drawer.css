@@ -1,8 +1,10 @@
-/* Liste des domaines : un volet à droite, ouvert par le bouton du menu ou par un glissement du doigt. */
+/* Liste des domaines : un volet à gauche, ouvert par le bouton du menu ou par un glissement du doigt. */
 .domain-veil { position: fixed; inset: 0; z-index: 65; background: rgb(0 0 0 / 38%); }
-html .app-frame.operator-shell .app-sidebar.is-open { display: flex; position: fixed; z-index: 90; inset: 0 0 0 auto; justify-content: center; box-sizing: border-box; width: min(260px, 74vw); height: auto; padding: 14px;
-  border: 0; border-left: 1px solid var(--ui-line); border-radius: 18px 0 0 18px; overflow-y: auto; overscroll-behavior: contain; box-shadow: -14px 0 36px rgb(0 0 0 / 24%); animation: domain-in .18s ease-out; }
+html .app-frame.operator-shell .app-sidebar.is-open { display: flex; position: fixed; z-index: 90; inset: 0 auto 0 0; justify-content: flex-start; box-sizing: border-box; width: min(260px, 74vw); height: auto; padding: calc(14px + env(safe-area-inset-top, 0px)) 14px 14px;
+  border: 0; border-right: 1px solid var(--ui-line); border-radius: 0 18px 18px 0; overflow-y: auto; overscroll-behavior: contain; box-shadow: 14px 0 36px rgb(0 0 0 / 24%); animation: domain-in .18s ease-out; }
 html .app-frame.operator-shell .app-sidebar.is-open nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 html .app-frame.operator-shell .app-sidebar.is-open .module-link { min-height: 52px; font-size: 16px; }
-@keyframes domain-in { from { transform: translateX(100%); } to { transform: none; } }
+.app-sidebar .drawer-close { display: none; }
+html .app-frame.operator-shell .app-sidebar.is-open .drawer-close { display: grid; align-self: flex-end; margin-bottom: 8px; }
+@keyframes domain-in { from { transform: translateX(-100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { html .app-frame.operator-shell .app-sidebar.is-open { animation: none; } }

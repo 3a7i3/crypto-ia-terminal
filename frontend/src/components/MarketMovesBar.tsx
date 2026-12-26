@@ -1,4 +1,4 @@
-// Bandeau fixe tout en haut du domaine Marché : les gros mouvements de prix du dernier quart d'heure, tous exchanges lus
+// Bandeau fixe en bas du domaine Marché : les gros mouvements de prix du dernier quart d'heure, tous exchanges lus
 // par le Scanner Radar réunis (une ligne par crypto). Mêmes valeurs et même collecte que le Scanner : rien n'est recalculé.
 // Le bandeau ne défile que sur une lecture récente ; sinon il s'arrête et dit pourquoi, sans aucune valeur.
 import React, { useEffect, useState } from "react";
