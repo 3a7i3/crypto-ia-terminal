@@ -52,7 +52,7 @@ try {
       if (view === "meo") await page.getByRole("heading", { name: "MEO" }).waitFor();
       else {
         await page.waitForTimeout(150);
-        assert(await page.getByTestId("gap-bar").count() === 0, "the price-gap bar reads another source on the Market screen");
+        assert(await page.getByTestId("moves-bar").count() === 0, "the moves bar repeats the ranking on the Market screen");
         assert(await page.locator(".app-topbar").count() === 1 && await page.getByRole("button", { name: "Paramètres de l’application" }).count() === 1, "Market lost the application header or its settings");
         assert(await page.getByText("DÉMO", { exact: true }).count() === 0, "demo badge in production");
         assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");

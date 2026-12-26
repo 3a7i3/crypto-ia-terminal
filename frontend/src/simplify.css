@@ -199,6 +199,7 @@
 .gap-bar-chip { display: inline-flex; align-items: baseline; gap: .45rem; padding: 0 1.1rem; white-space: nowrap; font-size: .82rem;
   border-inline-end: 1px solid rgba(255,255,255,.14); }
 .gap-bar-chip.is-muted { color: var(--ui-muted); }
+.gap-bar-chip.is-message { white-space: normal; line-height: 1.25; border-inline-end: 0; padding: 0 .8rem; }
 .gap-bar-chip b { font: 700 .82rem ui-monospace, monospace; }
 .gap-bar-chip[data-tone="up"] b { color: var(--ui-up); }
 .gap-bar-chip[data-tone="down"] b { color: var(--ui-down); }

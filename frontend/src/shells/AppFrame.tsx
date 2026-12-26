@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
-import { GapTickerBar } from "../components/GapTickerBar";
 import { MarketClocks } from "../components/MarketClocks";
+import { MarketMovesBar } from "../components/MarketMovesBar";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
 import { HOME_PATH, MODULES } from "../lib/moduleNavigation";
@@ -28,8 +28,8 @@ export const AppFrame: React.FC = () => {
       (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
         pathname.endsWith("/decisions") || pathname.endsWith("/finance") || pathname.endsWith("/advisor-archive"))),
   );
-  // Scanner Radar et Microstructure : même cadre que les autres pages, avec leurs onglets. Ils ne lisent que leurs
-  // propres sources : le bandeau d'écarts Kraken / MEXC n'y est pas monté.
+  // Scanner Radar et Microstructure : même cadre que les autres pages, avec leurs onglets. Le classement y est
+  // déjà affiché : la bande des mouvements, qui en est tirée, n'y est pas montée.
   const market = isMarketScreen(pathname);
   return (
     <div
@@ -87,7 +87,7 @@ export const AppFrame: React.FC = () => {
       <main className="app-content" id="app-content" tabIndex={-1}>
         {market ? <MarketFrame><Outlet /></MarketFrame> : <Outlet />}
       </main>
-      {import.meta.env.MODE !== "test" && pathname !== HOME_PATH && !market && <GapTickerBar />}
+      {import.meta.env.MODE !== "test" && pathname !== HOME_PATH && !market && <MarketMovesBar />}
     </div>
   );
 };
