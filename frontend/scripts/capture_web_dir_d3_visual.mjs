@@ -42,10 +42,10 @@ try {
   assert(await home.locator('[data-status="OK"]').count()===0,"Absence fabricated a state on time");
   // Vite development runs React StrictMode mount effects twice. Production
   // runs once; the home reads only the chain health, the Pilote state and the MEO market state.
-  // /direction may mount the market moves bar before redirecting to Home. The coverage card reads perp-depth.
+  // The coverage card reads perp-depth. The market moves bar belongs to the Market domain only.
   const bootCounts=[...new Set(requests)].map(key=>[key,requests.filter(r=>r===key).length]);
-  assert(requests.includes("GET /api/operator/v1/meo/perp-depth") && bootCounts.every(([k,n])=>n>=1&&n<=(k.endsWith("/market/scanner-radar")?4:2)),"Home bounded boot fetches changed: "+JSON.stringify(requests));
-  assert(requests.every(r=>["GET /api/operator/v1/chain-health","GET /api/operator/v1/pilote/state","GET /api/operator/v1/market/scanner-radar","GET /api/operator/v1/meo/perp-depth"].includes(r)),"Home reads another owner's source: "+JSON.stringify(requests));
+  assert(requests.includes("GET /api/operator/v1/meo/perp-depth") && bootCounts.every(([,n])=>n>=1&&n<=2),"Home bounded boot fetches changed: "+JSON.stringify(requests));
+  assert(requests.every(r=>["GET /api/operator/v1/chain-health","GET /api/operator/v1/pilote/state","GET /api/operator/v1/meo/perp-depth"].includes(r)),"Home reads another owner's source: "+JSON.stringify(requests));
   assert(!/Capital disponible|Burn-in|\bPF\b|Win Rate/.test(await home.innerText()),"Home duplicated domain data");
   for(const [label,theme]of [["Sombre","dark"],["Clair","light"]]){
    await page.getByRole("button",{name:"Paramètres de l’application"}).click();await page.getByRole("radio",{name:label,exact:true}).check();

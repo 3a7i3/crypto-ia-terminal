@@ -10,16 +10,16 @@ const S = "\u00a0", M = "\u2212";
 const base = RADAR_DEMO.rows.find(row => row.status === "RANKED")!;
 const row = (name: string, change_pct: number | null, extra: Partial<RadarRow> = {}): RadarRow => ({ ...base, symbol: `${name}_USDT`, base: name, change_pct, ...extra });
 const doc: RadarDoc = { ...RADAR_DEMO, venues: RADAR_DEMO.venues.map(item => ({ ...item, listed: true, contracts: 2, read: 2 })), rows: [
-  row("AAA", 0.4, { lead: { venue: "OKX", contract: "AAA", per: 1 } }), row("BBB", -7.25, { lead: { venue: "GATE", contract: "BBB", per: 1 } }), row("CCC", 3), row("DDD", 0),
+  row("AAA", 1, { lead: { venue: "OKX", contract: "AAA", per: 1 } }), row("BBB", -7.25, { lead: { venue: "GATE", contract: "BBB", per: 1 } }), row("CCC", 3), row("DDD", -0.99),
   row("EEE", 50, { status: "EXCLUDED", reason: "BELOW_FLOOR", rank: null, lead: null })] };
 const ready = (extra: object = {}): RadarState => ({ kind: "ready", doc, asOf: doc.window.end_ms + 8 * 60_000, late: false, ...extra });
 const tree = (state: RadarState) => <MemoryRouter><MarketSourcesContext.Provider value={{ ...LIVE_SOURCES, useRadar: () => state }}><MarketMovesBar /></MarketSourcesContext.Provider></MemoryRouter>;
 const bar = () => screen.getByTestId("moves-bar");
-const moving = () => bar().querySelector(".gap-bar-track") !== null;
+const moving = () => bar().querySelector(".moves-track") !== null;
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("MarketMovesBar", () => {
-  it("classe les variations publiées par ampleur, hausses et baisses, sans les actifs hors classement", () => {
+  it("classe les variations publiées par ampleur, dès 1 % en hausse ou en baisse, sans les actifs hors classement", () => {
     expect(biggestMoves(doc.rows).map(item => item.base)).toEqual(["BBB", "CCC", "AAA"]);
     expect(biggestMoves(doc.rows, 1)).toHaveLength(1);
   });
@@ -28,7 +28,7 @@ describe("MarketMovesBar", () => {
     render(tree(ready()));
     const text = bar().textContent!;
     expect(text).toContain(`BBB${M}7,25${S}%Gate`);
-    expect(text).toContain(`AAA+0,40${S}%OKX`);
+    expect(text).toContain(`AAA+1,00${S}%OKX`);
     expect(text).toContain("Relevé il y a 8 min");
     expect(text).not.toMatch(/partiel|DDD|EEE|pb|plus cher/);
     expect(moving()).toBe(true);
@@ -49,6 +49,12 @@ describe("MarketMovesBar", () => {
     render(tree(state));
     expect(bar().textContent).toContain(message);
     expect(bar().textContent).not.toContain("%");
+    expect(moving()).toBe(false);
+  });
+
+  it("dit qu'il n'y a pas de gros mouvement, avec l'âge du relevé", () => {
+    render(tree(ready({ doc: { ...doc, rows: [row("DDD", -0.99)] } })));
+    expect(bar().textContent).toContain("Aucun mouvement de 1 % ou plus. Relevé il y a 8 min.");
     expect(moving()).toBe(false);
   });
 
