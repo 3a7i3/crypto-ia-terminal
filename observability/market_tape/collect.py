@@ -661,7 +661,8 @@ def main(argv=None) -> int:
             return 2
         tape = Tape(args.state, args.live, radar=args.radar)
         for name in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(name, lambda *_: tape.stop.set())
+            # Depuis un autre fil : un deuxième signal pendant ``set`` bloquerait l'arrêt sur son propre verrou.
+            signal.signal(name, lambda *_: threading.Thread(target=tape.stop.set).start())
         tape.run()
     return 0
 

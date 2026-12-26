@@ -69,9 +69,9 @@ export function bubblesOf(candles: CandleBlock | undefined, tape: MicroTape | un
 const zonesOf = (tape: MicroTape | undefined): ZoneBlock | undefined => tape && { minutes: 60, rows: tape.zones.rows.map(zone => ({
   low: zone.level * tape.zones.step, high: (zone.level + 1) * tape.zones.step, volume_usdt: zone.buy + zone.sell, side: zone.buy >= zone.sell ? "buy" : "sell" })) };
 
-/** Pourquoi cette crypto est lue, et depuis quand : avant, rien n'est connu. */
+/** Pourquoi cette crypto est lue, et depuis quand. */
 const FollowNote: React.FC<{ item: Followed }> = ({ item }) => <p className="mk-note mk-followed" role="note">
-  Suivie grâce au Radar : n° {item.rank} à {utcTime(item.seen_ms)} UTC · lue depuis {stamp(item.since_ms, Date.now())} UTC</p>;
+  Suivie grâce au Radar depuis {stamp(item.since_ms, Date.now())} UTC · n° {item.rank} à {utcTime(item.seen_ms)} UTC</p>;
 
 const LivePanels: React.FC<{ symbol: string; tape: TapeState<MicroTape>; scope: ReturnType<typeof useScope>; read: boolean }> = ({ symbol, tape, scope, read }) => <div className="mk-panels">
   {tape.kind === "ready" ? <><FlowPanel doc={tape.doc}><VenueChoice scope={scope} /></FlowPanel><ZonesPanel doc={tape.doc} /><RecentTrades scope={scope} /></>

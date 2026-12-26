@@ -303,7 +303,7 @@ describe("Cryptos suivies par le Radar", () => {
     rename("FOGO"); docs.assets = assets("AT", "FOGO");
     await open("microstructure/FOGO_USDT");
     expect(last("micro").get("symbol")).toBe("FOGO_USDT");
-    expect(text()).toContain("Suivie grâce au Radar : n° 2 à ");
+    expect(text()).toMatch(/Suivie grâce au Radar depuis \d\d:\d\d UTC · n° 2 à /);
     expect(screen.getByRole("region", { name: "Achats et ventes" })).toBeInTheDocument();
     clean();
   });
