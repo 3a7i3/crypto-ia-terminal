@@ -45,6 +45,8 @@ fresh /var/lib/cat-mdl-paper/pilote-state.json 90 "Pilote PAPER $(cat "$MARK/epo
 
 echo "Application"
 while read -r was r; do
+  # Inventaire des décisions d'octobre, volontairement laissé sur l'ancienne VM.
+  [[ $r != */storage ]] || { ok "route $r : non reprise, comme prévu"; continue; }
   now=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://127.0.0.1:8090$r")
   [[ $was != 200 || $now == 200 ]] || later "route $r : HTTP $now ici, 200 sur l'ancienne VM"
 done < "$MARK/routes"
