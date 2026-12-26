@@ -188,27 +188,10 @@
 .home, .home-card { --chart-line: var(--ui-blue); --chart-fill: rgba(125, 211, 252, .18); --bg-border: var(--ui-line); }
 .home-spark polyline { stroke-width: 1.5; }
 .app-content { padding-bottom: 64px; }
-.gap-bar { position: fixed; inset-inline: 0; bottom: 0; z-index: 40; display: flex; align-items: stretch; block-size: 46px;
-  background: var(--ui-surface); border-top: 1px solid var(--ui-line); color: var(--ui-ink); }
-.gap-bar-label { display: flex; align-items: center; padding: 0 .9rem; font: 700 .7rem ui-monospace, monospace; letter-spacing: .08em;
-  background: var(--ui-blue); color: var(--ui-surface) !important; text-decoration: none; white-space: nowrap; }
-.gap-bar-window { flex: 1; overflow: hidden; display: flex; align-items: center; }
-.gap-bar-track { display: flex; inline-size: max-content; animation: meo-ticker var(--ticker-s, 40s) linear infinite; }
-.gap-bar:hover .gap-bar-track { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) { .gap-bar-track { animation: none; } .gap-bar-window { overflow-x: auto; } }
-.gap-bar-chip { display: inline-flex; align-items: baseline; gap: .45rem; padding: 0 1.1rem; white-space: nowrap; font-size: .82rem;
-  border-inline-end: 1px solid rgba(255,255,255,.14); }
-.gap-bar-chip.is-muted { color: var(--ui-muted); }
-.gap-bar-chip b { font: 700 .82rem ui-monospace, monospace; }
-.gap-bar-chip[data-tone="up"] b { color: var(--ui-up); }
-.gap-bar-chip[data-tone="down"] b { color: var(--ui-down); }
-.gap-bar-chip em { font: normal .75rem ui-monospace, monospace; color: var(--ui-gold); }
-.gap-bar-chip small { color: var(--ui-muted); font-size: .7rem; }
 .home-stages { padding: .8rem 0; border-bottom: 1px solid rgba(255,255,255,.14); }
 .home-stages summary { cursor: pointer; color: var(--ui-muted); min-block-size: 44px; display: flex; align-items: center; }
 .home-stages .home-flow { margin-top: .6rem; }
 .home .home-spark-area { fill: rgba(125, 211, 252, .10); }
-html:has(.gap-bar) { scroll-padding-bottom: 60px; }
 
 /* 2026-12-09 lot 4d — fond de page clair ; les informations du domaine dans un seul cadre sombre (comme le Marché). */
 .app-frame:has(.home) .app-content { background: transparent; }
@@ -237,7 +220,6 @@ html:has(.gap-bar) { scroll-padding-bottom: 60px; }
 .home-keys td { font-family: ui-monospace, monospace; text-align: end; }
 .home-table tr[data-tone="up"] td:last-child { color: var(--ui-up); }
 .home-table tr[data-tone="down"] td:last-child { color: var(--ui-down); }
-.gap-bar { inset-inline: 0; left: 0; right: 0; inline-size: 100vw; bottom: 0; z-index: 1000; }
 
 /* 2026-12-09 lot 5 — Pilote dans un seul cadre sombre, chaîne du MDL, jauges, tableaux. */
 .pilote { background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: .6rem; padding: 1rem 1.2rem 1.2rem; color: var(--ui-ink);

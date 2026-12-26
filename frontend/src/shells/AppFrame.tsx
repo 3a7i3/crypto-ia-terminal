@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { AppIcon } from "../components/AppIcon";
-import { GapTickerBar } from "../components/GapTickerBar";
 import { MarketClocks } from "../components/MarketClocks";
+import { MarketMovesBar } from "../components/MarketMovesBar";
 import { AppearanceSettings } from "../components/AppearanceSettings";
 import { useDisplayLayout } from "../lib/useDisplayLayout";
 import { MODULES } from "../lib/moduleNavigation";
@@ -31,8 +31,7 @@ export const AppFrame: React.FC = () => {
       (m.to.endsWith("/portfolio") && (pathname.endsWith("/lifecycle") || pathname.endsWith("/order-history") ||
         pathname.endsWith("/decisions") || pathname.endsWith("/finance") || pathname.endsWith("/advisor-archive"))),
   );
-  // Marché : même cadre que les autres pages, avec ses onglets. Il ne lit que ses
-  // propres sources : le bandeau d'écarts Kraken / MEXC n'y est pas monté.
+  // Marché : même cadre que les autres pages, avec ses onglets et le bandeau des gros mouvements.
   const market = isMarketScreen(pathname);
   return (
     <div
@@ -47,6 +46,7 @@ export const AppFrame: React.FC = () => {
       <a className="app-skip" href="#app-content">
         Aller au contenu
       </a>
+      {import.meta.env.MODE !== "test" && market && <MarketMovesBar />}
       <header className="app-topbar">
         <button
           className="icon-button mobile-menu-toggle"
@@ -91,7 +91,6 @@ export const AppFrame: React.FC = () => {
       <main className="app-content" id="app-content" tabIndex={-1}>
         {market ? <MarketFrame><Outlet /></MarketFrame> : <Outlet />}
       </main>
-      {import.meta.env.MODE !== "test" && !market && <GapTickerBar />}
     </div>
   );
 };
