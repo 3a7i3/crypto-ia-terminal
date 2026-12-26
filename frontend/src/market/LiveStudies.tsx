@@ -1,0 +1,104 @@
+import React, { useLayoutEffect, useMemo, useRef } from "react";
+import type { CandleBlock, Interval } from "./microContract";
+import type { MicroTape, Source } from "./tape/contract";
+import { mountStudies } from "./studies/chart";
+
+type Input = {
+  symbol: string;
+  candles: CandleBlock;
+  interval: Interval;
+  venue: string;
+  source: Source;
+  flow?: MicroTape;
+  interrupted: boolean;
+  onInterval: (value: string) => void;
+  onSource: (value: string) => void;
+  onTrades: (at: number, step: number) => void;
+};
+
+const stepMinutes = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
+
+/** A candle and an execution window must describe the same UTC bucket. Never
+ * borrow another venue's OHLC for a single-venue view, even during reload. */
+export function studyInput({ interval, candles, flow, source, symbol, interrupted, venue }: Input) {
+  const step = stepMinutes[interval],
+    ms = step * 60000;
+  const tape =
+    flow?.symbol === symbol &&
+    flow.interval === interval &&
+    flow.source === source &&
+    flow.step_ms === ms &&
+    !flow.late &&
+    !interrupted
+      ? flow
+      : undefined;
+  const reference = source === "ALL" ? venue : source;
+  const native = reference === venue && candles.step_ms === ms;
+  const prices = new Map((native ? candles.rows : []).map((c) => [c.open_ms, c]));
+  const trades = new Map((tape?.bars ?? []).map((b) => [b.at, b]));
+  const stamps = [...new Set([...prices.keys(), ...trades.keys()])].sort((a, b) => a - b);
+  const end = stamps.at(-1);
+  if (end == null) return { bars: [], step, reference, source };
+  // Bound the time axis even when a provider has omitted a long interval.
+  const start = Math.max(stamps[0], end - 599 * ms);
+  const bars = [];
+  for (let t = start; t <= end; t += ms) {
+    const candle = prices.get(t),
+      row = trades.get(t);
+    const aligned = tape?.reference === reference ? row : undefined;
+    const gaps = row?.gaps ?? [];
+    const pending = candle?.closed === false;
+    const valid = !!row && !pending && !gaps.length && row.buy != null && row.sell != null;
+    const a = valid ? row.buy : null,
+      b = valid ? row.sell : null;
+    const big =
+      valid && row.big && row.big[0] >= t && row.big[0] < t + ms ? [row.big[1], row.big[2], row.big[3]] : null;
+    bars.push({
+      t,
+      o: candle?.open ?? aligned?.o ?? null,
+      h: candle?.high ?? aligned?.h ?? null,
+      l: candle?.low ?? aligned?.l ?? null,
+      c: candle?.close ?? aligned?.c ?? null,
+      a,
+      b,
+      v: a == null || b == null ? null : a + b,
+      d: a == null || b == null ? null : a - b,
+      n: valid ? row.count : null,
+      big,
+      gaps,
+      pending,
+      approx: !candle && !!tape && gaps.includes(tape.reference),
+      archive: !valid && !gaps.length,
+      hasTrades: !!row && !pending,
+    });
+  }
+  return { bars, step, reference, source };
+}
+
+export const LiveStudies: React.FC<Input> = (props) => {
+  const host = useRef<HTMLDivElement>(null);
+  const instance = useRef<ReturnType<typeof mountStudies> | null>(null);
+  const { candles, interval, flow, source, venue, symbol, interrupted } = props;
+  const data = useMemo(() => studyInput(props), [candles, interval, flow, source, venue, symbol, interrupted]);
+  useLayoutEffect(() => {
+    const node = host.current!;
+    const chart = mountStudies(node);
+    instance.current = chart;
+    return () => {
+      chart.dispose();
+      instance.current = null;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    instance.current?.update(data, props);
+  });
+  return (
+    <>
+      <div ref={host} className="mk-studies" data-testid="micro-v3" style={{ minWidth: 0 }} />
+      {interrupted || flow?.late ? (
+        <small role="status">Flux en retard ou interrompu · indicateurs de flux suspendus.</small>
+      ) : null}
+      {!data.bars.some((row) => row.c != null) && <small role="status">Prix indisponibles sur cette source.</small>}
+    </>
+  );
+};
