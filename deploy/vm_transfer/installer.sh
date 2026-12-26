@@ -176,6 +176,7 @@ depuis_github() {
   echo "CAT-MAIN-$s12-api" > "$meta/version"
   cp "$G/vm_transfer/routes-neuve" "$meta/routes"
   mapfile -t actives < "$meta/actives"
+  systemctl stop "${actives[@]}" 2> /dev/null || true
 }
 
 depuis_archive() {
@@ -264,7 +265,7 @@ echo PILOTE-PRET
 PILOTE
 chmod 0755 /usr/local/sbin/cat-transfert-pilote
 systemctl reset-failed cat-transfert-pilote.service 2> /dev/null || true
-systemctl is-active --quiet cat-transfert-pilote.service || systemd-run --quiet --unit=cat-transfert-pilote --property=Type=oneshot --no-block /usr/local/sbin/cat-transfert-pilote
+[[ $(systemctl is-active cat-transfert-pilote.service) =~ ^(active|activating)$ ]] || systemd-run --quiet --unit=cat-transfert-pilote --property=Type=oneshot --no-block /usr/local/sbin/cat-transfert-pilote
 printf '%s\n' "$epoch" > "$MARK/epoch"; date -u +%FT%TZ > "$MARK/installe"
 echo "MACHINE-INSTALLEE, époque $epoch. La fabrique de stratégies travaille environ 30 minutes avant le premier calcul PAPER."
 [[ -n $name ]] && echo "Nouvelle adresse de l'app : https://$name" || echo "Dernière étape, l'adresse de l'app : sudo bash installer.sh adresse"
