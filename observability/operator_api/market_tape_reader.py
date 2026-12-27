@@ -828,6 +828,7 @@ def _liquidation_marks(ask: Request, step: float) -> dict[int, str]:
 def orders(ask: Request) -> dict:
     """Carnet actuel par niveau de prix, une heure de relevés à la minute, et murs."""
     group, strength = int(ask.number("step", 1, 1, 100_000)), ask.number("strength", 5, 2, 50)
+    count = int(ask.number("levels", 0, 0, 40))  # prix montrés de chaque côté : le regroupement s'y adapte
     doc, found = _current_books(ask)
     if doc is None:
         raise TapeUnavailable("TAPE_ORDERS_MISSING")
@@ -839,6 +840,8 @@ def orders(ask: Request) -> dict:
     unit, held = doc["unit"], _orders(ask, "carnets") or {"minutes": [], "unit": doc["unit"]}
     minutes = held["minutes"] if held["unit"] == unit else []
     middle = views.middle([(row["bid"] + row["ask"]) / 2 for row in found.values()])
+    if count and middle is not None:
+        group = books.readable(found, middle, unit, count)
     bands = []
     for i, share in enumerate(books.BANDS_PCT):
         counted = [name for name, row in found.items() if row["bands"][i]]
@@ -1042,7 +1045,7 @@ VIEWS = {
     "derivatives": derivatives, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days",
-          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows")  # fmt: skip
+          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows", "levels")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 

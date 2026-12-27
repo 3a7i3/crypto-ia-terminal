@@ -18,6 +18,7 @@ KEPT = 40  # tranches gardées de chaque côté dans l'historique
 MINUTES = 60
 BANDS_PCT = (0.05, 0.1, 0.2, 0.5, 1.0)
 _EDGE = 1e-6
+STEPS = (1, 2, 5, 10, 20, 50, 100)  # regroupements proposés à l'écran
 
 
 def floor_of(price: float, unit: float) -> int:
@@ -98,6 +99,17 @@ def rows(books: dict[str, dict], group: int) -> list[list]:
         if lost < len(books):
             out.append([y, buy, sell, lost])
     return out
+
+
+def readable(books: dict[str, dict], middle: float, unit: float, count: int) -> int:
+    """Plus petit regroupement où chaque côté montre des ordres sur la majorité des ``count`` prix proches du milieu."""
+    for group in STEPS:
+        found, at = {row[0]: row for row in rows(books, group)}, math.floor(middle / (unit * group) + 1e-9)
+        buys = sum(found[y][1] > 0 for y in range(at - count + 1, at + 1) if y in found)
+        sells = sum(found[y][2] > 0 for y in range(at + 1, at + count + 1) if y in found)
+        if min(buys, sells) * 2 > count:
+            return group
+    return 1
 
 
 def depth(levels: list[list], middle: int) -> list[list]:

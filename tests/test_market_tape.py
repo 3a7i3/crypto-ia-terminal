@@ -773,6 +773,13 @@ def test_a_crossed_book_is_refused(bids, asks):
         orders.levels([], BTC)
 
 
+def test_a_thin_book_is_shown_with_a_wider_step():
+    sides = lambda gap: ([(1000.0 - gap * n, 5.0) for n in range(1, 40)], [(1000.0 + gap * n, 5.0) for n in range(1, 40)])  # noqa: E731
+    steps = [orders.readable({"HTX": orders.summary(*sides(gap), 1.0, HOUR)}, 1000.0, 1.0, 7) for gap in (1, 3, 12)]
+    assert steps == [1, 2, 10]
+    assert orders.readable({}, 1000.0, 1.0, 7) == 1
+
+
 def test_walls_and_their_presence():
     book = {"first": 90, "buy": [10, 10, 60, 10, 0], "sell": [0] * 5, "bid": 94.0, "ask": 95.0}
     past = {"first": 90, "buy": [10, 10, 60, 10, 0], "sell": [0] * 5}
