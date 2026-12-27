@@ -38,6 +38,7 @@ ACTIVITY_BARS = 20
 RECENT = 300  # dernières exécutions, tous exchanges réunis
 SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
+LONE_JUMP, LONE_RETURN = 0.10, 0.02  # un relevé seul à plus de 10 % de ses deux voisins, eux-mêmes à moins de 2 %
 MAP_ROWS = 64
 USUAL_DAYS_MS = 24 * 60 * MINUTE_MS  # historique minimal pour dire ce qui est habituel
 QUIET_PCT = 0.1  # seuil de repli, en %, tant que l'historique est trop court
@@ -537,7 +538,31 @@ def _derivatives(ask: Request) -> dict:
         raise
     if doc.get("schema") != "market-tape-derivatives/1" or doc.get("symbol") != ask.symbol:
         raise TapeUnavailable("TAPE_INVALID")
-    return doc
+    return {**doc, "samples": _without_lone_values(doc["samples"])}
+
+
+def _without_lone_values(samples: list) -> list:
+    """Quantité aberrante d'un seul relevé : inconnue à cet instant. Le fichier garde la valeur publiée.
+
+    HTX a ainsi répondu une fois 1 305 BTC entre deux relevés à 1 654 et 1 659 ; son historique officiel disait 1 656.
+    """
+
+    def quantity(row: dict, name: str) -> float | None:
+        price, usdt = row.get(name, (None, None))[:2]
+        return usdt / price if price and usdt is not None else None
+
+    kept = list(samples)
+    for k in range(1, len(samples) - 1):
+        before, (at, row), after = kept[k - 1], samples[k], samples[k + 1]
+        if after[0] - before[0] > 2 * SAMPLE_TOLERANCE_MS:
+            continue
+        for name in row:
+            old, value, new = (quantity(item, name) for item in (before[1], row, after[1]))
+            if not old or value is None or not new or abs(new / old - 1) > LONE_RETURN:
+                continue
+            if min(abs(value / old - 1), abs(value / new - 1)) > LONE_JUMP:
+                kept[k] = [at, {**kept[k][1], name: [row[name][0], None, *row[name][2:]]}]
+    return kept
 
 
 def _held_series(doc: dict, sources, instants: list[int]) -> dict:

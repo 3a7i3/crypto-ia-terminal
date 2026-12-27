@@ -268,6 +268,17 @@ def test_books_stay_on_disk_one_line_per_minute(folders, monkeypatch):
     assert not list(path.parent.iterdir())
 
 
+def test_a_lone_absurd_open_interest_is_unknown_and_a_real_move_is_kept():
+    five = 5 * MIN
+    rows = [[HOUR + k * five, {"HTX": [100.0, held * 100.0, 0.01], "OKX": [100.0, 5e5, None]}] for k, held in enumerate((1654, 1305, 1659, 1300, 1301))]
+    cleaned = reader._without_lone_values(rows)
+    assert [row[1]["HTX"][1] for row in cleaned] == [165400.0, None, 165900.0, 130000.0, 130100.0]
+    assert cleaned[1][1]["HTX"][::2] == [100.0, 0.01] and cleaned[1][1]["OKX"] == rows[1][1]["OKX"]
+    assert rows[1][1]["HTX"][1] == 130500.0  # le relevé d'origine n'est pas modifié
+    assert reader._held_series({"samples": cleaned}, ["HTX"], [rows[1][0]])["usdt"] == [None]
+    assert reader._without_lone_values(rows[:2]) == rows[:2]  # sans relevé suivant, rien ne prouve l'erreur
+
+
 def test_samples_hold_only_values_read_in_their_slot(folders, monkeypatch):
     monkeypatch.setattr(collect, "now_ms", lambda: HOUR)
     tape = collect.Tape(*folders, assets=("BTC",))
