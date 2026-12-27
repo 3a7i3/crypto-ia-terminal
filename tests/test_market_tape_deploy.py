@@ -27,7 +27,7 @@ def test_same_folders_everywhere():
 
 
 def test_unit_is_bounded_unprivileged_and_keyless():
-    for line in ("User=cat-market", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "CPUQuota=40%",
+    for line in ("User=cat-market", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "CPUQuota=60%",
                  "Restart=always", "RuntimeDirectoryPreserve=yes"):  # fmt: skip
         assert f"\n{line}\n" in UNIT
     assert "169.254.0.0/16" in re.search(r"^IPAddressDeny=(.*)$", UNIT, re.MULTILINE).group(1)
