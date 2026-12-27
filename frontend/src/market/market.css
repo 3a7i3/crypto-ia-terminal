@@ -358,7 +358,7 @@
 .mk-frame .in-dom :is([data-side="sell"] th, [data-side="sell"] > th, [data-way="down"]) { color: var(--mk-down); }
 .mk-frame .in-dom tbody[data-side] td:last-child { color: var(--mk-soft); }
 .mk-frame .in-dom tr[data-wall] { outline: 1px solid var(--mk-amber); outline-offset: -1px; }
-.mk-frame .in-dom .in-gap > * { height: 38px; border-block: 1px solid var(--mk-line); color: var(--mk-soft); }
+.mk-frame .in-dom .in-gap > * { height: 38px; font-size: 13px; border-block: 1px solid var(--mk-line); color: var(--mk-soft); }
 .mk-frame .in-dom .in-gap td:not(:last-child) { overflow: visible; }
 .mk-frame .in-gap button { width: 36px; height: 34px; border-radius: 7px; text-align: center; font-size: 19px; color: var(--mk-accent); }
 .mk-frame .in-gap button:disabled { opacity: .3; }

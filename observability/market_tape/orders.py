@@ -102,14 +102,20 @@ def rows(books: dict[str, dict], group: int) -> list[list]:
 
 
 def readable(books: dict[str, dict], middle: float, unit: float, count: int) -> int:
-    """Plus petit regroupement où chaque côté montre des ordres sur la majorité des ``count`` prix proches du milieu."""
+    """Plus petit regroupement où chaque côté montre des ordres sur la majorité des ``count`` prix proches du milieu.
+
+    Carnet trop vide pour cela : le regroupement qui montre le plus de prix occupés, le plus fin à égalité.
+    """
+    best, most = 1, -1
     for group in STEPS:
         found, at = {row[0]: row for row in rows(books, group)}, math.floor(middle / (unit * group) + 1e-9)
         buys = sum(found[y][1] > 0 for y in range(at - count + 1, at + 1) if y in found)
         sells = sum(found[y][2] > 0 for y in range(at + 1, at + count + 1) if y in found)
         if min(buys, sells) * 2 > count:
             return group
-    return 1
+        if buys + sells > most:
+            best, most = group, buys + sells
+    return best
 
 
 def depth(levels: list[list], middle: int) -> list[list]:
