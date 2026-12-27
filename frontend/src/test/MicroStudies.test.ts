@@ -27,6 +27,26 @@ describe("Microstructure V3", () => {
     expect(bars[1].c).toBeNull();
     expect(bars[3].pending).toBe(true);
   });
+  it("montre ce qui a été lu d’une bougie trouée, sans l’ajouter aux indicateurs", () => {
+    const p = input();
+    p.flow.bars[1].gaps = ["HYPERLIQUID", "KRAKEN"];
+    p.candles.rows.pop();
+    p.flow.bars.pop();
+    const data = studyInput(p);
+    expect(data.bars.map(b => b.partial)).toEqual([null, null, { a: 70, v: 100, d: 40 }]);
+    expect([data.bars[2].v, data.bars[2].d]).toEqual([null, null]);
+    const host = document.createElement("div"), graph = mountStudies(host), root = host.shadowRoot!;
+    graph.update(data, p);
+    const read = (id: string) => root.getElementById(id)!.textContent;
+    expect(read("metrics")).toContain("Volume≥ 100");
+    expect(read("metrics")).toContain("Delta lu40");
+    expect(read("bias")).toContain("Flux incomplet · Hyperliquid, Kraken");
+    expect(read("status")).toBe("Flux partiel");
+    expect(root.querySelectorAll('#base rect[opacity="0.42"]')).toHaveLength(2);
+    expect(root.querySelectorAll('#base rect[opacity="0.82"]')).toHaveLength(2);
+    expect([...root.querySelectorAll("#venue option")].map(o => o.textContent)).toEqual(["Tous les exchanges", "MEXC", "OKX", "Bitget", "Gate", "KuCoin", "HTX", "Hyperliquid", "Coinbase", "Kraken"]);
+    graph.dispose();
+  });
   it("refuse les réponses incompatibles, périmées ou interrompues", () => {
     const p = input();
     for (const extra of [{ symbol: "BTC_USDT" }, { interval: "5m" }, { source: "HTX" }, { late: true }]) {

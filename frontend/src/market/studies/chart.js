@@ -1,4 +1,6 @@
 // CAT Microstructure. Isolated presentation layer. No network, storage or order access.
+import { VENUE_LABEL, VENUES } from "../tape/venues";
+
 const layout = `<style>
 :host{display:block;color-scheme:light;--bg:#edf1f5;--ink:#090b13;--mut:#535e70;--card:#fff;--soft:#f2f4f8;--line:#dce1ea;--up:#007654;--down:#bd2044;--blue:#1557ce;--gold:#865100;--sel:#e3efff;--plot:#090b13}
 :host(.dark){color-scheme:dark;--bg:#000;--ink:#f5f6fb;--mut:#a6aab6;--card:#121214;--soft:#202024;--line:#303036;--up:#32d59c;--down:#ff647f;--blue:#76abff;--gold:#ffc263;--sel:#17294a;--plot:#fff}
@@ -24,7 +26,6 @@ export function mountStudies(host) {
   root.innerHTML = layout;
   let callbacks, previous;
   const $ = (id) => root.getElementById(id),
-    keys = ["MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX"],
     steps = [1, 5, 15, 60],
     DAY = 86400000,
     fmt = (x, n = 2) =>
@@ -281,7 +282,8 @@ export function mountStudies(host) {
       ceiling = good.length ? max(good.map((r) => r.h)) : 1,
       span = ceiling - floor || 1;
     const line = (id, a, col, style = "", label = "") => over.push({ id, a, col, style, label }),
-      panel = (id, lines, base = [], kind = "line", hist = null) => panels.push({ id, lines, base, kind, hist }),
+      panel = (id, lines, base = [], kind = "line", hist = null, part = null) =>
+        panels.push({ id, lines, base, kind, hist, part }),
       mark = (id, i, y, label, col, extra) => marks.push({ id, i, y, label, col, extra }),
       zone = (id, i, j, y, z, col) => zones.push({ id, i, j, y, z, col }),
       band = (id, a, b, k, col) => {
@@ -575,8 +577,8 @@ export function mountStudies(host) {
           label,
         );
     }
-    if (on("vol")) panel("vol", [[rolling(V, 20), gold]], [0], "vol", V);
-    if (on("delta")) panel("delta", [], [0], "bar", D);
+    if (on("vol")) panel("vol", [[rolling(V, 20), gold]], [0], "vol", V, bars.map((r) => r.partial?.v));
+    if (on("delta")) panel("delta", [], [0], "bar", D, bars.map((r) => r.partial?.d));
     if (on("cvd")) panel("cvd", [[acc(D), cyan]], [0]);
     if (on("obv")) panel("obv", [[acc(zip((x, y) => Math.sign(x) * y, R, V)), blue]], [0]);
     if (on("cmf"))
@@ -944,7 +946,7 @@ export function mountStudies(host) {
     panels.forEach((p, j) => {
       let top = ph + j * sub,
         bottom = top + sub - 6;
-      let vals = [...p.lines.map((l) => l[0]), p.hist || []].flatMap((a) => a.slice(from, to)).filter(ok),
+      let vals = [...p.lines.map((l) => l[0]), p.hist || [], p.part || []].flatMap((a) => a.slice(from, to)).filter(ok),
         all = vals.concat(p.base);
       let a = all.length ? min(all) : 0,
         b = all.length ? max(all) : 1;
@@ -963,12 +965,13 @@ export function mountStudies(host) {
       let lab = (x) => (Math.abs(x) < 1 && x !== 0 ? fmt(x, Math.min(dec + 1, 7)) : abbr(x));
       s += txt(w - 4, top + 26, lab(b), mut, "end") + txt(w - 4, bottom, lab(a), mut, "end");
       for (let i = from; i < to; i++) {
-        let v = p.hist?.[i],
+        let whole = ok(p.hist?.[i]),
+          v = whole ? p.hist[i] : p.part?.[i],
           x = X(i),
           r = bars[i];
         if (ok(v) && v) {
           let c = p.kind === "vol" ? (r.c >= r.o ? up : down) : p.kind === "count" ? "#5285ed" : v > 0 ? up : down;
-          s += rect(x - bw / 2, Math.min(Z(v), Z(0)), bw, Math.abs(Z(v) - Z(0)), c, 0.82);
+          s += rect(x - bw / 2, Math.min(Z(v), Z(0)), bw, Math.abs(Z(v) - Z(0)), c, whole ? 0.82 : 0.42);
         }
         if (p.id === "ttm" && summary.squeeze[i]) s += dot(x, Z(0), 1.8, amber);
       }
@@ -1050,6 +1053,8 @@ export function mountStudies(host) {
         value = vals
           .map((v) => (ok(v) && v !== 0 && Math.abs(v) < 1 ? fmt(v, Math.min(dec + 1, 7)) : abbr(v)))
           .join("  ");
+      if (!ok(p.hist?.[i]) && ok(p.part?.[i]))
+        value = p.id === "vol" ? "≥ " + abbr(p.part[i]) : abbr(p.part[i]) + " lu";
       s += txt(w - 5, top + 14, value, ink, "end");
     });
     $("overlay").innerHTML = svg(w, height, s);
@@ -1073,14 +1078,18 @@ export function mountStudies(host) {
             ? "Flux agrégé"
             : src;
     $("status").className = r.archive || r.gaps.length ? "gold" : "note";
-    let share = r.v ? (100 * r.a) / r.v : null;
+    // Un volume troué est un minimum ; un delta troué n'est que celui des transactions lues.
+    const part = r.partial,
+      flow = part ?? r;
+    let share = flow.v ? (100 * flow.a) / flow.v : null;
     $("metrics").innerHTML = [
-      ["Volume", abbr(r.v)],
-      ["Delta", abbr(r.d), tone(r.d)],
-      ["Delta norm.", share == null ? "—" : sign(share * 2 - 100, 1) + " %", tone(r.d)],
+      ["Volume", (part ? "≥ " : "") + abbr(flow.v)],
+      [part ? "Delta lu" : "Delta", abbr(flow.d), tone(flow.d)],
+      [part ? "Delta norm. lu" : "Delta norm.", share == null ? "—" : sign(share * 2 - 100, 1) + " %", tone(flow.d)],
     ]
       .map(([n, v, c]) => "<div><small>" + n + '</small><b class="' + (c || "") + '">' + v + "</b></div>")
       .join("");
+    const late = "Flux incomplet · " + r.gaps.map((k) => VENUE_LABEL[k] ?? k).join(", ");
     $("bias").innerHTML =
       share == null
         ? r.pending
@@ -1088,7 +1097,7 @@ export function mountStudies(host) {
           : r.archive
             ? "Flux indisponible sur cet intervalle."
             : r.gaps.length
-              ? "Flux incomplet · " + r.gaps.map((k) => (keys.includes(k) ? k : "?")).join(", ")
+              ? late
               : "Aucun volume observé."
         : '<div class="row"><span class="up">Achats ' +
           fmt(share, 1) +
@@ -1096,9 +1105,10 @@ export function mountStudies(host) {
           fmt(100 - share, 1) +
           ' %</span></div><div class="pct"><span style="width:' +
           share +
-          '%"></span></div>';
+          '%"></span></div>' +
+          (part ? "<small>" + late + "</small>" : "");
     let note = [];
-    if (bars.slice(from, to).some((b) => b.gaps.length)) note.push("Trait doré = flux incomplet");
+    if (bars.slice(from, to).some((b) => b.gaps.length)) note.push("Trait doré et barres pâles = lecture incomplète");
     if (active.has("cvd")) note.push("CVD réinitialisé après un trou");
     if (active.has("vp") || active.has("zones") || active.has("vwap"))
       note.push("Profil / VWAP estimés sur les flux couverts");
@@ -1202,7 +1212,7 @@ export function mountStudies(host) {
     render();
   }
   $("venue").innerHTML =
-    '<option value="ALL">Tous les exchanges</option>' + keys.map((k) => "<option>" + k + "</option>").join("");
+    '<option value="ALL">Tous les exchanges</option>' + VENUES.map((k) => '<option value="' + k + '">' + VENUE_LABEL[k] + "</option>").join("");
   $("presets").innerHTML = templates.map(([n], i) => '<button data-preset="' + i + '">' + n + "</button>").join("");
   $("venue").onchange = (e) => {
     callbacks.onSource(e.target.value);
