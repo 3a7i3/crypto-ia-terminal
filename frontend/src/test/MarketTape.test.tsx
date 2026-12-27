@@ -221,40 +221,67 @@ describe("Instruments du footprint", () => {
   });
 });
 describe("Dérivés et exchanges", () => {
-  const show = () => fireEvent.click(screen.getByRole("button", { name: /^Affichage/ }));
-  it("tient en un bloc, et chaque ajout reste dedans", async () => {
+  const fact = (name: string) => screen.getByRole("region", { name }).textContent!.replace(/\s/g, " ");
+  const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+  it("tient en un graphique, une colonne à côté et une explication repliée", async () => {
     await open("derives/LINK_USDT?vue=liquidations"); // ancienne adresse
-    expect(document.querySelectorAll("[data-testid=derivatives] > *")).toHaveLength(2); // le choix de la crypto, puis le bloc
     expect(screen.queryByRole("navigation", { name: "Vues des dérivés" })).toBeNull();
-    expect(text()).toContain("Un dérivé est un pari à crédit"); clean(); show();
-    for (const name of ["Comprendre", "Par exchange", "Total des paris", "Carte estimée", "Plus grosses sorties", "Coût passé"]) { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); clean(); }
-    expect(document.querySelectorAll("[data-testid=derivatives] > *")).toHaveLength(2);
-    expect(text()).not.toContain("Un dérivé est un pari à crédit");
-    expect(text()).toContain("Estimation, pas une mesure.");
-    fireEvent.click(screen.getByRole("button", { name: "×25" }));
-    await waitFor(() => expect(last("derivatives").get("leverage")).toBe("25"));
+    expect(screen.getAllByRole("group", { name: /^Graphique/ })).toHaveLength(1); expect(document.querySelector("details")!.open).toBe(false);
+    for (const name of ["Transactions", "Exchanges"]) { await press(name); clean(); }
+    expect(screen.queryByRole("region", { name: "Carnet DOM" })).toBeNull(); // un seul panneau à la fois
+    const read = screen.getByRole("region", { name: "Exchanges lus" }).textContent!;
+    expect(read).toContain("Binance" + "refuse notre serveur (États-Unis)"); expect(read).toContain("MEXC");
+  });
+  it("pose la bookmap et les leviers sur le graphique, au choix", async () => {
+    await open("derives/LINK_USDT");
+    const canvas = () => document.querySelectorAll(".mk-chart canvas").length, count = () => screen.getByRole("button", { name: /^Indicateurs/ }).textContent;
+    expect([canvas(), count()]).toEqual([1, "fx3"]); expect(screen.queryByTestId("leviers")).toBeNull();
+    await press("Bookmap"); expect([canvas(), count()]).toEqual([0, "fx2"]);
+    await press("Leviers"); expect(count()).toBe("fx4");
+    const levers = screen.getByTestId("leviers"), said = levers.textContent!.replace(/\s/g, " ");
+    expect(said).toContain("×50 shorts"); expect(said).toContain("250 k $ de longs, 3 adresses, levier moyen ×18,2");
+    expect(said).toContain("↓ ×10"); // trop loin pour l'échelle : nommé, pas dessiné
+    expect(levers.querySelectorAll(".mk-dv-zone")).toHaveLength(2); clean();
+  });
+  it("lit le carnet réuni au prix pointé, et ne donne pas zéro pour un prix que personne ne publie", async () => {
+    for (const column of docs.bookmap.columns) if (column) column[4] = column[4].map((held: number, i: number) => (column[1] + i) * docs.bookmap.price_step > 8.03 ? 0 : held);
+    await open("derives/LINK_USDT");
+    const box = screen.getByRole("group", { name: /^Graphique/ }), at = (clientY: number) => { fireEvent.pointerMove(box, { clientX: 285, clientY, pointerType: "mouse" }); return screen.getByTestId("bougie-derives").textContent!.replace(/\s/g, " "); };
+    const found = Array.from({ length: 34 }, (_, i) => at(5 + i * 10));
+    expect(found.some(line => /Carnet à [\d,]+ : achats [\d,]+ k? ?\$ \(6 exchanges\)/.test(line))).toBe(true);
+    expect(found.some(line => /non publié/.test(line))).toBe(true); clean();
+  });
+  it("change le petit graphique : paris, coût, CVD, sorties", async () => {
+    await open("derives/LINK_USDT");
+    const read = () => screen.getByTestId("bougie-derives").textContent!.replace(/\s/g, " ");
+    await press("Coût"); expect(read()).toContain("Coût +1,00 $/jour (KuCoin −0,50, Hyperliquid +3,00)");
+    await press("CVD"); expect(read()).toMatch(/Delta .*CVD/); await press("Sorties"); expect(read()).toMatch(/Sorties : longs .*, shorts/); clean();
+  });
+  it("dit que la bookmap manque, sans perdre le graphique", async () => {
+    status.bookmap = [503, "TAPE_ORDERS_MISSING"];
+    await open("derives/LINK_USDT");
+    expect(text()).toContain("Bookmap indisponible"); expect(screen.getByRole("group", { name: /^Graphique/ })).toBeInTheDocument(); clean();
   });
   it("ne conclut rien sans relevé, et n'affiche pas zéro à la place", async () => {
-    Object.assign(docs.derivatives, { reading: null }); docs.derivatives.oi.window_pct = null; docs.derivatives.oi.changes_pct["24"] = null; docs.derivatives.oi.usdt = null;
-    await open("derives/LINK_USDT");
+    Object.assign(docs.derivatives, { reading: null, levers: null }); docs.derivatives.oi.window_pct = null; docs.derivatives.oi.changes_pct["24"] = null; docs.derivatives.oi.usdt = null;
+    await open("derives/LINK_USDT"); await press("Leviers");
     expect(text()).toContain("Pas encore assez de relevés pour conclure");
-    expect(screen.getByRole("region", { name: "Combien d’argent est en jeu ?" })).toHaveTextContent("Pas encore lu");
-    expect(document.querySelector(".mk-deriv-ways")).toBeNull(); clean();
+    expect(fact("Paris ouverts")).toContain("Pas encore lu"); clean();
   });
   it.each([[-1, 1, "Des paris se ferment pendant que le prix monte"], [0, 0, "Tout est calme"], [1, -1, "De nouveaux paris arrivent et le prix baisse"]])("dit la lecture du serveur : paris %i, prix %i", async (oi, price, said) => {
-    docs.derivatives.reading = { oi, price }; docs.derivatives.oi.window_pct = oi || 0.01; docs.derivatives.price_change_pct = price || 0.01;
+    docs.derivatives.reading = { oi, price };
     await open("derives/LINK_USDT");
-    expect(screen.getByRole("heading", { name: said })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: new RegExp(`^${said}`) })).toBeInTheDocument();
   });
   it("traduit le coût en dollars par jour, dans le bon sens", async () => {
     Object.assign(docs.derivatives.funding, { per_day_pct: -0.03, level: "usual" });
     await open("derives/LINK_USDT");
-    expect(screen.getByRole("region", { name: "Qui paie pour garder son pari ?" })).toHaveTextContent(/Les shorts paient les longs.*3,00 \$ par jour pour un pari de 10 000 \$ : habituel/);
+    expect(fact("Coût")).toBe("Coût3,00 $/jourles shorts paient, habituel");
   });
   it("dit qui ne publie pas ses sorties de force", async () => {
     Object.assign(docs.derivatives.liquidations, { venues: [], long: 0, short: 0, largest: [] });
     await open("derives/LINK_USDT");
-    expect(screen.getByRole("region", { name: "Qui a été sorti de force ?" })).toHaveTextContent("Non publié"); clean();
+    expect(fact("Sorties de force")).toContain("Non publié"); clean();
   });
   /** Passé public avant la période lue : `count` bougies, OKX et Gate seulement. */
   const withPast = (count: number) => {
@@ -276,7 +303,7 @@ describe("Dérivés et exchanges", () => {
     expect(screen.queryByRole("button", { name: /bougies$/ })).toBeNull();
     fireEvent.keyDown(chart(), { key: "Home" });
     expect(read()).toContain(stampOf(from)); expect(read()).toContain("OKX et Gate");
-    expect(read()).toContain("Paris −1 M $ fermés"); expect(read()).toContain("longs 1,5 k $, shorts 0 $");
+    expect(read()).toContain("Paris −1 M $ fermés"); await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sorties" })); }); expect(read()).toContain("longs 1,5 k $, shorts 0 $");
     clean();
     fireEvent.click(screen.getByRole("button", { name: "Dernières" }));
     expect(read()).toContain(stampOf(end)); expect(screen.getByRole("button", { name: "Dernières" })).toBeDisabled();

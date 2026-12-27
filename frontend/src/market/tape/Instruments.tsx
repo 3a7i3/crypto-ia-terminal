@@ -1,6 +1,6 @@
 /** EX-MKT-23 · sous le graphique, un instrument à la fois : DOM + Tape, profil de volume ou profil TPO. */
 import React, { useState } from "react";
-import { VENUE_LABEL } from "../radarContract";
+import { VENUE_LABEL } from "./venues";
 import { useSteady, useTape } from "./client";
 import type { Execution, FootDoc, OrdersDoc, ProfileColumn, ProfileDoc } from "./contract";
 import { Amount, clock, Gaps, num, px, Ready, Segments, stamp, usd, useSetting, useWidth, type Scope } from "./ui";
@@ -37,18 +37,26 @@ export function whales(recent: Execution[], hour: Execution[], floor: number): E
   return [...recent, ...hour].filter(row => { const key = `${row[0]}|${row[1]}|${row[4]}|${row[2]}|${Math.round(row[3])}`; if (row[3] < floor || seen.has(key)) return false; seen.add(key); return true; }).sort((a, b) => b[0] - a[0]);
 }
 
-const DomTape: React.FC<{ scope: Scope }> = ({ scope }) => {
-  const { ref, width } = useWidth(), [level, setLevel] = useSetting("dom.pas", 0), [floor, setFloor] = useSetting("dom.montant", "0"), min = Number(floor);
-  const base = { symbol: scope.symbol, source: scope.source }, key = `${scope.symbol}|${scope.source}`;
-  const orders = useSteady(useTape("orders", { ...base, step: STEPS[level] ?? 1 }), key), live = useTape("live", base), doc = live.kind === "ready" ? live.doc : null;
+export const Dom: React.FC<{ scope: Scope }> = ({ scope }) => {
+  const [level, setLevel] = useSetting("dom.pas", 0);
+  const orders = useSteady(useTape("orders", { symbol: scope.symbol, source: scope.source, step: STEPS[level] ?? 1 }), `${scope.symbol}|${scope.source}`);
+  return <div className="in-dom mk-invert" role="region" aria-label="Carnet DOM"><Ready state={orders}>{found => <Ladder doc={found} ends={[level <= 0, level >= STEPS.length - 1]} onStep={way => setLevel(Math.max(0, Math.min(STEPS.length - 1, level + way)))} />}</Ready></div>;
+};
+
+export const Tape: React.FC<{ scope: Scope }> = ({ scope }) => {
+  const [floor, setFloor] = useSetting("dom.montant", "0"), min = Number(floor);
+  const base = { symbol: scope.symbol, source: scope.source }, live = useTape("live", base), doc = live.kind === "ready" ? live.doc : null;
   const end = doc ? Math.floor(doc.written_ms / 60_000) * 60_000 : 0;
-  const hour = useSteady(useTape("executions", min && end ? { ...base, from: end - HOUR, to: end, min_usd: min } : null), `${key}|${floor}`);
+  const hour = useSteady(useTape("executions", min && end ? { ...base, from: end - HOUR, to: end, min_usd: min } : null), `${scope.symbol}|${scope.source}|${floor}`);
   const rows = doc ? min ? whales(doc.recent, hour.kind === "ready" ? hour.doc.latest : [], min) : doc.recent : [];
-  return <div ref={ref} className="in-pair" data-wide={width >= WIDE || undefined}>
-    <div className="in-dom mk-invert" role="region" aria-label="Carnet DOM"><Ready state={orders}>{found => <Ladder doc={found} ends={[level <= 0, level >= STEPS.length - 1]} onStep={way => setLevel(Math.max(0, Math.min(STEPS.length - 1, level + way)))} />}</Ready></div>
-    <div className="in-dom mk-invert" role="region" aria-label="Ruban des baleines"><header><b>Ruban</b>{doc?.per_second != null && <small>{num(doc.per_second, doc.per_second < 1 ? 2 : 1)} /s</small>}<Segments label="Montant minimum" value={floor} options={FLOORS} onChange={setFloor} /></header>
-      <Ready state={live}>{() => rows.length ? <div className="in-tape" tabIndex={0} role="region" aria-label="Transactions"><table><tbody>{rows.slice(0, 60).map((row, i) => <tr key={`${row[0]}|${row[1]}|${i}`} data-whale={row[3] >= WHALE || undefined} data-side={row[4] ? "buy" : "sell"}>
-        <th scope="row">{px(row[2])}</th><td>{usd(row[3])}</td><td>{VENUE_LABEL[row[1]]}</td><td>{clock(row[0])}</td></tr>)}</tbody></table></div> : <p className="mk-state">{min ? hour.kind === "ready" ? `Aucune transaction de ${usd(min)} $ ou plus depuis une heure.` : hour.kind === "loading" ? "Lecture…" : "Dernière heure indisponible." : "Aucune transaction lue."}</p>}</Ready></div></div>;
+  return <div className="in-dom mk-invert" role="region" aria-label="Ruban des baleines"><header><b>Ruban</b>{doc?.per_second != null && <small>{num(doc.per_second, doc.per_second < 1 ? 2 : 1)} /s</small>}<Segments label="Montant minimum" value={floor} options={FLOORS} onChange={setFloor} /></header>
+    <Ready state={live}>{() => rows.length ? <div className="in-tape" tabIndex={0} role="region" aria-label="Transactions"><table><tbody>{rows.slice(0, 60).map((row, i) => <tr key={`${row[0]}|${row[1]}|${i}`} data-whale={row[3] >= WHALE || undefined} data-side={row[4] ? "buy" : "sell"}>
+      <th scope="row">{px(row[2])}</th><td>{usd(row[3])}</td><td>{VENUE_LABEL[row[1]]}</td><td>{clock(row[0])}</td></tr>)}</tbody></table></div> : <p className="mk-state">{min ? hour.kind === "ready" ? `Aucune transaction de ${usd(min)} $ ou plus depuis une heure.` : hour.kind === "loading" ? "Lecture…" : "Dernière heure indisponible." : "Aucune transaction lue."}</p>}</Ready></div>;
+};
+
+const DomTape: React.FC<{ scope: Scope }> = ({ scope }) => {
+  const { ref, width } = useWidth();
+  return <div ref={ref} className="in-pair" data-wide={width >= WIDE || undefined}><Dom scope={scope} /><Tape scope={scope} /></div>;
 };
 
 /* ── Profils ────────────────────────────────────────────────────────────── */

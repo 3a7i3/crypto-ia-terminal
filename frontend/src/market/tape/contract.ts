@@ -1,5 +1,5 @@
 /** EX-MKT-10 · vues calculées par le serveur (docs/contracts/EX_MKT_10_TRANSACTIONS.md). L'écran met en forme, sans recalcul. */
-import type { Venue } from "../radarContract";
+import type { Venue } from "./venues";
 
 export const TAPE_URL = "/api/operator/v1/market/tape/";
 export const TAPE_INTERVALS = ["1m", "5m", "15m", "1h", "4h"] as const;
@@ -62,20 +62,32 @@ export interface ProfileColumn {
   /** TPO seulement : forme usuelle, et prix le plus fréquenté jamais revu depuis (null : on ne sait pas) */ shape: "P" | "D" | "b" | null; poc_open?: boolean | null;
 }
 export interface ProfileDoc extends Head { kind: "volume" | "tpo" | "delta"; range: string; price_step: number; columns: ProfileColumn[] }
-export interface DerivBar extends Ohlc { oi_usdt: number | null; /** ouvert ou fermé pendant la bougie, en dollars */ oi_flow: number | null; long_liq: number; short_liq: number; liq_known: boolean }
+export interface DerivBar extends Ohlc { oi_usdt: number | null; /** ouvert ou fermé pendant la bougie, en dollars */ oi_flow: number | null; long_liq: number; short_liq: number; liq_known: boolean; delta: number | null; /** delta cumulé depuis la première bougie */ cvd: number | null }
 export interface DerivVenue {
   venue: Venue; read_ms: number | null; price: number | null; oi_usdt: number | null; oi_day_pct: number | null; rate_pct: number | null;
   hours: number | null; next_ms: number | null; per_day_pct: number | null; liquidations: boolean;
 }
+export type Camp = "long" | "short";
 export interface DerivDoc extends Head, Bars {
   bars: DerivBar[]; venues: DerivVenue[];
   /** Sens lu par le serveur ; 0 : moins de la moitié du mouvement habituel. */ reading: { price: 1 | 0 | -1; oi: 1 | 0 | -1 } | null; usual_pct: Record<"price" | "oi", number | null>;
-  price_change_pct: number | null; leverage: number | null;
+  price_change_pct: number | null;
   oi: { sources: Venue[]; usdt: number | null; missing: Venue[]; window_pct: number | null; changes_pct: Record<"1" | "4" | "24", number | null>; sampled_ms: number | null };
   funding: { per_day_pct: number | null; level: "tiny" | "usual" | "raised" | "high" | null; base_pct: number; history: [number, Partial<Record<Venue, number | null>>][] };
   liquidations: { venues: Venue[]; long: number; short: number; known: boolean; largest: [number, Venue, 0 | 1, number, number][] };
-  map: { low: number; high: number; columns: number[][]; longs: number[]; shorts: number[] } | null;
+  /** `zones` : estimation, côté, levier, bas, haut, depuis, force de 0 à 1. `real` : prix de liquidation publiés d'adresses Hyperliquid, avec montant, adresses et levier moyen. */
+  levers: { step: number; zones: [Camp, number, number, number, number, number][]; real: [Camp, number, number, number, number, number][]; real_read_ms: number | null } | null;
   hypotheses: { shares: Record<string, number>; maintenance: number };
+}
+/** Début, premier rang, achats, ventes, nombre d'exchanges qui publient ce prix (0 : inconnu) ; rang × `price_step` = bas du niveau. */
+export type BookColumn = [number, number, number[], number[], number[]];
+/** Coût en % par jour : médiane, le plus bas et son exchange, le plus haut et le sien. */
+export type FundingPoint = [number, number, Venue, number, Venue];
+export interface BookmapDoc {
+  symbol: string; source: Source; sources: Venue[]; interval: TapeInterval; step_ms: number; start_ms: number; end_ms: number; late: boolean; served_ms: number;
+  price_step: number; group: number; /** nul : aucun relevé */ columns: (BookColumn | null)[]; now: BookColumn | null; read: Venue[];
+  /** heure, exchange, long (1) ou short (0), prix, dollars */ exits: [number, Venue, 0 | 1, number, number][]; exits_total: number; exits_venues: Venue[];
+  /** un point par bougie de `columns` */ funding: (FundingPoint | null)[]; funding_venues: Venue[];
 }
 /** début, o, h, l, c, paris en dollars, ouvert ou fermé, longs et shorts sortis de force, tous les exchanges lus */
 export type PastRow = [number, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, boolean];
@@ -159,13 +171,13 @@ export interface AssetsDoc { fixed: string[]; followed: Followed[]; top: number;
 export interface TapeDocs {
   assets: AssetsDoc;
   orders: OrdersDoc; traders: TradersDoc; portfolio: PortfolioDoc;
-  live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; history: HistoryDoc; venues: VenuesDoc;
+  live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; bookmap: BookmapDoc; history: HistoryDoc; venues: VenuesDoc;
 }
 export type TapeView = keyof TapeDocs;
 const LISTS: Record<TapeView, string[]> = {
   assets: ["fixed", "followed"],
   live: ["recent", "venues"], micro: ["bars", "flow", "largest"], executions: ["largest"], footprint: ["bars", "profile"],
-  orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands", "fragile", "signals"], portfolio: ["signals", "positions", "closed", "alerts", "fills", "curve"], profile: ["columns"], derivatives: ["bars", "venues"], history: ["bars", "past_sources"], venues: ["rows"],
+  orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands", "fragile", "signals"], portfolio: ["signals", "positions", "closed", "alerts", "fills", "curve"], profile: ["columns"], derivatives: ["bars", "venues"], bookmap: ["columns", "exits", "funding"], history: ["bars", "past_sources"], venues: ["rows"],
 };
 /** Contrôle d'entrée : version, actif demandé, heure et tableaux attendus. */
 export function isTape<V extends TapeView>(body: unknown, view: V, symbol: string): body is TapeDocs[V] {

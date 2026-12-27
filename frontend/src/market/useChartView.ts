@@ -5,7 +5,7 @@ import { AUTO, fitted, pan, resolve, reveal, stretch, zoom, type Extent, type Ta
 const TAP_PX = 6;
 /** Hauteur de doigt, en pixels, qui double presque l'échelle des prix. */
 const STRETCH_PX = 130;
-interface Gesture { view: View; tall: Tall; x: number; y: number; axis: "time" | "price" | null; distance: number; anchor: number; slot: number; moved: boolean }
+interface Gesture { view: View; tall: Tall; x: number; y: number; axis: "time" | "price" | null; distance: number; /** Écart vertical des deux doigts. */ rise: number; anchor: number; slot: number; moved: boolean }
 /** Place des bougies : bords du tracé, largeur d'une bougie, centre de la première en bougies. */
 export interface Geometry { left: number; right: number; slot: number; lead: number; /** Zone des prix. */ top: number; bottom: number }
 
@@ -37,7 +37,7 @@ export function useChartView(ref: React.RefObject<HTMLDivElement>, extent: Exten
     const begin = (moved: boolean) => {
       const held = [...pointers.current.values()], xs = held.map(item => item.x);
       const middle = xs.reduce((sum, value) => sum + value, 0) / (xs.length || 1);
-      gesture.current = xs.length ? { view, tall, y: held[0].y, axis: null, x: middle, distance: Math.abs(xs[0] - (xs[1] ?? xs[0])), slot, moved, anchor: anchorAt(middle) } : null;
+      gesture.current = xs.length ? { view, tall, y: held[0].y, axis: null, x: middle, distance: Math.abs(xs[0] - (xs[1] ?? xs[0])), rise: Math.abs(held[0].y - (held[1] ?? held[0]).y), slot, moved, anchor: anchorAt(middle) } : null;
     };
     const down = (event: React.PointerEvent) => {
       if (event.button || pointers.current.size > 1) return;
@@ -52,7 +52,9 @@ export function useChartView(ref: React.RefObject<HTMLDivElement>, extent: Exten
       }
       pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY ?? 0 });
       const held = [...pointers.current.values()], xs = held.map(item => item.x), by = held[0].y - from.y;
-      if (xs.length > 1) setView(zoom(from.view, Math.max(from.distance, 20) / Math.max(Math.abs(xs[0] - xs[1]), 20), from.anchor, extent));
+      // Deux doigts l’un au-dessus de l’autre : le prix ; côte à côte : le temps.
+      if (xs.length > 1 && from.rise > from.distance) setTall(stretch(from.tall, Math.max(from.rise, 20) / Math.max(Math.abs(held[0].y - held[1].y), 20), 0));
+      else if (xs.length > 1) setView(zoom(from.view, Math.max(from.distance, 20) / Math.max(Math.abs(xs[0] - xs[1]), 20), from.anchor, extent));
       else if (from.axis || Math.max(Math.abs(xs[0] - from.x), Math.abs(by)) > TAP_PX) {
         if (!from.moved) event.currentTarget.setPointerCapture?.(event.pointerId);
         from.moved = true;

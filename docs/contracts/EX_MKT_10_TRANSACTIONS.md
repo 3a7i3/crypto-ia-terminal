@@ -5,19 +5,20 @@ réelles. Observation seulement : ni signal, ni ordre, ni lien avec PAPER, P1, P
 
 ## Collecte
 
-`observability.market_tape.collect` est un service continu, sans clé, limité à 40 % d'un processeur et 512 Mio. Il lit
+`observability.market_tape.collect` est un service continu, sans clé, limité à 80 % d'un processeur et 512 Mio. Il lit
 les adresses publiques de MEXC, OKX, Bitget, Gate, KuCoin et HTX pour dix cryptos : BTC, ETH, SOL, XRP, DOGE, SUI, ADA,
-TAO, HYPE et LINK, sur leurs perpétuels en USDT.
+TAO, HYPE et LINK, sur leurs perpétuels en USDT. Hyperliquid, Deribit (Coinbase) et Kraken s'y ajoutent depuis
+EX-MKT-24 : voir [EX_MKT_24_DERIVES.md](EX_MKT_24_DERIVES.md).
 
 Depuis EX-MKT-15, les premières cryptos du Radar s'y ajoutent : voir [EX_MKT_15_SUIVI_RADAR.md](EX_MKT_15_SUIVI_RADAR.md).
 Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
 
 | Donnée | Rythme | Exchanges |
 | --- | --- | --- |
-| Transactions | 2 à 15 s, selon l'activité | six |
-| Prix, positions ouvertes, financement | 1 min, un relevé gardé toutes les 5 min | six |
-| Liquidations réelles | 1 min | OKX, Gate et HTX ; les trois autres n'en publient pas |
-| Carnets d'ordres | 15 s environ, un relevé gardé par minute | six |
+| Transactions | 2 à 15 s, selon l'activité | neuf |
+| Prix, positions ouvertes, financement | 1 min, un relevé gardé toutes les 5 min | neuf |
+| Liquidations réelles | 1 min | OKX, Gate, HTX, Bitget (un minimum), Deribit et Kraken ; MEXC, KuCoin et Hyperliquid n'en publient pas pour tout le marché |
+| Carnets d'ordres | 15 s environ, un relevé gardé par minute | neuf |
 | Positions d'adresses | en continu, 850 unités de poids par minute au plus (limite publiée : 1 200) | Hyperliquid |
 
 | Fichier | Contenu | Durée |
@@ -86,7 +87,8 @@ ou 4h. Aucune route n'écrit.
 | `executions` | plus grosses exécutions d'une bougie (`from`, `to`) ; avec `min_usd`, `latest` : 60 au plus d'au moins ce montant, la plus récente d'abord |
 | `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`). `fit` (bougies affichées, 1 à 48) et `rows` (6 à 120) : prix regroupés pour que ces bougies tiennent ensemble en `rows` prix ; sans `fit`, regroupement habituel. `profile` : rang, volume, achats ; `nodes` : rangs au moins 1,5 fois et au plus 0,5 fois la moyenne ; `profile_delta`. Par bougie : liquidations publiées, `oi_kind` (positions et prix en hausse : nouveaux longs ; positions en hausse, prix en baisse : nouveaux shorts ; positions en baisse : shorts rachetés si le prix monte, longs sortis s'il baisse), `net_longs` et `net_shorts` cumulés depuis la première bougie. C'est une convention de lecture, pas un fait publié ; une variation inconnue reste `null` et n'entre pas dans le cumul |
 | `profile` | `kind` volume, tpo ou delta ; `range` séances, bougies ou heures fixes ; `rows` prix au plus (6 à 120). TPO : `shape` (P, D ou b selon le tiers où se trouve le prix le plus fréquenté, une convention) et `poc_open` (jamais revu depuis ; `null` pour le dernier bloc ou si une lecture a un trou) |
-| `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
+| `derivatives` | positions ouvertes, financement, liquidations publiées, delta et CVD par bougie, zones de levier et liquidations réelles (`levers`) |
+| `bookmap` | ordres en attente de tous les exchanges réunis, par bougie et par prix ; coût par bougie, sorties de force : [EX_MKT_24_DERIVES.md](EX_MKT_24_DERIVES.md) |
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
 | `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) ; `depth` : cumul en s'éloignant du prix, sans les ordres d'un exchange décalé restés de l'autre côté, 1 si un exchange manque sur le chemin ; `spread` de l'exchange de référence ; `balance` : part des achats sur la plus large distance publiée par tous |
 | `traders` | positions des adresses, camps, groupes, achats et ventes, prix d'entrée, liquidations par distance ; les filtres `side`, `who`, `event`, `address`, `min_*`, `max_*` ne changent que `rows` |
@@ -112,7 +114,7 @@ les vues s'arrêtent à sa dernière écriture.
 | Activité (`activity`) | volume de la dernière bougie contre la médiane des 20 d'avant ; absente si une lecture manque |
 | Repère proche | niveau désigné par le plus de lectures ; s'y ajoutent les murs présents depuis 5 min et le plus gros niveau de liquidation des adresses lues, à moins de 2 % |
 | Zone de valeur | 70 % du volume, étendue depuis le prix le plus échangé |
-| Carte de liquidations | **estimation** : chaque bougie ouvre des positions à son prix moyen, à parts fixes de levier (×10 30 %, ×25 35 %, ×50 20 %, ×100 15 %), avec 0,4 % de marge de maintien |
+| Zones de levier (`levers.zones`) | **estimation** : chaque bougie ouvre des positions à son prix moyen, à parts fixes de levier (×10 30 %, ×25 35 %, ×50 20 %, ×100 15 %), avec 0,4 % de marge de maintien |
 | Lecture des dérivés (`reading`) | sens du prix et des positions sur la période affichée ; 0 (« calme ») sous la moitié de la variation habituelle |
 | Historique des dérivés (`history`) | `wide` vrai : nos relevés, sur tous les exchanges choisis ; faux : passé public, OKX et Gate seulement, jamais additionné aux relevés. Une période non lue vaut `null`. À 1 min : huit heures, tirées des heures lues |
 | Habituel (`usual_pct`) | médiane, sans le signe, des variations sur la même durée dans tout l'historique gardé ; absent sous 24 h ou trois périodes d'historique, le seuil est alors de 0,1 % |

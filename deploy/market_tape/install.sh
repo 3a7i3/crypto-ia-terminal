@@ -78,7 +78,7 @@ systemctl daemon-reload
 start=$(date +%s)
 systemctl enable --now "$N.service"
 
-echo "Lecture réelle des six exchanges, trois minutes au plus…"
+echo "Lecture réelle des neuf exchanges, trois minutes au plus…"
 # Contrôle fait par le compte de l'API : même contrat, et fichiers lisibles par lui.
 check() {
   runuser -u "$READER" -- env -C "$rel" /usr/bin/python3 -B -s -E - "$LIVE" "$start" <<'PY'
