@@ -113,30 +113,14 @@ export interface TradersDoc extends Head, Bars {
 /** `since_ms` : entrée dans la lecture ; `seen_ms` : fin du dernier quart d'heure en tête du Radar, au rang `rank`. */
 export interface Followed { symbol: string; since_ms: number; seen_ms: number; rank: number }
 export interface AssetsDoc { fixed: string[]; followed: Followed[]; top: number; multiple: number; stay_ms: number; radar_read: boolean; late: boolean; served_ms: number }
-/** Une ligne du DOM : `price` est un prix, ou une distance au milieu quand les six exchanges sont réunis. `usdt` nul : non lu, pas zéro. */
-export interface DomRow {
-  rank: number; price: number; usdt: number | null; partial: boolean; total: number; total_partial: boolean; bought: number; sold: number;
-  wall: boolean; wall_ms?: number | null; wall_least?: boolean;
-}
-export interface DomDoc {
-  symbol: string; source: Source; aligned: boolean; unit: number; price_step: number; at_ms: number | null; window_ms: number; wall_times: number;
-  middle: number | null; missing: Venue[]; asks: DomRow[]; bids: DomRow[]; balance: { buy_pct: number | null; reach: number | null };
-  walls_gone: { side: "buy" | "sell"; price: number; usdt: number; fate: "executed" | "withdrawn" | "mixed"; executed_pct: number; lasted_ms: number; least: boolean; end_ms: number }[];
-  orders: { at: number; venue: Venue; price: number; usdt: number; count: number; buy: boolean }[];
-  cuts: Record<DomSize, number>; size: DomSize; trades_partial: Venue[];
-  measures: { spread_bp: number | null; micro_bp: number | null; pressure_10s: number | null; bought_60s: number; sold_60s: number; orders_per_s: number };
-  venues: { venue: Venue; book_ms: number | null; middle: number | null }[]; late: boolean; served_ms: number;
-}
-export type DomSize = "all" | "big" | "huge";
 export interface TapeDocs {
-  dom: DomDoc;
   assets: AssetsDoc;
   orders: OrdersDoc; traders: TradersDoc;
   live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; history: HistoryDoc; venues: VenuesDoc;
 }
 export type TapeView = keyof TapeDocs;
 const LISTS: Record<TapeView, string[]> = {
-  assets: ["fixed", "followed"], dom: ["asks", "bids", "orders", "walls_gone", "venues", "missing"],
+  assets: ["fixed", "followed"],
   live: ["recent", "venues"], micro: ["bars", "flow", "largest"], executions: ["largest"], footprint: ["bars", "profile"],
   orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands"], profile: ["columns"], derivatives: ["bars", "venues"], history: ["bars", "past_sources"], venues: ["rows"],
 };

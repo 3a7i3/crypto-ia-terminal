@@ -256,26 +256,27 @@
 .mk-frame .mk-chips button { min-height: 40px; padding: 0 12px; border: 1px solid var(--mk-line); border-radius: 20px; background: var(--mk-card); font-size: 13.5px; }
 .mk-frame .mk-chips button[aria-pressed="true"] { border-color: var(--mk-accent); background: var(--mk-accent-bg); color: var(--mk-accent); font-weight: 640; }
 /* EX-MKT-23 · footprint court : douze prix de haut, quelle que soit la crypto */
-.mk-frame .fp-box { max-height: calc(var(--rows) * var(--row) + 3 * var(--row) + 14px); overflow: auto; border-radius: 10px; overflow-anchor: none; overscroll-behavior-x: contain; scrollbar-width: none; }
+.mk-frame .fp-box { flex: 1; min-width: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: contain auto; scrollbar-width: none; }
 .mk-frame .fp-box table { table-layout: fixed; border-collapse: separate; border-spacing: 0; margin: 0; }
-.mk-frame .fp-box :is(th, td) { position: relative; box-sizing: border-box; height: var(--row); padding: 0; border: 0; background: none; color: var(--mk-text); font-size: calc(var(--row) * .53); font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; text-align: center; overflow: hidden; text-transform: none; letter-spacing: normal; }
+.mk-frame .fp-box :is(th, td) { position: relative; box-sizing: border-box; height: var(--row); padding: 0; border: 0; background: none; color: var(--mk-text); font-size: var(--size); font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; text-align: center; overflow: hidden; text-transform: none; letter-spacing: normal; }
 .mk-frame .fp-box tbody td { border-left: 1px solid var(--mk-card); border-bottom: 1px solid var(--mk-card); }
 .mk-frame .fp-box tbody td[data-side] { cursor: pointer; background: var(--mk-soft-bg); }
 .mk-frame .fp-box tbody td[data-side="buy"] { background: color-mix(in srgb, var(--mk-up) var(--force), var(--mk-card)); }
 .mk-frame .fp-box tbody td[data-side="sell"] { background: color-mix(in srgb, var(--mk-down) var(--force), var(--mk-card)); }
 .mk-frame .fp-box tbody td[data-poc] { box-shadow: inset 0 0 0 1.5px var(--mk-accent); }
+.mk-frame .fp-box :is(thead, tfoot) :is(th, td) { height: var(--line); font-size: calc(var(--line) * .5); }
 .mk-frame .fp-box thead th { position: sticky; top: 0; z-index: 3; background: var(--mk-card); color: var(--mk-soft); }
 .mk-frame .fp-box thead button { width: 100%; height: 100%; min-height: 0; padding: 0; text-align: center; font-size: inherit; color: var(--mk-soft); white-space: nowrap; }
-.mk-frame .fp-box tr > th:first-child { position: sticky; left: 0; z-index: 2; padding-right: 6px; background: var(--mk-card); color: var(--mk-soft); text-align: right; font-size: calc(var(--row) * .5); }
+.mk-frame .fp-box tr > th:first-child { position: sticky; left: 0; z-index: 2; padding-right: 6px; background: var(--mk-card); color: var(--mk-soft); text-align: right; font-size: calc(var(--line) * .5); }
 .mk-frame .fp-box thead tr > th:first-child { z-index: 5; }
 .mk-frame .fp-box th span { position: relative; }
 .mk-frame .fp-box th i { position: absolute; right: 0; top: 1px; bottom: 1px; background: var(--mk-accent); opacity: .22; }
 .mk-frame .fp-box tr[data-now] > th:first-child { background: var(--mk-accent); color: var(--mk-on); font-weight: 700; }
 .mk-frame .fp-box tfoot :is(th, td) { position: sticky; bottom: 0; z-index: 2; background: var(--mk-soft-bg); color: var(--mk-soft); }
-.mk-frame .fp-box tfoot tr:first-child > * { bottom: var(--row); font-weight: 650; }
+.mk-frame .fp-box tfoot tr:first-child > * { bottom: var(--line); font-weight: 650; }
 .mk-frame .fp-box tfoot tr > th:first-child { z-index: 4; background: var(--mk-soft-bg); }
-.mk-frame :is(.fp-box, .fp-exact, .mk-dom) [data-way="up"]:not(i) { color: var(--mk-up); }
-.mk-frame :is(.fp-box, .fp-exact, .mk-dom) [data-way="down"]:not(i) { color: var(--mk-down); }
+.mk-frame :is(.fp-box, .fp-exact, .fp-trades) [data-way="up"]:not(i) { color: var(--mk-up); }
+.mk-frame :is(.fp-box, .fp-exact, .fp-trades) [data-way="down"]:not(i) { color: var(--mk-down); }
 .mk-frame .fp-box td > div { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; padding: 0 2px; }
 .mk-frame .fp-box td span { flex: 1; padding: 3px 0; border-radius: 3px; }
 .mk-frame .fp-box [data-imb] { color: var(--mk-on); font-weight: 700; background: var(--mk-up); }
@@ -283,25 +284,49 @@
 .mk-frame :is(.fp-wick, .fp-body) { position: absolute; left: 50%; translate: -50% 0; width: 1.5px; background: var(--mk-text); opacity: .75; }
 .mk-frame .fp-body { width: 5px; background: var(--mk-up); opacity: 1; }
 .mk-frame .fp-body[data-way="down"] { background: var(--mk-down); }
-.mk-frame .fp-exact { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 4px; padding-left: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.mk-frame .fp-vwap { position: absolute; left: 0; width: 100%; border-top: 2px solid var(--mk-amber); }
+.mk-frame .fp-box td em { position: absolute; top: 1px; right: 1px; z-index: 2; background: var(--mk-accent); }
+.mk-frame .fp-box[data-fine] tbody td { border-width: 0 0 0 1px; }
+.mk-frame .fp-box[data-fine] .fp-wick { width: 1px; }
+.mk-frame .fp-box[data-fine] .fp-body { width: min(6px, 60%); }
+.mk-frame .fp-box[data-fine] tbody td[data-poc] { box-shadow: none; }
+.mk-frame .fp-box tr > .fp-book { position: sticky; right: 0; z-index: 2; border-left: 1px solid var(--mk-line); background: var(--mk-card); color: var(--mk-text); font-size: calc(var(--line) * .48); }
+.mk-frame .fp-box :is(thead, tfoot) tr > .fp-book { z-index: 5; color: var(--mk-soft); }
+.mk-frame .fp-box tfoot tr > .fp-book { background: var(--mk-soft-bg); }
+.mk-frame .fp-box thead th[data-label] { z-index: 4; overflow: visible; }
+.mk-frame .fp-box .fp-book span { position: relative; z-index: 1; }
+.mk-frame .fp-book i { position: absolute; top: 1px; bottom: 1px; right: 0; background: var(--mk-buy-bg); }
+.mk-frame .fp-book i[data-way="down"] { background: var(--mk-sell-bg); }
+.mk-frame .fp-exact { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0; padding-left: 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .mk-frame .fp-exact button { min-width: 40px; min-height: 40px; margin-left: auto; font-size: 20px; color: var(--mk-soft); }
 .mk-frame .fp-partial { margin-top: 5px; padding: 0 4px; font-size: 13px; line-height: 17px; color: var(--mk-soft); }
 .mk-frame :is(.fp-box, .fp-partial) em { padding: 0 4px; margin-left: 3px; border-radius: 3px; background: var(--mk-amber); color: var(--mk-on); font: 700 10px/12px system-ui; }
 .mk-frame .fp-partial em { margin-left: 0; }
-.mk-frame .fp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
-.mk-dom { box-sizing: border-box; min-width: 0; padding: 6px; border-radius: 10px; }
-.mk-frame .mk-dom h3 { margin: 0; padding: 0 4px 2px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--mk-soft); }
-.mk-frame .mk-dom table { table-layout: fixed; width: 100%; border-collapse: collapse; margin: 0; }
-.mk-frame .mk-dom :is(th, td) { position: relative; box-sizing: border-box; height: 22px; padding: 0 4px; border: 0; background: none; color: var(--mk-text); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; text-transform: none; letter-spacing: normal; white-space: nowrap; }
-.mk-frame .mk-dom th { text-align: left; color: var(--mk-soft); }
-.mk-dom td span { position: relative; }
-.mk-dom td i { position: absolute; inset: 1px 0 1px auto; border-radius: 3px 0 0 3px; background: var(--mk-buy-bg); }
-.mk-dom [data-side="sell"] td i { background: var(--mk-sell-bg); }
-.mk-frame .mk-dom tbody[data-side="buy"] th { color: var(--mk-up); }
-.mk-frame .mk-dom tbody[data-side="sell"] th { color: var(--mk-down); }
-.mk-frame .mk-dom tbody + tbody tr:first-child > * { border-top: 1px solid var(--mk-soft); }
-.mk-frame .mk-dom tr[data-wall] { outline: 1px solid var(--mk-amber); outline-offset: -1px; }
-.mk-frame .mk-dom .mk-flow { height: 18px; margin: 4px 0 0; line-height: 18px; font-size: 12px; }
+/* Barre du graphique, indicateurs, plein écran */
+.mk-frame .fp-bar { display: flex; align-items: center; gap: 10px; height: 44px; margin-bottom: 4px; }
+.mk-frame .fp-bar > span { display: flex; gap: 2px; margin-left: auto; }
+.mk-frame .fp-bar button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; padding: 0; border-radius: 10px; color: var(--mk-text); }
+.mk-frame .fp-bar button:disabled { opacity: .3; }
+.mk-frame .fp-bar button[aria-pressed="true"] { color: var(--mk-accent); }
+.mk-frame .fp-bar .fp-fx { gap: 8px; padding: 0 8px; color: var(--mk-accent); }
+.mk-frame .fp-fx i { font: italic 700 21px/1 Georgia, serif; }
+.mk-frame .fp-fx b { min-width: 24px; padding: 0 5px; box-sizing: border-box; border-radius: 7px; background: var(--mk-accent-bg); font-size: 14px; line-height: 25px; font-weight: 640; }
+.mk-frame .fp-one-block { position: relative; }
+.mk-frame .fp-veil { position: fixed; inset: 0; z-index: 19; }
+.mk-frame .fp-tools { position: absolute; top: 54px; left: 8px; z-index: 20; min-width: 220px; padding: 6px 4px; border: 1px solid var(--mk-line); border-radius: 12px; background: var(--mk-card); box-shadow: 0 10px 30px rgb(0 0 0 / .25); }
+.mk-frame .fp-tools label { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 12px; font-size: 15px; cursor: pointer; }
+.mk-frame .fp-tools input { width: 20px; height: 20px; accent-color: var(--mk-accent); }
+.mk-frame .fp-stage { position: relative; }
+.mk-frame .fp-frame { display: flex; border-radius: 10px; overflow: hidden; }
+.mk-frame .fp-trades { flex: none; box-sizing: border-box; margin: 0; padding: 0 6px; overflow: hidden; border-left: 1px solid var(--mk-line); list-style: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.mk-frame .fp-trades li { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+.mk-frame .fp-trades small { color: var(--mk-soft); font-size: 12.5px; line-height: inherit; }
+.mk-frame .fp-trades b { margin-left: auto; font-weight: 600; }
+.mk-frame .fp-sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 10; max-height: 100%; overflow: auto; border: 1px solid var(--mk-line); border-radius: 10px; background: var(--mk-card); box-shadow: 0 -6px 24px rgb(0 0 0 / .3); }
+.mk-frame .fp-sheet .mk-block { margin: 0; padding: 8px 12px; border-top: 0; }
+.mk-frame .fp-one-block[data-full] { position: fixed; inset: 0; z-index: 1000; margin: 0; padding: 0 0 4px; border-radius: 0; overflow: hidden; overscroll-behavior: none; }
+.mk-frame .fp-one-block[data-full] :is(.fp-frame, .fp-box) { border-radius: 0; }
+.mk-frame .fp-one-block[data-full] .fp-partial { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-frame .fp-one-block { margin-top: 10px; padding: 8px; }
 .mk-frame .fp-menu { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 48px; padding: 0 8px; text-align: left; color: var(--mk-accent); }
 .mk-frame .fp-menu span { display: grid; }
@@ -318,6 +343,7 @@
 .mk-micro-info { padding: 3px 5px 0; }
 @media (max-width: 480px) { .mk-frame .mk-tabs { gap: 6px; } .mk-frame .mk-tabs a { padding-inline: 9px; font-size: 14px; } }
 @media (max-width: 371px) { .mk-spark { width: 62px; } }
+@media (max-width: 400px) { .mk-scope-row { gap: 6px; } }
 @media (max-width: 371px) { .mk-scope-row { flex-wrap: wrap; gap: 4px 12px; padding-bottom: 4px; } }
 @media (max-width: 300px) { .mk-tabs { gap: 8px; } }
 

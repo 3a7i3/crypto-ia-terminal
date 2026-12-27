@@ -4,7 +4,7 @@ import { isTape, TAPE_ASSETS, TAPE_URL, type Followed, type TapeDocs, type TapeV
 const TIMEOUT_MS = 20_000;
 /** Sans réponse depuis ce délai, les valeurs gardées à l'écran sont retirées. */
 const REFUSE_AFTER_MS = 10 * 60_000;
-export const REFRESH_MS: Record<TapeView, number> = { assets: 30_000, live: 3_000, dom: 2_000, orders: 5_000, traders: 15_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, history: 5 * 60_000, venues: 30_000, executions: 0 };
+export const REFRESH_MS: Record<TapeView, number> = { assets: 30_000, live: 3_000, orders: 5_000, traders: 15_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, history: 5 * 60_000, venues: 30_000, executions: 0 };
 
 export type TapeState<T> =
   | { kind: "loading" }
@@ -19,9 +19,6 @@ const DETAIL: Record<string, string> = {
   TAPE_TRADERS_NOT_READ: "Les adresses ne sont lues que pour les cryptos fixes.",
   TAPE_ORDERS_MISSING: "Le serveur n’a pas encore publié de carnet d’ordres.",
   TAPE_TRADERS_MISSING: "Le serveur n’a pas encore publié de positions d’adresses.",
-  TAPE_DOM_NOT_INSTALLED: "La lecture en continu des carnets n’est pas encore installée sur le serveur.",
-  TAPE_DOM_NOT_READ: "Le DOM en direct est lu pour BTC, ETH et SOL. Les autres cryptos ont un relevé toutes les 15 secondes environ.",
-  TAPE_DOM_EMPTY: "La lecture en continu des carnets n’a encore rien écrit.",
   TAPE_MISSING: "Le serveur n’a encore rien publié.",
   TAPE_EMPTY: "Aucune transaction lue sur cette période.",
   TAPE_INVALID: "Les données publiées ne respectent pas leur contrat.",
