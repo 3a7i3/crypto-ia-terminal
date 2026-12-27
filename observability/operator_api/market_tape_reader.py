@@ -14,7 +14,8 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from observability.market_tape import follow, past, views
+from observability.market_tape import follow, views
+from observability.market_tape import past as archive
 from observability.market_tape import orders as books
 from observability.market_tape import traders as wallets
 from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
@@ -599,9 +600,9 @@ def _past_rows(ask: Request, step: int) -> tuple[str | None, list[list]]:
         if exc.code == "TAPE_MISSING":
             return None, []  # pas encore lu : rien n'est affirmé
         raise
-    past.validate(doc, ask.symbol)
+    archive.validate(doc, ask.symbol)
     name = "fine" if step < HOUR_MS else "coarse"
-    return doc["price_venue"], past.grouped(doc[name], step, past.SERIES[name][0] * 1000)
+    return doc["price_venue"], archive.grouped(doc[name], step, archive.SERIES[name][0] * 1000)
 
 
 def history(ask: Request) -> dict:
@@ -628,7 +629,7 @@ def history(ask: Request) -> dict:
     for at_ms, name, long, _, usdt in doc["liquidations"]:
         if name in published:
             forced.setdefault(at_ms // step * step, [0.0, 0.0])[0 if long else 1] += usdt
-    public = [column - 5 for name, column in past.POSITIONS.items() if name in sources]
+    public = [column - 5 for name, column in archive.POSITIONS.items() if name in sources]
     out, before = [], None
     for i, (at, o, h, low, c, *positions, long, short) in enumerate(rows):
         start, end = held["quantity"][2 * i], held["quantity"][2 * i + 1]
@@ -647,7 +648,7 @@ def history(ask: Request) -> dict:
         numbers = (None if value is None else round(value) for value in (usdt, flow, long, short))
         out.append([at, o, h, low, c, *numbers, wide])
     return {"symbol": ask.symbol, "source": asked, "interval": interval, "step_ms": step, "price_venue": venue,
-            "past_sources": [name for name in past.POSITIONS if name in sources], "bars": out}  # fmt: skip
+            "past_sources": [name for name in archive.POSITIONS if name in sources], "bars": out}  # fmt: skip
 
 
 
