@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timezone
+from statistics import median
 
 MINUTE = 60_000
 HOUR = 60 * MINUTE
@@ -94,53 +94,104 @@ def minute(row, start):
     return buy, sell, n, top
 
 
+M = MINUTE
+H = HOUR
+DAY = 24 * H
+FIELDS = ("volume", "frequency", "mean", "dominance", "peak_share")
 
-M=MINUTE
-H=HOUR
-DAY=24*H
-FIELDS=("volume","frequency","mean","dominance","peak_share")
-from statistics import median
-def aggregate(rows,end,n):
-    xs=[rows.get(end-M*i) for i in range(1,n+1)]
-    if any(x is None for x in xs):return None
-    b,s=[round(math.fsum(x[i] for x in xs),2) for i in (0,1)]
-    count=sum(x[2] for x in xs)
-    vol=round(b+s,2)
-    peak=max((x[3] for x in xs if x[2]),default=None) if all(x[3] is not None or not x[2] for x in xs) else None
-    return dict(volume=vol,buy=b,sell=s,delta=round(b-s,2),count=count,frequency=count/(60*n),
-                mean=vol/count if count else None,dominance=b/vol if vol else None,
-                peak_share=peak/vol if peak is not None and peak<=vol and vol else None)
-def classify(x,prior):
-    ref=[v for v in prior if v is not None and math.isfinite(v)]
-    n=len(ref)
-    out=dict(value=x,valid=n,expected=len(prior),side=None)
-    if x is None or not math.isfinite(x):return dict(out,status='NO_TARGET')
-    if n<60:return dict(out,status='SHORT')
-    if n*10<9*len(prior):return dict(out,status='GAPS')
-    med=median(ref);mad=median(abs(v-med) for v in ref)
-    rank=(sum(v<x for v in ref)+ref.count(x)/2)/n
-    out.update(median=med,mad=mad,rank=rank)
-    if not mad:return dict(out,status='FLAT')
-    z=.67448975*(x-med)/mad
-    side=1 if z>=3.5 and rank>=.975 else -1 if z<=-3.5 and rank<=.025 else 0
-    return dict(out,status='CANDIDATE' if side else 'NORMAL',side=side,z=z)
-def parse(d,a,h,venue):
-    check(d['schema']=='market-tape-hour/1' and d['symbol']==a+'_USDT' and d['hour_ms']==h and h%H==0,'IDENTITY')
-    check(number(d['tick']) and d['tick']>0,'TICK')
-    v=d['venues'][venue]; spans=[];rows=v['minutes']
-    for l,r in v['cover']:
-        check(integer(l) and integer(r) and h<=l<r<=h+H and (not spans or spans[-1][1]<=l),'COVER')
-        if spans and l==spans[-1][1]:spans[-1][1]=r
-        else:spans.append([l,r])
-    check(isinstance(rows,dict) and set(rows)<=set(map(str,range(60))),'KEY')
-    result=[]
+
+def aggregate(rows, end, n):
+    xs = [rows.get(end - M * i) for i in range(1, n + 1)]
+    if any(x is None for x in xs):
+        return None
+    b, s = [round(math.fsum(x[i] for x in xs), 2) for i in (0, 1)]
+    count = sum(x[2] for x in xs)
+    vol = round(b + s, 2)
+    peak = (
+        max((x[3] for x in xs if x[2]), default=None)
+        if all(x[3] is not None or not x[2] for x in xs)
+        else None
+    )
+    return dict(
+        volume=vol,
+        buy=b,
+        sell=s,
+        delta=round(b - s, 2),
+        count=count,
+        frequency=count / (60 * n),
+        mean=vol / count if count else None,
+        dominance=b / vol if vol else None,
+        peak_share=peak / vol if peak is not None and peak <= vol and vol else None,
+    )
+
+
+def classify(x, prior):
+    ref = [v for v in prior if v is not None and math.isfinite(v)]
+    n = len(ref)
+    out = dict(value=x, valid=n, expected=len(prior), side=None)
+    if x is None or not math.isfinite(x):
+        return dict(out, status="NO_TARGET")
+    if n < 60:
+        return dict(out, status="SHORT")
+    if n * 10 < 9 * len(prior):
+        return dict(out, status="GAPS")
+    med = median(ref)
+    mad = median(abs(v - med) for v in ref)
+    rank = (sum(v < x for v in ref) + ref.count(x) / 2) / n
+    out.update(median=med, mad=mad, rank=rank)
+    if not mad:
+        return dict(out, status="FLAT")
+    z = 0.67448975 * (x - med) / mad
+    side = 1 if z >= 3.5 and rank >= 0.975 else -1 if z <= -3.5 and rank <= 0.025 else 0
+    return dict(out, status="CANDIDATE" if side else "NORMAL", side=side, z=z)
+
+
+def parse(d, a, h, venue):
+    check(
+        d["schema"] == "market-tape-hour/1"
+        and d["symbol"] == a + "_USDT"
+        and d["hour_ms"] == h
+        and h % H == 0,
+        "IDENTITY",
+    )
+    check(number(d["tick"]) and d["tick"] > 0, "TICK")
+    v = d["venues"][venue]
+    spans = []
+    rows = v["minutes"]
+    for left, r in v["cover"]:
+        check(
+            integer(left)
+            and integer(r)
+            and h <= left < r <= h + H
+            and (not spans or spans[-1][1] <= left),
+            "COVER",
+        )
+        if spans and left == spans[-1][1]:
+            spans[-1][1] = r
+        else:
+            spans.append([left, r])
+    check(isinstance(rows, dict) and set(rows) <= set(map(str, range(60))), "KEY")
+    result = []
     for i in range(60):
-        m=h+i*M
-        vals=minute(rows[str(i)],m) if str(i) in rows else (0,0,0,None)
-        if any(l<=m and m+M<=r for l,r in spans):result.append((m,*vals,rows.get(str(i),[None]*4)[0],rows.get(str(i),[None]*4)[3]))
+        m = h + i * M
+        vals = minute(rows[str(i)], m) if str(i) in rows else (0, 0, 0, None)
+        if any(left <= m and m + M <= r for left, r in spans):
+            result.append(
+                (
+                    m,
+                    *vals,
+                    rows.get(str(i), [None] * 4)[0],
+                    rows.get(str(i), [None] * 4)[3],
+                )
+            )
     return result
-def outcome(rows,n):
-    if len(rows)!=n or any(s not in ('NORMAL','CANDIDATE','UNRATED') for s,o,c in rows):return 'GAP',None
-    if any(o is None or c is None for s,o,c in rows):return 'NO_PRICE',None
-    return 'OK',10000*(rows[-1][2]/rows[0][1]-1)
 
+
+def outcome(rows, n):
+    if len(rows) != n or any(
+        s not in ("NORMAL", "CANDIDATE", "UNRATED") for s, o, c in rows
+    ):
+        return "GAP", None
+    if any(o is None or c is None for s, o, c in rows):
+        return "NO_PRICE", None
+    return "OK", 10000 * (rows[-1][2] / rows[0][1] - 1)
