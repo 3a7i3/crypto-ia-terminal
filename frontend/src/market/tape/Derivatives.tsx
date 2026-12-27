@@ -9,7 +9,7 @@ import { DerivChart, dollars, LAYERS, type ChartControls, type Layers, type Pane
 import { useFull } from "./Footprint";
 import { Dom, Tape } from "./Instruments";
 import { NBSP, num, Ready, ScopeBar, Segments, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
-import { VENUE_LABEL } from "./venues";
+import { isShared, SHARED, VENUE_LABEL } from "./venues";
 
 const START: Layers = { bookmap: true, levers: false, real: false, exits: true, pane: true };
 const SIDE_FROM = 860, SIDE = 316;
@@ -34,10 +34,10 @@ const Summary: React.FC<{ doc: DerivDoc }> = ({ doc }) => {
 };
 
 const Venues: React.FC<{ doc: DerivDoc }> = ({ doc }) => <div className="mk-dv-venues" role="region" aria-label="Exchanges lus"><table><thead><tr><th scope="col">Exchange</th><th scope="col">Paris $</th><th scope="col">Coût $/j</th><th scope="col">Sorties</th></tr></thead>
-  <tbody>{doc.venues.map(row => <tr key={row.venue}><th scope="row">{VENUE_LABEL[row.venue]}{row.venue === "COINBASE" && <small>chez Deribit</small>}</th><td>{usd(row.oi_usdt)}</td><td>{row.per_day_pct === null ? "—" : `${row.per_day_pct < 0 ? "\u2212" : ""}${num(Math.abs(dollars(row.per_day_pct)), 2)}`}</td>
+  <tbody>{doc.venues.map(row => <tr key={row.venue}><th scope="row">{VENUE_LABEL[row.venue]}{row.venue === "COINBASE" && <small>chez Deribit</small>}{isShared(row.venue) && <small>par Coinalyze</small>}</th><td>{usd(row.oi_usdt)}</td><td>{row.per_day_pct === null ? "—" : `${row.per_day_pct < 0 ? "\u2212" : ""}${num(Math.abs(dollars(row.per_day_pct)), 2)}`}</td>
     <td>{row.liquidations ? "lues" : row.venue === "HYPERLIQUID" ? "leviers" : "non publiées"}</td></tr>)}
-    {["Binance", "Bybit"].map(name => <tr key={name} data-off><th scope="row">{name}</th><td colSpan={3}>refuse notre serveur (États-Unis)</td></tr>)}</tbody></table>
-  <p className="mk-note">Coût d’un long pour 10 000{NBSP}$, par jour. Négatif : le long est payé.</p></div>;
+    {doc.source === "ALL" && SHARED.filter(venue => !doc.venues.some(row => row.venue === venue)).map(venue => <tr key={venue} data-off><th scope="row">{VENUE_LABEL[venue]}</th><td colSpan={3}>refuse notre serveur (États-Unis)</td></tr>)}</tbody></table>
+  <p className="mk-note">Coût d’un long pour 10 000{NBSP}$, par jour. Négatif : le long est payé.{doc.venues.some(row => isShared(row.venue)) && <> Binance et Bybit, avec quelques minutes de retard : données de <a href="https://coinalyze.net" target="_blank" rel="noopener">Coinalyze</a>.</>}</p></div>;
 
 const Lesson = () => <details className="mk-block mk-dv-lesson"><summary>Comprendre</summary><ol className="mk-deriv-lesson">
   <li><b>Pari ouvert.</b> Un pari à crédit sur le prix. Le long gagne si le prix monte, le short s’il baisse.</li>

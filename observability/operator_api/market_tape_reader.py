@@ -19,6 +19,7 @@ from pathlib import Path
 from observability.market_tape import follow, views
 from observability.market_tape import orders as books
 from observability.market_tape import past as archive
+from observability.market_tape import shared
 from observability.market_tape import traders as wallets
 from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
 from observability.market_tape.more import READERS
@@ -40,6 +41,7 @@ ACTIVITY_BARS = 20
 RECENT = 300  # dernières exécutions, tous exchanges réunis
 SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
+SHARED_FRESH_MS = 10 * MINUTE_MS  # Binance et Bybit : un tour complet de Coinalyze dure quelques minutes
 ZONE_SHARE = 0.0015  # hauteur d'une zone de levier, en part du prix
 REAL_WITHIN_PCT = 15.0  # liquidations réelles montrées de chaque côté du prix
 BOOK_BARS = {"1m": 120, "5m": 96, "15m": 96, "1h": 72, "4h": 36}  # colonnes de la carte du carnet
@@ -102,6 +104,11 @@ def _venue_state(state: dict, name: str) -> dict:
     return state["venues"].get(name) or {"contracts": {}, "trades_ms": None, "derivatives_ms": None, "orders_ms": None, "error": None}
 
 
+def state_shared(state: dict, name: str) -> dict:
+    """Binance et Bybit, reçus par Coinalyze ; absents sans clé."""
+    return state.get("shared", {}).get(name) or {"contracts": {}, "read_ms": None, "error": None}
+
+
 def assets(now_ms: int) -> dict:
     """Cryptos lues en ce moment : les fixes, puis celles que le Radar a fait entrer, avec leur dernier rang."""
     state, late = _state(_folder(LIVE_ENV), now_ms)
@@ -129,6 +136,7 @@ class Request:
         if self.symbol not in self.symbols:
             raise TapeUnavailable("TAPE_ASSET_NOT_COLLECTED", 404)
         self.listed = [name for name in VENUES if self.symbol in _venue_state(self.state, name)["contracts"]]
+        self.shared = [name for name in shared.VENUES if self.symbol in state_shared(self.state, name)["contracts"]]
         # Un collecteur arrêté laisse ses dernières minutes visibles, à leur heure, avec ``late``.
         self.until = min(now_ms, self.state["written_ms"])
         self.minute = (self.until - SETTLE_MS) // MINUTE_MS * MINUTE_MS
@@ -345,10 +353,15 @@ def _activity(bars: list[dict]) -> dict | None:
     return {"relative_volume": round(last / usual, 3), "bars": ACTIVITY_BARS} if usual > 0 else None
 
 
+def _published(doc: dict, sources) -> list[str]:
+    """Exchanges dont les liquidations sont lues ; Binance et Bybit, seulement une fois reçues."""
+    return [name for name in sources if name in LIQUIDATION_VENUES or name in shared.VENUES and name in doc["liquidations_since"]]
+
+
 def _with_liquidations(bars: list[dict], doc: dict, sources, step: int) -> tuple[list[str], dict, list]:
     """Ajoute longs et shorts sortis de force pendant chaque bougie ; rend qui publie, depuis quand, et les sorties."""
-    published = [name for name in sources if name in LIQUIDATION_VENUES]
-    since = {name: doc["liquidations_since"].get(name) for name in published}
+    published = _published(doc, sources)
+    since, until = {name: doc["liquidations_since"].get(name) for name in published}, doc.get("liquidations_until", {})
     forced = [row for row in doc["liquidations"] if row[1] in published and bars[0]["at"] <= row[0] < bars[-1]["at"] + step]
     holes = [hole for hole in doc.get("liquidations_holes", []) if hole[0] in published]
     for bar in bars:
@@ -356,6 +369,7 @@ def _with_liquidations(bars: list[dict], doc: dict, sources, step: int) -> tuple
         bar["long_liq"] = round(sum(row[4] for row in inside if row[2]))
         bar["short_liq"] = round(sum(row[4] for row in inside if not row[2]))
         bar["liq_known"] = bool(published) and all(at is not None and at <= bar["at"] for at in since.values())
+        bar["liq_known"] = bar["liq_known"] and all(until.get(name, bar["at"] + step) >= bar["at"] + step for name in published)
         bar["liq_known"] = bar["liq_known"] and not any(start < bar["at"] + step and end > bar["at"] for _, start, end in holes)
     return published, since, forced
 
@@ -552,7 +566,24 @@ def _derivatives(ask: Request) -> dict:
         raise
     if doc.get("schema") != "market-tape-derivatives/1" or doc.get("symbol") != ask.symbol:
         raise TapeUnavailable("TAPE_INVALID")
-    return {**doc, "samples": _without_lone_values(doc["samples"])}
+    return {**doc, "samples": _carried(_without_lone_values(doc["samples"]))}
+
+
+def _carried(samples: list) -> list:
+    """Garde la dernière quantité de Binance et de Bybit dans les relevés récents que Coinalyze n'a pas encore complétés.
+
+    Sans cela, ces deux exchanges entreraient et sortiraient du total à chaque tour. Au-delà de dix minutes : inconnu."""
+    out, last = list(samples), samples[-1][0] if samples else 0
+    for name in shared.VENUES:
+        k = next((k for k in range(len(out) - 1, -1, -1) if name in out[k][1]), None)
+        if k is None or last - out[k][0] > SAMPLE_TOLERANCE_MS:
+            continue
+        price, usdt, rate = out[k][1][name]
+        for j in range(k + 1, len(out)):
+            at, row = out[j]
+            if (now := shared.price_of(row)) and price and usdt is not None:
+                out[j] = [at, {**row, name: [now, usdt / price * now, rate]}]
+    return out
 
 
 def _without_lone_values(samples: list) -> list:
@@ -672,36 +703,38 @@ def derivatives(ask: Request) -> dict:
     warm = window.total - window.count
     bars = window.bars[warm:]
     doc = _derivatives(ask)
+    # Tous exchanges réunis : Binance et Bybit s'ajoutent aux positions, au coût et aux liquidations, pas aux transactions.
+    sources = [*window.sources, *(ask.shared if window.asked == "ALL" else ())]
     ends = [bar["at"] + window.step for bar in bars]
-    held = _held_series(doc, window.sources, [bars[0]["at"], *ends])
+    held = _held_series(doc, sources, [bars[0]["at"], *ends])
     latest = _json(ask.live / f"{ask.symbol}.json")["latest"]
     now = doc["samples"][-1][0] if doc["samples"] else ask.minute
     changes = {
-        str(hours): _change(_held_series(doc, window.sources, [now - hours * HOUR_MS, now])["quantity"]) for hours in (1, 4, 24)
+        str(hours): _change(_held_series(doc, sources, [now - hours * HOUR_MS, now])["quantity"]) for hours in (1, 4, 24)
     }
     venues = []
-    for name in window.sources:
+    for name in sources:
         row = latest.get(name)
-        fresh = row is not None and ask.until - row[0] <= 5 * MINUTE_MS
+        fresh = row is not None and ask.until - row[0] <= (SHARED_FRESH_MS if name in shared.VENUES else 5 * MINUTE_MS)
         _, price, oi, rate, hours, due = row if fresh else [None] * 6
         day = _held_series(doc, [name], [now - DAY_MS, now])["quantity"]
         daily = views.per_day(rate, hours)
         venues.append({
             "venue": name, "read_ms": row[0] if fresh else None, "price": price, "oi_usdt": oi, "oi_day_pct": _change(day),
             "rate_pct": rate, "hours": hours, "next_ms": due, "per_day_pct": daily,
-            "liquidations": name in LIQUIDATION_VENUES,
+            "liquidations": bool(_published(doc, [name])),
         })  # fmt: skip
     totals = [row["oi_usdt"] for row in venues]
-    published, since, forced = _with_liquidations(bars, doc, window.sources, window.step)
+    published, since, forced = _with_liquidations(bars, doc, sources, window.step)
     priced = [bar for bar in bars if bar["o"] is not None]
     history = []
     for row in doc["samples"][:: -1][:: 8 * 12][:6]:  # un relevé toutes les huit heures, du plus récent au plus ancien
-        history.append([row[0], {name: value[2] for name, value in row[1].items() if name in window.sources}])
+        history.append([row[0], {name: value[2] for name, value in row[1].items() if name in sources}])
     flows = []
     for before, after, usdt in zip(held["quantity"], held["quantity"][1:], held["usdt"][1:]):
         flows.append(round((after - before) * usdt / after) if before is not None and after else None)
     price_change = (priced[-1]["c"] / priced[0]["o"] - 1) * 100 if priced else None
-    oi_change, usual = _change(held["quantity"]), _usual(doc, window.sources, window.count * window.step)
+    oi_change, usual = _change(held["quantity"]), _usual(doc, sources, window.count * window.step)
     funding = views.middle(row["per_day_pct"] for row in venues)
     return {
         **window.head(ask),
@@ -718,7 +751,7 @@ def derivatives(ask: Request) -> dict:
         "liquidations": {
             "venues": published, "since_ms": since, "long": sum(bar["long_liq"] for bar in bars),
             "short": sum(bar["short_liq"] for bar in bars), "known": all(bar["liq_known"] for bar in bars),
-            "largest": sorted(forced, key=lambda row: -row[4])[:8],
+            "largest": sorted((row for row in forced if row[3] is not None), key=lambda row: -row[4])[:8],
         },
         "levers": _levers(ask, window, priced[-1]["c"]) if priced else None,
         "hypotheses": {"shares": {str(k): v for k, v in views.LEVERAGE.items()}, "maintenance": views.MAINTENANCE},
@@ -748,7 +781,7 @@ def history(ask: Request) -> dict:
     interval = ask.choice("interval", INTERVALS, "5m")
     step = INTERVALS[interval][0] * MINUTE_MS
     asked = ask.choice("source", ("ALL", *VENUES), "ALL")
-    sources = ask.listed if asked == "ALL" else [asked]
+    sources = [*ask.listed, *ask.shared] if asked == "ALL" else [asked]
     if step < SAMPLE_EVERY_MS:
         window = Window(ask, before=PAST_MINUTES - INTERVALS[interval][1], rows=None)
         venue = window.reference
@@ -759,8 +792,8 @@ def history(ask: Request) -> dict:
         rows = [row for row in rows if row[0] + step <= ask.minute]
     doc = _derivatives(ask)
     held = _held_series(doc, sources, [at for row in rows for at in (row[0], row[0] + step)])
-    published = [name for name in sources if name in LIQUIDATION_VENUES]
-    since = [doc["liquidations_since"].get(name) for name in published]
+    published = _published(doc, sources)
+    since, until = [doc["liquidations_since"].get(name) for name in published], doc.get("liquidations_until", {})
     forced: dict[int, list[float]] = {}
     for at_ms, name, long, _, usdt in doc["liquidations"]:
         if name in published:
@@ -773,6 +806,7 @@ def history(ask: Request) -> dict:
         if wide:
             usdt, flow = held["usdt"][2 * i + 1], (end - start) * held["usdt"][2 * i + 1] / end if end else None
             counted = bool(published) and all(value is not None and value <= at for value in since)
+            counted = counted and all(until.get(name, at + step) >= at + step for name in published)
             long, short = forced.get(at, [0.0, 0.0]) if counted else (None, None)
         else:
             usdt = sum(positions[k] for k in public) * c if public and c and all(positions[k] is not None for k in public) else None
@@ -948,8 +982,9 @@ def bookmap(ask: Request) -> dict:
     group = views.grouping(spread * unit, unit, BOOK_ROWS)
     doc = _derivatives(ask)
     latest = _json(ask.live / f"{ask.symbol}.json")["latest"]
-    published = [name for name in sources if name in LIQUIDATION_VENUES]
+    published = [name for name in sources if name in LIQUIDATION_VENUES]  # Coinalyze donne des totaux, sans prix
     exits = [row for row in doc["liquidations"] if row[1] in published and starts[0] <= row[0]]
+    paying = [*sources, *(ask.shared if asked == "ALL" else ())]
     return {
         "symbol": ask.symbol, "source": asked, "sources": sources, "interval": interval, "step_ms": step, "late": ask.late,
         "start_ms": starts[0], "end_ms": end, "price_step": unit * group, "group": group,
@@ -957,8 +992,8 @@ def bookmap(ask: Request) -> dict:
         "now": None if current is None else [live["written_ms"], *books.column(current, group)],
         "read": sorted({name for book in known for name in book["venues"]}, key=VENUES.index),
         "exits": sorted(sorted(exits, key=lambda row: -row[4])[:EXITS]), "exits_total": len(exits), "exits_venues": published,
-        "funding": _funding_curve(doc, latest, sources, [at + step for at in starts]),
-        "funding_venues": [name for name in sources if name in latest and views.per_day(latest[name][3], latest[name][4]) is not None],
+        "funding": _funding_curve(doc, latest, paying, [at + step for at in starts]),
+        "funding_venues": [name for name in paying if name in latest and views.per_day(latest[name][3], latest[name][4]) is not None],
     }  # fmt: skip
 
 

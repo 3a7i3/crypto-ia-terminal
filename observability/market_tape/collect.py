@@ -2,10 +2,11 @@
 
 Usage : ``python -m observability.market_tape.collect --state DOSSIER --live DOSSIER [--radar FICHIER]``. Un seul
 processus : chaque exchange a trois lecteurs (transactions, dérivés, carnets) et une seule cadence d'appels ;
-deux connexions continues s'y ajoutent, pour Hyperliquid et les sorties de force de Bitget (``more``).
+deux connexions continues s'y ajoutent, pour Hyperliquid et les sorties de force de Bitget (``more``). Avec une clé
+Coinalyze, un lecteur de plus reçoit les positions, le financement et les liquidations de Binance et Bybit (``shared``).
 Dix cryptos sont toujours lues ; avec ``--radar``, les premières du Scanner Radar s'y ajoutent (``follow``).
 L'heure en cours est réécrite en mémoire (``--live``) ; une heure close part sur disque (``--state``) et y reste
-``KEEP_DAYS`` jours. Un relevé des carnets par minute y reste ``BOOK_DAYS`` jours. Aucune clé, aucun ordre, aucune décision.
+``KEEP_DAYS`` jours. Un relevé des carnets par minute y reste ``BOOK_DAYS`` jours. Aucun ordre, aucune décision.
 
 Un exchange qui ne rejoint pas la dernière transaction connue laisse un trou visible dans ``cover``. Une heure
 close n'est plus modifiée cinq minutes après sa fin : une transaction qui arrive plus tard compte comme un trou.
@@ -34,9 +35,9 @@ from observability.scanner_radar.collect import SLOW_DOWN_S
 from observability.scanner_radar.compute import SourceInvalid
 from observability.scanner_radar.venues import Listing
 
-from . import follow, orders, past
+from . import follow, orders, past, shared
 from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
-from .more import MORE, READERS, VENUES, BitgetForced, HyperStream, agree
+from .more import MORE, RADAR, READERS, VENUES, BitgetForced, HyperStream, agree
 from .sources import Liquidation, Trade
 from .traders import CHART_SCHEMA, Traders, journal
 from .wires import Socket
@@ -84,8 +85,9 @@ class Wire:
 
     _context = ssl.create_default_context()
 
-    def __init__(self):
+    def __init__(self, headers: dict[str, str] | None = None):
         self._links: dict[str, http.client.HTTPSConnection] = {}
+        self._headers = {**HEADERS, **(headers or {})}
 
     def _link(self, host: str) -> http.client.HTTPSConnection:
         if host not in self._links:
@@ -104,9 +106,9 @@ class Wire:
         try:
             link = self._link(parts.netloc)
             if body is None:
-                link.request("GET", path, headers=HEADERS)
+                link.request("GET", path, headers=self._headers)
             else:
-                link.request("POST", path, body, {**HEADERS, "Content-Type": "application/json"})
+                link.request("POST", path, body, {**self._headers, "Content-Type": "application/json"})
             answer = link.getresponse()
             raw = answer.read(MAX_RESPONSE + 1)
         except (OSError, http.client.HTTPException):
@@ -318,6 +320,12 @@ class Tape:
         self.agreed: dict[str, dict[str, bool]] = {name: {} for name in MORE}  # même crypto que sur les autres exchanges ?
         self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
         self._get, self.wire = get, Socket
+        self.key = shared.key()
+        self.shared: dict[str, dict] = {name: {"contracts": {}, "read_ms": None, "error": None} for name in shared.VENUES} if self.key else {}
+        self._units: dict[tuple[str, str], int] = {}  # unités publiées de Binance et Bybit ; 0 : contrat écarté
+        self._rates: dict[tuple[str, str], tuple] = {}
+        self._rates_at: dict[tuple[str, str], float] = {}
+        self._filled: set[tuple[str, str]] = set()  # contrats dont le passé a été demandé depuis le démarrage
         self.traders = Traders(assets, self.stop)
         self._traders_ms = self._flows_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
@@ -415,7 +423,7 @@ class Tape:
         """Compare les prix d'un exchange ajouté à ceux des autres ; sans comparaison possible, l'avis d'avant reste."""
         held = dict(self.agreed[name])
         for asset, price in prices.items():
-            others = [row[1] for other, row in dict(self.latest.get(asset, {})).items() if other not in MORE and row[1]]
+            others = [row[1] for other, row in dict(self.latest.get(asset, {})).items() if other in RADAR and row[1]]
             if (same := agree(price, others)) is not None:
                 held[asset] = same
         if held != self.agreed[name]:
@@ -682,6 +690,110 @@ class Tape:
             first = min((x.at_ms for x in found), default=now_ms())
             held["liquidations_since"].setdefault(name, first)
 
+    # ── Binance et Bybit, par Coinalyze ──────────────────────────────────────
+    def follow_shared(self) -> None:
+        """Un tour de toutes les cryptos lues, au rythme permis par la clé ; un échec laisse la valeur vieillir."""
+        ask = self._get or Wire({"api_key": self.key}).get
+        known, listed_at = {}, -CONTRACTS_EVERY_S
+
+        def call(path: str, cost: int = 1, **params):
+            if self.stop.wait(shared.CALL_S * cost):  # attendu avant l'appel : la limite tient aussi après un redémarrage
+                raise OSError("arrêt")
+            return ask(shared.address(path, **params))
+
+        while not self.stop.wait(1.0):
+            try:
+                if time.monotonic() - listed_at >= CONTRACTS_EVERY_S:
+                    known, listed_at = shared.listed(call("exchanges"), call("future-markets")), time.monotonic()
+                    self._units = {pair: many for pair, many in self._units.items() if many}  # les refusés sont comparés à nouveau
+                self._filled = {pair for pair in self._filled if pair[1] in self.books}
+                self.confirm_shared(call, known)
+                items = self.shared_items(known)
+                for start in range(0, len(items), shared.BATCH):
+                    self.take_shared(call, items[start : start + shared.BATCH])
+            except FAILURES as exc:
+                if self.stop.is_set():
+                    return
+                for row in self.shared.values():
+                    row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
+                self.stop.wait(60.0)  # le quota est compté par minute
+
+    def shared_items(self, known: dict) -> list[shared.Contract]:
+        out = [
+            shared.Contract(venue, asset, known[venue, asset][0], self._units[venue, asset])
+            for asset in self.books for venue in shared.VENUES if (venue, asset) in known and self._units.get((venue, asset))
+        ]  # fmt: skip
+        for venue, row in self.shared.items():
+            row["contracts"] = {f"{item.asset}_USDT": item.symbol for item in out if item.venue == venue}
+        return out
+
+    def confirm_shared(self, call, known: dict) -> None:
+        """Compare une fois le prix de chaque contrat à celui des autres exchanges."""
+        prices = {}
+        for asset in self.books:
+            held = [row[1] for name, row in dict(self.latest.get(asset, {})).items() if name in RADAR and row[1]]
+            if held and any((venue, asset) in known and (venue, asset) not in self._units for venue in shared.VENUES):
+                prices[asset] = held
+        new = [(venue, asset) for asset in prices for venue in shared.VENUES if (venue, asset) in known and (venue, asset) not in self._units]
+        for start in range(0, len(new), shared.BATCH):
+            part = new[start : start + shared.BATCH]
+            names = ",".join(known[pair][0] for pair in part)
+            quantity = shared.values(call("open-interest", len(part), symbols=names))
+            usd = shared.values(call("open-interest", len(part), symbols=names, convert_to_usd="true"))
+            for venue, asset in part:
+                symbol, per = known[venue, asset]
+                self._units[venue, asset] = shared.unit(quantity.get(symbol), usd.get(symbol), per, prices[asset])
+
+    def take_shared(self, call, items: list[shared.Contract]) -> None:
+        asked = now_ms()
+        due = [item for item in items if time.monotonic() - self._rates_at.get(item[:2], -shared.FUNDING_EVERY_S) >= shared.FUNDING_EVERY_S]
+        if due:
+            found = shared.by_symbol(call("funding-rate-history", len(due), symbols=",".join(item.symbol for item in due), interval="15min",
+                                          **{"from": (asked - shared.FUNDING_MS) // 1000, "to": asked // 1000}))  # fmt: skip
+            for item in due:
+                self._rates[item[:2]] = shared.funding(found.get(item.symbol, []))
+                self._rates_at[item[:2]] = time.monotonic()
+        # Le passé d'abord : une demande porte sur la même durée pour tous ses contrats.
+        for part, whole in (([i for i in items if i[:2] not in self._filled], True), ([i for i in items if i[:2] in self._filled], False)):
+            if not part:
+                continue
+            names, asked = ",".join(item.symbol for item in part), now_ms()
+            until = (asked - shared.SETTLED_MS) // MINUTE_MS * MINUTE_MS
+            oi_from, forced_from = asked - (shared.FIRST_OI_MS if whole else shared.AGAIN_MS), until - (shared.FIRST_FORCED_MS if whole else shared.AGAIN_MS)
+            held = shared.by_symbol(call("open-interest-history", len(part), symbols=names, interval="5min",
+                                         **{"from": oi_from // 1000, "to": asked // 1000}))  # fmt: skip
+            lost = shared.by_symbol(call("liquidation-history", len(part), symbols=names, interval="1min", convert_to_usd="true",
+                                         **{"from": forced_from // 1000, "to": until // 1000}))  # fmt: skip
+            for item in part:
+                self.keep_shared(item, held.get(item.symbol, []), lost.get(item.symbol), asked, forced_from, until)
+                self._filled.add(item[:2])
+        for book in [self.books[asset] for asset in dict.fromkeys(item.asset for item in items) if asset in self.books]:
+            self.write_derivatives(book)  # sans attendre le relevé suivant, cinq minutes plus tard
+
+    def keep_shared(self, item: shared.Contract, held: list, lost: list | None, asked: int, forced_from: int, until: int) -> None:
+        book, latest = self.books.get(item.asset), self.latest.get(item.asset)
+        if book is None or latest is None:
+            return
+        rate, hours = self._rates.get(item[:2], (None, None))
+        last, price = shared.last_close(held), shared.price_of({name: row[1:] for name, row in dict(latest).items()})
+        # Dernière période reçue trop ancienne : Coinalyze ne suit plus ce contrat, sa valeur n'est pas actuelle.
+        if last is not None and price is not None and asked - held[-1]["t"] * 1000 <= 2 * SAMPLE_MS:
+            latest[item.venue] = [asked, price, last * item.per * price, rate, hours, None]
+            self.shared[item.venue]["read_ms"] = asked
+        with book.lock:
+            shared.fill(book.derivatives["samples"], item.venue, shared.openings(held), item.per, rate, asked - 2 * SAMPLE_MS)
+            doc = book.derivatives
+            before = doc.setdefault("liquidations_until", {}).get(item.venue)
+            if lost is None and before is None:
+                return  # aucune liquidation jamais reçue pour ce contrat : on ne sait pas si elles sont publiées
+            rows = [row for row in doc["liquidations"] if row[1] != item.venue or row[0] < forced_from]
+            oldest = now_ms() - KEEP_DAYS * 24 * HOUR_MS
+            doc["liquidations"] = sorted(rows + [row for row in shared.forced(lost or [], item.venue, until) if row[0] >= max(oldest, forced_from)])
+            doc["liquidations_since"].setdefault(item.venue, forced_from)
+            doc["liquidations_until"][item.venue] = until
+        if before is not None and before < forced_from:
+            self.miss_liquidations(book, item.venue, before, forced_from)
+
     # ── Écriture ─────────────────────────────────────────────────────────────
     def sample(self, at_ms: int) -> None:
         """Un relevé par tranche, une minute après son début : seules les valeurs lues dans la tranche y entrent."""
@@ -692,7 +804,7 @@ class Tape:
             rows = book.derivatives["samples"]
             if rows and rows[-1][0] >= slot:
                 continue
-            fresh = {name: row[1:4] for name, row in dict(self.latest[asset]).items() if row[0] >= slot}
+            fresh = {name: row[1:4] for name, row in dict(self.latest[asset]).items() if row[0] >= slot and name in VENUES}
             if fresh:
                 rows.append([slot, fresh])
                 oldest = at_ms - KEEP_DAYS * 24 * HOUR_MS
@@ -818,7 +930,7 @@ class Tape:
             "schema": "market-tape-state/1", "written_ms": at_ms, "started_ms": self.started_ms,
             "symbols": [book.symbol for book in self.books.values()], "venues": self.status,
             "followed": {f"{asset}_USDT": {name: row[name] for name in ("since_ms", "seen_ms", "rank")} for asset, row in self.followed.items()},
-            "radar_error": self.radar_error,
+            "radar_error": self.radar_error, "shared": self.shared,
             "traders": {"read_ms": self.traders.read_ms, "accounts": len(self.traders.accounts), "error": self.traders.error},
         })  # fmt: skip
 
@@ -879,6 +991,7 @@ class Tape:
             book.derivatives = {name: held[name] for name in ("samples", "liquidations", "liquidations_since")}
             book.derivatives["liquidations_holes"] = held.get("liquidations_holes", [])
             book.derivatives["heard"] = held.get("heard", {})
+            book.derivatives["liquidations_until"] = held.get("liquidations_until", {})
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -922,7 +1035,7 @@ class Tape:
             for work in (self.follow_derivatives, self.follow_orders, self.keep_listed if reader.streamed else self.follow_trades)
         ]
         threads += [threading.Thread(target=self.follow_stream, args=(name,), name=name, daemon=True) for name in STREAMS]
-        threads += [threading.Thread(target=work, name=work.__name__, daemon=True) for work in (self.follow_traders, self.follow_past)]
+        threads += [threading.Thread(target=work, name=work.__name__, daemon=True) for work in (self.follow_traders, self.follow_past, *((self.follow_shared,) if self.key else ()))]
         for thread in threads:
             thread.start()
         pruned = 0.0

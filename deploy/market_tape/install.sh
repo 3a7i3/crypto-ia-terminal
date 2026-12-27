@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# EX-MKT-10 — collecteur des transactions du Marché : lecture publique continue de six exchanges (aucune clé, aucun ordre).
+# EX-MKT-10 — collecteur des transactions du Marché : lecture publique continue de neuf exchanges (aucun ordre).
 #   sudo bash install.sh <sha40>       installe ou met à jour, puis vérifie une à trois minutes réelles
 #   sudo bash install.sh --status      lecture seule
 #   sudo bash install.sh --uninstall   arrête et retire le service (garde /var/lib/cat-market-tape et le code)

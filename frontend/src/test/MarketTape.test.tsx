@@ -295,6 +295,14 @@ describe("Dérivés et exchanges", () => {
     await open("derives/LINK_USDT");
     expect(fact("Coût")).toBe("Coût3,00 $/jourles shorts paient, habituel");
   });
+  it("montre Binance et Bybit avec leur source, ou dit pourquoi ils manquent", async () => {
+    await open("derives/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Exchanges" }));
+    const table = () => screen.getByRole("region", { name: "Exchanges lus" }).textContent;
+    expect(table()).toContain("Binancerefuse notre serveur"); expect(table()).not.toContain("Coinalyze"); cleanup();
+    docs.derivatives.venues.push({ ...docs.derivatives.venues[0], venue: "BINANCE", oi_usdt: 9e9, liquidations: true });
+    await open("derives/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Exchanges" }));
+    expect(table()).toContain("Binancepar Coinalyze"); expect(table()).toContain("Bybitrefuse notre serveur"); expect(screen.getByRole("link", { name: "Coinalyze" })).toHaveAttribute("href", "https://coinalyze.net");
+  });
   it("dit qui ne publie pas ses sorties de force", async () => {
     Object.assign(docs.derivatives.liquidations, { venues: [], long: 0, short: 0, largest: [] });
     await open("derives/LINK_USDT");

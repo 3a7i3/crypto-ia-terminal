@@ -15,15 +15,35 @@ Mesuré le 2026-12-27 depuis `cat-workers01` (États-Unis), sans clé.
 | Hyperliquid | oui, transactions en connexion continue | pas de flux pour tout le marché ; prix de liquidation des adresses suivies |
 | Coinbase | oui, sur Deribit, où ses perpétuels se négocient depuis le 1er octobre 2026 | oui |
 | Kraken | oui (Futures) | oui |
-| Binance | **non** : HTTP 451, pays du serveur refusé | non |
-| Bybit | **non** : HTTP 403, pays du serveur refusé | non |
+| Binance | **non** en direct : HTTP 451, pays du serveur refusé | par Coinalyze, avec une clé |
+| Bybit | **non** en direct : HTTP 403, pays du serveur refusé | par Coinalyze, avec une clé |
 
-Un refus de pays n'est pas contourné : ni proxy, ni relais. Un contrat des trois nouveaux n'est admis que si son prix est à
+Un refus de pays n'est pas contourné : rien n'est demandé à Binance ni à Bybit, ni par proxy, ni par relais. Un contrat des trois nouveaux n'est admis que si son prix est à
 moins de 3 % des autres : le même nom peut désigner deux cryptos.
 
 - **Bitget** : `side` est le côté de la position sortie. Vérifié sur quatre cas : le prix de faillite publié est du côté
   attendu du marché (au-dessus pour un short, au-dessous pour un long).
 - **Deribit** : BTC et ETH sont lus sur les contrats inverses, en dollars, où se trouve la liquidité ; les autres en USDC.
+
+## Binance et Bybit, par Coinalyze
+
+Choisi par Mathieu le 2026-12-27 (15:44Z). [Coinalyze](https://api.coinalyze.net/v1/doc/) est un service de données qui publie
+lui-même positions ouvertes, financement et liquidations. Il demande une clé gratuite et accepte 40 appels par minute, chaque
+contrat comptant pour un. **Sans clé, rien n'est lu et l'écran le dit.**
+
+- Ces deux exchanges entrent dans les positions, le coût et les liquidations de `derivatives` et de `history`, et dans la courbe
+  du coût, seulement quand tous les exchanges sont réunis. Jamais dans les transactions, les carnets, ni les autres onglets.
+- **Unité** : publiée dans l'unité du contrat. Elle est déduite du prix (valeur en dollars ÷ quantité), comparé à 3 % près aux
+  exchanges lus directement ; sinon le contrat est écarté.
+- **Retard** : un tour dure de une à cinq minutes selon le nombre de cryptos. La dernière quantité connue est gardée dix minutes
+  au plus dans les relevés récents ; après, inconnu. La variation de la dernière bougie peut donc encore changer.
+- **Liquidations** : totaux par minute, sans prix ; elles comptent dans les barres, pas dans les points posés sur le prix.
+- **Durée de la période de financement** : non publiée. Elle est lue dans l'historique, le taux ne changeant qu'au règlement
+  (8, 4, 2 ou 1 h). Moins de six changements en cinq jours, ou un changement hors de l'heure juste : coût inconnu.
+- **Clé** : `sudo bash deploy/market_tape/cle-coinalyze.sh`. Fichier lisible par root seul, remis au service par systemd, envoyé en
+  en-tête. Ni dans GitHub, ni dans un journal, ni dans l'API.
+- **Pas encore essayé avec une vraie clé** : les réponses des tests suivent la documentation. À vérifier à l'installation : cryptos
+  admises, durée des périodes, ordre de grandeur des totaux.
 
 ## Vue `bookmap`
 

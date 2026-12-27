@@ -1,6 +1,6 @@
 # EX-MKT-10 · transactions, positions ouvertes, financement et liquidations de neuf exchanges, carnets et adresses Hyperliquid, en lecture publique continue.
 [Unit]
-Description=CAT Market Tape - transactions publiques de neuf exchanges (aucune cle, aucun ordre)
+Description=CAT Market Tape - transactions publiques de neuf exchanges (aucun ordre)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -18,6 +18,9 @@ StateDirectoryMode=0755
 RuntimeDirectory=cat-market-tape
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
+# Cle gratuite Coinalyze (Binance et Bybit), lisible par root seul ; sans fichier, la valeur de repli dit qu'il n'y en a pas.
+LoadCredential=coinalyze:/etc/cat-market-tape/coinalyze.key
+SetCredential=coinalyze:aucune
 ExecStart=/usr/bin/python3 -B -s -E -m observability.market_tape.collect --state /var/lib/cat-market-tape --live /run/cat-market-tape --radar /var/lib/cat-market-radar/radar.json
 Restart=always
 RestartSec=10
