@@ -59,7 +59,7 @@ def test_no_top_level_filesystem_or_network_calls(module_path):
 def test_package_imports_without_error_and_without_new_files(tmp_path, monkeypatch):
     before = set(pathlib.Path(".").rglob("*"))
     for mod in list(sys.modules):
-        if mod.startswith("observability.operator"):
+        if mod == "observability.operator" or mod.startswith("observability.operator."):  # pas observability.operator_api
             del sys.modules[mod]
     importlib.import_module("observability.operator")
     importlib.import_module("observability.operator.canonical_registry")
