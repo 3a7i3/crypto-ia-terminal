@@ -1,4 +1,4 @@
-/** EX-MKT-23 · sous le graphique, un instrument à la fois : DOM + Tape, profil de volume ou profil TPO. */
+/** EX-MKT-23 · sous le graphique : DOM + Tape, puis profil de volume et profil TPO, toujours visibles. */
 import React, { useEffect, useState } from "react";
 import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
@@ -6,7 +6,6 @@ import type { Execution, FootDoc, OrdersDoc, ProfileColumn, ProfileDoc } from ".
 import { Amount, clock, Gaps, num, px, Ready, Segments, stamp, usd, useSetting, useWidth, type Scope } from "./ui";
 
 const HOUR = 3_600_000, WIDE = 640;
-const VIEWS: [string, string][] = [["dom", "DOM + Tape"], ["volume", "Profil volume"], ["tpo", "Profil TPO"]];
 
 /* ── DOM + Tape ─────────────────────────────────────────────────────────── */
 const LEVELS = 7, STEPS = [1, 2, 5, 10, 20, 50, 100];
@@ -98,7 +97,8 @@ const Profile: React.FC<{ scope: Scope; tpo: boolean; price: number | null }> = 
 };
 
 export const Instruments: React.FC<{ scope: Scope; doc: FootDoc | null }> = ({ scope, doc }) => {
-  const [view, setView] = useSetting("footprint.instrument", "dom"), price = doc ? [...doc.bars].reverse().find(bar => bar.c !== null)?.c ?? null : null;
-  return <section className="mk-block in-block" aria-label="Instruments"><Segments label="Instrument" value={view} options={VIEWS} onChange={setView} />
-    {view === "dom" ? <DomTape scope={scope} /> : <Profile key={view} scope={scope} tpo={view === "tpo"} price={price} />}</section>;
+  const { ref, width } = useWidth(), price = doc ? [...doc.bars].reverse().find(bar => bar.c !== null)?.c ?? null : null;
+  return <section className="mk-block in-block" aria-label="Instruments"><DomTape scope={scope} />
+    <div ref={ref} className="in-pair" data-wide={width >= WIDE || undefined}>{(["Profil volume", "Profil TPO"] as const).map(name =>
+      <section key={name} className="in-half" aria-label={name}><h3>{name}</h3><Profile scope={scope} tpo={name === "Profil TPO"} price={price} /></section>)}</div></section>;
 };

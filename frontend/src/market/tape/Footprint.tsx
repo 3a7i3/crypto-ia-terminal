@@ -37,12 +37,12 @@ export interface Look {
 const between = (low: number, value: number, high: number) => Math.max(low, Math.min(high, value));
 export const holdZoom = (zoom: Zoom, look: Look): Zoom => ({ x: between(look.base / Math.min(48, look.plot / 9), zoom.x, look.base), y: between(0.4, zoom.y, 8) });
 export function lookOf(width: number, tools: Tools, zoom: Zoom = AUTO, height: number | null = null): Look {
-  const wide = width >= WIDE - 40 && (height === null || height > 500), large = wide && width >= LARGE, line = wide ? 32 : 23, side = wide ? 88 : 66;
-  const profile = tools.profile && wide ? large ? 110 : 72 : 0, book = tools.book ? large ? 160 : wide ? 80 : 50 : 0, trades = tools.trades ? large ? 210 : wide ? 88 : 72 : 0;
-  const plot = Math.max(60, width - side - profile - book - trades), base = between(1, Math.floor(plot / (wide ? 80 : 60)), 12), most = Math.min(48, Math.floor(plot / 9));
+  const wide = width >= WIDE - 40 && (height === null || height > 500), large = wide && width >= LARGE, line = large ? 40 : wide ? 37 : 26, side = wide ? 100 : 70;
+  const profile = tools.profile && wide ? large ? 110 : 72 : 0, book = tools.book ? large ? 184 : wide ? 90 : 60 : 0, trades = tools.trades ? large ? 210 : wide ? 88 : 72 : 0;
+  const plot = Math.max(60, width - side - profile - book - trades), base = between(1, Math.floor(plot / (wide ? 88 : 64)), 12), most = Math.min(48, Math.floor(plot / 9));
   const columns = between(1, Math.round(base / zoom.x), most), cell = Math.floor(plot / columns);
   // Lignes et panneaux du bas : les moins utiles s'effacent quand la place manque.
-  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, pane: tools.pane }, panel = Math.round(line * 2.8), tabs = 45; // bouton de 44 px et son filet
+  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, pane: tools.pane }, panel = Math.round(line * 3.6), tabs = 45; // bouton de 44 px et son filet
   const fixed = () => line * (1 + (on.totals ? 2 : 0) + (on.flow ? 2 : 0)) + (on.pane ? panel + tabs : 0);
   if (height !== null) for (const name of ["flow", "pane", "totals"] as const) if (height - fixed() < 6 * line) on[name] = false;
   const all = height ?? line * (1 + ROWS + (tools.totals ? 2 : 0) + (tools.flow ? 2 : 0)) + (tools.pane ? panel + tabs : 0), room = Math.max(6 * 12, all - fixed());
@@ -215,7 +215,7 @@ const Trades: React.FC<{ live: LiveDoc | null; look: Look }> = ({ live, look }) 
   const [floor, setFloor] = useSetting("footprint.montant", 0), rows = (live?.recent ?? []).filter(row => row[3] >= floor), wide = look.trades > 100;
   return <div className="fp-trades" style={{ width: look.trades, height: look.height, lineHeight: `${look.line}px` }}>
     <button type="button" className="fp-key" style={{ height: look.line }} aria-label={`Montant minimum : ${floor ? `${floor / 1000} k$` : "aucun"}`} onClick={() => setFloor(FLOORS[(FLOORS.indexOf(floor) + 1) % FLOORS.length])}><b>{floor ? `≥ ${floor / 1000}k` : "Tout"}</b>{wide && live?.per_second != null && <small>{num(live.per_second, live.per_second < 1 ? 2 : 1)} /s</small>}</button>
-    <ol aria-label="Dernières transactions">{rows.slice(0, 60).map((row, i) =>
+    <ol aria-label="Dernières transactions">{rows.slice(0, Math.max(1, Math.floor(look.height / look.line) - 1)).map((row, i) =>
       <li key={`${row[0]}|${row[1]}|${i}`} title={`${clock(row[0])} UTC · ${VENUE_LABEL[row[1]]} · ${px(row[2])} $`}>{wide && <><small>{clock(row[0])}</small><small>{px(row[2])}</small></>}<b data-way={row[4] ? "up" : "down"}>{row[4] ? "+" : "\u2212"}{usd(row[3])}</b></li>)}{!rows.length && <li>—</li>}</ol></div>;
 };
 

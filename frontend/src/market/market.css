@@ -336,11 +336,19 @@
 .mk-frame .fp-tall th small + small { top: auto; bottom: 4px; }
 .mk-frame .in-block { margin-top: 10px; padding: 8px; }
 .mk-frame .in-block .mk-seg { margin: 0; }
-.mk-frame .in-pair { display: grid; gap: 8px; margin-top: 8px; }
+.mk-frame .in-half { min-width: 0; }
+.mk-frame .in-pair[data-wide] .in-half { display: grid; grid-row: 1 / span 5; grid-template: subgrid / minmax(0, 1fr); row-gap: 0; align-content: start; }
+.mk-frame .in-pair[data-wide] .in-half > .in-choices { grid-row: 2; align-content: start; }
+.mk-frame .in-pair[data-wide] .in-half > .in-facts { grid-row: 4; }
+.mk-frame .in-pair[data-wide] .in-half > .mk-gap { grid-row: 5; }
+.mk-frame .in-pair[data-wide] .in-half > :is(.in-profile, .mk-state) { grid-row: 3; align-self: start; }
+.mk-frame .in-half h3 { margin: 6px 4px 0; font-size: 16px; font-weight: 700; }
+.mk-frame .in-pair { display: grid; gap: 8px; }
+.mk-frame .in-pair + .in-pair { margin-top: 12px; }
 .mk-frame .in-pair[data-wide] { grid-template-columns: 1fr 1fr; }
 .mk-frame .in-dom { box-sizing: border-box; min-width: 0; padding: 8px; border-radius: 10px; overflow: hidden; }
 .mk-frame .in-dom table { table-layout: fixed; width: 100%; margin: 0; border-collapse: collapse; }
-.mk-frame .in-dom :is(th, td) { position: relative; box-sizing: border-box; height: 26px; padding: 0 5px; border: 0; background: none; color: var(--mk-text); font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; text-transform: none; letter-spacing: normal; white-space: nowrap; }
+.mk-frame .in-dom :is(th, td) { position: relative; box-sizing: border-box; height: 32px; padding: 0 5px; border: 0; background: none; color: var(--mk-text); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; text-transform: none; letter-spacing: normal; white-space: nowrap; }
 .mk-frame .in-dom th:first-child { text-align: left; }
 .mk-frame .in-dom thead th { color: var(--mk-soft); font-size: 12.5px; }
 .mk-frame .in-dom td span { position: relative; }
@@ -361,7 +369,7 @@
 .mk-frame .in-dom header small { color: var(--mk-soft); font-size: 13px; }
 .mk-frame .in-dom header .mk-seg { margin-left: auto; }
 .mk-frame .in-dom header .mk-seg button { min-height: 34px; padding: 0 9px; }
-.mk-frame .in-tape { height: 442px; overflow: auto; overscroll-behavior: contain auto; scrollbar-width: thin; }
+.mk-frame .in-tape { height: 528px; overflow: auto; overscroll-behavior: contain auto; scrollbar-width: thin; }
 .mk-frame .in-tape td:nth-child(n+3) { color: var(--mk-soft); }
 .mk-frame .in-tape tr[data-whale] > * { font-weight: 750; background: var(--mk-soft-bg); }
 .mk-frame .in-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
@@ -369,8 +377,8 @@
 .mk-frame .in-choices select { min-height: 36px; margin: 0 8px 0 5px; }
 .mk-frame .in-profile { margin-top: 8px; padding: 6px 4px 4px; border-radius: 10px; overflow: hidden; }
 .mk-frame .in-profile table { table-layout: fixed; width: 100%; margin: 0; border-collapse: collapse; }
-.mk-frame .in-profile :is(th, td) { position: relative; box-sizing: border-box; height: 19px; padding: 0; border: 0; background: none; color: var(--mk-soft); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; text-transform: none; letter-spacing: normal; white-space: nowrap; }
-.mk-frame .in-profile th:last-child { width: 68px; padding-right: 4px; }
+.mk-frame .in-profile :is(th, td) { position: relative; box-sizing: border-box; height: 26px; padding: 0; border: 0; background: none; color: var(--mk-soft); font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; text-transform: none; letter-spacing: normal; white-space: nowrap; }
+.mk-frame .in-profile th:last-child { width: 76px; padding-right: 4px; }
 .mk-frame .in-profile[data-kind="volume"] td[data-part="in"], .mk-frame .in-profile[data-kind="volume"] td[data-part="poc"] { background: color-mix(in srgb, var(--mk-accent) 9%, transparent); }
 .mk-frame .in-profile tr[data-now] > * { border-bottom: 1px dashed var(--mk-amber); }
 .mk-frame .in-profile tr[data-now] th { background: var(--mk-amber); color: var(--mk-on); font-weight: 700; }
