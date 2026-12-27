@@ -61,6 +61,11 @@ remplissent à partir de là.
   (heure, lecture d'avant, adresse, crypto, genre, quantités, dollars), gardé 60 jours, et additionné par tranches de
   cinq minutes dans `adresses/<crypto>.json`. Après un arrêt de plus de 15 min, il est écrit mais pas additionné : son
   heure n'est pas connue.
+- **Portefeuille** : chaque lecture garde toutes les positions du compte, pas seulement les dix cryptos, et la marge publiée.
+  Exécutions : les 2 000 dernières à la première lecture, puis la suite quand une position a bougé, au plus toutes les dix
+  minutes et une adresse à la fois. Le comptant et les marchés tiers sont écartés. Une durée non couverte reste `null`.
+- **Alertes** : un seuil franchi entre deux lectures, dit une fois. Il est réarmé après un éloignement de 20 %. À la première
+  lecture, l'état est connu mais rien n'est « franchi ». Gardées 7 jours. Une adresse au dernier seuil est relue en priorité.
 - **Résultat d'une adresse** : celui que publie Hyperliquid, contrats perpétuels, relu toutes les six heures.
 - **Variation des positions ouvertes** : calculée en quantité de crypto, pour qu'un mouvement de prix ne soit pas pris
   pour une ouverture.
@@ -85,6 +90,7 @@ ou 4h. Aucune route n'écrit.
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
 | `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) |
 | `traders` | positions des adresses, camps, groupes, achats et ventes, prix d'entrée, liquidations par distance ; les filtres `side`, `who`, `event`, `address`, `min_*`, `max_*` ne changent que `rows` |
+| `portfolio` | un portefeuille (`address`) : marge, santé, toutes ses positions, alertes, exécutions, PnL réalisé |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
 
 Réponses : 400 demande refusée, 404 actif ou exchange non collecté, 503 pour une panne (`TAPE_NOT_CONFIGURED`,
@@ -113,6 +119,9 @@ les vues s'arrêtent à sa dernière écriture.
 | Part lue (`read_pct`) | longs ou shorts des adresses lues, divisés par les positions ouvertes d'Hyperliquid |
 | Rythme (`turnover`, `fast`) | volume d'un mois divisé par les positions du moment ; rapide à partir de 30, soit une fois par jour |
 | Levier réel (`real_leverage`) | toutes les positions du compte divisées par sa valeur ; le levier réglé n'est qu'un plafond |
+| Santé (`health`) | valeur qui garantit les positions croisées divisée par la marge de maintien ; liquidation à 1, alertes à 2 et 1,25 |
+| Distance à la liquidation | écart entre le prix publié par Hyperliquid et le prix de liquidation ; alertes à 10, 5 et 2 % |
+| PnL réalisé (`realized`) | somme des `closedPnl` publiés, avant frais, par jours UTC |
 | Coût (`funding.level`) | comparé au taux de base de 0,03 % par jour : moins du tiers, jusqu'à 1,5 fois, moins de 3 fois, au-delà |
 
 Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.
@@ -126,7 +135,7 @@ recalcule ni volume, ni delta, ni zone. Les graphiques prennent le thème invers
 - Une lecture incomplète est nommée par exchange, et la bougie porte « ! ». Une variation de positions sur une bougie
   plus courte que cinq minutes n'existe pas : elle s'affiche « — ».
 - Un carnet de plus d'une minute n'est pas montré comme actuel. Une source absente affiche sa panne, sans valeur simulée.
-- Les adresses suivies (★) restent dans le navigateur.
+- Les adresses suivies (★) et leurs noms restent dans le navigateur ; l'API ne lit qu'une adresse à la fois et n'écrit rien.
 - La démo n'appelle jamais ces lectures. Les favoris et réglages restent dans le navigateur.
 
 ## Limite mesurée

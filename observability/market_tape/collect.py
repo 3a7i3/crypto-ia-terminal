@@ -618,9 +618,10 @@ class Tape:
         if everything or at_ms - self._traders_ms >= TRADERS_EVERY_MS:
             self._traders_ms = at_ms
             if doc := self.traders.document(at_ms):
-                self.write(self.live / "traders.json", doc)
-                if everything:
-                    self.write(self.state / "traders.json", doc)
+                details = self.traders.details(at_ms)
+                for folder in (self.live, self.state) if everything else (self.live,):
+                    self.write(folder / "traders.json", doc)
+                    self.write(folder / "portefeuilles.json", details)
             self.write_moves()
             if everything or at_ms // SAMPLE_MS != self._flows_ms // SAMPLE_MS:
                 self._flows_ms = at_ms
@@ -703,7 +704,8 @@ class Tape:
                 pass
         for folder in (self.live, self.state):
             try:
-                return self.traders.restore(json.loads((folder / "traders.json").read_bytes()))
+                self.traders.restore(json.loads((folder / "traders.json").read_bytes()))
+                return self.traders.restore_details(json.loads((folder / "portefeuilles.json").read_bytes()))
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
 

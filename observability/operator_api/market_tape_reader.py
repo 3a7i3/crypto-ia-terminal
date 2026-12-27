@@ -813,7 +813,7 @@ def _trader_flows(ask: Request) -> dict | None:
 
 def _kept_from(doc: dict) -> float:
     """Plus petite position qui fait garder une adresse : la limite du collecteur, ou plus quand sa liste est pleine."""
-    largest = [max(row["usd"] for row in account["positions"].values()) for account in doc["accounts"].values() if account["positions"]]
+    largest = [max(row["usd"] for coin, row in account["positions"].items() if coin in doc["marks"]) for account in doc["accounts"].values()]
     return max(doc["smallest_usd"], min(largest)) if len(largest) >= wallets.KEPT else doc["smallest_usd"]
 
 
@@ -869,6 +869,8 @@ def traders(ask: Request) -> dict:
         "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS, "smallest_usd": _kept_from(doc),
         "oldest_ms": min((row["read_ms"] for row in held), default=None), "read_accounts": len(doc["accounts"]),
         "accounts": len(everyone), "rows": found, "entries": chart,
+        "fragile": sorted((row for row in held if row["distance_pct"] is not None and abs(row["distance_pct"]) <= 5),
+                          key=lambda row: abs(row["distance_pct"]))[:5],
         "zones": {side: wallets.zones(held, side, mark["price"]) for side in ("long", "short")},
         "bands": wallets.bands(held, mark["price"]), "unliquidated": sum(row["distance_pct"] is None for row in held),
         "held": len(held), "camps": camps, "groups": wallets.groups(held), "near": wallets.within(held, 5), "fast_from": wallets.FAST,
@@ -877,7 +879,27 @@ def traders(ask: Request) -> dict:
     }  # fmt: skip
 
 
-LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders}  # changent plusieurs fois par minute : pas de cache
+def portfolio(ask: Request) -> dict:
+    """Un portefeuille public lu par le collecteur, sur toutes ses cryptos."""
+    doc, address = _traders(ask), ask.params.get("address", "").lower()
+    if wallets.ADDRESS.fullmatch(address) is None:
+        raise _bad()
+    if doc is None:
+        raise TapeUnavailable("TAPE_TRADERS_MISSING")
+    if address not in doc["accounts"]:
+        raise TapeUnavailable("TAPE_ADDRESS_NOT_READ", 404)
+    try:
+        details = _json(ask.live / "portefeuilles.json")
+    except TapeUnavailable as exc:
+        if exc.code != "TAPE_MISSING":
+            raise
+        details = {"accounts": {}}
+    found = wallets.portfolio(doc, address, details["accounts"].get(address, {}), ask.now)
+    return {"symbol": ask.symbol, **found, "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS}
+
+
+# Changent plusieurs fois par minute : pas de cache.
+LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders, "portfolio": portfolio}
 VIEWS = {
     **LIVE_VIEWS, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
     "derivatives": derivatives, "history": history, "venues": venues,

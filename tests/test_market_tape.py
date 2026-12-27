@@ -727,11 +727,11 @@ def account(quantity, usd=100_000.0, liquidation="120.5", coin="BTC", kind="cros
 
 
 def test_positions_keep_an_unpublished_liquidation_unknown():
-    equity, found = traders.positions(account(-2, liquidation=None), ("BTC",))
+    equity, found = traders.positions(account(-2, liquidation=None))
     assert equity == 5000.5 and found["BTC"]["quantity"] == -2 and found["BTC"]["liquidation"] is None
-    assert traders.positions(account(1, coin="DYDX"), ("BTC",))[1] == {}
+    assert list(traders.positions(account(1, coin="DYDX"))[1]) == ["DYDX"]
     with pytest.raises(ValueError):
-        traders.positions(account("nan"), ("BTC",))
+        traders.positions(account("nan"))
 
 
 def test_events_come_from_two_readings():
@@ -784,11 +784,68 @@ def test_a_record_is_read_once_and_survives_a_strange_answer():
     book.read(ONE, HOUR)
     book.read_record(HOUR)
     assert book.accounts[ONE]["record"] == {"week": -5, "month": 7.5, "all": 9, "volume_month": 300, "at": HOUR}
+    assert book.accounts[ONE]["curve"] == [[0, 0], [1, 8]]
     answers["portfolio"] = [["day", {}]]
     book.read_record(HOUR + MIN)
     assert book.accounts[ONE]["record"]["at"] == HOUR
     book.read_record(HOUR + traders.RECORD_AGAIN_MS)
     assert book.accounts[ONE]["record"] == {"at": HOUR + traders.RECORD_AGAIN_MS}
+
+
+def fill(at, size, pnl, way="Close Long", coin="BTC", **more):
+    return {"coin": coin, "px": "100", "sz": str(size), "time": at, "dir": way, "closedPnl": str(pnl)} | more
+
+
+def test_executions_are_grouped_and_realized_pnl_says_what_it_covers(monkeypatch):
+    now = DAY + 12 * cells.HOUR_MS
+    answers = {"clearinghouseState": account(2), "userFills": [
+        fill(now - 1_000, 1, 5), fill(now - 2_000, 3, -1, px="200", liquidation={"liquidatedUser": ONE.upper().replace("X", "x")}),
+        fill(now - cells.HOUR_MS * 24, 1, 40), fill(now, 1, 999, coin="@107"), fill(now, 1, 999, coin="xyz:TSLA"),
+    ]}  # fmt: skip
+    book = follow(answers)
+    book.read(ONE, now)
+    assert book.read_fills(now) == 5 and book.read_fills(now + MIN) == 0  # rien n'a bougé depuis
+    held = book.accounts[ONE]["fills"]
+    assert held["rows"][0] == [now - 1_000, "BTC", "Close Long", 4, 175, 4, 2, True] and len(held["rows"]) == 2
+    done = traders.realized(json.loads(json.dumps(held)), now)
+    assert (done["day"], done["week"], done["month"], done["covered"]) == (4, 44, 44, 44) and len(done["bars"]) == 30
+    short = traders.realized({**held, "from_ms": now - cells.HOUR_MS * 24}, now)
+    assert (short["day"], short["week"], short["month"], short["covered"]) == (4, None, None, 44) and len(short["bars"]) == 2
+    answers["clearinghouseState"], answers["userFillsByTime"] = account(3), [fill(now + 11 * MIN, 1, 6)]
+    book.read(ONE, now + 11 * MIN)
+    assert book.read_fills(now + 12 * MIN) == 1
+    assert traders.realized(book.accounts[ONE]["fills"], now + 12 * MIN)["day"] == 10 and len(book.accounts[ONE]["fills"]["rows"]) == 3
+
+
+def test_a_crossed_threshold_is_said_once():
+    answers = {"clearinghouseState": account(2, liquidation="92")}
+    book = follow(answers)
+    book.prices = {"BTC": 100.0}
+    book.read(ONE, HOUR)
+    row = book.accounts[ONE]
+    assert row["levels"] == {"BTC": 1} and row.get("alerts") is None  # état connu à la première lecture, pas un franchissement
+    for minute, price in enumerate((96, 97.5, 96, 105, 96, 93.5)):  # 4,2 % ; 5,6 % puis 4,2 % : encore le même franchissement ; 12 % : réarmé
+        book.prices["BTC"] = price
+        book.watch(ONE, HOUR + minute)
+    assert [(alert[1], alert[2], alert[3]) for alert in row["alerts"]] == [("liquidation", "BTC", 2.0), ("liquidation", "BTC", 5.0), ("liquidation", "BTC", 5.0)]
+    row["margin"] = {"free": 0, "used": 1, "maintenance": 10.0, "cross": 30.0}
+    book.watch(ONE, HOUR + 9)
+    row["margin"]["cross"] = 12.0
+    book.watch(ONE, HOUR + 10)
+    assert row["alerts"][0][:5] == [HOUR + 10, "margin", None, 1.25, 1.2]
+
+
+def test_other_coins_are_kept_without_inventing_an_opening():
+    both = account(2)
+    both["assetPositions"] += account(-5, coin="DYDX")["assetPositions"]
+    book = follow({"clearinghouseState": both})
+    book.accounts[ONE] = {"since_ms": 0, "read_ms": HOUR - MIN, "equity": 1.0, "positions": {"BTC": traders.positions(account(2))[1]["BTC"] | {"event": None}}}
+    book.read(ONE, HOUR)  # relevé d'une version qui ne gardait que les actifs suivis
+    assert set(book.accounts[ONE]["positions"]) == {"BTC", "DYDX"} and book.moves == []
+    book.info.ask = lambda weight, **body: account(2)
+    book.read(ONE, HOUR + MIN)
+    assert [row[3:5] for row in book.moves] == [["DYDX", "close"]] and all(not slots for slots in book.flows.values())
+    assert book.accounts[ONE]["alerts"][0][:3] == [HOUR + MIN, "close", "DYDX"]
 
 
 def test_small_accounts_are_dropped_and_closed_positions_fade():
@@ -833,7 +890,7 @@ def test_restored_accounts_keep_their_history():
     answers = {"clearinghouseState": account(2), "metaAndAssetCtxs": [{"universe": [{"name": "BTC", "maxLeverage": 40}]}, [{"markPx": "100", "openInterest": "5"}]]}
     book = follow(answers)
     assert book.document(HOUR) is None
-    book.read_marks()
+    book.read_marks(HOUR)
     book.read(ONE, HOUR)
     again = follow({"clearinghouseState": account(3)})
     again.restore(json.loads(json.dumps(book.document(HOUR))))
@@ -904,6 +961,21 @@ def test_footprint_landmarks_use_walls_and_liquidations(lit):
     old = views.readings([], 1, 3)
     near = reader._landmarks(old, 100.5, 1.0, {98: "wall", 103: "wall"}, {98: "liquidation"})
     assert near["below"]["why"] == ["liquidation", "wall"] and near["above"]["why"] == ["wall"]
+
+
+def test_a_portfolio_shows_every_position(lit):
+    doc = lit("portfolio", address=TWO)
+    row = doc["positions"][0]
+    assert doc["address"] == TWO and (row["coin"], row["side"], row["share_pct"]) == ("BTC", "short", 100) and doc["camps"]["lean"] == -1
+    assert doc["realized"] is None and doc["fills"] == [] and doc["health"] is None  # rien n'est inventé
+    (lit.live / "portefeuilles.json").write_text(json.dumps({"schema": traders.DETAIL_SCHEMA, "written_ms": CLOCK, "accounts": {TWO: {
+        "alerts": [[CLOCK, "margin", None, 2.0, 1.9, 5.0]], "curve": [[0, 1]],
+        "fills": {"at": CLOCK, "from_ms": None, "until_ms": CLOCK, "behind": False, "rows": [], "days": {}}}}}))  # fmt: skip
+    doc = lit("portfolio", address=TWO)
+    assert doc["alerts"][0][1] == "margin" and doc["realized"]["month"] == 0 and doc["curve"] == [[0, 1]]
+    assert lit("portfolio", 400, address="0x12")["error_code"] == "TAPE_BAD_REQUEST"
+    assert lit("portfolio", 404, address="0x" + "9" * 40)["error_code"] == "TAPE_ADDRESS_NOT_READ"
+    assert [found["address"] for found in lit("traders")["fragile"]] == [ONE]
 
 
 def test_traders_filter_then_add(lit):

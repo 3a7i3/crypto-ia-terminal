@@ -1,31 +1,28 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { baseOf, nativeDecimal, signedPct } from "../format";
+import { baseOf, signedPct } from "../format";
 import { Icon } from "../icons";
 import { DEFAULT_PAIR, PAIR_PARAM, TRADERS_PATH, validPair } from "../paths";
 import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
 import { TAPE_ASSETS, type TraderBand, type TraderCamp, type TraderCamps, type TraderEvent, type TraderRow, type TradersDoc, type Lean } from "./contract";
 import { frameOf, PriceFrame } from "./PriceFrame";
+import { FollowedBlock, FragileBlock, lever, Portfolio, PORTFOLIO_PARAM, short, Side, Star, useFollowed, type Followed } from "./Portfolios";
 import { TraderChart } from "./TraderChart";
 import { Amount, Axis, Block, Chips, NBSP, num, px, Ready, ScopeBar, Segments, span, stamp, Table, usd, useScope, useSetting, useWidth } from "./ui";
 
-/** Ce que l'on peut ajouter sous le graphique, dans le même bloc. */
-const PANELS = [["adresses", "Adresses"], ["liquidations", "Liquidations"], ["entrees", "Prix d’entrée"], ["comprendre", "Comprendre"]] as const;
+/** Ce que l'on peut montrer, dans le même bloc. */
+const PANELS = [["suivis", "Portefeuilles suivis"], ["bord", "Proches de la liquidation"], ["resume", "Résumé"], ["graphique", "Graphique"], ["adresses", "Adresses"], ["liquidations", "Liquidations"], ["entrees", "Prix d’entrée"], ["comprendre", "Comprendre"]] as const;
 type Panel = (typeof PANELS)[number][0];
-const START: Record<Panel, boolean> = { adresses: true, liquidations: true, entrees: false, comprendre: true };
+const START: Record<Panel, boolean> = { suivis: true, bord: true, resume: true, graphique: false, adresses: true, liquidations: false, entrees: false, comprendre: true };
 const EVENTS: Record<TraderEvent, string> = { open: "Ouverture", increase: "Augmentation", reduce: "Réduction", flip: "Inversion", close: "Fermeture" };
 const WHO: Record<string, string> = { all: "Toutes", winners: "Gagnantes sur 30 jours", losers: "Perdantes sur 30 jours", slow: "Rythme calme", fast: "Rythme rapide" };
 const EMPTY = { address: "", side: "all", who: "all", event: "all", min_usd: "", min_quantity: "", min_leverage: "", max_distance: "", min_pnl: "", max_pnl: "" };
 type Filters = typeof EMPTY;
 const NUMBERS: [keyof Filters, string][] = [["min_usd", "Position min. $"], ["min_quantity", "Quantité min."], ["min_leverage", "Levier réglé min."], ["max_distance", "Liquidation à % max."], ["min_pnl", "En cours min. $"], ["max_pnl", "En cours max. $"]];
-const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 const people = (count: number) => `${count} adresse${count > 1 ? "s" : ""}`;
-const Side: React.FC<{ side: TraderRow["side"] }> = ({ side }) => side === null ? <span>Fermée</span> : <b className="mk-change" data-dir={side === "long" ? "up" : "down"}>{side === "long" ? "Long" : "Short"}</b>;
 const Away: React.FC<{ row: TraderRow }> = ({ row }) => row.distance_pct === null ? <span>—</span> : Math.abs(row.distance_pct) >= 1000 ? <span>très loin</span> : <span data-near={Math.abs(row.distance_pct) <= 5 || undefined}>{signedPct(row.distance_pct, 1)}</span>;
 const liquidation = (row: TraderRow) => row.side === null ? "—" : row.liquidation === null ? "aucune" : px(row.liquidation);
-const amountOf = (value: number) => nativeDecimal(String(Number(Math.abs(value).toPrecision(5))));
-const lever = (value: number | null) => value === null ? "—" : `×${num(value, value < 10 ? 1 : 0)}`;
 const Move: React.FC<{ row: TraderRow; now: number }> = ({ row, now }) => row.event ? <>{EVENTS[row.event[0]]}{row.event[2] !== null && <> <Amount value={row.event[2]} /></>} · {stamp(row.event[1], now)}</> : <span>—</span>;
 
 const FiltersBar: React.FC<{ value: Filters; onChange: (value: Filters) => void }> = ({ value, onChange }) => {
@@ -36,23 +33,6 @@ const FiltersBar: React.FC<{ value: Filters; onChange: (value: Filters) => void 
     {choice("side", "Sens", { all: "Tous", long: "Long", short: "Short" })}{choice("who", "Groupe", WHO)}{choice("event", "Dernier mouvement", { all: "Tous", ...EVENTS })}
     {NUMBERS.map(([name, label]) => <label key={name}>{label}<input type="number" inputMode="decimal" defaultValue={value[name]} key={`${name}${used}`} onBlur={event => { if (event.target.value !== value[name]) set(name, event.target.value !== "" && (name.endsWith("pnl") || Number(event.target.value) >= 0) ? event.target.value : ""); }} /></label>)}
     {used > 0 && <button type="button" className="mk-link" onClick={() => onChange(EMPTY)}>Tout effacer</button>}</div></details>;
-};
-
-const Wallet: React.FC<{ row: TraderRow; doc: TradersDoc; followed: boolean; onFollow: () => void; onClose: () => void }> = ({ row, doc, followed, onFollow, onClose }) => {
-  const box = useRef<HTMLElement>(null);
-  useEffect(() => { box.current?.scrollIntoView?.({ block: "nearest" }); }, [row.address]);
-  const past = (value: number | null | undefined) => <Amount value={value ?? null} unit=" $" />;
-  const facts: [string, React.ReactNode][] = [["Position", row.side ? `${usd(row.usd)} $` : "fermée"], ["Quantité", row.side ? `${amountOf(row.quantity)} ${baseOf(doc.symbol)}` : "—"], ["Entrée", `${px(row.entry)} $`], ["Prix actuel", `${px(doc.price)} $`],
-    ["Résultat en cours", row.pnl === null ? "—" : <Amount value={row.pnl} unit=" $" />], ["Liquidation", row.liquidation === null ? liquidation(row) : `${px(row.liquidation)} $`], ["Distance", <Away row={row} />], ["Dernier mouvement", <Move row={row} now={doc.served_ms} />],
-    ["Levier réel du compte", lever(row.real_leverage)], ["Levier réglé", `×${row.leverage} ${row.cross ? "croisé" : "isolé"}`], ["Résultat 7 jours", past(row.record?.week)], ["Résultat 30 jours", past(row.record?.month)], ["Depuis le début", past(row.record?.all)], ["Échangé en 30 jours", row.turnover === null ? "—" : `${num(row.turnover, row.turnover < 10 ? 1 : 0)} fois ses positions`]];
-  return <section className="mk-block mk-linked" aria-label="Fiche de l’adresse" ref={box}><header><h3>{baseOf(doc.symbol)} · <Side side={row.side} /></h3><button type="button" className="mk-tool" onClick={onClose}>Fermer</button></header>
-    <p className="mk-address">{row.address}</p>
-    <dl className="mk-measures mk-trader-facts">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd data-state="READ">{value}</dd></div>)}</dl>
-    {row.side && (row.cross ? <p>Marge <b>croisée</b> : tout le compte{row.equity !== null && `, soit ${usd(row.equity)} $,`} garantit la position.</p>
-      : <p>Marge <b>isolée</b> : seule la marge de cette position{row.margin !== null && `, soit ${usd(row.margin)} $,`} la garantit.</p>)}
-    {row.side && row.liquidation === null && <p>Hyperliquid ne donne pas de prix de liquidation : le compte couvre la position à tout prix atteignable.</p>}
-    <p className="mk-note">Résultats, liquidation et positions publiés par Hyperliquid, contrats perpétuels seulement. Cette adresse peut avoir une position inverse ailleurs. Relue à {stamp(row.read_ms, doc.served_ms)} UTC.</p>
-    <button type="button" className="mk-cta" aria-pressed={followed} onClick={onFollow}>{followed ? "★ Ne plus suivre" : "☆ Suivre cette adresse"}</button></section>;
 };
 
 const Row: React.FC<{ question: string; answer: React.ReactNode; gauge?: React.ReactNode; detail: React.ReactNode }> = ({ question, answer, gauge, detail }) =>
@@ -109,19 +89,20 @@ const Bands: React.FC<{ doc: TradersDoc }> = ({ doc }) => {
     <p className="mk-note">Prix publiés par Hyperliquid. La marge à garder est d’au moins {num(doc.maintenance_pct, 2)} % sur cette crypto, davantage pour les très grosses positions.</p></Block>;
 };
 
-type ListProps = { label: string; rows: TraderRow[]; doc: TradersDoc; watched: string[]; follow: (address: string) => void; pick: (row: TraderRow) => void; empty: string };
-const Positions: React.FC<ListProps> = ({ label, rows, doc, watched, follow, pick, empty }) =>
+type ListProps = { label: string; rows: TraderRow[]; doc: TradersDoc; followed: Followed; open: (address: string) => void; empty: string };
+const Positions: React.FC<ListProps> = ({ label, rows, doc, followed, open, empty }) =>
   <Table label={label} head={["Adresse", "Sens", "Position $", "En cours $", "30 jours $", "Dernier mouvement UTC", "Entrée $", "Liquidation $", "Distance", "Levier réel"]} empty={empty}
-    rows={rows.map(item => [<span className="mk-pair"><button type="button" className="mk-follow" aria-pressed={watched.includes(item.address)} aria-label={`Suivre ${short(item.address)}`} onClick={() => follow(item.address)}>{watched.includes(item.address) ? "★" : "☆"}</button><button type="button" className="mk-link" onClick={() => pick(item)}>{short(item.address)}</button></span>,
+    rows={rows.map(item => [<span className="mk-pair"><Star address={item.address} followed={followed} /><button type="button" className="mk-link" onClick={() => open(item.address)}>{followed.nameOf(item.address)}</button></span>,
       <Side side={item.side} />, item.side ? usd(item.usd) : "—", <Amount value={item.pnl} />, <Amount value={item.record?.month ?? null} />, <Move row={item} now={doc.served_ms} />, px(item.entry), liquidation(item), <Away row={item} />, lever(item.real_leverage)])} />;
 
 const SORTS: [string, string][] = [["usd", "Taille"], ["event", "Mouvement"], ["near", "Liquidation"]];
 /** Lignes montrées avant d’ouvrir la liste. */
 const FEW = 10, LAST = Number.MAX_VALUE;
 const rankOf: Record<string, (row: TraderRow) => number> = { usd: row => -row.usd, event: row => row.event ? -row.event[1] : LAST, near: row => row.distance_pct === null ? LAST : Math.abs(row.distance_pct) };
-const Addresses: React.FC<Omit<ListProps, "label" | "rows" | "empty"> & { filters: Filters; setFilters: (value: Filters) => void; own: boolean; setOwn: (value: boolean) => void }> = ({ doc, watched, follow, pick, filters, setFilters, own, setOwn }) => {
+const Addresses: React.FC<Omit<ListProps, "label" | "rows" | "empty"> & { filters: Filters; setFilters: (value: Filters) => void; own: boolean; setOwn: (value: boolean) => void }> = ({ doc, followed, open, filters, setFilters, own, setOwn }) => {
+  const { watched } = followed;
   const [sort, setSort] = useState("usd"), [all, setAll] = useState(false), mine = (own ? doc.rows.filter(row => watched.includes(row.address)) : [...doc.rows]).sort((a, b) => rankOf[sort](a) - rankOf[sort](b));
-  const rows = mine.filter(row => row.side !== null), closed = mine.filter(row => row.side === null), lost = own ? watched.filter(address => !doc.rows.some(item => item.address === address)) : [], shared = { doc, watched, follow, pick };
+  const rows = mine.filter(row => row.side !== null), closed = mine.filter(row => row.side === null), lost = own ? watched.filter(address => !doc.rows.some(item => item.address === address)) : [], shared = { doc, followed, open };
   return <Block title="Adresses" note="Touche une adresse pour sa fiche, ☆ pour la suivre. Les filtres ne changent que cette liste.">
     <Segments label="Liste" value={own ? "own" : "all"} options={[["all", "Toutes"], ["own", "Suivies"]]} onChange={value => setOwn(value === "own")} />
     <Segments label="Ordre" value={sort} options={SORTS} onChange={setSort} />
@@ -142,21 +123,22 @@ const Lesson: React.FC<{ doc: TradersDoc }> = ({ doc }) => <Block title="Compren
 
 export const Traders: React.FC = () => {
   const [params, setParams] = useSearchParams(), asked = params.get(PAIR_PARAM), symbol = validPair(asked) ? asked : DEFAULT_PAIR, scope = useScope(symbol, ["ensemble"]);
-  const [filters, setFilters] = useState<Filters>(EMPTY), [own, setOwn] = useState(false), [watched, setWatched] = useSetting<string[]>("suivis", []), [picked, setPicked] = useState<string | null>(null);
-  const [open, setOpen] = useState(false), [saved, setSaved] = useSetting<Partial<Record<Panel, boolean>>>("traders.blocs", {}), on = { ...START, ...saved };
+  const wallet = params.get(PORTFOLIO_PARAM), address = wallet && /^0x[0-9a-f]{40}$/.test(wallet) ? wallet : null, followed = useFollowed();
+  const [filters, setFilters] = useState<Filters>(EMPTY), [own, setOwn] = useState(false), [menu, setMenu] = useState(false), [saved, setSaved] = useSetting<Partial<Record<Panel, boolean>>>("traders.blocs", {}), on = { ...START, ...saved };
   const query = own ? {} : Object.fromEntries(Object.entries(filters).filter(([name, value]) => value !== EMPTY[name as keyof Filters]));
-  const state = useSteady(useTape("traders", { symbol, interval: scope.interval, ...query }), `${symbol}|${scope.interval}`), past = useTape("history", { symbol, source: "ALL", interval: scope.interval });
-  const follow = (address: string) => setWatched(watched.includes(address) ? watched.filter(item => item !== address) : [...watched, address]);
-  return <div data-testid="traders"><ScopeBar scope={scope} path={() => TRADERS_PATH} assets={TAPE_ASSETS} venues={false} pick={next => { setPicked(null); setParams(previous => { const query = new URLSearchParams(previous); query.set(PAIR_PARAM, next); return query; }, { replace: true }); }} />
-    <section className="mk-block fp-one-block" aria-label="Traders">
-      <button type="button" className="fp-menu" aria-expanded={open} onClick={() => setOpen(!open)}><span><b>Affichage</b><small>{["Résumé", "Graphique", ...PANELS.filter(([key]) => on[key]).map(([, name]) => name)].join(" + ")}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
-      {open && <div className="fp-choices"><Chips title="Ajouter ou retirer" items={PANELS} on={on} toggle={key => setSaved({ ...on, [key]: !on[key as Panel] })} /></div>}
-      <Ready state={state}>{doc => { const row = doc.rows.find(item => item.address === picked);
-        return <>{doc.stale && <p className="mk-gap" role="status">La lecture d’Hyperliquid est arrêtée. Dernière lecture : {stamp(doc.read_ms, doc.served_ms)} UTC.</p>}
-          <Summary doc={doc} /><TraderChart key={`${doc.symbol}|${doc.interval}`} doc={doc} past={past} />
-          {row && <Wallet row={row} doc={doc} followed={watched.includes(row.address)} onFollow={() => follow(row.address)} onClose={() => setPicked(null)} />}
-          {on.adresses && <Addresses {...{ doc, watched, follow, filters, setFilters, own, setOwn }} pick={item => setPicked(item.address)} />}
-          {on.liquidations && <Bands doc={doc} />}{on.entrees && <Entries doc={doc} />}{on.comprendre && <Lesson doc={doc} />}
-          <p className="mk-note mk-pad">Source : Hyperliquid, données publiques, contrats perpétuels. {people(doc.read_accounts)} suivies sur les dix cryptos{doc.oldest_ms !== null && `, relues au plus tard il y a ${span(Math.max(60_000, doc.served_ms - doc.oldest_ms))}`}.</p></>; }}</Ready>
-    </section></div>;
+  const state = useSteady(useTape("traders", address ? null : { symbol, interval: scope.interval, ...query }), `${symbol}|${scope.interval}`), past = useTape("history", !address && on.graphique ? { symbol, source: "ALL", interval: scope.interval } : null);
+  // Une vraie étape de navigation : le bouton Retour ramène à la liste.
+  const open = (next: string | null) => { setParams(previous => { const query = new URLSearchParams(previous); if (next) query.set(PORTFOLIO_PARAM, next); else query.delete(PORTFOLIO_PARAM); return query; }); window.scrollTo?.(0, 0); };
+  return <div data-testid="traders"><ScopeBar scope={scope} path={() => TRADERS_PATH} assets={TAPE_ASSETS} venues={false} interval={!address} pick={next => setParams(previous => { const query = new URLSearchParams(previous); query.set(PAIR_PARAM, next); return query; }, { replace: true })} />
+    {address ? <Portfolio {...{ address, symbol, followed, open }} /> : <section className="mk-block fp-one-block" aria-label="Traders">
+      <button type="button" className="fp-menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><span><b>Affichage</b><small>{PANELS.filter(([key]) => on[key]).map(([, name]) => name).join(" + ") || "Rien"}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
+      {menu && <div className="fp-choices"><Chips title="Ajouter ou retirer" items={PANELS} on={on} toggle={key => setSaved({ ...on, [key]: !on[key as Panel] })} /></div>}
+      {on.suivis && <FollowedBlock {...{ symbol, followed, open }} />}
+      <Ready state={state}>{doc => <>{doc.stale && <p className="mk-gap" role="status">La lecture d’Hyperliquid est arrêtée. Dernière lecture : {stamp(doc.read_ms, doc.served_ms)} UTC.</p>}
+        {on.bord && <FragileBlock {...{ doc, followed, open }} />}{on.resume && <Block title={`Toutes les adresses sur ${baseOf(doc.symbol)}`}><Summary doc={doc} /></Block>}
+        {on.graphique && <TraderChart key={`${doc.symbol}|${doc.interval}`} doc={doc} past={past} />}
+        {on.adresses && <Addresses {...{ doc, followed, open, filters, setFilters, own, setOwn }} />}
+        {on.liquidations && <Bands doc={doc} />}{on.entrees && <Entries doc={doc} />}{on.comprendre && <Lesson doc={doc} />}
+        <p className="mk-note mk-pad">Source : Hyperliquid, données publiques, contrats perpétuels. {people(doc.read_accounts)} suivies sur les dix cryptos{doc.oldest_ms !== null && `, relues au plus tard il y a ${span(Math.max(60_000, doc.served_ms - doc.oldest_ms))}`}.</p></>}</Ready>
+    </section>}</div>;
 };

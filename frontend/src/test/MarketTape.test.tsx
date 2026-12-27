@@ -332,21 +332,41 @@ describe("Carnet d'ordres", () => {
 
 describe("Traders", () => {
   const at = "traders?paire=LINK_USDT";
-  it("montre les positions et une fiche avec le prix de liquidation publié", async () => {
+  const address = "0x" + "a".repeat(40);
+  const wallet = () => ({ schema: "market-tape-portfolio/1", symbol: "LINK_USDT", address, read_ms: Date.now() - 60_000, since_ms: Date.now() - 3_600_000, served_ms: Date.now(), late: false, stale: false, equity: 201_250,
+    margin: { free: 42_850, used: 158_400, maintenance: 119_800, cross: 201_250 }, health: 1.68, danger_pct: 59.5, real_leverage: 4.2, turnover: 3, limits: { distance_pct: [10, 5, 2], health: [2, 1.25] },
+    camps: { long: { usd: 1e5, count: 1, largest_usd: 1e5, entry: 8, pnl: -500, winning: 0 }, short: { usd: 9e5, count: 1, largest_usd: 9e5, entry: 9, pnl: 2_500, winning: 1 }, count: 2, lean: -1, long_pct: 10, long_count_pct: 50, largest_pct: 90 },
+    positions: [{ coin: "BTC", side: "short", quantity: -18, entry: 50_000, usd: 9e5, pnl: 2_500, leverage: 20, cross: true, liquidation: 50_900, price: 49_500, distance_pct: 2.8, event: null, share_pct: 90 },
+      { coin: "kPEPE", side: "long", quantity: 5e6, entry: 0.02, usd: 1e5, pnl: -500, leverage: 5, cross: false, liquidation: null, price: 0.02, distance_pct: null, event: null, share_pct: 10 }],
+    closed: [], record: { week: 1_000, month: 18_420, all: -2_000 }, curve: [[1, 0], [2, 5], [3, 3]],
+    alerts: [[Date.now() - 1_000, "margin", null, 2, 1.68, 1e6], [Date.now() - 2_000, "liquidation", "BTC", 5, 2.8, 9e5]],
+    fills: [[Date.now() - 5_000, "BTC", "Open Short", 2, 49_540, 0, 3, false], [Date.now() - 90_000, "BTC", "Close Long", 1.5, 49_120, 3_150, 1, false]],
+    realized: { day: 3_150, week: null, month: null, covered: 3_150, from_ms: Date.now() - 86_400_000, at: Date.now(), bars: [[Date.now() - 86_400_000, 0], [Date.now(), 3_150]] } });
+  it("ouvre la fiche d'un portefeuille : marge, camp, autres cryptos, alertes, exécutions", async () => {
+    docs.portfolio = wallet(); docs.traders.rows[0].address = address;
     await open(at);
-    const row = docs.traders.rows[0], table = screen.getByRole("region", { name: "Positions par adresse" });
-    expect(within(table).getAllByRole("row")).toHaveLength(docs.traders.rows.length + 1);
-    fireEvent.click(within(table).getAllByRole("button", { name: /^0x/ })[0]);
-    const card = screen.getByRole("region", { name: "Fiche de l’adresse" });
-    expect(card).toHaveTextContent(row.address); expect(card).toHaveTextContent(px(row.liquidation).replace(/\s/g, " "));
-    clean();
+    await act(async () => { fireEvent.click(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("button", { name: /^0x/ })[0]); await new Promise(done => setTimeout(done, 20)); });
+    expect(last("portfolio").get("address")).toBe(address);
+    expect(screen.getByRole("heading", { name: "Surtout short, d’abord sur BTC" })).toBeInTheDocument();
+    const risk = screen.getByRole("region", { name: "Risque et marge" });
+    for (const value of [/Marge libre42,9 k \$/, /Marge utilisée158 k \$/, /Levier réel×4,2/, /Santé1,68/]) expect(risk).toHaveTextContent(value);
+    expect(screen.getByRole("listitem", { name: "Position kPEPE" })).toHaveTextContent(/Long.*aucune/);
+    expect(text()).toContain("BTC à moins de 5 % de sa liquidation (2,8 %, 900 k $)"); expect(text()).toContain("Marge sous le seuil : santé du compte à 1,68");
+    expect(screen.getByRole("region", { name: "Résultat" })).toHaveTextContent(/Réalisé sur 7 jours—/);
+    expect(within(screen.getAllByRole("region", { name: "Historique d’exécution" })[1]).getAllByRole("row")).toHaveLength(3); clean();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Traders" })); await new Promise(done => setTimeout(done, 20)); });
+    expect(screen.getByRole("region", { name: "Adresses" })).toBeInTheDocument();
   });
-  it("garde une liquidation absente comme telle", async () => {
-    docs.traders.rows = [{ ...docs.traders.rows[0], liquidation: null, distance_pct: null }];
+  it("suit un portefeuille sur toutes ses cryptos, avec un nom gardé dans ce navigateur", async () => {
+    docs.portfolio = wallet(); localStorage.setItem("cat.market.suivis", JSON.stringify([address])); localStorage.setItem("cat.market.suivis.noms", JSON.stringify({ [address]: "Baleine" }));
     await open(at);
-    expect(screen.getByRole("region", { name: "Positions par adresse" })).toHaveTextContent("aucune");
-    fireEvent.click(screen.getByRole("button", { name: /^0x/ }));
-    expect(text()).toContain("ne donne pas de prix de liquidation");
+    const card = screen.getByRole("article", { name: "Baleine" });
+    expect(card).toHaveTextContent(/BTC short 90 %/); expect(card).toHaveTextContent(/kPEPE long 10 %/); expect(card).toHaveTextContent("santé du compte à 1,68"); clean();
+  });
+  it("dit qu'un portefeuille suivi n'est plus lu", async () => {
+    status.portfolio = [404, "TAPE_ADDRESS_NOT_READ"]; localStorage.setItem("cat.market.suivis", JSON.stringify([address]));
+    await open(at);
+    expect(screen.getByRole("article")).toHaveTextContent("n’est plus dans la liste lue");
   });
   it("réunit positions et adresses : les fermées sont repliées au même endroit", async () => {
     const [first, ...rest] = docs.traders.rows;
@@ -357,12 +377,13 @@ describe("Traders", () => {
     expect(screen.getByText("Fermées depuis moins d’un jour (1)").closest("details")).not.toHaveAttribute("open");
     clean();
   });
+  const chart = () => localStorage.setItem("cat.market.traders.blocs", '{"graphique":true}');
   it("dit la part lue, le camp et les mouvements tels que le serveur les donne", async () => {
     const { camps, flows } = docs.traders;
     Object.assign(camps, { lean: -1, long_pct: 22 });
     flows.spans = { "1": { buy: 5e5, sell: 1e5, moves: 4, lean: 1, net: 4e5, slow_net: 1e5 }, "4": null, "24": null };
     flows.bars = [[docs.traders.bars.at(-1).at, 5e5, 1e5, 4, 3e5, 0]];
-    await open(at);
+    chart(); await open(at);
     expect(text()).toContain("surtout short : elles gagnent si le prix baisse"); expect(text()).toContain("Depuis 1 h, elles achètent plus qu’elles ne vendent.");
     const doing = screen.getByRole("region", { name: "Que font-elles en ce moment ?" });
     expect(doing).toHaveTextContent(/1 h : \+400 k \$ net, dont \+100 k \$ sans les plus rapides/); expect(doing).toHaveTextContent("24 h : à venir");
@@ -370,7 +391,7 @@ describe("Traders", () => {
   });
   it("ne prend pas une absence de relevé pour une absence de mouvement", async () => {
     docs.traders.flows = null;
-    await open(at);
+    chart(); await open(at);
     expect(text()).toContain("relevé des mouvements pas encore commencé"); expect(screen.getByTestId("bougie-traders")).toHaveTextContent("pas encore relevés"); clean();
   });
   it("filtre sur le serveur, jamais à l'écran", async () => {
@@ -390,7 +411,7 @@ describe("Traders", () => {
   });
   it("montre entrées et liquidations, et dit une lecture arrêtée", async () => {
     docs.traders.stale = true;
-    localStorage.setItem("cat.market.traders.blocs", '{"entrees":true}');
+    localStorage.setItem("cat.market.traders.blocs", '{"entrees":true,"liquidations":true}');
     await open(at);
     expect(screen.getByRole("img", { name: /prix d’entrée des positions/ })).toBeInTheDocument(); expect(text()).toContain("La lecture d’Hyperliquid est arrêtée.");
     expect(text()).toContain("Où elles seraient liquidées");
