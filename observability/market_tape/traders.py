@@ -32,7 +32,7 @@ AGAIN_MS = 3 * 3_600_000  # délai avant de relire une adresse trop petite
 CLOSED_MS = 24 * 3_600_000  # une position fermée reste visible un jour
 MARKS_EVERY_S, TRADES_EVERY_S, RECORD_EVERY_S, FILLS_EVERY_S = 30.0, 8.0, 10.0, 12.0
 FILLS = 2_000  # exécutions rendues au plus par appel ; au-delà de vingt, l'appel coûte plus cher
-FILLS_KEPT, FILL_DAYS, FILLS_AGAIN_MS = 40, 31, 10 * 60_000
+FILLS_KEPT, FILL_DAYS, FILLS_AGAIN_MS = 100, 31, 10 * 60_000
 DISTANCES_PCT = (10.0, 5.0, 2.0)  # distance à la liquidation dont le franchissement est signalé
 HEALTHS = (2.0, 1.25)  # valeur du compte divisée par la marge de maintien : liquidation à 1
 EXPOSED_PCT = 1.0  # part des montants lus, au bord de leur liquidation, à partir de laquelle une crypto est signalée
@@ -515,7 +515,8 @@ def listed(doc: dict, asset: str) -> list[dict]:
             "side": "long" if row["quantity"] > 0 else "short" if row["quantity"] < 0 else None, **row,
             "event": [*row["event"], None][:3] if row["event"] else None, "real_leverage": real_leverage(account),
             "record": account.get("record"), "turnover": (pace := turnover(account)), "fast": None if pace is None else pace >= FAST,
-            "distance_pct": None if liquidation is None else (liquidation / price - 1) * 100,
+            "distance_pct": (away := None if liquidation is None else (liquidation / price - 1) * 100),
+            "tone": tone(None if away is None else abs(away), DISTANCES_PCT[-2:]),
         })  # fmt: skip
     return sorted(out, key=lambda row: (-row["usd"], row["address"]))
 
@@ -711,6 +712,26 @@ def realized(fills: dict | None, now: int) -> dict | None:
     }  # fmt: skip
 
 
+def openings(fills: dict | None, coin: str, side: str | None, quantity: float, read_ms: int) -> dict | None:
+    """Où une position a été ouverte : ses exécutions remontées depuis la taille actuelle jusqu'à zéro.
+    ``complete`` est faux quand le début est plus vieux que les exécutions gardées ; ``None`` : exécutions pas encore lues."""
+    if fills is None or side is None:
+        return None
+    name, held, size, rows = side.capitalize(), abs(quantity), abs(quantity), []
+    for at, traded, way, amount, price, *_ in fills["rows"]:
+        if traded != coin or at > read_ms:
+            continue
+        if way == f"Open {name}" or way.endswith(f"> {name}"):
+            taken = min(amount, held) if ">" in way else amount
+            rows.append([at, price, taken * price])
+            held = 0.0 if ">" in way else held - amount
+        elif way == f"Close {name}":
+            held += amount
+        if held <= 0.01 * size:
+            break
+    return {"rows": rows, "complete": held <= 0.01 * size}
+
+
 def portfolio(doc: dict, address: str, details: dict, now: int) -> dict:
     """Un portefeuille : marge, camp, toutes ses positions, seuils franchis, exécutions et PnL réalisé."""
     account, prices = doc["accounts"][address], {**doc.get("prices", {}), **{name: mark["price"] for name, mark in doc["marks"].items()}}
@@ -730,9 +751,12 @@ def portfolio(doc: dict, address: str, details: dict, now: int) -> dict:
         "signals": wallet_signals(held, value, danger),
         "address": address, "read_ms": account["read_ms"], "since_ms": account["since_ms"], "equity": account["equity"], "margin": margin,
         "health": value, "danger_pct": danger, "real_leverage": real_leverage(account), "turnover": turnover(account), "camps": split(held),
-        "positions": [{**row, "share_pct": 100 * row["usd"] / total if total else None} for row in held],
+        "positions": [{
+            **row, "share_pct": 100 * row["usd"] / total if total else None, "tone": tone(abs(row["distance_pct"]) if row["distance_pct"] is not None else None, DISTANCES_PCT[-2:]),
+            "openings": openings(details.get("fills"), row["coin"], row["side"], row["quantity"], account["read_ms"]),
+        } for row in held],
         "closed": sorted((row for row in rows if not row["side"]), key=lambda row: -row["event"][1]),
         "record": {key: record.get(key) for key in ("week", "month", "all")} if record else None, "curve": details.get("curve", []),
         "alerts": details.get("alerts", []), "realized": realized(details.get("fills"), now),
-        "fills": (details.get("fills") or {}).get("rows", []), "limits": {"distance_pct": DISTANCES_PCT, "health": HEALTHS},
+        "fills": (details.get("fills") or {}).get("rows", [])[:40], "limits": {"distance_pct": DISTANCES_PCT, "health": HEALTHS},
     }  # fmt: skip

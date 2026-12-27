@@ -101,7 +101,7 @@ export type TraderEvent = "open" | "increase" | "reduce" | "flip" | "close";
 export interface TraderRow {
   address: string; read_ms: number; since_ms: number; equity: number | null; /** null : position fermée */ side: "long" | "short" | null;
   quantity: number; entry: number; usd: number; pnl: number | null; leverage: number; cross: boolean; margin: number | null;
-  liquidation: number | null; distance_pct: number | null; /** heure de la lecture, dollars achetés (+) ou vendus (−) */ event: [TraderEvent, number, number | null] | null;
+  liquidation: number | null; distance_pct: number | null; /** rouge à 2 % de la liquidation, ambre à 5 % */ tone: Signal["tone"]; /** heure de la lecture, dollars achetés (+) ou vendus (−) */ event: [TraderEvent, number, number | null] | null;
   /** toutes les positions du compte divisées par sa valeur */ real_leverage: number | null;
   /** résultat publié sur les contrats perpétuels ; montants absents : réponse illisible */ record: { at: number; week?: number | null; month?: number | null; all?: number | null } | null;
   /** volume d'un mois divisé par les positions du moment */ turnover: number | null; fast: boolean | null;
@@ -115,7 +115,8 @@ export interface Signal {
   key: "bias" | "flow" | "winners" | "margin" | "liquidation" | "exposure"; state: "long" | "short" | "buy" | "sell" | "split" | "none" | "unknown" | "ok" | "watch" | "danger"; tone: "green" | "amber" | "red" | null; value: number | null; count: number | null;
   hours?: number | null; net_usd?: number | null; side?: "long" | "short" | null; coin?: string | null;
 }
-export interface PortfolioPosition { coin: string; side: "long" | "short" | null; quantity: number; entry: number; usd: number; pnl: number | null; leverage: number; cross: boolean; liquidation: number | null; price: number | null; distance_pct: number | null; event: TraderRow["event"]; share_pct?: number | null }
+export interface PortfolioPosition { coin: string; side: "long" | "short" | null; quantity: number; entry: number; usd: number; pnl: number | null; leverage: number; cross: boolean; liquidation: number | null; price: number | null; distance_pct: number | null; event: TraderRow["event"]; share_pct?: number | null; tone?: Signal["tone"];
+  /** heure, prix et dollars de chaque ouverture ; `complete` faux : le début est plus vieux que les exécutions gardées ; nul : pas encore lu */ openings?: { rows: [number, number, number][]; complete: boolean } | null }
 export interface PortfolioDoc {
   symbol: string; address: string; read_ms: number; since_ms: number; served_ms: number; late: boolean; stale: boolean; equity: number | null;
   margin: { free: number | null; used: number | null; maintenance: number | null; cross: number | null } | null;

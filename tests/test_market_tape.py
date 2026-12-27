@@ -978,6 +978,16 @@ def test_a_portfolio_shows_every_position(lit):
     assert [found["address"] for found in lit("traders")["fragile"]] == [ONE]
 
 
+def test_openings_walk_back_to_the_start_of_the_position():
+    fill = lambda at, way, size, price, coin="BTC": [at, coin, way, size, price, 0.0, 1, False]  # noqa: E731
+    rows = [fill(9, "Open Long", 5, 130), fill(8, "Open Long", 2, 110), fill(7, "Open Short", 9, 50, "ETH"), fill(6, "Close Long", 1, 120), fill(5, "Open Long", 4, 100), fill(4, "Open Long", 7, 90)]
+    found = traders.openings({"rows": rows}, "BTC", "long", 5.0, 8)  # l'exécution de 9 est plus récente que la position lue
+    assert found == {"rows": [[8, 110, 220], [5, 100, 400]], "complete": True}
+    assert traders.openings({"rows": rows[:2]}, "BTC", "long", 5.0, 8) == {"rows": [[8, 110, 220]], "complete": False}
+    assert traders.openings({"rows": [fill(3, "Short > Long", 9, 10)]}, "BTC", "long", 4.0, 8) == {"rows": [[3, 10, 40]], "complete": True}
+    assert traders.openings(None, "BTC", "long", 5.0, 8) is None and traders.openings({"rows": rows}, "BTC", None, 0.0, 8) is None
+
+
 def test_signals_are_short_and_say_unknown(lit):
     doc, full = lit("signals"), lit("traders")
     assert doc["signals"] == full["signals"] and "rows" not in doc and [row["address"] for row in doc["alerts"]] == [ONE]

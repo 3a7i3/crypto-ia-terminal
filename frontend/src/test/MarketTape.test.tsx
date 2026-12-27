@@ -342,94 +342,87 @@ describe("Traders", () => {
     alerts: [[Date.now() - 1_000, "margin", null, 2, 1.68, 1e6], [Date.now() - 2_000, "liquidation", "BTC", 5, 2.8, 9e5]],
     fills: [[Date.now() - 5_000, "BTC", "Open Short", 2, 49_540, 0, 3, false], [Date.now() - 90_000, "BTC", "Close Long", 1.5, 49_120, 3_150, 1, false]],
     realized: { day: 3_150, week: null, month: null, covered: 3_150, from_ms: Date.now() - 86_400_000, at: Date.now(), bars: [[Date.now() - 86_400_000, 0], [Date.now(), 3_150]] } });
-  it("ouvre la fiche d'un portefeuille : marge, camp, autres cryptos, alertes, exécutions", async () => {
-    docs.portfolio = wallet(); docs.traders.rows[0].address = address;
+  const lines = (name: string) => within(screen.getByRole("list", { name })).getAllByRole("listitem");
+  const later = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
+  it("tient en trois blocs, sans bouton d'affichage : graphique, liste, favoris", async () => {
     await open(at);
-    await act(async () => { fireEvent.click(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("button", { name: /^0x/ })[0]); await new Promise(done => setTimeout(done, 20)); });
+    expect([...document.querySelectorAll('[data-testid="traders"] > .mk-block > h3')].map(node => node.textContent)).toEqual(["Ce que font les gros portefeuilles sur LINK", "Portefeuilles sur LINK", "Mes favoris"]);
+    expect(screen.queryByRole("button", { name: /^Affichage/ })).toBeNull(); expect(document.querySelector('[data-testid="traders"] details')).toBeNull();
+    expect(screen.getByRole("img", { name: "Prix, achats et ventes des adresses lues" })).toBeInTheDocument();
+    expect(lines("Liste des portefeuilles")).toHaveLength(Math.min(10, docs.traders.rows.length)); clean();
+  });
+  it("ouvre la fiche d'un portefeuille : risque, entrées, positions réunies, exécutions", async () => {
+    docs.portfolio = wallet(); docs.traders.rows[0].address = address;
+    Object.assign(docs.portfolio.positions[0], { coin: "LINK", entry: docs.traders.price, openings: { rows: [[Date.now() - 90_000, docs.traders.price, 4e5]], complete: false } });
+    const { bars, step_ms, interval, served_ms } = docs.traders;
+    docs.history = { schema: "market-tape-history/1", symbol: "LINK_USDT", source: "ALL", interval, step_ms, late: false, served_ms, price_venue: "OKX", past_sources: ["OKX"], bars: bars.map((bar: { at: number; o: number; h: number; l: number; c: number }) => [bar.at, bar.o, bar.h, bar.l, bar.c, 0, 0, 0, 0, false]) };
+    await open(at);
+    fireEvent.click(within(lines("Liste des portefeuilles")[0]).getByRole("button", { name: /^0x/ })); await later();
     expect(last("portfolio").get("address")).toBe(address);
-    for (const badge of ["Biais Short", "Marge à surveiller", "Liquidation proche"]) expect(text()).toContain(badge);
-    const risk = screen.getByRole("region", { name: "Risque et marge" });
-    for (const value of [/Marge libre42,9 k \$/, /Marge utilisée158 k \$/, /Levier réel×4,2/, /Santé1,68/, /Marge consommée60 %/, /Liquidation BTCà 2,8 %/]) expect(risk).toHaveTextContent(value);
-    expect(screen.getByRole("listitem", { name: "Position kPEPE" })).toHaveTextContent(/Long.*Liquidation : aucune/);
-    expect(text()).toContain("BTC à moins de 5 % de sa liquidation (2,8 %, 900 k $)"); expect(text()).toContain("Marge sous le seuil : santé du compte à 1,68");
-    expect(screen.getByRole("region", { name: "Résultat" })).toHaveTextContent(/Réalisé sur 7 jours—/);
-    expect(within(screen.getAllByRole("region", { name: "Historique d’exécution" })[1]).getAllByRole("row")).toHaveLength(3); clean();
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Traders" })); await new Promise(done => setTimeout(done, 20)); });
-    expect(screen.getByRole("region", { name: "Adresses" })).toBeInTheDocument();
+    const head = screen.getByRole("region", { name: "Portefeuille" });
+    for (const value of ["Biais Short", /Marge consommée60 %/, /Marge libre42,9 k \$/, /Levier réel×4,2/, /Réalisé 30 jours—/, "santé du compte à 1,68"]) expect(head).toHaveTextContent(value);
+    const chart = screen.getByRole("region", { name: "Où sa position LINK a été ouverte" });
+    expect(within(chart).getByRole("img", { name: /prix d’ouverture/ })).toBeInTheDocument(); expect(within(chart).getAllByTestId("ouverture")).toHaveLength(1); expect(chart).toHaveTextContent("les plus anciennes manquent");
+    const [first, second] = lines("Positions");
+    expect(first).toHaveTextContent(/LINK.*Short.*900 k \$.*Aucun mouvement relevé.*Entrée.*Liquidation 50 900.*à 2,8 %/); expect(first).toHaveAttribute("aria-current"); expect(second).toHaveTextContent(/kPEPE.*Long.*aucune/);
+    expect(screen.getAllByRole("table")).toHaveLength(1); clean();
+    fireEvent.click(screen.getByRole("button", { name: "‹ Traders" })); await later();
+    expect(screen.getByRole("list", { name: "Liste des portefeuilles" })).toBeInTheDocument();
+  });
+  it("ouvre le graphique sur la plus grosse position quand la crypto choisie n'y est pas", async () => {
+    docs.portfolio = wallet();
+    await open(`${at}&portefeuille=${address}`); await later();
+    expect(last("portfolio").get("symbol")).toBe("BTC_USDT");
   });
   it("suit un portefeuille sur toutes ses cryptos, avec un nom gardé dans ce navigateur", async () => {
     docs.portfolio = wallet(); localStorage.setItem("cat.market.suivis", JSON.stringify([address])); localStorage.setItem("cat.market.suivis.noms", JSON.stringify({ [address]: "Baleine" }));
     await open(at);
     const card = screen.getByRole("article", { name: "Baleine" });
-    expect(card).toHaveTextContent(/BTC short 90 %/); expect(card).toHaveTextContent(/kPEPE long 10 %/); expect(card).toHaveTextContent("santé du compte à 1,68"); clean();
+    for (const value of ["Biais Short", /BTC short 90 %/, /kPEPE long 10 %/, "santé du compte à 1,68", /Liquidation la plus proche, BTCà 2,8 %/]) expect(card).toHaveTextContent(value);
+    clean();
   });
   it("dit qu'un portefeuille suivi n'est plus lu", async () => {
     status.portfolio = [404, "TAPE_ADDRESS_NOT_READ"]; localStorage.setItem("cat.market.suivis", JSON.stringify([address]));
     await open(at);
     expect(screen.getByRole("article")).toHaveTextContent("n’est plus dans la liste lue");
   });
-  it("réunit positions et adresses : les fermées sont repliées au même endroit", async () => {
+  it("ne liste que les positions ouvertes", async () => {
     const [first, ...rest] = docs.traders.rows;
     docs.traders.rows = [...rest, { ...first, side: null, usd: 0, quantity: 0, pnl: null, liquidation: null, distance_pct: null }];
     await open(at + "&vue=adresses");
-    expect(screen.queryByRole("navigation", { name: "Vues des traders" })).toBeNull();
-    expect(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("row")).toHaveLength(rest.length + 1);
-    expect(screen.getByText("Fermées depuis moins d’un jour (1)").closest("details")).not.toHaveAttribute("open");
-    clean();
+    expect(screen.queryByRole("listitem", { name: first.address })).toBeNull(); expect(lines("Liste des portefeuilles")).toHaveLength(Math.min(10, rest.length)); clean();
   });
-  it("montre les signaux du serveur en badges et jauges, l'analyse reste fermée", async () => {
-    docs.traders.signals = [{ key: "bias", state: "short", tone: null, value: 22, count: 9 }, { key: "flow", state: "unknown", tone: null, value: null, count: null, hours: null, net_usd: null }, { key: "winners", state: "long", tone: null, value: 70, count: 4 }, { key: "exposure", state: "danger", tone: "red", value: 4, count: 2 }];
+  it("montre les signaux et les mouvements tels que le serveur les donne", async () => {
+    docs.traders.signals = [{ key: "bias", state: "short", tone: null, value: 22, count: 9 }, { key: "flow", state: "buy", tone: null, value: 83, count: 4, hours: 1, net_usd: 4e5 }, { key: "winners", state: "unknown", tone: null, value: null, count: 0 }, { key: "exposure", state: "danger", tone: "red", value: 4, count: 2 }];
+    docs.traders.near = { pct: 5, long: 1e6, short: 5e5, lean: 1 };
+    docs.traders.flows = { since_ms: docs.traders.bars.at(-3).at, step_ms: 300_000, spans: { "1": null, "4": null, "24": null }, bars: [[docs.traders.bars.at(-1).at, 5e5, 1e5, 4, 3e5, 0]] };
     await open(at);
-    const tile = (name: string) => screen.getByRole("region", { name });
-    expect(tile("Positions")).toHaveTextContent(/Biais Short22 % long, 78 % short/); expect(tile("Mouvements")).toHaveTextContent("Pas encore lu"); expect(tile("Gagnantes du mois")).toHaveTextContent("Biais Long");
-    expect(tile("Liquidations")).toHaveAttribute("data-tone", "red"); expect(tile("Liquidations")).toHaveTextContent("Risque fort");
-    expect(screen.getByText("Analyse détaillée").closest("details")).not.toHaveAttribute("open"); clean();
-  });
-  const chart = () => localStorage.setItem("cat.market.traders.blocs", '{"graphique":true}');
-  it("dit la part lue, le camp et les mouvements tels que le serveur les donne", async () => {
-    const { camps, flows } = docs.traders;
-    Object.assign(camps, { lean: -1, long_pct: 22 });
-    flows.spans = { "1": { buy: 5e5, sell: 1e5, moves: 4, lean: 1, net: 4e5, slow_net: 1e5 }, "4": null, "24": null };
-    flows.bars = [[docs.traders.bars.at(-1).at, 5e5, 1e5, 4, 3e5, 0]];
-    chart(); await open(at);
-    expect(text()).toContain("surtout short : elles gagnent si le prix baisse"); expect(text()).toContain("Depuis 1 h, elles achètent plus qu’elles ne vendent.");
-    const doing = screen.getByRole("region", { name: "Que font-elles en ce moment ?" });
-    expect(doing).toHaveTextContent(/1 h : \+400 k \$ net, dont \+100 k \$ sans les plus rapides/); expect(doing).toHaveTextContent("24 h : à venir");
+    const line = screen.getByRole("group", { name: "Signaux" });
+    for (const value of ["Biais Short 78 %", "Achètent 400 k $ en 1 h", "Gagnantes : pas encore lues", "Liquidations : risque fort : 1,5 M $"]) expect(line).toHaveTextContent(value);
     expect(screen.getAllByTestId("mouvement")).toHaveLength(1); expect(screen.getByTestId("bougie-traders")).toHaveTextContent(/Achats 500 k \$/); clean();
   });
   it("ne prend pas une absence de relevé pour une absence de mouvement", async () => {
     docs.traders.flows = null;
-    chart(); await open(at);
+    await open(at);
     expect(text()).toContain("relevé des mouvements pas encore commencé"); expect(screen.getByTestId("bougie-traders")).toHaveTextContent("pas encore relevés"); clean();
   });
-  it("filtre sur le serveur, jamais à l'écran", async () => {
-    await open(at);
-    await act(async () => { fireEvent.change(screen.getByLabelText("Sens"), { target: { value: "long" } }); await new Promise(done => setTimeout(done, 20)); });
-    const field = screen.getByLabelText("Position min. $"); fireEvent.change(field, { target: { value: "50000" } });
-    await act(async () => { fireEvent.blur(field); await new Promise(done => setTimeout(done, 20)); });
-    expect([last("traders").get("side"), last("traders").get("min_usd")]).toEqual(["long", "50000"]);
-  });
   it("suit une adresse dans ce navigateur", async () => {
+    docs.portfolio = wallet();
     await open(at);
     expect(asked.some(url => url.includes("follow"))).toBe(false);
-    fireEvent.click(screen.getAllByRole("button", { name: /^Suivre / })[1]);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Suivies" })); await new Promise(done => setTimeout(done, 20)); });
-    expect(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("row")).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Suivre / })[1]); await later();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(JSON.parse(localStorage.getItem("cat.market.suivis")!)).toEqual([docs.traders.rows[1].address]);
   });
-  it("montre entrées et liquidations, et dit une lecture arrêtée", async () => {
+  it("dit une lecture arrêtée", async () => {
     docs.traders.stale = true;
-    localStorage.setItem("cat.market.traders.blocs", '{"entrees":true,"liquidations":true}');
     await open(at);
-    expect(screen.getByRole("img", { name: /prix d’entrée des positions/ })).toBeInTheDocument(); expect(text()).toContain("La lecture d’Hyperliquid est arrêtée.");
-    expect(text()).toContain("Où elles seraient liquidées");
-    fireEvent.click(screen.getByRole("button", { name: /^Affichage/ })); fireEvent.click(screen.getByRole("button", { name: "Liquidations" }));
-    expect(text()).not.toContain("Où elles seraient liquidées"); clean();
+    expect(text()).toContain("La lecture d’Hyperliquid est arrêtée."); clean();
   });
   it("dit que rien n'est publié plutôt que d'afficher un tableau vide", async () => {
     status.traders = [503, "TAPE_TRADERS_MISSING"];
     await open(at);
-    expect(text()).toContain("pas encore publié de positions"); expect(document.querySelector("table")).toBeNull();
+    expect(text()).toContain("pas encore publié de positions"); expect(screen.queryByRole("list", { name: "Liste des portefeuilles" })).toBeNull();
   });
 });
 

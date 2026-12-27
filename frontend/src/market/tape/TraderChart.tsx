@@ -4,7 +4,7 @@ import { ChartTools, day, Reticle, Ticks, time } from "./ChartParts";
 import type { TapeState } from "./client";
 import type { HistoryDoc, Ohlc, TradersDoc } from "./contract";
 import { frameOf, PriceFrame } from "./PriceFrame";
-import { NBSP, Pct, px, stamp, usd, useWidth } from "./ui";
+import { NBSP, Pct, px, usd, useWidth } from "./ui";
 
 const blank = (at: number): Ohlc => ({ at, o: null, h: null, l: null, c: null, gaps: [] });
 
@@ -39,5 +39,5 @@ export const TraderChart: React.FC<{ doc: TradersDoc; past: TapeState<HistoryDoc
         {cursor !== null && <Reticle bar={read} x={x(cursor)} frame={frame} level={chart.level} width={width} plot={plot} price={P} bottom={bottom} />}
       </svg></div>
     <ChartTools chart={chart} length={all.length} />
-    <p className="mk-note">Glisse pour remonter le temps, écarte deux doigts pour zoomer, touche une bougie pour la lire. {flows && `Les mouvements sont relevés depuis le ${stamp(flows.since_ms, 0)} UTC, et gardés 60 jours.`} Un achat ouvre un long ou ferme un short.</p></>;
+    </>;
 };

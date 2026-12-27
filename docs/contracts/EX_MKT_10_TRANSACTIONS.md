@@ -90,7 +90,7 @@ ou 4h. Aucune route n'écrit.
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
 | `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) |
 | `traders` | positions des adresses, camps, groupes, achats et ventes, prix d'entrée, liquidations par distance ; les filtres `side`, `who`, `event`, `address`, `min_*`, `max_*` ne changent que `rows` |
-| `portfolio` | un portefeuille (`address`) : marge, santé, toutes ses positions, alertes, exécutions, PnL réalisé |
+| `portfolio` | un portefeuille (`address`) : marge, santé, toutes ses positions, les prix où chacune a été ouverte (`openings`), alertes, exécutions, PnL réalisé |
 | `signals` | la lecture courte pour un agent : les seuls constats de `traders`, ou de `portfolio` si `address` est donné, avec les alertes. Chaque constat a une clé, un état (`long`, `short`, `buy`, `sell`, `split`, `none`, `unknown`, `ok`, `watch`, `danger`), une couleur et une valeur. L'écran affiche les mêmes. `exposure` est pesé en dollars : signalé quand 1 % des montants lus est à 5 % ou moins de sa liquidation. Un constat décrit, il ne conseille ni achat ni vente |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
 
