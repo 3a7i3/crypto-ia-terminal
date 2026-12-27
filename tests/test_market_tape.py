@@ -1113,7 +1113,9 @@ def test_exits_are_take_profit_and_stop_only():
 def test_charts_cover_every_held_coin_in_turn(served):
     bar = {"t": 0, "o": "1", "h": "3", "l": "0.5", "c": "2"}
     book = follow({"candleSnapshot": [bar]})
-    coin = lambda usd: {"quantity": 1.0, "usd": usd}
+    def coin(usd):
+        return {"quantity": 1.0, "usd": usd}
+
     book.accounts[ONE] = {"positions": {"BTC": coin(5.0), "ETH": {"quantity": 0.0, "usd": 9.0}}, "side": {"third": {"xyz:GOLD": coin(8.0)}}}
     for at in (CLOCK, CLOCK + 1, CLOCK + 2):  # le troisième tour attend un quart d'heure
         book.read_chart(at)

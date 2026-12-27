@@ -149,7 +149,9 @@ def test_frames_are_cut_joined_and_refused():
 
 # ── Carte du carnet ──────────────────────────────────────────────────────────
 def test_the_map_averages_minutes_then_adds_exchanges():
-    line = lambda name, first, buy: {"venues": {name: {"first": first, "buy": buy, "sell": [0] * len(buy)}}}
+    def line(name, first, buy):
+        return {"venues": {name: {"first": first, "buy": buy, "sell": [0] * len(buy)}}}
+
     found = orders.average([line("OKX", 10, [4, 8]), line("OKX", 10, [6, 8]), line("HTX", 11, [2, 1])], ("OKX", "HTX"))
     assert found["buy"] == [5, 10, 1] and found["count"] == [1, 2, 1] and found["venues"] == ["HTX", "OKX"]
     assert orders.column(found, 1) == [10, [5, 10, 1], [0, 0, 0], [1, 2, 1]]
