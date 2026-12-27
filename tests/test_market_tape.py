@@ -978,6 +978,29 @@ def test_a_portfolio_shows_every_position(lit):
     assert [found["address"] for found in lit("traders")["fragile"]] == [ONE]
 
 
+def test_waiting_orders_and_third_market_are_read_apart():
+    order = {"coin": "BTC", "side": "B", "limitPx": "90", "sz": "2", "isTrigger": False, "triggerPx": "0.0", "reduceOnly": False, "orderType": "Limit"}
+    stop = {**order, "side": "A", "sz": "0.0", "isTrigger": True, "triggerPx": "80", "reduceOnly": True, "orderType": "Stop Market"}
+    answer = [order, stop, {**order, "coin": "@107"}, {**order, "coin": "SOL", "side": "A", "limitPx": "10"}]
+    asked = []
+
+    def post(body):
+        asked.append(body)
+        return answer if body["type"] == "frontendOpenOrders" else account(3, coin="xyz:GOLD") if body.get("dex") else account(2)
+
+    book = traders.Traders(("BTC",), threading.Event(), post=post)
+    book.info.ask = lambda weight, **body: post(body)
+    book.read(ONE, 1_000)
+    book.read_side(2_000)
+    side = book.accounts[ONE]["side"]
+    assert side["count"] == 3 and side["orders"]["BTC"] == {"count": 2, "buy": 180, "sell": 0, "stops": 1, "rows": [["stop", False, 80, None, True], ["limit", True, 90, 180, False]]}
+    assert list(book.accounts[ONE]["positions"]) == ["BTC"] and list(side["third"]) == ["xyz:GOLD"]  # jamais mêlés
+    doc = {"accounts": {ONE: book.accounts[ONE]}, "marks": {"BTC": {"price": 100.0}}, "prices": {}}
+    found = traders.portfolio(doc, ONE, {"side": side}, 3_000)
+    assert found["waiting"]["at"] == 2_000 and [row["coin"] for row in found["waiting"]["coins"]] == ["BTC", "SOL"] and found["third"][0]["coin"] == "GOLD"
+    assert traders.portfolio(doc, ONE, {}, 3_000)["waiting"] is None
+
+
 def test_openings_walk_back_to_the_start_of_the_position():
     fill = lambda at, way, size, price, coin="BTC": [at, coin, way, size, price, 0.0, 1, False]  # noqa: E731
     rows = [fill(9, "Open Long", 5, 130), fill(8, "Open Long", 2, 110), fill(7, "Open Short", 9, 50, "ETH"), fill(6, "Close Long", 1, 120), fill(5, "Open Long", 4, 100), fill(4, "Open Long", 7, 90)]

@@ -2,13 +2,13 @@ import React from "react";
 import { useChartView } from "../useChartView";
 import { ChartTools, Reticle, Ticks } from "./ChartParts";
 import type { TapeState } from "./client";
-import type { Fill, HistoryDoc, Ohlc, PortfolioPosition } from "./contract";
+import type { Fill, HistoryDoc, Ohlc, PortfolioPosition, WaitingCoin } from "./contract";
 import { frameOf, PriceFrame } from "./PriceFrame";
 import { NBSP, px, stamp, usd, useWidth } from "./ui";
 
 const BANDS = 32;
 /** Bougies d’une crypto et prix où ce portefeuille a ouvert : bandes, montants à droite, entrée moyenne, liquidation, et ses exécutions. */
-export const EntryChart: React.FC<{ past: TapeState<HistoryDoc>; row: PortfolioPosition | null; fills: Fill[]; coin: string }> = ({ past, row, fills, coin }) => {
+export const EntryChart: React.FC<{ past: TapeState<HistoryDoc>; row: PortfolioPosition | null; fills: Fill[]; coin: string; waiting: WaitingCoin | null }> = ({ past, row, fills, coin, waiting }) => {
   const { ref, width } = useWidth(), P = width < 700 ? 300 : 380, H = width < 700 ? 56 : 110;
   const doc = past.kind === "ready" ? past.doc : null, all: Ohlc[] = (doc?.bars ?? []).map(([at, o, h, l, c]) => ({ at, o, h, l, c, gaps: [] })), step = doc?.step_ms ?? 60_000, first = all.length ? all[0].at / step : 0;
   const chart = useChartView(ref, { first, end: first + all.length }, 96, true), { seen, cursor } = chart;
@@ -33,10 +33,11 @@ export const EntryChart: React.FC<{ past: TapeState<HistoryDoc>; row: PortfolioP
         {frame ? <>{bands.map((value, i) => value > 0 && <g key={i} data-testid="ouverture"><rect x="0" y={P - (i + 1) * size} width={plot} height={size} fill={tone} opacity={0.08 + 0.3 * value / most} /><rect x={width - H + 4} y={P - (i + 1) * size + 1} width={(H - 8) * value / most} height={size - 2} fill={tone} /></g>)}
           <PriceFrame bars={bars} frame={frame} width={width - H} height={P} live={chart.following} />
           {row && level(row.entry, "Entrée", "var(--mk-accent)")}{row && row.liquidation !== null && level(row.liquidation, "Liquidation", "var(--mk-amber)")}
+          {waiting?.rows.map(([kind, buy, price], i) => { const y = frame.y(price); return y > 0 && y < P && <path key={`o${i}`} data-testid="ordre" d={`M${plot * 0.6} ${y}H${plot}`} stroke={kind === "limit" ? buy ? "var(--mk-up)" : "var(--mk-down)" : "var(--mk-amber)"} strokeWidth="1.5" strokeDasharray="2 3" />; })}
           {[...marks].map(([key, { at, buy, size: amount, paid }]) => { const x = (at + 0.5) * slot, y = frame.y(paid / amount); return amount > 0 && y > 0 && y < P && <path key={key} data-testid="execution" d={buy ? `M${x} ${y + 3}l5 9h-10z` : `M${x} ${y - 3}l5 -9h-10z`} fill={buy ? "var(--mk-up)" : "var(--mk-down)"} stroke="var(--mk-text)" strokeWidth=".8" />; })}
           {cursor !== null && <Reticle bar={all[cursor - first]} x={(cursor - seen.start + 0.5) * slot} frame={frame} level={chart.level} width={width - H} plot={plot} price={P} bottom={P} />}</> : <text x="4" y={P / 2} className="mk-tick">aucun prix lu sur cette période</text>}
       </svg></div>
-    <ChartTools chart={chart} length={all.length} />
+    <ChartTools chart={chart} />
     <p className="mk-note">{!row ? `Pas de position ouverte sur ${coin}.` : !row.openings ? "Ses exécutions ne sont pas encore lues : seule l’entrée moyenne est connue."
-      : <>Bandes : prix où il a ouvert. Triangles : ses achats et ses ventes.{!row.openings.complete && (opened.length ? ` Ouvertures lues depuis le ${stamp(opened[opened.length - 1][0], 0)} UTC, les plus anciennes manquent.` : " Position ouverte avant les exécutions lues.")}{above + below > 0 && ` Hors du cadre : ${usd(above + below)}${NBSP}$.`}</>}</p></>;
+      : <>Bandes : prix où il a ouvert. Triangles : ses achats et ses ventes.{waiting && " Pointillés à droite : ses ordres en attente."}{!row.openings.complete && (opened.length ? ` Ouvertures lues depuis le ${stamp(opened[opened.length - 1][0], 0)} UTC, les plus anciennes manquent.` : " Position ouverte avant les exécutions lues.")}{above + below > 0 && ` Hors du cadre : ${usd(above + below)}${NBSP}$.`}</>}</p></>;
 };

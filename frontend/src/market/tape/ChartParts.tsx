@@ -25,7 +25,5 @@ export const Reticle: React.FC<{ bar: Ohlc; x: number; frame: Frame | null; leve
     <rect x={foot - LABEL / 2} y={bottom + 1} width={LABEL} height="18" rx="3" /><text x={foot} y={bottom + 14} textAnchor="middle">{day(bar.at)} {time(bar.at)}</text></g>;
 };
 
-export const ChartTools: React.FC<{ chart: Chart; length: number }> = ({ chart, length }) =>
-  <div className="mk-chart-tools"><button type="button" className="mk-tool" aria-label="Voir plus de bougies" disabled={chart.seen.count >= Math.min(240, length)} onClick={() => chart.scale(1.5)}>−</button>
-    <button type="button" className="mk-tool" aria-label="Agrandir les bougies" disabled={chart.seen.count <= 15} onClick={() => chart.scale(1 / 1.5)}>+</button>
-    <button type="button" className="mk-tool" disabled={chart.following && chart.auto} onClick={chart.latest}>Dernières</button></div>;
+export const ChartTools: React.FC<{ chart: Chart }> = ({ chart }) =>
+  <div className="mk-chart-tools"><button type="button" className="mk-tool" disabled={chart.following && chart.auto} onClick={chart.latest}>Dernières</button></div>;

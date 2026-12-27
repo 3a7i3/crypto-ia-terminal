@@ -186,8 +186,8 @@ describe("Dérivés et exchanges", () => {
     expect(read()).toContain(stampOf(end));
     fireEvent.keyDown(chart(), { key: "ArrowLeft" }); fireEvent.keyDown(chart(), { key: "ArrowLeft" }); // la dernière, puis celle d'avant
     expect(read()).toContain(stampOf(end - step));
-    for (let i = 0; i < 12; i++) fireEvent.click(screen.getByRole("button", { name: "Voir plus de bougies" }));
-    expect(screen.getByRole("button", { name: "Voir plus de bougies" })).toBeDisabled();
+    for (let i = 0; i < 12; i++) fireEvent.keyDown(chart(), { key: "-" });
+    expect(screen.queryByRole("button", { name: /bougies$/ })).toBeNull();
     fireEvent.keyDown(chart(), { key: "Home" });
     expect(read()).toContain(stampOf(from)); expect(read()).toContain("OKX et Gate");
     expect(read()).toContain("Paris −1 M $ fermés"); expect(read()).toContain("longs 1,5 k $, shorts 0 $");
@@ -363,6 +363,8 @@ describe("Traders", () => {
   it("ouvre la fiche d'un portefeuille : risque, entrées, positions réunies, exécutions", async () => {
     docs.portfolio = wallet(); docs.traders.rows[0].address = address;
     Object.assign(docs.portfolio.positions[0], { coin: "LINK", entry: docs.traders.price, openings: { rows: [[Date.now() - 90_000, docs.traders.price, 4e5]], complete: false } });
+    docs.portfolio.waiting = { at: Date.now() - 60_000, count: 3, coins: [{ coin: "LINK", count: 2, buy: 5e4, sell: 0, stops: 1, rows: [["stop", false, docs.traders.price, null, true], ["limit", true, docs.traders.price, 5e4, false]] }, { coin: "SOL", count: 1, buy: 0, sell: 2e4, stops: 0, rows: [["limit", false, 200, 2e4, false]] }] };
+    docs.portfolio.third = [{ ...docs.portfolio.positions[1], coin: "GOLD" }];
     const { bars, step_ms, interval, served_ms } = docs.traders;
     docs.history = { schema: "market-tape-history/1", symbol: "LINK_USDT", source: "ALL", interval, step_ms, late: false, served_ms, price_venue: "OKX", past_sources: ["OKX"], bars: bars.map((bar: { at: number; o: number; h: number; l: number; c: number }) => [bar.at, bar.o, bar.h, bar.l, bar.c, 0, 0, 0, 0, false]) };
     await open(at);
@@ -374,6 +376,8 @@ describe("Traders", () => {
     expect(within(chart).getByRole("img", { name: /prix d’ouverture/ })).toBeInTheDocument(); expect(within(chart).getAllByTestId("ouverture")).toHaveLength(1); expect(chart).toHaveTextContent("les plus anciennes manquent");
     const [first, second] = lines("Positions");
     expect(first).toHaveTextContent(/LINK.*Short.*900 k \$.*Aucun mouvement relevé.*Entrée.*Liquidation 50 900.*à 2,8 %/); expect(first).toHaveAttribute("aria-current"); expect(second).toHaveTextContent(/kPEPE.*Long.*aucune/);
+    expect(first).toHaveTextContent(/En attente : achats 50 k \$ Stop à/); expect(within(chart).getAllByTestId("ordre")).toHaveLength(2);
+    expect(text()).toContain("3 ordres en attente, lus à"); expect(text()).toContain("Ordres sans position ouverteSOL"); expect(screen.getByRole("listitem", { name: "Position XYZ GOLD" })).toBeInTheDocument();
     expect(screen.getAllByRole("table")).toHaveLength(1); clean();
     fireEvent.click(screen.getByRole("button", { name: "‹ Traders" })); await later();
     expect(screen.getByRole("list", { name: "Liste des portefeuilles" })).toBeInTheDocument();

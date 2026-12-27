@@ -38,6 +38,6 @@ export const TraderChart: React.FC<{ doc: TradersDoc; past: TapeState<HistoryDoc
         {edge !== null && <path d={`M${edge} 0V${bottom}`} className="mk-deriv-edge" data-testid="debut-mouvements" />}
         {cursor !== null && <Reticle bar={read} x={x(cursor)} frame={frame} level={chart.level} width={width} plot={plot} price={P} bottom={bottom} />}
       </svg></div>
-    <ChartTools chart={chart} length={all.length} />
+    <ChartTools chart={chart} />
     </>;
 };

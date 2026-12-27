@@ -67,7 +67,7 @@ export const DerivChart: React.FC<{ doc: DerivDoc; past: TapeState<HistoryDoc>; 
         {edge !== null && edge > seen.start && edge < seen.end && <path d={`M${(edge - seen.start) * slot} 0V${bottom}`} className="mk-deriv-edge" data-testid="debut-large" />}
         {cursor !== null && <Reticle bar={all[cursor - first]} x={x(cursor)} frame={frame} level={chart.level} width={width} plot={plot} price={P} bottom={bottom} />}
       </svg></div>
-    <ChartTools chart={chart} length={all.length} />
+    <ChartTools chart={chart} />
     <p className="mk-note">Glisse de côté pour remonter le temps, de haut en bas pour dézoomer le prix, écarte deux doigts pour zoomer, touche une bougie pour la lire. {past.kind === "loading" ? "Lecture de l’historique…" : !oldest || !history?.bars.length ? "L’historique de cette crypto n’est pas encore lu." : <>Historique depuis le <b>{stamp(oldest.at, oldest.at + 2 * DAY)} UTC</b>{doc.interval === "1m" ? ". Pour remonter plus loin, choisis 5 min ou plus." : "."}{since !== null && venues && <> Avant le {stamp(since, since + 2 * DAY)}, au trait pointillé : {venues} seulement{history.past_sources.includes("GATE") ? ", et les sorties de force de Gate." : "."}</>}</>}</p>
     <Gaps venues={[...new Set(bars.flatMap(item => item.gaps))].filter(venue => venue === doc.reference)} what="Prix" /></>;
 };
