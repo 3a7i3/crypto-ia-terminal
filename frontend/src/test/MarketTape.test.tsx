@@ -334,7 +334,7 @@ describe("Traders", () => {
   const at = "traders?paire=LINK_USDT";
   const address = "0x" + "a".repeat(40);
   const wallet = () => ({ schema: "market-tape-portfolio/1", symbol: "LINK_USDT", address, read_ms: Date.now() - 60_000, since_ms: Date.now() - 3_600_000, served_ms: Date.now(), late: false, stale: false, equity: 201_250,
-    margin: { free: 42_850, used: 158_400, maintenance: 119_800, cross: 201_250 }, health: 1.68, danger_pct: 59.5, real_leverage: 4.2, turnover: 3, limits: { distance_pct: [10, 5, 2], health: [2, 1.25] },
+    margin: { free: 42_850, used: 158_400, maintenance: 119_800, cross: 201_250 }, health: 1.68, danger_pct: 59.5, signals: [{ key: "bias", state: "short", tone: null, value: 10, count: 2 }, { key: "margin", state: "watch", tone: "amber", value: 59.5, count: null }, { key: "liquidation", state: "watch", tone: "amber", value: 2.8, count: 1, side: "short", coin: "BTC" }], real_leverage: 4.2, turnover: 3, limits: { distance_pct: [10, 5, 2], health: [2, 1.25] },
     camps: { long: { usd: 1e5, count: 1, largest_usd: 1e5, entry: 8, pnl: -500, winning: 0 }, short: { usd: 9e5, count: 1, largest_usd: 9e5, entry: 9, pnl: 2_500, winning: 1 }, count: 2, lean: -1, long_pct: 10, long_count_pct: 50, largest_pct: 90 },
     positions: [{ coin: "BTC", side: "short", quantity: -18, entry: 50_000, usd: 9e5, pnl: 2_500, leverage: 20, cross: true, liquidation: 50_900, price: 49_500, distance_pct: 2.8, event: null, share_pct: 90 },
       { coin: "kPEPE", side: "long", quantity: 5e6, entry: 0.02, usd: 1e5, pnl: -500, leverage: 5, cross: false, liquidation: null, price: 0.02, distance_pct: null, event: null, share_pct: 10 }],
@@ -347,10 +347,10 @@ describe("Traders", () => {
     await open(at);
     await act(async () => { fireEvent.click(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("button", { name: /^0x/ })[0]); await new Promise(done => setTimeout(done, 20)); });
     expect(last("portfolio").get("address")).toBe(address);
-    expect(screen.getByRole("heading", { name: "Surtout short, d’abord sur BTC" })).toBeInTheDocument();
+    for (const badge of ["Biais Short", "Marge à surveiller", "Liquidation proche"]) expect(text()).toContain(badge);
     const risk = screen.getByRole("region", { name: "Risque et marge" });
-    for (const value of [/Marge libre42,9 k \$/, /Marge utilisée158 k \$/, /Levier réel×4,2/, /Santé1,68/]) expect(risk).toHaveTextContent(value);
-    expect(screen.getByRole("listitem", { name: "Position kPEPE" })).toHaveTextContent(/Long.*aucune/);
+    for (const value of [/Marge libre42,9 k \$/, /Marge utilisée158 k \$/, /Levier réel×4,2/, /Santé1,68/, /Marge consommée60 %/, /Liquidation BTCà 2,8 %/]) expect(risk).toHaveTextContent(value);
+    expect(screen.getByRole("listitem", { name: "Position kPEPE" })).toHaveTextContent(/Long.*Liquidation : aucune/);
     expect(text()).toContain("BTC à moins de 5 % de sa liquidation (2,8 %, 900 k $)"); expect(text()).toContain("Marge sous le seuil : santé du compte à 1,68");
     expect(screen.getByRole("region", { name: "Résultat" })).toHaveTextContent(/Réalisé sur 7 jours—/);
     expect(within(screen.getAllByRole("region", { name: "Historique d’exécution" })[1]).getAllByRole("row")).toHaveLength(3); clean();
@@ -376,6 +376,14 @@ describe("Traders", () => {
     expect(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("row")).toHaveLength(rest.length + 1);
     expect(screen.getByText("Fermées depuis moins d’un jour (1)").closest("details")).not.toHaveAttribute("open");
     clean();
+  });
+  it("montre les signaux du serveur en badges et jauges, l'analyse reste fermée", async () => {
+    docs.traders.signals = [{ key: "bias", state: "short", tone: null, value: 22, count: 9 }, { key: "flow", state: "unknown", tone: null, value: null, count: null, hours: null, net_usd: null }, { key: "winners", state: "long", tone: null, value: 70, count: 4 }, { key: "exposure", state: "danger", tone: "red", value: 4, count: 2 }];
+    await open(at);
+    const tile = (name: string) => screen.getByRole("region", { name });
+    expect(tile("Positions")).toHaveTextContent(/Biais Short22 % long, 78 % short/); expect(tile("Mouvements")).toHaveTextContent("Pas encore lu"); expect(tile("Gagnantes du mois")).toHaveTextContent("Biais Long");
+    expect(tile("Liquidations")).toHaveAttribute("data-tone", "red"); expect(tile("Liquidations")).toHaveTextContent("Risque fort");
+    expect(screen.getByText("Analyse détaillée").closest("details")).not.toHaveAttribute("open"); clean();
   });
   const chart = () => localStorage.setItem("cat.market.traders.blocs", '{"graphique":true}');
   it("dit la part lue, le camp et les mouvements tels que le serveur les donne", async () => {

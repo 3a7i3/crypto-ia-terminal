@@ -978,6 +978,21 @@ def test_a_portfolio_shows_every_position(lit):
     assert [found["address"] for found in lit("traders")["fragile"]] == [ONE]
 
 
+def test_signals_are_short_and_say_unknown(lit):
+    doc, full = lit("signals"), lit("traders")
+    assert doc["signals"] == full["signals"] and "rows" not in doc and [row["address"] for row in doc["alerts"]] == [ONE]
+    bias, flow, winners, near = doc["signals"]
+    assert (bias["state"], winners["state"], flow["state"], flow["hours"], flow["net_usd"]) == ("split", "long", "buy", 4, 65)
+    assert (near["key"], near["state"], near["tone"], near["count"]) == ("exposure", "danger", "red", 1) and near["value"] == pytest.approx(100 * 50 / 175)
+    few = [{"usd": 995.0, "distance_pct": 40.0}, {"usd": 5.0, "distance_pct": 0.4}]
+    assert traders._exposed(few)["state"] == "ok" and traders._exposed([*few, {"usd": 20.0, "distance_pct": -4.0}])["state"] == "watch"  # pesé en dollars
+    assert [row["state"] for row in lit("signals", address=TWO)["signals"]] == ["short", "none", "ok"]  # marge jamais lue : pas de couleur
+    (lit.state / "adresses" / "BTC_USDT.json").unlink()
+    assert lit("signals")["signals"][1]["state"] == "unknown"  # pas de relevé n'est pas « aucun mouvement »
+    assert [row["state"] for row in traders.signals([], None)] == ["none", "unknown", "none", "none"]
+    assert [traders.tone(value, (5, 2)) for value in (None, 2, 5, 5.1)] == [None, "red", "amber", "green"]
+
+
 def test_traders_filter_then_add(lit):
     doc = lit("traders")
     assert [row["side"] for row in doc["rows"]] == ["short", "long", "long"] and doc["held"] == 3

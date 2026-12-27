@@ -536,10 +536,6 @@
 .mk-frame .mk-facts dt { font-size: 13.5px; color: var(--mk-soft); }
 .mk-frame .mk-facts dd { margin: 0; text-align: left; font-size: 17px; font-weight: 650; }
 .mk-facts dd small { display: block; font-weight: 400; }
-.mk-danger { height: 12px; margin-top: 10px; overflow: hidden; border-radius: 6px; background: var(--mk-soft-bg); }
-.mk-danger i { display: block; height: 100%; background: var(--mk-up); }
-.mk-danger i[data-tone="amber"] { background: var(--mk-amber); }
-.mk-danger i[data-tone="red"] { background: var(--mk-down); }
 .mk-danger-ends { display: flex; justify-content: space-between; color: var(--mk-soft); }
 .mk-daily { display: block; width: 100%; height: 90px; }
 .mk-frame .mk-positions { margin: 6px 0 0; padding: 0; list-style: none; }
@@ -552,3 +548,35 @@
 .mk-crumbs .mk-choice { margin-left: auto; }
 .mk-wallet-name { display: grid; gap: 4px; margin-top: 10px; font-size: 13.5px; color: var(--mk-soft); }
 .mk-frame .mk-wallet-name input { height: 44px; padding: 0 12px; border: 1px solid var(--mk-line); border-radius: 10px; background: var(--mk-card); color: var(--mk-text); font-size: 16px; }
+
+/* Traders en un coup d'œil : badges, jauges, tiroirs. */
+.mk-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--mk-soft-bg); font-size: 13.5px; line-height: 1.35; font-weight: 680; white-space: nowrap; }
+.mk-badge i { font-size: 10px; font-style: normal; line-height: 1; }
+.mk-badge[data-tone="up"], .mk-badge[data-tone="green"] { background: color-mix(in srgb, var(--mk-up) 13%, transparent); color: var(--mk-up); }
+.mk-badge[data-tone="down"] { background: color-mix(in srgb, var(--mk-down) 12%, transparent); color: var(--mk-down); }
+.mk-badge[data-tone="amber"] { background: color-mix(in srgb, var(--mk-amber) 16%, transparent); color: var(--mk-amber); }
+.mk-badge[data-tone="red"] { background: var(--mk-down); color: var(--mk-on); }
+.mk-badge:is([data-tone="amber"], [data-tone="red"]) i { font-size: 13px; font-weight: 800; }
+.mk-frame .mk-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.mk-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+@media (min-width: 900px) { .mk-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.mk-tile { padding: 10px; border: 1px solid var(--mk-line); border-radius: 14px; }
+.mk-tile[data-tone="amber"] { border-color: var(--mk-amber); }
+.mk-tile[data-tone="red"] { border-color: var(--mk-down); }
+.mk-frame .mk-block .mk-tile h4 { margin: 0 0 6px; font-size: 13.5px; font-weight: 500; color: var(--mk-soft); }
+.mk-frame .mk-tile p { font-size: 13px; line-height: 1.35; }
+.mk-tile .mk-badge { padding: 3px 8px; font-size: 13px; }
+.mk-gauge { height: 8px; margin: 8px 0 6px; overflow: hidden; border-radius: 4px; background: var(--mk-soft-bg); }
+.mk-gauge[data-split] { background: var(--mk-down); }
+.mk-gauge i { display: block; height: 100%; background: var(--mk-up); }
+.mk-gauge i[data-tone="amber"] { background: var(--mk-amber); }
+.mk-gauge i[data-tone="red"] { background: var(--mk-down); }
+.mk-alerts .mk-gauge { flex: 1 0 100%; margin: 4px 0; background: var(--mk-line); }
+.mk-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 4px 20px; margin-top: 8px; }
+.mk-frame .mk-meters p { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
+.mk-frame .mk-drawer > div { padding: 0 8px 8px; }
+.mk-frame .mk-drawer > div > p { margin: 0 0 8px; font-size: 14.5px; line-height: 1.5; }
+.mk-frame .mk-drawer summary { min-height: 0; padding: 11px 0; line-height: 22px; }
+.mk-frame .mk-deriv-now h3 small { font-weight: 400; }
+.mk-frame .mk-drawer { margin: 0; }
+.mk-frame .mk-positions > li > p + p { margin-top: 6px; }

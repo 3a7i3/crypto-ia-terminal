@@ -8,13 +8,14 @@ import { useSteady, useTape } from "./client";
 import { TAPE_ASSETS, type TraderBand, type TraderCamp, type TraderCamps, type TraderEvent, type TraderRow, type TradersDoc, type Lean } from "./contract";
 import { frameOf, PriceFrame } from "./PriceFrame";
 import { FollowedBlock, FragileBlock, lever, Portfolio, PORTFOLIO_PARAM, short, Side, Star, useFollowed, type Followed } from "./Portfolios";
+import { Drawer, signalOf, SplitGauge, Tile } from "./Signals";
 import { TraderChart } from "./TraderChart";
 import { Amount, Axis, Block, Chips, NBSP, num, px, Ready, ScopeBar, Segments, span, stamp, Table, usd, useScope, useSetting, useWidth } from "./ui";
 
 /** Ce que l'on peut montrer, dans le même bloc. */
-const PANELS = [["suivis", "Portefeuilles suivis"], ["bord", "Proches de la liquidation"], ["adresses", "Adresses"], ["resume", "Résumé"], ["graphique", "Graphique"], ["liquidations", "Liquidations"], ["entrees", "Prix d’entrée"], ["comprendre", "Comprendre"]] as const;
+const PANELS = [["resume", "Signaux"], ["suivis", "Portefeuilles suivis"], ["bord", "Proches de la liquidation"], ["adresses", "Adresses"], ["graphique", "Graphique"], ["liquidations", "Liquidations"], ["entrees", "Prix d’entrée"]] as const;
 type Panel = (typeof PANELS)[number][0];
-const START: Record<Panel, boolean> = { suivis: true, bord: true, resume: true, graphique: false, adresses: true, liquidations: false, entrees: false, comprendre: true };
+const START: Record<Panel, boolean> = { suivis: true, bord: true, resume: true, graphique: false, adresses: true, liquidations: false, entrees: false };
 const EVENTS: Record<TraderEvent, string> = { open: "Ouverture", increase: "Augmentation", reduce: "Réduction", flip: "Inversion", close: "Fermeture" };
 const WHO: Record<string, string> = { all: "Toutes", winners: "Gagnantes sur 30 jours", losers: "Perdantes sur 30 jours", slow: "Rythme calme", fast: "Rythme rapide" };
 const EMPTY = { address: "", side: "all", who: "all", event: "all", min_usd: "", min_quantity: "", min_leverage: "", max_distance: "", min_pnl: "", max_pnl: "" };
@@ -65,6 +66,20 @@ const Summary: React.FC<{ doc: TradersDoc }> = ({ doc }) => {
     </div>}</>;
 };
 
+/** L’écran principal : quatre constats, chacun un badge, une jauge et un chiffre. */
+const Glance: React.FC<{ doc: TradersDoc }> = ({ doc }) => {
+  const { signals, near, read_pct: read } = doc, [bias, flow, winners, risk] = (["bias", "flow", "winners", "exposure"] as const).map(key => signalOf(signals, key));
+  const share = (value: number | null) => value === null ? "—" : `${Math.round(value)}${NBSP}% long, ${100 - Math.round(value)}${NBSP}% short`, touched = near.long + near.short;
+  return <Block title={`Signaux ${baseOf(doc.symbol)}`}><div className="mk-tiles">
+    {bias && <Tile title="Positions" signal={bias} gauge={<SplitGauge pct={bias.value} label="Longs contre shorts" />}>{share(bias.value)}</Tile>}
+    {flow && <Tile title={flow.hours ? `Mouvements, ${flow.hours} h` : "Mouvements"} signal={flow} gauge={<SplitGauge pct={flow.value} label="Achats contre ventes" />}>{flow.state === "unknown" ? "Il faut une heure de relevés" : <><Amount value={flow.net_usd ?? null} unit={`${NBSP}$`} /> net</>}</Tile>}
+    {winners && <Tile title="Gagnantes du mois" signal={winners} gauge={<SplitGauge pct={winners.value} label="Longs contre shorts chez les gagnantes" />}>{winners.count ? people(winners.count) : "—"}</Tile>}
+    {risk && <Tile title="Liquidations" signal={risk} gauge={<SplitGauge pct={touched ? 100 * near.long / touched : null} label={`Longs contre shorts à moins de ${near.pct} %`} />}>{touched ? <>{usd(touched)}{NBSP}$ à moins de {near.pct}{NBSP}%</> : "Aucune à moins de 5 %"}</Tile>}
+  </div>
+    {read.long !== null && read.short !== null && <p className="mk-note">Vue partielle : {num(read.long, 0)}{NBSP}% des longs et {num(read.short, 0)}{NBSP}% des shorts d’Hyperliquid.</p>}
+    <Drawer title="Analyse détaillée"><Summary doc={doc} /><h4>Comprendre ces signaux</h4><Lesson doc={doc} /></Drawer></Block>;
+};
+
 const Entries: React.FC<{ doc: TradersDoc }> = ({ doc }) => {
   const { ref, width } = useWidth(), height = width < 700 ? 340 : 420, histogram = width < 700 ? 64 : 130, map = doc.entries, frame = map && frameOf(doc.bars, width - histogram, height, 0, map);
   const most = map ? Math.max(1, ...map.long.map((value, q) => value + map.short[q])) : 1, size = map ? height / map.long.length : 0;
@@ -103,7 +118,7 @@ const Addresses: React.FC<Omit<ListProps, "label" | "rows" | "empty"> & { filter
   const { watched } = followed;
   const [sort, setSort] = useState("usd"), [all, setAll] = useState(false), mine = (own ? doc.rows.filter(row => watched.includes(row.address)) : [...doc.rows]).sort((a, b) => rankOf[sort](a) - rankOf[sort](b));
   const rows = mine.filter(row => row.side !== null), closed = mine.filter(row => row.side === null), lost = own ? watched.filter(address => !doc.rows.some(item => item.address === address)) : [], shared = { doc, followed, open };
-  return <Block title="Adresses" note="Touche une adresse pour sa fiche, ☆ pour la suivre. Les filtres ne changent que cette liste.">
+  return <Block title="Adresses">
     <Segments label="Liste" value={own ? "own" : "all"} options={[["all", "Toutes"], ["own", "Suivies"]]} onChange={value => setOwn(value === "own")} />
     <Segments label="Ordre" value={sort} options={SORTS} onChange={setSort} />
     {!own && <FiltersBar value={filters} onChange={setFilters} />}
@@ -114,12 +129,13 @@ const Addresses: React.FC<Omit<ListProps, "label" | "rows" | "empty"> & { filter
     {lost.length > 0 && <p className="mk-note">Sans position lue sur {baseOf(doc.symbol)} : {lost.map(short).join(", ")}.</p>}</Block>;
 };
 
-const Lesson: React.FC<{ doc: TradersDoc }> = ({ doc }) => <Block title="Comprendre en une minute"><ol className="mk-deriv-lesson">
+const Lesson: React.FC<{ doc: TradersDoc }> = ({ doc }) => <><ol className="mk-deriv-lesson">
   <li><b>D’où viennent ces adresses ?</b> Hyperliquid est un exchange où chaque compte est public. Le serveur repère les adresses qui échangent une des dix cryptos et garde les 400 plus grosses. Ici, il faut au moins {usd(doc.smallest_usd)}{NBSP}$ de position pour entrer dans la liste.</li>
   <li><b>Une adresse n’est pas forcément un pari.</b> Un compte short ici peut posséder la même crypto ailleurs. Il se protège, il ne mise pas sur la baisse.</li>
   <li><b>Les plus rapides.</b> Elles échangent en un mois au moins {num(doc.fast_from, 0)} fois la valeur de leurs positions, soit une fois par jour. Leurs achats et ventes durent peu. C’est pourquoi le total est aussi donné sans elles.</li>
   <li><b>Levier réel.</b> Toutes les positions du compte, divisées par son argent. Le levier réglé n’est qu’un plafond, souvent bien plus haut.</li>
-  <li><b>Ce que cela ne dit pas.</b> Rien ne prouve encore que ces adresses annoncent le prix. Les mouvements sont gardés 60 jours, justement pour le mesurer.</li></ol></Block>;
+  <li><b>Ce que cela ne dit pas.</b> Rien ne prouve encore que ces adresses annoncent le prix. Les mouvements sont gardés 60 jours, justement pour le mesurer.</li></ol>
+  <p className="mk-note">Un camp est donné à partir de 60 % d’un côté, « Partagé » sinon. Liquidations : « À surveiller » quand 1 % des montants lus est à 5 % ou moins de sa liquidation, « Risque fort » quand il est à 2 % ou moins.</p></>;
 
 export const Traders: React.FC = () => {
   const [params, setParams] = useSearchParams(), asked = params.get(PAIR_PARAM), symbol = validPair(asked) ? asked : DEFAULT_PAIR, scope = useScope(symbol, ["ensemble"]);
@@ -133,13 +149,13 @@ export const Traders: React.FC = () => {
     {address ? <Portfolio {...{ address, symbol, followed, open }} /> : <section className="mk-block fp-one-block" aria-label="Traders">
       <button type="button" className="fp-menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><span><b>Affichage</b><small>{PANELS.filter(([key]) => on[key]).map(([, name]) => name).join(" + ") || "Rien"}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
       {menu && <div className="fp-choices"><Chips title="Ajouter ou retirer" items={PANELS} on={on} toggle={key => setSaved({ ...on, [key]: !on[key as Panel] })} /></div>}
+      {on.resume && state.kind === "ready" && <Glance doc={state.doc} />}
       {on.suivis && <FollowedBlock {...{ symbol, followed, open }} />}
       <Ready state={state}>{doc => <>{doc.stale && <p className="mk-gap" role="status">La lecture d’Hyperliquid est arrêtée. Dernière lecture : {stamp(doc.read_ms, doc.served_ms)} UTC.</p>}
         {on.bord && <FragileBlock {...{ doc, followed, open }} />}
         {on.adresses && <Addresses {...{ doc, followed, open, filters, setFilters, own, setOwn }} />}
-        {on.resume && <Block title={`Toutes les adresses sur ${baseOf(doc.symbol)}`}><Summary doc={doc} /></Block>}
         {on.graphique && <TraderChart key={`${doc.symbol}|${doc.interval}`} doc={doc} past={past} />}
-        {on.liquidations && <Bands doc={doc} />}{on.entrees && <Entries doc={doc} />}{on.comprendre && <Lesson doc={doc} />}
+        {on.liquidations && <Bands doc={doc} />}{on.entrees && <Entries doc={doc} />}
         <p className="mk-note mk-pad">Source : Hyperliquid, données publiques, contrats perpétuels. {people(doc.read_accounts)} suivies sur les dix cryptos{doc.oldest_ms !== null && `, relues au plus tard il y a ${span(Math.max(60_000, doc.served_ms - doc.oldest_ms))}`}.</p></>}</Ready>
     </section>}</div>;
 };

@@ -862,6 +862,7 @@ def traders(ask: Request) -> dict:
         high, low = high + room, low - room
         chart = {"low": low, "high": high, **wallets.entries(held, low, high, 32)}
     camps, whole = wallets.split(held), mark.get("oi_usd")
+    flows = wallets.flows(_trader_flows(ask), window.step, ask.now)
     return {
         **window.head(ask), "bars": [_plain(bar, "levels", "poc", "max", "min", "big") for bar in window.bars],
         "price": mark["price"], "max_leverage": mark["max_leverage"], "maintenance_pct": 50 / mark["max_leverage"],
@@ -875,7 +876,7 @@ def traders(ask: Request) -> dict:
         "bands": wallets.bands(held, mark["price"]), "unliquidated": sum(row["distance_pct"] is None for row in held),
         "held": len(held), "camps": camps, "groups": wallets.groups(held), "near": wallets.within(held, 5), "fast_from": wallets.FAST,
         "open_interest_usd": whole, "read_pct": {side: 100 * camps[side]["usd"] / whole if whole else None for side in ("long", "short")},
-        "flows": wallets.flows(_trader_flows(ask), window.step, ask.now),
+        "flows": flows, "signals": wallets.signals(held, flows and flows["spans"]),
     }  # fmt: skip
 
 
@@ -898,8 +899,21 @@ def portfolio(ask: Request) -> dict:
     return {"symbol": ask.symbol, **found, "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS}
 
 
+def signals(ask: Request) -> dict:
+    """La lecture courte pour un agent : les constats seuls, d'une crypto ou d'un portefeuille (``address``)."""
+    if ask.params.get("address"):
+        found = portfolio(ask)
+        return {key: found[key] for key in ("symbol", "address", "read_ms", "stale", "signals", "alerts")}
+    found = traders(ask)
+    short = ("address", "side", "usd", "liquidation", "distance_pct")
+    return {
+        **{key: found[key] for key in ("symbol", "price", "read_ms", "stale", "signals", "read_pct")},
+        "alerts": [{key: row[key] for key in short} for row in found["fragile"]],
+    }  # fmt: skip
+
+
 # Changent plusieurs fois par minute : pas de cache.
-LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders, "portfolio": portfolio}
+LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders, "portfolio": portfolio, "signals": signals}
 VIEWS = {
     **LIVE_VIEWS, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
     "derivatives": derivatives, "history": history, "venues": venues,

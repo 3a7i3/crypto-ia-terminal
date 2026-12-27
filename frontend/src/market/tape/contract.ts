@@ -110,12 +110,17 @@ export interface TraderRow {
 export type Fill = [number, string, string, number, number, number, number, boolean];
 /** heure, genre, crypto (nulle : tout le compte), seuil franchi, valeur, dollars */
 export type TraderAlert = [number, "liquidation" | "margin" | "open" | "close" | "flip", string | null, number | null, number | null, number | null];
+/** Un constat court du serveur, le même pour l'écran et pour un agent. `value` : % long ou acheté, distance à la liquidation, chemin parcouru vers elle, ou part des montants à 5 % d'elle. */
+export interface Signal {
+  key: "bias" | "flow" | "winners" | "margin" | "liquidation" | "exposure"; state: "long" | "short" | "buy" | "sell" | "split" | "none" | "unknown" | "ok" | "watch" | "danger"; tone: "green" | "amber" | "red" | null; value: number | null; count: number | null;
+  hours?: number | null; net_usd?: number | null; side?: "long" | "short" | null; coin?: string | null;
+}
 export interface PortfolioPosition { coin: string; side: "long" | "short" | null; quantity: number; entry: number; usd: number; pnl: number | null; leverage: number; cross: boolean; liquidation: number | null; price: number | null; distance_pct: number | null; event: TraderRow["event"]; share_pct?: number | null }
 export interface PortfolioDoc {
   symbol: string; address: string; read_ms: number; since_ms: number; served_ms: number; late: boolean; stale: boolean; equity: number | null;
   margin: { free: number | null; used: number | null; maintenance: number | null; cross: number | null } | null;
   /** valeur divisée par la marge de maintien ; 1 : liquidation */ health: number | null; /** l'inverse, en % ; 100 : liquidation */ danger_pct: number | null; real_leverage: number | null; turnover: number | null;
-  camps: TraderCamps; positions: PortfolioPosition[]; closed: PortfolioPosition[]; record: { week: number | null; month: number | null; all: number | null } | null; curve: [number, number][];
+  signals: Signal[]; camps: TraderCamps; positions: PortfolioPosition[]; closed: PortfolioPosition[]; record: { week: number | null; month: number | null; all: number | null } | null; curve: [number, number][];
   alerts: TraderAlert[]; fills: Fill[]; limits: { distance_pct: number[]; health: number[] };
   /** durée nulle : pas couverte par les exécutions lues */ realized: { day: number | null; week: number | null; month: number | null; covered: number; from_ms: number | null; at: number; bars: [number, number][] } | null;
 }
@@ -130,7 +135,7 @@ export interface TradersDoc extends Head, Bars {
   bars: Ohlc[]; price: number; max_leverage: number; maintenance_pct: number; read_ms: number; collected_since_ms: number | null; stale: boolean; oldest_ms: number | null; read_accounts: number;
   smallest_usd: number; accounts: number; held: number; rows: TraderRow[]; bands: TraderBand[]; unliquidated: number;
   entries: { low: number; high: number; long: number[]; short: number[]; above: number; below: number; outside: number } | null;
-  /** les plus proches de leur liquidation, à 5 % au plus */ fragile: TraderRow[];
+  signals: Signal[]; /** les plus proches de leur liquidation, à 5 % au plus */ fragile: TraderRow[];
   /** prix moyen, montant, adresses */ zones: Record<"long" | "short", [number, number, number][]>; camps: TraderCamps;
   groups: Record<"winners" | "losers" | "fast" | "slow", TraderCamps> & { unknown: number }; fast_from: number;
   /** montants liquidés à moins de `pct` % du prix */ near: { pct: number; long: number; short: number; lean: Lean }; open_interest_usd: number | null; read_pct: Record<"long" | "short", number | null>;
@@ -164,7 +169,7 @@ export type TapeView = keyof TapeDocs;
 const LISTS: Record<TapeView, string[]> = {
   assets: ["fixed", "followed"], dom: ["asks", "bids", "orders", "walls_gone", "venues", "missing"],
   live: ["recent", "venues"], micro: ["bars", "flow", "largest"], executions: ["largest"], footprint: ["bars", "profile"],
-  orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands", "fragile"], portfolio: ["positions", "closed", "alerts", "fills", "curve"], profile: ["columns"], derivatives: ["bars", "venues"], history: ["bars", "past_sources"], venues: ["rows"],
+  orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands", "fragile", "signals"], portfolio: ["signals", "positions", "closed", "alerts", "fills", "curve"], profile: ["columns"], derivatives: ["bars", "venues"], history: ["bars", "past_sources"], venues: ["rows"],
 };
 /** Contrôle d'entrée : version, actif demandé, heure et tableaux attendus. */
 export function isTape<V extends TapeView>(body: unknown, view: V, symbol: string): body is TapeDocs[V] {

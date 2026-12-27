@@ -1,16 +1,16 @@
 import React, { useState } from "react";
 import { Choice } from "../Choice";
-import { nativeDecimal, signedPct } from "../format";
+import { nativeDecimal } from "../format";
 import { useTape } from "./client";
-import type { Fill, Lean, PortfolioDoc, PortfolioPosition, TraderAlert, TraderRow, TradersDoc } from "./contract";
+import type { Fill, PortfolioDoc, PortfolioPosition, TraderAlert, TraderRow, TradersDoc } from "./contract";
+import { away, Badge, closeness, Drawer, RiskGauge, SignalBadge, signalOf } from "./Signals";
 import { Amount, Block, NBSP, num, px, Ready, stamp, Table, usd, useSetting } from "./ui";
 
 export const PORTFOLIO_PARAM = "portefeuille";
 export const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 export const amountOf = (value: number) => nativeDecimal(String(Number(Math.abs(value).toPrecision(5))));
 export const lever = (value: number | null) => value === null ? "—" : `×${num(value, value < 10 ? 1 : 0)}`;
-export const Side: React.FC<{ side: TraderRow["side"] }> = ({ side }) => side === null ? <span>Fermée</span> : <b className="mk-change" data-dir={side === "long" ? "up" : "down"}>{side === "long" ? "Long" : "Short"}</b>;
-const CAMP = (lean: Lean) => lean === null ? "Aucune position" : lean > 0 ? "Surtout long" : lean < 0 ? "Surtout short" : "Long et short à parts proches";
+export const Side: React.FC<{ side: TraderRow["side"] }> = ({ side }) => side === null ? <span>Fermée</span> : <Badge tone={side === "long" ? "up" : "down"}>{side === "long" ? "Long" : "Short"}</Badge>;
 const plural = (count: number, word: string) => `${count} ${word}${count > 1 ? "s" : ""}`;
 const DAY = 86_400_000;
 
@@ -42,50 +42,64 @@ const Spark: React.FC<{ curve: [number, number][] }> = ({ curve }) => {
 };
 const Chips: React.FC<{ rows: PortfolioPosition[] }> = ({ rows }) => <ul className="mk-holdings">{rows.slice(0, 4).map(row => <li key={row.coin} data-side={row.side}>{row.coin} <b>{row.side}</b> {num(row.share_pct ?? 0, 0)}{NBSP}%</li>)}{rows.length > 4 && <li>+{rows.length - 4}</li>}</ul>;
 
+const nearest = (doc: PortfolioDoc) => signalOf(doc.signals, "liquidation");
+/** Camp, marge et liquidation, dans cet ordre, en trois badges. */
+const Badges: React.FC<{ doc: PortfolioDoc }> = ({ doc }) => <div className="mk-badges">{doc.signals.filter(row => row.key === "bias" || row.state !== "none").map(row => <SignalBadge key={row.key} signal={row} />)}</div>;
+/** Chemin parcouru vers la liquidation : par la marge du compte, et par la position la plus proche. */
+const Danger: React.FC<{ doc: PortfolioDoc }> = ({ doc }) => { const margin = signalOf(doc.signals, "margin"), near = nearest(doc);
+  return <div className="mk-meters">{margin && margin.value !== null && <div><p><span>Marge consommée</span><b>{num(margin.value, 0)}{NBSP}%</b></p><RiskGauge pct={margin.value} tone={margin.tone} label={`${num(margin.value, 0)} % du chemin vers la liquidation du compte`} /></div>}
+    {near && near.value !== null && <div><p><span>Liquidation {near.coin}</span><b>{away(near.value)}</b></p><RiskGauge pct={closeness(near.value)} tone={near.tone} label={`Liquidation ${near.coin} ${away(near.value)}`} /></div>}</div>; };
+
 const Card: React.FC<{ address: string; symbol: string; followed: Followed; open: (address: string) => void }> = ({ address, symbol, followed, open }) => {
   const state = useTape("portfolio", { symbol, address }), doc = state.kind === "ready" ? state.doc : null, recent = doc?.alerts.filter(row => row[0] > doc.served_ms - DAY).slice(0, 2) ?? [];
   return <article className="mk-wallet" aria-label={followed.nameOf(address)}><header><button type="button" onClick={() => open(address)}><b>{followed.nameOf(address)}</b>{followed.named(address) && <small>{short(address)}</small>}</button><Star address={address} followed={followed} /></header>
-    {!doc ? <p className="mk-note">{state.kind === "unavailable" ? state.detail : "Lecture…"}</p> : <><Chips rows={doc.positions} />
-      <div className="mk-wallet-sum"><div><strong>{doc.equity === null ? "—" : `${usd(doc.equity)}${NBSP}$`}</strong><small>{CAMP(doc.camps.lean)} · en cours <Amount value={doc.camps.long.pnl + doc.camps.short.pnl} unit={`${NBSP}$`} /></small></div><Spark curve={doc.curve} /></div>
-      {recent.length > 0 && <Alerts rows={recent} now={doc.served_ms} />}</>}</article>;
+    {!doc ? <p className="mk-note">{state.kind === "unavailable" ? state.detail : "Lecture…"}</p> : <><Badges doc={doc} />
+      <div className="mk-wallet-sum"><div><strong>{doc.equity === null ? "—" : `${usd(doc.equity)}${NBSP}$`}</strong><small>En cours <Amount value={doc.camps.long.pnl + doc.camps.short.pnl} unit={`${NBSP}$`} /></small></div><Spark curve={doc.curve} /></div>
+      <Danger doc={doc} />
+      <Chips rows={doc.positions} />{recent.length > 0 && <Alerts rows={recent} now={doc.served_ms} />}</>}</article>;
 };
 
 export const FollowedBlock: React.FC<{ symbol: string; followed: Followed; open: (address: string) => void }> = ({ symbol, followed, open }) =>
-  <Block title="Portefeuilles suivis" note={followed.watched.length ? "Toutes leurs cryptos, pas seulement celle choisie en haut. Touche un nom pour ouvrir la fiche." : undefined}>
+  <Block title="Portefeuilles suivis">
     {followed.watched.length ? <div className="mk-wallets">{followed.watched.map(address => <Card key={address} {...{ address, symbol, followed, open }} />)}</div>
-      : <p>Touche ☆ à côté d’une adresse, plus bas. Tu verras ici ses positions sur toutes les cryptos, son argent, son résultat et ses alertes.</p>}</Block>;
+      : <p className="mk-note">Touche ☆ à côté d’une adresse pour la suivre ici.</p>}</Block>;
 
 export const FragileBlock: React.FC<{ doc: TradersDoc; followed: Followed; open: (address: string) => void }> = ({ doc, followed, open }) =>
-  <Block title="Proches de la liquidation" note="Adresses lues dont le prix de liquidation est à 5 % ou moins.">
-    {doc.fragile.length ? <ul className="mk-alerts">{doc.fragile.map(row => <li key={row.address} data-tone={Math.abs(row.distance_pct!) <= 2 ? "red" : "amber"}><span><Side side={row.side} /> <button type="button" className="mk-link" onClick={() => open(row.address)}>{followed.nameOf(row.address)}</button> : liquidation à {px(row.liquidation)}{NBSP}$</span><small>{signedPct(row.distance_pct!, 1)} · {usd(row.usd)}{NBSP}$</small></li>)}</ul>
-      : <p className="mk-note">Aucune en ce moment.</p>}</Block>;
+  <Block title="Proches de la liquidation">
+    {doc.fragile.length ? <ul className="mk-alerts">{doc.fragile.map(row => { const tone = Math.abs(row.distance_pct!) <= 2 ? "red" : "amber"; return <li key={row.address} data-tone={tone}><span><Side side={row.side} /> <button type="button" className="mk-link" onClick={() => open(row.address)}>{followed.nameOf(row.address)}</button></span><b>{away(row.distance_pct)}</b>
+      <RiskGauge pct={closeness(row.distance_pct)} tone={tone} label={`Liquidation ${away(row.distance_pct)}`} /><small>{usd(row.usd)}{NBSP}$ liquidés à {px(row.liquidation)}{NBSP}$</small></li>; })}</ul>
+      : <p className="mk-badges"><Badge tone="green">Aucune à moins de 5{NBSP}%</Badge></p>}</Block>;
 
 const Facts: React.FC<{ rows: [string, React.ReactNode, React.ReactNode?][] }> = ({ rows }) => <dl className="mk-facts">{rows.map(([name, value, note]) => <div key={name}><dt>{name}</dt><dd>{value}{note && <small>{note}</small>}</dd></div>)}</dl>;
 const dollars = (value: number | null | undefined) => value === null || value === undefined ? "—" : `${usd(value)}${NBSP}$`;
 
-const Risk: React.FC<{ doc: PortfolioDoc }> = ({ doc }) => { const { margin, health, danger_pct: danger, limits } = doc, tone = health === null ? undefined : health <= limits.health[1] ? "red" : health <= limits.health[0] ? "amber" : "green";
-  return <Block title="Risque et marge">
-    {danger !== null && <><div className="mk-danger" role="img" aria-label={`${num(danger, 0)} % du chemin vers la liquidation`}><i data-tone={tone} style={{ width: `${Math.max(1, danger)}%` }} /></div><p className="mk-danger-ends"><small>à l’aise</small><small>liquidation</small></p></>}
-    <Facts rows={[["Marge libre", dollars(margin?.free), "retirable tout de suite"], ["Marge utilisée", dollars(margin?.used), "bloquée par les positions"], ["Levier réel", lever(doc.real_leverage), "positions divisées par la valeur"], ["Santé", health === null ? "—" : num(health, 2), health === null ? "aucune position croisée" : "liquidation à 1"]]} /></Block>; };
+const Risk: React.FC<{ doc: PortfolioDoc }> = ({ doc }) => { const { margin, health } = doc;
+  return <Block title="Risque et marge"><Danger doc={doc} />
+    <Facts rows={[["Marge libre", dollars(margin?.free)], ["Marge utilisée", dollars(margin?.used)], ["Levier réel", lever(doc.real_leverage)], ["Santé", health === null ? "—" : num(health, 2)]]} />
+    <Drawer title="Lire ces chiffres"><p>Marge libre : retirable tout de suite. Marge utilisée : bloquée par les positions. Levier réel : toutes les positions divisées par la valeur du compte.</p>
+      <p>Santé : valeur du compte divisée par la marge minimale exigée. À 1, la marge est consommée à 100 % et le compte est liquidé.{health === null && " Ce compte n’a pas de position croisée, la santé ne se calcule pas."}</p>
+      <p>La jauge d’une position se remplit à partir de 20 % de distance. Alertes : liquidation à {doc.limits.distance_pct.map(value => num(value, 0)).join(", ")} %, santé à {doc.limits.health.map(value => num(value, 2)).join(" et ")}, gardées 7 jours.</p></Drawer></Block>; };
 
 const Bars: React.FC<{ bars: [number, number][] }> = ({ bars }) => { const most = Math.max(1, ...bars.map(row => Math.abs(row[1]))), wide = 300 / bars.length;
   return <svg className="mk-daily" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="PnL réalisé par jour"><path d="M0 35H300" stroke="var(--mk-line)" />{bars.map(([at, value], i) => { const size = 33 * Math.abs(value) / most; return value ? <rect key={at} x={i * wide + wide * 0.12} width={wide * 0.76} y={value > 0 ? 35 - size : 35} height={Math.max(0.6, size)} fill={value > 0 ? "var(--mk-up)" : "var(--mk-down)"} /> : null; })}</svg>; };
 const Result: React.FC<{ doc: PortfolioDoc }> = ({ doc }) => { const { realized: done, record, camps } = doc, money = (value: number | null | undefined) => <Amount value={value ?? null} unit={`${NBSP}$`} />;
-  return <Block title="Résultat"><Facts rows={[["PnL latent", money(camps.long.pnl + camps.short.pnl), "positions encore ouvertes"], ["Réalisé aujourd’hui", money(done?.day), "jour UTC"], ["Réalisé sur 7 jours", money(done?.week)], ["Réalisé sur 30 jours", money(done?.month)], ["Total sur 30 jours", money(record?.month), "réalisé et latent"], ["Total depuis le début", money(record?.all)]]} />
+  return <Block title="Résultat"><Facts rows={[["PnL latent", money(camps.long.pnl + camps.short.pnl)], ["Réalisé aujourd’hui", money(done?.day)], ["Réalisé sur 7 jours", money(done?.week)], ["Réalisé sur 30 jours", money(done?.month)], ["Total sur 30 jours", money(record?.month)], ["Total depuis le début", money(record?.all)]]} />
     {done ? <><h4>PnL réalisé par jour</h4><Bars bars={done.bars} /><p className="mk-danger-ends"><small>{stamp(done.bars[0][0], doc.served_ms + 2 * DAY).slice(0, 5)}</small><small>aujourd’hui</small></p>
-      <p className="mk-note">Avant frais. {done.from_ms ? `Ses exécutions sont lues depuis le ${stamp(done.from_ms, 0)} UTC : « — » veut dire que la durée n’est pas couverte.` : "Tout l’historique public est lu."} Dernière lecture à {stamp(done.at, doc.served_ms)} UTC.</p></>
+      <Drawer title="Lire ces chiffres"><p>PnL latent : positions encore ouvertes. Réalisé : avant frais, en jours UTC. Total : réalisé et latent réunis.</p><p>{done.from_ms ? `Ses exécutions sont lues depuis le ${stamp(done.from_ms, 0)} UTC : « — » veut dire que la durée n’est pas couverte.` : "Tout l’historique public est lu."} Dernière lecture à {stamp(done.at, doc.served_ms)} UTC.</p></Drawer></>
       : <p className="mk-note">Ses exécutions n’ont pas encore été lues. Elles arrivent une adresse à la fois.</p>}</Block>; };
 
 const Positions: React.FC<{ doc: PortfolioDoc }> = ({ doc }) => { const [all, setAll] = useState(false), FEW = 6, count = doc.positions.length;
   return <Block title="Positions sur toutes les cryptos" note={doc.positions.length ? `${plural(doc.camps.long.count, "long")} (${dollars(doc.camps.long.usd)}), ${plural(doc.camps.short.count, "short")} (${dollars(doc.camps.short.usd)}).` : undefined}>
   {!doc.positions.length && <p className="mk-state">Aucune position ouverte.</p>}
-  <ul className="mk-positions">{doc.positions.slice(0, all ? count : FEW).map(row => <li key={row.coin} aria-label={`Position ${row.coin}`}><p><span><b>{row.coin}</b> <Side side={row.side} /> <small>×{row.leverage} {row.cross ? "croisé" : "isolé"}</small></span><b>{usd(row.usd)}{NBSP}$</b></p>
-    <Facts rows={[["PnL latent", <Amount value={row.pnl} unit={`${NBSP}$`} />], ["Entrée", px(row.entry)], ["Prix", px(row.price)], ["Liquidation", row.liquidation === null ? "aucune" : px(row.liquidation), row.distance_pct === null ? undefined : <span data-near={Math.abs(row.distance_pct) <= 5 || undefined}>{Math.abs(row.distance_pct) >= 1000 ? "très loin" : signedPct(row.distance_pct, 1)}</span>]]} /></li>)}</ul>
+  <ul className="mk-positions">{doc.positions.slice(0, all ? count : FEW).map(row => { const tone = row.distance_pct === null ? null : Math.abs(row.distance_pct) <= doc.limits.distance_pct[2] ? "red" : Math.abs(row.distance_pct) <= doc.limits.distance_pct[1] ? "amber" : "green";
+    return <li key={row.coin} aria-label={`Position ${row.coin}`}><p><span><b>{row.coin}</b> <Side side={row.side} /></span><b>{usd(row.usd)}{NBSP}$</b></p>
+    <p><Amount value={row.pnl} unit={`${NBSP}$`} /><small>{row.liquidation === null ? "Liquidation : aucune" : <>Liquidation {away(row.distance_pct)}</>}</small></p><RiskGauge pct={closeness(row.distance_pct)} tone={tone} label={`Liquidation ${row.coin} ${away(row.distance_pct)}`} />
+    <Drawer title="Détail"><Facts rows={[["Entrée", px(row.entry)], ["Prix", px(row.price)], ["Liquidation", row.liquidation === null ? "aucune" : px(row.liquidation)], ["Levier réglé", `×${row.leverage} ${row.cross ? "croisé" : "isolé"}`]]} /></Drawer></li>; })}</ul>
   {count > FEW && <button type="button" className="mk-link" onClick={() => setAll(!all)}>{all ? `Voir les ${FEW} plus grosses` : `Voir les ${count} positions`}</button>}</Block>; };
 
 const WAYS: Record<string, string> = { "Open Long": "Ouvre long", "Close Long": "Ferme long", "Open Short": "Ouvre short", "Close Short": "Ferme short", "Long > Short": "Passe short", "Short > Long": "Passe long" };
 const Executions: React.FC<{ rows: Fill[]; now: number }> = ({ rows, now }) => { const [all, setAll] = useState(false), FEW = 8;
-  return <Block title="Historique d’exécution" note="Exécutions d’une même minute réunies. PnL réalisé, avant frais."><Table label="Historique d’exécution" head={["UTC", "Action", "PnL $", "Taille", "Prix $"]} empty="Aucune exécution lue pour le moment."
+  return <Block title="Historique d’exécution"><Table label="Historique d’exécution" head={["UTC", "Action", "PnL $", "Taille", "Prix $"]} empty="Aucune exécution lue pour le moment."
     rows={rows.slice(0, all ? rows.length : FEW).map(([at, coin, way, size, price, pnl, , forced]) => [stamp(at, now), forced ? <b className="mk-change" data-dir="down">Liquidé {coin}</b> : `${WAYS[way] ?? way} ${coin}`, pnl ? <Amount value={pnl} /> : "—", amountOf(size), px(price)])} />
     {rows.length > FEW && <button type="button" className="mk-link" onClick={() => setAll(!all)}>{all ? "Voir moins" : `Voir les ${rows.length} dernières`}</button>}</Block>; };
 
@@ -98,9 +112,9 @@ export const Portfolio: React.FC<{ address: string; symbol: string; followed: Fo
       <Choice name="Portefeuille" value={address} options={choices.map(item => ({ value: item, label: followed.nameOf(item) }))} onChange={open} /></nav>
     <Ready state={state}>{doc => <>
       {doc.stale && <p className="mk-gap" role="status">La lecture d’Hyperliquid est arrêtée. Valeurs de {stamp(doc.read_ms, doc.served_ms)} UTC.</p>}
-      <div className="mk-deriv-now"><small className="mk-address">{address}</small><h3>{CAMP(doc.camps.lean)}{doc.positions[0] && `, d’abord sur ${doc.positions[0].coin}`}</h3><p>{dollars(doc.equity)} sur le compte, {plural(doc.positions.length, "position")} ouverte{doc.positions.length > 1 ? "s" : ""}. Relu à {stamp(doc.read_ms, doc.served_ms)} UTC.</p><Chips rows={doc.positions} />
+      <div className="mk-deriv-now"><small className="mk-address">{address}</small><h3>{dollars(doc.equity)} <small>{plural(doc.positions.length, "position")}, relu à {stamp(doc.read_ms, doc.served_ms)} UTC</small></h3><Badges doc={doc} /><Chips rows={doc.positions} />
         <button type="button" className="mk-cta" aria-pressed={on} onClick={() => followed.follow(address)}>{on ? "★ Ne plus suivre" : "☆ Suivre ce portefeuille"}</button>{on && <Name address={address} followed={followed} />}</div>
-      <Risk doc={doc} /><Block title="Alertes" note={`Seuils : liquidation à ${doc.limits.distance_pct.map(value => num(value, 0)).join(", ")} %, santé du compte à ${doc.limits.health.map(value => num(value, 2)).join(" et ")}. Gardées 7 jours.`}>{doc.alerts.length ? <Alerts rows={doc.alerts.slice(0, 10)} now={doc.served_ms} /> : <p className="mk-note">Aucun seuil franchi depuis {stamp(doc.since_ms, doc.served_ms)} UTC.</p>}</Block>
+      <Risk doc={doc} /><Block title="Alertes">{doc.alerts.length ? <Alerts rows={doc.alerts.slice(0, 10)} now={doc.served_ms} /> : <p className="mk-badges"><Badge tone="green">Aucun seuil franchi</Badge><small>depuis {stamp(doc.since_ms, doc.served_ms)} UTC</small></p>}</Block>
       <Positions doc={doc} /><Result doc={doc} /><Executions rows={doc.fills} now={doc.served_ms} />
       <p className="mk-note mk-pad">Source : Hyperliquid, données publiques, contrats perpétuels. Ce compte peut avoir d’autres positions ailleurs. Il est relu toutes les 3 à 4 minutes, plus souvent s’il approche d’une liquidation.</p></>}</Ready></section>;
 };

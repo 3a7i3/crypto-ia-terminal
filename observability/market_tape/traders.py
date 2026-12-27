@@ -35,6 +35,7 @@ FILLS = 2_000  # exécutions rendues au plus par appel ; au-delà de vingt, l'ap
 FILLS_KEPT, FILL_DAYS, FILLS_AGAIN_MS = 40, 31, 10 * 60_000
 DISTANCES_PCT = (10.0, 5.0, 2.0)  # distance à la liquidation dont le franchissement est signalé
 HEALTHS = (2.0, 1.25)  # valeur du compte divisée par la marge de maintien : liquidation à 1
+EXPOSED_PCT = 1.0  # part des montants lus, au bord de leur liquidation, à partir de laquelle une crypto est signalée
 REARM = 1.2  # un seuil franchi n'est signalé de nouveau qu'après s'en être éloigné de 20 %
 ALERTS, ALERTS_MS, FRAGILE_AGAIN_MS = 30, 7 * 86_400_000, 45_000
 RECORD_AGAIN_MS = 6 * 3_600_000  # résultats passés d'une adresse, relus quatre fois par jour
@@ -613,6 +614,63 @@ def within(found: list[dict], pct: float) -> dict:
     return {"pct": pct, "long": long, "short": short, "lean": lean(long, short)}
 
 
+def tone(value: float | None, limits: tuple[float, float]) -> str | None:
+    """Couleur d'un seuil : ``red`` au second, ``amber`` au premier, ``green`` au-delà ; ``None`` : rien à mesurer."""
+    return None if value is None else "red" if value <= limits[1] else "amber" if value <= limits[0] else "green"
+
+
+def _camp(key: str, found: dict) -> dict:
+    side = {1: "long", -1: "short", 0: "split", None: "none"}[found["lean"]]
+    return {"key": key, "state": side, "tone": None, "value": found["long_pct"], "count": found["count"]}
+
+
+def _nearest(found: list[dict]) -> dict:
+    """Position la plus proche de sa liquidation. Seuils des alertes : 5 et 2 %."""
+    rows = [row for row in found if row["side"] and row["distance_pct"] is not None]
+    row = min(rows, key=lambda row: abs(row["distance_pct"]), default=None)
+    away = abs(row["distance_pct"]) if row else None
+    color = tone(away, DISTANCES_PCT[-2:])
+    state = {"red": "danger", "amber": "watch", "green": "ok", None: "none"}[color]
+    near = sum(abs(item["distance_pct"]) <= DISTANCES_PCT[-2] for item in rows)
+    return {"key": "liquidation", "state": state, "tone": color, "value": away, "count": near, "side": row["side"] if row else None, "coin": row.get("coin") if row else None}
+
+
+def _exposed(found: list[dict]) -> dict:
+    """Part des montants lus qu'un mouvement de 5 % liquiderait. Pesée en dollars : une petite position au bord n'alarme pas."""
+    total = sum(row["usd"] for row in found)
+    parts = [sum(row["usd"] for row in found if row["distance_pct"] is not None and abs(row["distance_pct"]) <= pct) for pct in DISTANCES_PCT[-2:]]
+    wide, tight = (100 * part / total if total else 0.0 for part in parts)
+    color = None if not total else "red" if tight >= EXPOSED_PCT else "amber" if wide >= EXPOSED_PCT else "green"
+    count = sum(row["distance_pct"] is not None and abs(row["distance_pct"]) <= DISTANCES_PCT[-2] for row in found)
+    return {"key": "exposure", "state": {"red": "danger", "amber": "watch", "green": "ok", None: "none"}[color], "tone": color, "value": wide if total else None, "count": count}
+
+
+def signals(held: list[dict], spans: dict | None) -> list[dict]:
+    """Les constats d'une crypto, courts et toujours dans le même ordre. ``unknown`` : pas encore mesuré ; jamais un ordre d'achat ou de vente."""
+    hours = next((key for key in ("4", "1") if (spans or {}).get(key)), None)
+    span = spans[hours] if hours else None
+    state = {1: "buy", -1: "sell", 0: "split", None: "none"}[span["lean"]] if span else "unknown"
+    total = span["buy"] + span["sell"] if span else 0
+    known = groups(held)
+    winners = _camp("winners", known["winners"])
+    if winners["count"] == 0 and known["unknown"]:
+        winners["state"] = "unknown"
+    flow = {"key": "flow", "state": state, "tone": None, "value": 100 * span["buy"] / total if total else None, "count": span["moves"] if span else None}
+    return [
+        _camp("bias", split(held)),
+        {**flow, "hours": int(hours) if hours else None, "net_usd": span["net"] if span else None},
+        winners,
+        _exposed(held),
+    ]  # fmt: skip
+
+
+def wallet_signals(held: list[dict], value: float | None, danger: float | None) -> list[dict]:
+    """Les constats d'un portefeuille : camp, marge, position la plus proche de sa liquidation."""
+    color = tone(value, HEALTHS)
+    state = {"red": "danger", "amber": "watch", "green": "ok", None: "none"}[color]
+    return [_camp("bias", split(held)), {"key": "margin", "state": state, "tone": color, "value": danger, "count": None}, _nearest(held)]
+
+
 def flows(doc: dict | None, step: int, now: int, hours=(1, 4, 24), most: int = 1_500) -> dict | None:
     """Achats et ventes des adresses déjà connues, par bougie et sur des durées ; une durée non couverte est ``None``."""
     if doc is None or doc["since_ms"] is None:
@@ -666,9 +724,12 @@ def portfolio(doc: dict, address: str, details: dict, now: int) -> dict:
     held = sorted((row for row in rows if row["side"]), key=lambda row: -row["usd"])
     total = sum(row["usd"] for row in held)
     margin, record = account.get("margin"), account.get("record") or {}
+    value = health(margin)
+    danger = min(100.0, 100 / value) if value and value > 0 else None
     return {
+        "signals": wallet_signals(held, value, danger),
         "address": address, "read_ms": account["read_ms"], "since_ms": account["since_ms"], "equity": account["equity"], "margin": margin,
-        "health": (value := health(margin)), "danger_pct": min(100.0, 100 / value) if value and value > 0 else None, "real_leverage": real_leverage(account), "turnover": turnover(account), "camps": split(held),
+        "health": value, "danger_pct": danger, "real_leverage": real_leverage(account), "turnover": turnover(account), "camps": split(held),
         "positions": [{**row, "share_pct": 100 * row["usd"] / total if total else None} for row in held],
         "closed": sorted((row for row in rows if not row["side"]), key=lambda row: -row["event"][1]),
         "record": {key: record.get(key) for key in ("week", "month", "all")} if record else None, "curve": details.get("curve", []),
