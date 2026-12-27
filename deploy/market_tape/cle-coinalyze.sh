@@ -7,7 +7,8 @@ set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 N=cat-market-tape; FOLDER=/etc/$N; FILE=$FOLDER/coinalyze.key; STATE=/run/$N/etat.json
-[[ $(systemctl show -p LoadCredential --value "$N.service") == *coinalyze* ]] || fail "Installer d'abord la version du collecteur qui lit Coinalyze."
+# « systemctl show » répond « [unprintable] » pour ce réglage sous Ubuntu 22.04 : l'unité est lue telle quelle.
+[[ $(systemctl cat "$N.service") == *$'\nLoadCredential=coinalyze:'* ]] || fail "Installer d'abord la version du collecteur qui lit Coinalyze."
 if [[ ${1:-} == --retirer ]]; then
   rm -f "$FILE"; systemctl restart "$N.service"
   echo "COINALYZE-RETIREE"; exit 0

@@ -1,5 +1,7 @@
 import { useChainHealth, type ChainHealth } from "../lib/chainHealth";
 import { useHostCapacities, type HostRow } from "../lib/hostCapacity";
+import { useKeyVault } from "../lib/keyVault";
+import { KeyVaultCard } from "./KeyVaultCard";
 import { useStorageInventory, type Inventory } from "./StorageInventory";
 
 // 2026-12-09 (Mathieu) : Système = placard d'outils de la machine. L'essentiel en mini graphiques :
@@ -75,10 +77,11 @@ function Data({ inv }: { inv: Inventory }) {
 }
 
 export function SystemOverview() {
-  const chain = useChainHealth(), hosts = useHostCapacities(), inv = useStorageInventory();
+  const chain = useChainHealth(), hosts = useHostCapacities(), inv = useStorageInventory(), keys = useKeyVault();
   return <div className="sys-grid">
     {chain.status === "success" ? <Chain c={chain.snapshot}/> : chain.status === "error" ? <Unavailable what="Chaîne" code={chain.code}/> : <p className="pilote-muted">Lecture de la chaîne…</p>}
     {hosts.status === "success" ? <Machine rows={hosts.snapshot.hosts}/> : hosts.status === "error" ? <Unavailable what="Machine" code={hosts.code}/> : <p className="pilote-muted">Lecture de la machine…</p>}
     {inv.status === "success" ? <Data inv={inv.snapshot}/> : inv.status === "error" ? <Unavailable what="Données" code={inv.code}/> : <p className="pilote-muted">Lecture des données…</p>}
+    <KeyVaultCard state={keys}/>
   </div>;
 }

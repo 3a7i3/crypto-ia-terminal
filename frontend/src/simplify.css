@@ -388,6 +388,11 @@
 .sys-sizes li { display: grid; grid-template-columns: 8.5rem 1fr; gap: .1rem .6rem; align-items: center; font-size: .8rem; }
 .sys-sizes i { block-size: 6px; border-radius: 3px; background: rgba(var(--ui-rgb),.1); } .sys-sizes i b { display: block; block-size: 100%; border-radius: 3px; background: var(--ui-purple); min-inline-size: 2px; }
 .sys-sizes em { grid-column: 2; font: .72rem ui-monospace, monospace; color: var(--ui-muted); font-style: normal; }
+.sys-keys { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; } .sys-keys p { margin: 0; } .sys-keys small { color: var(--ui-muted); font-size: .76rem; line-height: 1.45; } .sys-keys li > small { display: block; }
+.sys-key-head { display: flex; align-items: center; gap: .45rem; } .sys-key-head i { inline-size: .55rem; block-size: .55rem; border-radius: 50%; background: var(--ui-muted); }
+.sys-keys li[data-status="OK"] i { background: var(--ui-up); } .sys-keys li[data-status="LATE"] i { background: var(--ui-gold); } .sys-keys li[data-status="DOWN"] i { background: var(--ui-down); }
+.sys-key-state { font-size: .86rem; } .sys-keys details { margin-top: .35rem; font-size: .8rem; color: var(--ui-muted); } .sys-keys summary { cursor: pointer; color: var(--ui-ink); text-decoration: underline; text-underline-offset: 3px; min-block-size: 2rem; display: flex; align-items: center; }
+.sys-keys code { display: block; margin: .3rem 0; padding: .45rem .6rem; border-radius: 6px; background: rgba(var(--ui-rgb),.1); color: var(--ui-ink); overflow-wrap: anywhere; user-select: all; }
 .sys-placard { margin-top: 1rem; border: 1px solid rgba(var(--ui-rgb),.3); border-radius: 8px; padding: .6rem .9rem; }
 .sys-placard > summary { cursor: pointer; color: var(--ui-muted); font-size: .88rem; }
 .sys-placard[open] > summary { margin-bottom: .8rem; }

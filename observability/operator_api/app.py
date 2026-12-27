@@ -188,6 +188,17 @@ def get_host_capacities() -> Any:
     return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/operator/v1/keys")
+def get_key_vault() -> Any:
+    """État du coffre des clés : présence, droits et dernière lecture. Aucune clé n'est lue ni servie."""
+    from observability.operator_api.key_vault_reader import read_keys
+
+    doc, error = read_keys()
+    if doc is None:
+        return JSONResponse(status_code=503, content={"error_code": error}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/operator/v1/lab-experiments")
 def get_lab_experiments() -> Any:
     """Serve the bounded presentation registry, not raw experiment results."""

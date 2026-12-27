@@ -1,0 +1,27 @@
+[Unit]
+Description=CAT Coffre - état des clés (présence et droits, jamais le contenu)
+# Plusieurs commandes de suite ne doivent pas bloquer la publication.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Root sans aucune capacité : assez pour regarder les dossiers root, rien d'autre.
+CapabilityBoundingSet=
+ExecStart=/usr/bin/python3 -I -B /opt/cat-coffre/current/key_vault.py --out /run/cat-coffre/etat.json
+RuntimeDirectory=cat-coffre
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+NoNewPrivileges=yes
+CPUQuota=5%
+MemoryMax=64M
+TimeoutStartSec=30
