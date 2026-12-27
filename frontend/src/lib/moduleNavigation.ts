@@ -6,7 +6,7 @@ export const MARKET_BASE = "/paper-live/market";
 export const MARKET_RADAR_PATH = MARKET_BASE + "/radar"; // ancien lien : redirige vers MARKET_BASE
 export const MARKET_MEO_PATH = MARKET_BASE + "/meo"; // ancien lien : redirige vers les carnets d'Exchanges
 export const MARKET_HOME_PATH = MARKET_BASE;
-// 2026-12-26 (décision Mathieu) : l'Accueil est supprimé ; l'application s'ouvre sur Marché, qui a repris ses éléments utiles.
+// Historical redirects still lead to Market.
 export const HOME_PATH = MARKET_HOME_PATH;
 
 export const MODULES: {
@@ -16,6 +16,7 @@ export const MODULES: {
   icon: IconName;
   testId: string;
 }[] = [
+  { to: "/accueil", label: "Accueil", description: "Suivi des essais", icon: "home", testId: "tab-home" },
   {
     to: "/paper-live/market",
     label: "Marché",

@@ -1,0 +1,25 @@
+.trial-register{max-width:680px;margin:0 auto;padding:16px 10px 90px;color:var(--text-pri);font-size:14px;font-variant-numeric:tabular-nums;line-height:1.45}
+.trial-register h1{font-size:24px;letter-spacing:-.5px;margin:0;color:var(--heading)}
+.trial-register p,.trial-register small{color:var(--text-muted);font-size:12px;margin:4px 0 9px}
+.trial-register .trial-filters{display:flex;gap:3px;margin:12px 0;overflow:auto}
+.trial-register button{padding:0 8px;min-height:44px;color:var(--text-sec);background:none;font-size:12px;white-space:nowrap;border:0;border-radius:10px;cursor:pointer}
+.trial-register button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);font-weight:700}
+.trial-list{background:var(--bg-card);border:1px solid var(--bg-border);border-radius:18px;overflow:hidden}
+.trial-list>p{padding:18px}
+.trial-list details{--tone:var(--accent)}
+.trial-list details+details{border-top:1px solid var(--bg-border)}
+.trial-list details:is([data-phase=unknown],[data-phase=waiting]){--tone:var(--text-muted)}
+.trial-list details:is([data-phase=stale],[data-phase=review]){--tone:var(--warn)}
+.trial-list details[data-phase=failed]{--tone:var(--danger)}
+.trial-list details[data-phase=passed]{--tone:var(--ok)}
+.trial-list summary{display:block;cursor:pointer;padding:14px}
+.trial-list summary::-webkit-details-marker{display:none}
+.trial-list summary>div{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:3px 0}
+.trial-list summary small{margin:0}
+.trial-list summary strong,.trial-meter{font-weight:700;font-size:12px;color:var(--tone)}
+.trial-meter{display:flex;align-items:baseline;white-space:nowrap;flex-shrink:0}
+.trial-meter i{width:5px;border-radius:2px;background:currentColor;margin-right:3px}
+.trial-meter i:last-child{margin-right:7px}
+.trial-list section{background:var(--bg-card-soft,var(--bg-dark));border-radius:10px;margin:0 14px 14px;padding:12px}
+.trial-expand::after{content:"Détails ＋"}
+.trial-list [open] .trial-expand::after{content:"Réduire −"}
