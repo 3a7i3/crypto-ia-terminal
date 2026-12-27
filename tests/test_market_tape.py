@@ -1,6 +1,7 @@
 """EX-MKT-10 : transactions, footprint, profil et dérivés réels, sans réseau."""
 
 import gzip
+import importlib
 import json
 import math
 import threading
@@ -507,10 +508,15 @@ def test_past_rows_join_without_inventing():
     assert len(past.grouped(rows[:5], 900_000, 300_000)) == 1  # la dernière bougie n'est pas finie
 
 
+def forget():
+    """Vide les réponses gardées par le module que l'API utilise : une autre suite a pu le recharger."""
+    importlib.import_module(reader.__name__)._cache.clear()
+
+
 def test_history_joins_public_past_and_own_readings(served, folders, monkeypatch):
     assert served("history")["bars"] == [] and served("history")["price_venue"] is None  # passé pas encore lu
     reading_past(folders, monkeypatch, Archive(CLOCK // 1000))()
-    reader._cache.clear()
+    forget()
     first = CLOCK - 30 * cells.HOUR_MS
     for interval, least in (("5m", 1400), ("15m", 470), ("1h", 1400), ("4h", 350)):
         doc = served("history", interval=interval)
@@ -525,7 +531,7 @@ def test_history_joins_public_past_and_own_readings(served, folders, monkeypatch
     assert len(minute_by_minute) == reader.PAST_MINUTES and minute_by_minute[-1][4] is not None
     served("history", 400, interval="2h")
     (folders[0] / "passe/BTC_USDT.json").write_text('{"schema": "autre"}')
-    reader._cache.clear()
+    forget()
     served("history", 503)
 
 
