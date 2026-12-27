@@ -73,6 +73,12 @@ export interface DerivDoc extends Head, Bars {
   map: { low: number; high: number; columns: number[][]; longs: number[]; shorts: number[] } | null;
   hypotheses: { shares: Record<string, number>; maintenance: number };
 }
+/** début, o, h, l, c, paris en dollars, ouvert ou fermé, longs et shorts sortis de force, tous les exchanges lus */
+export type PastRow = [number, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, boolean];
+export interface HistoryDoc {
+  symbol: string; source: Source; interval: TapeInterval; step_ms: number; late: boolean; served_ms: number;
+  /** Exchange des bougies ; nul : passé pas encore lu. */ price_venue: Venue | null; past_sources: Venue[]; bars: PastRow[];
+}
 export interface VenueRow {
   venue: Venue; contract: string | null; price: number | null; volume: number | null; complete: boolean; share_pct: number | null; oi_usdt: number | null;
   rate_pct: number | null; hours: number | null; per_day_pct: number | null; from_low_bp: number | null; from_middle_bp: number | null;
@@ -126,13 +132,13 @@ export interface TapeDocs {
   dom: DomDoc;
   assets: AssetsDoc;
   orders: OrdersDoc; traders: TradersDoc;
-  live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; venues: VenuesDoc;
+  live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; history: HistoryDoc; venues: VenuesDoc;
 }
 export type TapeView = keyof TapeDocs;
 const LISTS: Record<TapeView, string[]> = {
   assets: ["fixed", "followed"], dom: ["asks", "bids", "orders", "walls_gone", "venues", "missing"],
   live: ["recent", "venues"], micro: ["bars", "flow", "largest"], executions: ["largest"], footprint: ["bars", "profile"],
-  orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands"], profile: ["columns"], derivatives: ["bars", "venues"], venues: ["rows"],
+  orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands"], profile: ["columns"], derivatives: ["bars", "venues"], history: ["bars", "past_sources"], venues: ["rows"],
 };
 /** Contrôle d'entrée : version, actif demandé, heure et tableaux attendus. */
 export function isTape<V extends TapeView>(body: unknown, view: V, symbol: string): body is TapeDocs[V] {

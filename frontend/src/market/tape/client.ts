@@ -4,7 +4,7 @@ import { isTape, TAPE_ASSETS, TAPE_URL, type Followed, type TapeDocs, type TapeV
 const TIMEOUT_MS = 20_000;
 /** Sans réponse depuis ce délai, les valeurs gardées à l'écran sont retirées. */
 const REFUSE_AFTER_MS = 10 * 60_000;
-export const REFRESH_MS: Record<TapeView, number> = { assets: 30_000, live: 3_000, dom: 2_000, orders: 5_000, traders: 15_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, venues: 30_000, executions: 0 };
+export const REFRESH_MS: Record<TapeView, number> = { assets: 30_000, live: 3_000, dom: 2_000, orders: 5_000, traders: 15_000, micro: 15_000, footprint: 15_000, profile: 30_000, derivatives: 30_000, history: 5 * 60_000, venues: 30_000, executions: 0 };
 
 export type TapeState<T> =
   | { kind: "loading" }

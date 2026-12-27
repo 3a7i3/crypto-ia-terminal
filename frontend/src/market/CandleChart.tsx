@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CandleMark } from "../components/RadarCandles";
-import { DEFAULT_BARS, pan, resolve, reveal, zoom, type View } from "./chartView";
+import { DEFAULT_BARS } from "./chartView";
+import { useChartView } from "./useChartView";
 import { nativeDecimal, shortAmount } from "./format";
 import type { CandleBlock, LargeTrade, PerpCandle, ZoneBlock } from "./microContract";
 
@@ -19,11 +20,11 @@ export function niceStep(range: number): number {
   return [1, 2, 5, 10].map(k => k * power).find(step => step >= range / 5) ?? 10 * power;
 }
 /** Repères aux heures UTC rondes, espacés pour ne jamais se chevaucher. */
-export function hourTicks(rows: PerpCandle[]): { index: number; label: string }[] {
+export function hourTicks(rows: { open_ms: number }[]): { index: number; label: string }[] {
   if (rows.length < 2) return [];
   const span = rows[rows.length - 1].open_ms - rows[0].open_ms;
   const minute = 60_000;
-  const step = [15, 30, 60, 120, 240, 360, 720, 1440, 2880, 5760].map(m => m * minute).find(s => span / s <= 4) ?? span;
+  const step = [15, 30, 60, 120, 240, 360, 720, 1440, 2880, 5760, 11520, 23040].map(m => m * minute).find(s => span / s <= 4) ?? span;
   return rows.flatMap((row, index) => row.open_ms % step ? [] : [{
     index, label: step >= 1440 * minute ? new Date(row.open_ms).toISOString().slice(8, 10) + "/" + new Date(row.open_ms).toISOString().slice(5, 7)
       : new Date(row.open_ms).toISOString().slice(11, 16),
@@ -66,9 +67,6 @@ const Readout: React.FC<{ row: PerpCandle | undefined; at: number }> = ({ row, a
   </>}
 </div>;
 
-const TAP_PX = 6;
-interface Gesture { view: View; x: number; distance: number; anchor: number; slot: number; moved: boolean }
-
 export const CandleChart: React.FC<{
   block: CandleBlock; price: string | null; zones?: ZoneBlock; trades?: LargeTrade[]; label: string; footer?: React.ReactNode;
   /** Ouvre les transactions de la bougie d'une bulle. */
@@ -76,31 +74,18 @@ export const CandleChart: React.FC<{
 }> = ({ block, price, zones, trades = [], label, footer, onTrade }) => {
   const { ref, width, screen } = useWidth();
   const HEIGHT = chartHeight(width, screen), BASE = HEIGHT - 19, VOLUME = Math.round(HEIGHT * 0.13), PRICE_BOTTOM = BASE - VOLUME - 4;
-  const [view, setView] = useState<View>({ count: DEFAULT_BARS, end: null });
-  const [picked, setPicked] = useState<number | null>(null);
-  const pointers = useRef(new Map<number, number>());
-  const gesture = useRef<Gesture | null>(null);
   const { rows, step_ms: stepMs } = block;
   const live = stepMs !== undefined;
   /** Numéro absolu d'une bougie : son heure si le pas est connu, sinon son rang. */
   const slotOf = (index: number) => stepMs ? rows[index].open_ms / stepMs : index;
   const extent = rows.length ? { first: slotOf(0), end: slotOf(rows.length - 1) + 1 } : { first: 0, end: 0 };
-  const seen = resolve(view, extent);
+  const chart = useChartView(ref, extent, DEFAULT_BARS), { seen, cursor, following } = chart;
   const visible = rows.map((row, index) => ({ row, index, slot: slotOf(index) })).filter(item => item.slot >= seen.start && item.slot < seen.end);
   // Vue déplacée dans le passé : le dernier prix n'étire plus l'échelle.
-  const following = seen.end === extent.end;
   const last = price === null ? null : Number(price);
   const all = [...visible.flatMap(({ row }) => [row.low, row.high]), ...(last === null || !following ? [] : [last])];
   const low = Math.min(...all), high = Math.max(...all);
   const step = niceStep(high - low || Math.abs(high) * 0.001);
-  // Ctrl + molette, ou pincement du pavé tactile : le même zoom que deux doigts. La molette seule fait défiler la page.
-  const wheel = useRef<(event: WheelEvent) => void>(() => {});
-  useEffect(() => {
-    const node = ref.current;
-    const listen = (event: WheelEvent) => { if (event.ctrlKey) { event.preventDefault(); wheel.current(event); } };
-    node?.addEventListener("wheel", listen, { passive: false });
-    return () => node?.removeEventListener("wheel", listen);
-  }, [ref, rows.length > 0]);
   if (!rows.length) return <div ref={ref}><p className="mk-state">Aucune bougie à afficher.</p></div>;
   const drawable = Number.isFinite(step);
   const min = Math.floor(low / step + 1e-9) * step, max = Math.ceil(high / step - 1e-9) * step;
@@ -117,61 +102,16 @@ export const CandleChart: React.FC<{
   const ticks = block.ticks ? block.ticks.map(t => ({ at: extent.first + t.index, label: t.label })).filter(t => t.at >= seen.start && t.at < seen.end)
     : hourTicks(visible.map(({ row }) => row)).map(t => ({ at: visible[t.index].slot, label: t.label }));
 
-  const cursor = picked !== null && picked >= seen.start && picked < seen.end ? picked : null;
   const shown = cursor ?? seen.end - 1;
   const rowAt = (n: number) => rows.find((_, index) => slotOf(index) === n);
   const pickedRow = cursor === null ? undefined : rowAt(cursor);
 
-  const localX = (clientX: number) => clientX - (ref.current?.getBoundingClientRect().left ?? 0);
-  const slotAt = (clientX: number) => Math.min(seen.end - 1, Math.max(seen.start, Math.round((localX(clientX) - LEFT) / slot - 0.75) + seen.start));
-  wheel.current = event => setView(zoom(view, Math.exp(Math.max(-60, Math.min(60, event.deltaY)) / 100), (localX(event.clientX) - LEFT) / (right - LEFT), extent));
-  const begin = (moved: boolean) => {
-    const xs = [...pointers.current.values()];
-    const middle = xs.reduce((sum, value) => sum + value, 0) / (xs.length || 1);
-    gesture.current = xs.length ? { view, x: middle, distance: Math.abs(xs[0] - (xs[1] ?? xs[0])), slot, moved,
-      anchor: (localX(middle) - LEFT) / (right - LEFT) } : null;
-  };
-  const down = (event: React.PointerEvent) => {
-    if (event.button || pointers.current.size > 1) return;
-    pointers.current.set(event.pointerId, event.clientX);
-    begin(pointers.current.size > 1);
-  };
-  const move = (event: React.PointerEvent) => {
-    const from = gesture.current;
-    if (!pointers.current.has(event.pointerId) || !from) {
-      if (event.pointerType === "mouse") setPicked(slotAt(event.clientX));
-      return;
-    }
-    pointers.current.set(event.pointerId, event.clientX);
-    const xs = [...pointers.current.values()];
-    if (xs.length > 1) setView(zoom(from.view, Math.max(from.distance, 20) / Math.max(Math.abs(xs[0] - xs[1]), 20), from.anchor, extent));
-    else if (from.moved || Math.abs(xs[0] - from.x) > TAP_PX) {
-      if (!from.moved) event.currentTarget.setPointerCapture?.(event.pointerId);
-      from.moved = true;
-      setView(pan(from.view, Math.round((from.x - xs[0]) / from.slot), extent));
-    }
-  };
-  const up = (event: React.PointerEvent) => {
-    if (!pointers.current.delete(event.pointerId)) return;
-    const tap = event.type === "pointerup" && gesture.current?.moved === false;
-    if (tap && event.pointerType !== "mouse") { const at = slotAt(event.clientX); setPicked(at === picked ? null : at); }
-    begin(true);
-  };
-  const go = (next: View, at: number | null = picked) => { setView(next); setPicked(at); };
-  const key = (event: React.KeyboardEvent) => {
-    const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-    if (by) { const at = Math.min(extent.end - 1, Math.max(extent.first, (cursor ?? seen.end) + by)); go(reveal(view, at, extent), at); }
-    else if (event.key === "+" || event.key === "-") go(zoom(view, event.key === "+" ? 0.7 : 1.4, 1, extent));
-    else if (event.key === "End") go({ ...view, end: null }, null);
-    else if (event.key === "Escape" && picked !== null) setPicked(null);
-    else return;
-    event.preventDefault();
-  };
+  const { down, move, up } = chart.bind({ left: LEFT, right, slot, lead: 0.75 });
 
   return <>
     {(live || cursor !== null) && <Readout row={rowAt(shown)} at={stepMs ? shown * stepMs : rows[shown].open_ms} />}
-    <div className="mk-chart mk-invert" ref={ref} role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Fin pour revenir à la dernière"
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={event => { if (event.pointerType === "mouse" && !gesture.current) setPicked(null); }} onKeyDown={key}>
+    <div className="mk-chart mk-invert" ref={ref} role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Début et Fin pour la première et la dernière"
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={chart.leave} onKeyDown={chart.key}>
     {!drawable ? <p className="mk-state">Aucune bougie publiée sur cette période.</p> : <svg width={width} height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label={label}>
       {grid.map(v => <line key={v} x1={LEFT} x2={right} y1={y(v)} y2={y(v)} className="mk-grid" />)}
       {ticks.map(t => <line key={t.at} x1={x(t.at)} x2={x(t.at)} y1={TOP - 5} y2={BASE + 4} className="mk-grid" />)}
@@ -202,6 +142,6 @@ export const CandleChart: React.FC<{
     </svg>}
     </div>
     {live && <div className="mk-chart-tools">{footer}
-      {!following && <button type="button" className="mk-tool" onClick={() => go({ ...view, end: null }, null)}>Dernières</button>}</div>}
+      {!following && <button type="button" className="mk-tool" onClick={chart.latest}>Dernières</button>}</div>}
   </>;
 };

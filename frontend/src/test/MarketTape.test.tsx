@@ -170,6 +170,47 @@ describe("Dérivés et exchanges", () => {
     await open("derives/LINK_USDT");
     expect(screen.getByRole("region", { name: "Qui a été sorti de force ?" })).toHaveTextContent("Non publié"); clean();
   });
+  /** Passé public avant la période lue : `count` bougies, OKX et Gate seulement. */
+  const withPast = (count: number) => {
+    const step = docs.derivatives.step_ms, from = docs.derivatives.bars[0].at - count * step;
+    docs.history = { schema: "market-tape-history/1", symbol: "LINK_USDT", source: "ALL", interval: "5m", step_ms: step, late: false, served_ms: docs.derivatives.served_ms, price_venue: "OKX", past_sources: ["OKX", "GATE"],
+      bars: Array.from({ length: count }, (_, i) => [from + i * step, 8, 8.2, 7.9, 8.1, 5e6, i % 2 ? 2e6 : -1e6, 1500, 0, false]) };
+    return from;
+  };
+  const chart = () => screen.getByRole("group", { name: /^Graphique/ });
+  const read = () => screen.getByTestId("bougie-derives").textContent!.replace(/\s/g, " ");
+  const stampOf = (ms: number) => { const iso = new Date(ms).toISOString(); return `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}`; };
+  it("donne la date et l'heure de chaque bougie, et remonte tout l'historique", async () => {
+    const from = withPast(300), step = docs.derivatives.step_ms, bars = docs.derivatives.bars, end = bars[bars.length - 1].at;
+    await open("derives/LINK_USDT");
+    expect(read()).toContain(stampOf(end));
+    fireEvent.keyDown(chart(), { key: "ArrowLeft" }); fireEvent.keyDown(chart(), { key: "ArrowLeft" }); // la dernière, puis celle d'avant
+    expect(read()).toContain(stampOf(end - step));
+    for (let i = 0; i < 12; i++) fireEvent.click(screen.getByRole("button", { name: "Voir plus de bougies" }));
+    expect(screen.getByRole("button", { name: "Voir plus de bougies" })).toBeDisabled();
+    fireEvent.keyDown(chart(), { key: "Home" });
+    expect(read()).toContain(stampOf(from)); expect(read()).toContain("OKX et Gate");
+    expect(read()).toContain("Paris −1 M $ fermés"); expect(read()).toContain("longs 1,5 k $, shorts 0 $");
+    clean();
+    fireEvent.click(screen.getByRole("button", { name: "Dernières" }));
+    expect(read()).toContain(stampOf(end)); expect(screen.getByRole("button", { name: "Dernières" })).toBeDisabled();
+  });
+  it("suit le doigt vers le passé, et zoome avec Ctrl et la molette", async () => {
+    withPast(300);
+    await open("derives/LINK_USDT");
+    const before = read(), box = chart();
+    fireEvent.pointerDown(box, { pointerId: 1, button: 0, clientX: 50, pointerType: "touch" });
+    fireEvent.pointerMove(box, { pointerId: 1, clientX: 250, pointerType: "touch" });
+    fireEvent.pointerUp(box, { pointerId: 1, clientX: 250, pointerType: "touch" });
+    expect(read()).not.toBe(before);
+    const wide = box.querySelectorAll("rect").length;
+    fireEvent.wheel(box, { ctrlKey: true, deltaY: 60, clientX: 100 });
+    expect(box.querySelectorAll("rect").length).toBeGreaterThan(wide);
+  });
+  it("garde le graphique de la période quand l'historique manque", async () => {
+    await open("derives/LINK_USDT");
+    expect(text()).toContain("L’historique de cette crypto n’est pas encore lu."); expect(chart()).toBeInTheDocument(); clean();
+  });
   it("dit qu'un volume incomplet est un minimum, et recalcule l'arbitrage côté serveur", async () => {
     docs.venues.rows[0].complete = false; docs.venues.rows[0].share_pct = null;
     await open("exchanges/LINK_USDT");
