@@ -228,13 +228,14 @@ describe("Instruments du footprint", () => {
     const rows = within(within(block()).getByRole("region", { name: "Transactions" })).getAllByRole("row");
     expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining("OKX"), expect.stringContaining("Gate")]); expect(rows.every(row => row.hasAttribute("data-whale"))).toBe(true); clean();
   });
-  it("affiche le profil de volume puis le TPO, un seul à la fois", async () => {
-    await open("footprint/LINK_USDT"); await press("Profil volume");
-    expect([last("profile").get("kind"), last("profile").get("range")]).toEqual(["volume", "bars"]); expect(within(block()).queryByRole("table", { name: "Carnet DOM" })).toBeNull();
-    await press("Séances"); expect(last("profile").get("range")).toBe("sessions"); await press("Delta"); expect(last("profile").get("kind")).toBe("delta");
-    const [column] = docs.profile.columns.filter((item: { area: unknown }) => item.area); Object.assign(docs.profile, { kind: "tpo", columns: [{ ...column, name: "", shape: "P", poc_open: true }, { ...column, name: "", shape: "D", poc_open: null }] });
-    await press("Profil TPO"); expect(last("profile").get("kind")).toBe("tpo");
-    expect(text()).toContain("POC jamais revus1"); expect(text()).toContain("FormeD : équilibre"); expect(within(block()).getAllByRole("table")).toHaveLength(1); clean();
+  it("affiche ensemble DOM + Tape, puis le profil de volume et le profil TPO dessous", async () => {
+    const [column] = docs.profile.columns.filter((item: { area: unknown }) => item.area), asks = () => asked.filter(url => url.includes("/profile?")).map(url => new URLSearchParams(url.split("?")[1])), latest = (tpo: boolean) => asks().filter(ask => (ask.get("kind") === "tpo") === tpo).at(-1)!;
+    Object.assign(docs.profile, { kind: "tpo", columns: [{ ...column, name: "", shape: "P", poc_open: true }, { ...column, name: "", shape: "D", poc_open: null }] });
+    await open("footprint/LINK_USDT"); await wait();
+    const tables = within(block()).getAllByRole("table").map(item => item.getAttribute("aria-label")); expect(tables.filter(name => name !== null)).toEqual(["Carnet DOM", "Profil par prix", "Profil par prix"]);
+    expect([latest(false).get("kind"), latest(false).get("range")]).toEqual(["volume", "bars"]); expect([latest(true).get("kind"), latest(true).get("range")]).toEqual(["tpo", "sessions"]);
+    await press("Séances"); expect(latest(false).get("range")).toBe("sessions"); await press("Delta"); expect(latest(false).get("kind")).toBe("delta");
+    const tpo = within(block()).getByRole("region", { name: "Profil TPO" }); expect(tpo).toHaveTextContent("POC jamais revus1"); expect(tpo).toHaveTextContent("FormeD : équilibre"); clean();
   });
 });
 describe("Dérivés et exchanges", () => {
