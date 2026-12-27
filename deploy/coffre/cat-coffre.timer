@@ -1,0 +1,10 @@
+[Unit]
+Description=CAT Coffre - état des clés toutes les cinq minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

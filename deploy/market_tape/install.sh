@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# EX-MKT-10 — collecteur des transactions du Marché : lecture publique continue de six exchanges (aucune clé, aucun ordre).
+# EX-MKT-10 — collecteur des transactions du Marché : lecture publique continue de neuf exchanges (aucun ordre).
 #   sudo bash install.sh <sha40>       installe ou met à jour, puis vérifie une à trois minutes réelles
 #   sudo bash install.sh --status      lecture seule
 #   sudo bash install.sh --uninstall   arrête et retire le service (garde /var/lib/cat-market-tape et le code)
@@ -7,7 +7,7 @@
 # Ne touche ni l'API, ni le web, ni un autre service. Un échec remet l'état précédent.
 set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
-[[ $(hostname -s) =~ ^cat-(operators|workers01)$ ]] || fail "VM différente de cat-operators et cat-workers01."
+[[ $(hostname -s) =~ ^cat-(operators|workers01)$ || -f /etc/cat-vm-transfer/installe ]] || fail "VM différente de cat-operators et cat-workers01."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 REPO=https://github.com/3a7i3/crypto-ia-terminal.git
 N=cat-market-tape; ACCOUNT=cat-market; OPT=/opt/$N; ETC=/etc/systemd/system
@@ -78,7 +78,7 @@ systemctl daemon-reload
 start=$(date +%s)
 systemctl enable --now "$N.service"
 
-echo "Lecture réelle des six exchanges, trois minutes au plus…"
+echo "Lecture réelle des neuf exchanges, trois minutes au plus…"
 # Contrôle fait par le compte de l'API : même contrat, et fichiers lisibles par lui.
 check() {
   runuser -u "$READER" -- env -C "$rel" /usr/bin/python3 -B -s -E - "$LIVE" "$start" <<'PY'

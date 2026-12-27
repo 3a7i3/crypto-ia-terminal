@@ -6,7 +6,7 @@
 # Ne touche ni PAPER, ni un collecteur, ni les données. ./dist et DIST_SHA256SUMS sont livrés à côté du script.
 set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
-[[ $(hostname -s) =~ ^cat-(operators|workers01)$ ]] || fail "VM différente de cat-operators et cat-workers01."
+[[ $(hostname -s) =~ ^cat-(operators|workers01)$ || -f /etc/cat-vm-transfer/installe ]] || fail "VM différente de cat-operators et cat-workers01."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO=https://github.com/3a7i3/crypto-ia-terminal.git
@@ -135,7 +135,7 @@ for view in live micro footprint profile derivatives venues; do
   step="transactions : $view"; answers "/api/operator/v1/market/tape/$view?symbol=BTC_USDT"
 done
 # Carnets et adresses : contrôlés quand le collecteur les publie ; sinon l'écran dit la panne.
-[[ ! -f $TAPE_LIVE/carnet-BTC_USDT.json ]] || { step="carnets"; answers "/api/operator/v1/market/tape/orders?symbol=BTC_USDT"; }
+[[ ! -f $TAPE_LIVE/carnet-BTC_USDT.json ]] || { step="carnets"; answers "/api/operator/v1/market/tape/orders?symbol=BTC_USDT"; answers "/api/operator/v1/market/tape/bookmap?symbol=BTC_USDT"; }
 [[ ! -f $TAPE_LIVE/traders.json ]] || { step="adresses"; answers "/api/operator/v1/market/tape/traders?symbol=BTC_USDT"; }
 [[ ! -f $BOOKS_LIVE/etat.json ]] || { step="DOM en direct"; answers "/api/operator/v1/market/tape/dom?symbol=BTC_USDT"; }
 step="lecture seule"; [[ $(code /api/operator/v1/market/scanner-radar POST) == 405 ]]

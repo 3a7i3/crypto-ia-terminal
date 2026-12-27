@@ -1,0 +1,13 @@
+[Unit]
+Description=CAT storage inventory refresh
+[Service]
+Type=oneshot
+User=cat-scanner-svc
+Group=cat-scanner-svc
+ExecStart=/usr/bin/python3 -B /usr/local/lib/cat-storage-inventory/storage_inventory.py --live-store /var/lib/cat-scanner/live-store --out /var/lib/cat-storage-inventory/storage_inventory.json
+TimeoutStartSec=25s
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/cat-storage-inventory

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { AssetMarket, BOOK_ASSETS } from "../../views/AssetMarket";
 import { MeoTerminalRoute } from "../../views/MeoTerminalView";
 import { BOOKS, exchangesPath } from "../paths";
-import { VENUE_LABEL } from "../radarContract";
+import { VENUE_LABEL } from "./venues";
 import { useSteady, useTape } from "./client";
 import type { VenuesDoc } from "./contract";
 import { Amount, Block, names, num, px, Ready, ScopeBar, stamp, SubTabs, Table, usd, useScope, useSetting } from "./ui";

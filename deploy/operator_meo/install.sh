@@ -10,7 +10,7 @@
 # il affiche « INTERROMPU ».
 set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
-[[ $(hostname -s) == cat-operators ]] || fail "VM différente de cat-operators."
+[[ $(hostname -s) == cat-operators || -f /etc/cat-vm-transfer/installe ]] || fail "VM différente de cat-operators."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 REPO=https://github.com/3a7i3/crypto-ia-terminal.git
 EXPECTED_CAPTURE_DIGEST=194fcaeaeb096c0c99c3d2a63115f4b7be9dda88f858e7309346595fba279004  # code qualifié MEO-01 (L2 réelle 2026-11-28)

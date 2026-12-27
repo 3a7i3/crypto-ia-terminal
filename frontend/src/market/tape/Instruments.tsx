@@ -1,6 +1,6 @@
 /** EX-MKT-23 · sous le graphique : DOM + Tape, puis profil de volume et profil TPO, toujours visibles. */
 import React, { useEffect, useState } from "react";
-import { VENUE_LABEL } from "../radarContract";
+import { VENUE_LABEL } from "./venues";
 import { useSteady, useTape } from "./client";
 import type { Execution, FootDoc, OrdersDoc, ProfileColumn, ProfileDoc } from "./contract";
 import { Amount, clock, Gaps, num, px, Ready, Segments, stamp, usd, useSetting, useWidth, type Scope } from "./ui";
@@ -37,21 +37,29 @@ export function whales(recent: Execution[], hour: Execution[], floor: number): E
   return [...recent, ...hour].filter(row => { const key = `${row[0]}|${row[1]}|${row[4]}|${row[2]}|${Math.round(row[3])}`; if (row[3] < floor || seen.has(key)) return false; seen.add(key); return true; }).sort((a, b) => b[0] - a[0]);
 }
 
-const DomTape: React.FC<{ scope: Scope }> = ({ scope }) => {
-  const { ref, width } = useWidth(), [chosen, setChosen] = useState<{ key: string; step: number } | null>(null), [floor, setFloor] = useSetting("dom.montant", "0"), min = Number(floor);
-  const base = { symbol: scope.symbol, source: scope.source }, key = `${scope.symbol}|${scope.source}`;
+export const Dom: React.FC<{ scope: Scope }> = ({ scope }) => {
+  const [chosen, setChosen] = useState<{ key: string; step: number } | null>(null), key = `${scope.symbol}|${scope.source}`, step = chosen?.key === key ? chosen.step : null;
   // Premier affichage : le serveur choisit un pas où le carnet n'est pas vide, puis il ne bouge plus tout seul.
-  const step = chosen?.key === key ? chosen.step : null, orders = useSteady(useTape("orders", { ...base, ...(step ? { step } : { levels: LEVELS }) }), key), live = useTape("live", base), doc = live.kind === "ready" ? live.doc : null;
+  const orders = useSteady(useTape("orders", { symbol: scope.symbol, source: scope.source, ...(step ? { step } : { levels: LEVELS }) }), key);
   const first = !step && orders.kind === "ready" && orders.doc.source === scope.source && orders.doc.symbol === scope.symbol && orders.doc.middle !== null ? stepOf(orders.doc) : null;
   useEffect(() => { if (first) setChosen({ key, step: first }); }, [first, key]);
+  return <div className="in-dom mk-invert" role="region" aria-label="Carnet DOM"><Ready state={orders}>{found => <Ladder doc={found} ends={[stepOf(found) <= STEPS[0], stepOf(found) >= STEPS[STEPS.length - 1]]} onStep={way => setChosen({ key, step: STEPS[STEPS.indexOf(stepOf(found)) + way] ?? stepOf(found) })} />}</Ready></div>;
+};
+
+export const Tape: React.FC<{ scope: Scope }> = ({ scope }) => {
+  const [floor, setFloor] = useSetting("dom.montant", "0"), min = Number(floor);
+  const base = { symbol: scope.symbol, source: scope.source }, live = useTape("live", base), doc = live.kind === "ready" ? live.doc : null;
   const end = doc ? Math.floor(doc.written_ms / 60_000) * 60_000 : 0;
-  const hour = useSteady(useTape("executions", min && end ? { ...base, from: end - HOUR, to: end, min_usd: min } : null), `${key}|${floor}`);
+  const hour = useSteady(useTape("executions", min && end ? { ...base, from: end - HOUR, to: end, min_usd: min } : null), `${scope.symbol}|${scope.source}|${floor}`);
   const rows = doc ? min ? whales(doc.recent, hour.kind === "ready" ? hour.doc.latest : [], min) : doc.recent : [];
-  return <div ref={ref} className="in-pair" data-wide={width >= WIDE || undefined}>
-    <div className="in-dom mk-invert" role="region" aria-label="Carnet DOM"><Ready state={orders}>{found => <Ladder doc={found} ends={[stepOf(found) <= STEPS[0], stepOf(found) >= STEPS[STEPS.length - 1]]} onStep={way => setChosen({ key, step: STEPS[STEPS.indexOf(stepOf(found)) + way] ?? stepOf(found) })} />}</Ready></div>
-    <div className="in-dom mk-invert" role="region" aria-label="Ruban des baleines"><header><b>Ruban</b>{doc?.per_second != null && <small>{num(doc.per_second, doc.per_second < 1 ? 2 : 1)} /s</small>}<Segments label="Montant minimum" value={floor} options={FLOORS} onChange={setFloor} /></header>
-      <Ready state={live}>{() => rows.length ? <div className="in-tape" tabIndex={0} role="region" aria-label="Transactions"><table><tbody>{rows.slice(0, 60).map((row, i) => <tr key={`${row[0]}|${row[1]}|${i}`} data-whale={row[3] >= WHALE || undefined} data-side={row[4] ? "buy" : "sell"}>
-        <th scope="row">{px(row[2])}</th><td>{usd(row[3])}</td><td>{VENUE_LABEL[row[1]]}</td><td>{clock(row[0])}</td></tr>)}</tbody></table></div> : <p className="mk-state">{min ? hour.kind === "ready" ? `Aucune transaction de ${usd(min)} $ ou plus depuis une heure.` : hour.kind === "loading" ? "Lecture…" : "Dernière heure indisponible." : "Aucune transaction lue."}</p>}</Ready></div></div>;
+  return <div className="in-dom mk-invert" role="region" aria-label="Ruban des baleines"><header><b>Ruban</b>{doc?.per_second != null && <small>{num(doc.per_second, doc.per_second < 1 ? 2 : 1)} /s</small>}<Segments label="Montant minimum" value={floor} options={FLOORS} onChange={setFloor} /></header>
+    <Ready state={live}>{() => rows.length ? <div className="in-tape" tabIndex={0} role="region" aria-label="Transactions"><table><tbody>{rows.slice(0, 60).map((row, i) => <tr key={`${row[0]}|${row[1]}|${i}`} data-whale={row[3] >= WHALE || undefined} data-side={row[4] ? "buy" : "sell"}>
+      <th scope="row">{px(row[2])}</th><td>{usd(row[3])}</td><td>{VENUE_LABEL[row[1]]}</td><td>{clock(row[0])}</td></tr>)}</tbody></table></div> : <p className="mk-state">{min ? hour.kind === "ready" ? `Aucune transaction de ${usd(min)} $ ou plus depuis une heure.` : hour.kind === "loading" ? "Lecture…" : "Dernière heure indisponible." : "Aucune transaction lue."}</p>}</Ready></div>;
+};
+
+const DomTape: React.FC<{ scope: Scope }> = ({ scope }) => {
+  const { ref, width } = useWidth();
+  return <div ref={ref} className="in-pair" data-wide={width >= WIDE || undefined}><Dom scope={scope} /><Tape scope={scope} /></div>;
 };
 
 /* ── Profils ────────────────────────────────────────────────────────────── */

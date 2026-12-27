@@ -6,7 +6,7 @@
 # cat-meo-perp-depth.service n'est jamais modifié : on lit seulement son User et son Python ccxt.
 set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
-[[ $(hostname -s) == cat-operators ]] || fail "VM différente de cat-operators."
+[[ $(hostname -s) == cat-operators || -f /etc/cat-vm-transfer/installe ]] || fail "VM différente de cat-operators."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 REPO=https://github.com/3a7i3/crypto-ia-terminal.git
 UNIT=cat-meo-indicators.service; TIMER=cat-meo-indicators.timer; OPT=/opt/cat-meo-indicators
