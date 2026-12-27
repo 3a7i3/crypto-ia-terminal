@@ -26,6 +26,7 @@ Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
 | `/var/lib/cat-market-tape/derives/<actif>.json` | `market-tape-derivatives/1` : relevés et liquidations | 8 jours |
 | `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions, état de chaque exchange | mémoire |
 | `/run/cat-market-tape/carnet-<actif>.json`, `carnets-<actif>.json` | `market-tape-orders/1` : dernier carnet de chaque exchange ; un relevé par minute | mémoire, une heure |
+| `/var/lib/cat-market-tape/carnets/<actif>/<heure>.jsonl` | un relevé par minute de chaque carnet, compressé une fois l'heure close : voir [EX_MKT_17_CARNETS.md](EX_MKT_17_CARNETS.md) | 60 jours |
 | `/run/cat-market-tape/traders.json` | `market-tape-traders/1` : adresses et positions ; copie sur disque à l'arrêt du service | 400 adresses |
 
 Les transactions une par une ne sont pas gardées. Rien n'existe avant l'installation : le footprint et les courbes se
@@ -92,6 +93,7 @@ les vues s'arrêtent à sa dernière écriture.
 | Absorption | à un extrême, volume d'au moins 1,3 × la moyenne et 55 % agressif, clôture de l'autre côté |
 | Divergence | bougie et delta opposés, delta d'au moins 10 % du volume |
 | Mur | tranche d'un exchange au moins × `strength` la tranche médiane de son côté. Présence : relevés de suite au-dessus de ce seuil |
+| Activité (`activity`) | volume de la dernière bougie contre la médiane des 20 d'avant ; absente si une lecture manque |
 | Repère proche | niveau désigné par le plus de lectures ; s'y ajoutent les murs présents depuis 5 min et le plus gros niveau de liquidation des adresses lues, à moins de 2 % |
 | Zone de valeur | 70 % du volume, étendue depuis le prix le plus échangé |
 | Carte de liquidations | **estimation** : chaque bougie ouvre des positions à son prix moyen, à parts fixes de levier (×10 30 %, ×25 35 %, ×50 20 %, ×100 15 %), avec 0,4 % de marge de maintien |

@@ -20,6 +20,7 @@ Every route in this module is a GET. There is no mutating business route.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict
 
@@ -1006,12 +1007,14 @@ def get_market_context():
 @app.get("/api/operator/v1/market/tape/{view}")
 def get_market_tape(view: str, request: Request):
     """EX-MKT-10 : transactions, footprint, profil, dérivés et comparaison de six exchanges. GET seul."""
+    from observability.operator_api import market_dom_reader as dom
     from observability.operator_api.market_tape_reader import TapeUnavailable, read
 
     headers = {"Cache-Control": "no-store"}
+    params = dict(request.query_params)
     try:
-        return JSONResponse(read(view, dict(request.query_params)), headers=headers)
-    except TapeUnavailable as exc:
+        return JSONResponse(dom.read(params, time.time_ns() // 1_000_000) if view == "dom" else read(view, params), headers=headers)
+    except (TapeUnavailable, dom.DomUnavailable) as exc:
         return JSONResponse({"error_code": exc.code}, status_code=exc.status, headers=headers)
 
 

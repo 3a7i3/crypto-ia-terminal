@@ -87,6 +87,10 @@ describe("Footprint", () => {
     await waitFor(() => expect(last("footprint").get("ratio")).toBe("2"));
     for (const name of ["Delta", "Clusters", "Signaux"]) { tab(name); await act(async () => {}); clean(); }
     expect(text()).toContain("observation seulement");
+    const agent = JSON.parse(document.querySelector("details pre")!.textContent!);
+    expect(agent.activity).toEqual(docs.footprint.activity);
+    expect(agent.context.delta).toBe(docs.footprint.bars.at(-1)!.delta);
+    expect(JSON.stringify(agent)).not.toMatch(/naked_poc|unfinished|zones|landmarks|wall/);
   });
   it("une zone va de sa bougie à celle qui la traverse, sans la comprendre", () => {
     const doc = structuredClone(raw.footprint) as unknown as FootDoc;

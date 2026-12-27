@@ -7,9 +7,11 @@ import { TAPE_INTERVAL_LABEL, type OrdersDoc, type FootBar, type FootDoc, type L
 import { CandleTrades } from "./FlowViews";
 import { OrderBook } from "./Orders";
 import { ProfilePanel } from "./Profile";
+import { DomTape } from "./Dom";
 import { Amount, Block, Gaps, names, num, px, Ready, ScopeBar, Segments, stamp, SubTabs, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
 
-const VIEWS: [string, string][] = [["bid-ask", "Bid × Ask"], ["delta", "Delta"], ["clusters", "Clusters"], ["signaux", "Signaux"]];
+const DOM = "dom";
+const VIEWS: [string, string][] = [["bid-ask", "Bid × Ask"], [DOM, "DOM + Tape"], ["delta", "Delta"], ["clusters", "Clusters"], ["signaux", "Signaux"]];
 const TOOLS = [
   ["profile", "Profil", "Volume des bougies affichées, derrière les prix, avec les limites de la zone de valeur (VAH, VAL) et le prix le plus échangé (POC)."],
   ["zones", "Zones empilées", "Au moins trois déséquilibres de suite, prolongés tant que le prix ne les traverse pas."],
@@ -167,12 +169,13 @@ const Cumulative: React.FC<{ doc: FootDoc }> = ({ doc }) => {
     {doc.day.gaps.length > 0 && <p className="mk-gap" role="note">Depuis minuit, lecture incomplète : {names(doc.day.gaps)}. Le cumul part des transactions lues.</p>}</Block>;
 };
 
-/** Lecture en liste, et la même dans un format qu'un agent pourra lire. Observation seulement. */
+/** Lecture en liste, et ce qu'un futur agent en lira. Observation seulement. */
 const Signals: React.FC<{ doc: FootDoc }> = ({ doc }) => {
   const [copied, setCopied] = useState("Copier la lecture");
   const { bars, readings: read, price_step: step, area } = doc, last = bars[bars.length - 1];
   const at = (bar: number) => stamp(bars[bar].at, doc.served_ms), price = (level: number) => px(level * step, step), recent = <T,>(list: T[], text: (item: T) => string) => list.length ? list.slice(-3).map(text).join(", ") : "Aucune";
   const lines: [string, string, React.ReactNode][] = [
+    ["Volume relatif", `contre la médiane des ${doc.activity?.bars ?? 20} bougies d’avant ; dit l’agitation, pas le sens`, doc.activity ? `×${num(doc.activity.relative_volume, 2)}` : "—"],
     ["Delta de la bougie", "achats agressifs moins ventes agressives", last.delta === null ? "—" : <Amount value={last.delta} unit=" $" />],
     ["Delta cumulé", "somme des deltas depuis minuit UTC", last.cvd === null ? "—" : <Amount value={last.cvd} unit=" $" />],
     ["VWAP de séance", "prix moyen pondéré depuis minuit UTC", last.vwap === null ? "—" : `${px(last.vwap, step)} ± ${px(last.sigma, step)}`],
@@ -183,13 +186,15 @@ const Signals: React.FC<{ doc: FootDoc }> = ({ doc }) => {
     ["POC non revisités", "prix le plus échangé, pas retouché", recent(read.naked_poc, p => price(p.level))],
     ["Divergences", "bougie et delta opposés", recent(read.divergence, d => at(d.bar))],
   ];
-  const json = JSON.stringify({ schema: "market-tape-footprint/1", usage: "observation seulement, aucune autorité de décision", symbol: doc.symbol, source: doc.source, sources: doc.sources, interval: doc.interval,
-    bar_start: new Date(last.at).toISOString(), incomplete: last.gaps, price_step: step, ratio: doc.ratio, delta: last.delta, cvd: last.cvd, vwap: last.vwap, sigma: last.sigma, area, readings: read, landmarks: doc.landmarks }, null, 1);
+  // POC non revisités, enchères inachevées, zones empilées et repères restent à l'écran : ils n'annoncent presque rien.
+  const json = JSON.stringify({ schema: "market-tape-footprint/2", usage: "observation seulement, aucune autorité de décision", symbol: doc.symbol, source: doc.source, sources: doc.sources, interval: doc.interval,
+    bar_start: new Date(last.at).toISOString(), incomplete: last.gaps, buy: last.buy, sell: last.sell, activity: doc.activity,
+    context: { note: "décrit la bougie écoulée, n'annonce pas la suivante", delta: last.delta, cvd: last.cvd, vwap: last.vwap, sigma: last.sigma, area } }, null, 1);
   const copy = async () => { try { await navigator.clipboard.writeText(json); setCopied("Copié"); } catch { setCopied("Copie refusée : ouvre le format"); } };
   return <><Block title="Lecture du marché" note={`Bougie de ${stamp(last.at, doc.served_ms)} UTC · ${TAPE_INTERVAL_LABEL[doc.interval]} · ${doc.sources.length} exchange${doc.sources.length > 1 ? "s" : ""}`}>
     <ul className="mk-signals">{lines.map(([name, rule, value]) => <li key={name}><span><b>{name}</b><small>{rule}</small></span><span>{value}</span></li>)}</ul>
     <Gaps venues={last.gaps} what="Relevé de la dernière bougie" /></Block>
-    <Block title="Pour un futur agent" note="Le même contenu, avec ses règles et ses manques. Il observe, il ne décide pas.">
+    <Block title="Pour un futur agent" note="Transactions, volume relatif, et delta comme contexte, avec les manques. Il observe, il ne décide pas.">
       <button type="button" className="mk-cta" onClick={() => void copy()}>{copied}</button><details><summary>Voir le format</summary><pre>{json}</pre></details></Block></>;
 };
 
@@ -223,8 +228,8 @@ const Main: React.FC<{ doc: FootDoc; scope: Scope; ratio: number; setRatio: (rat
 export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
   const scope = useScope(symbol, VIEWS.map(([key]) => key));
   const [ratio, setRatio] = useSetting("footprint.ratio", 3);
-  const state = useSteady(useTape("footprint", { symbol, source: scope.source, interval: scope.interval, ratio }), `${symbol}|${scope.source}|${scope.interval}`);
-  return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} />
+  const state = useSteady(useTape("footprint", scope.view === DOM ? null : { symbol, source: scope.source, interval: scope.interval, ratio }), `${symbol}|${scope.source}|${scope.interval}`);
+  return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} interval={scope.view !== DOM} />
     <SubTabs label="Vues du footprint" views={VIEWS} current={scope.view} />
-    <Ready state={state}>{doc => scope.view === "signaux" ? <Signals doc={doc} /> : <Main doc={doc} scope={scope} ratio={ratio} setRatio={setRatio} />}</Ready></div>;
+    {scope.view === DOM ? <DomTape symbol={symbol} source={scope.source} /> : <Ready state={state}>{doc => scope.view === "signaux" ? <Signals doc={doc} /> : <Main doc={doc} scope={scope} ratio={ratio} setRatio={setRatio} />}</Ready>}</div>;
 };
