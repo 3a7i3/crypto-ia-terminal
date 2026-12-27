@@ -272,9 +272,9 @@ class Tape:
         self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
         self._get = get
         self.traders = Traders(assets, self.stop)
-        self._traders_ms = 0
+        self._traders_ms = self._flows_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
-        for part in ("heures", "derives", "carnets", "passe"):
+        for part in ("heures", "derives", "carnets", "passe", "adresses"):
             (state / part).mkdir(exist_ok=True)
         for book in self.books.values():
             self._restore(book)
@@ -569,6 +569,17 @@ class Tape:
             draft.replace(path.with_suffix(".jsonl.gz"))
             path.unlink()
 
+    def write_moves(self) -> None:
+        """Un fichier par jour, une ligne par mouvement : heure, lecture d'avant, adresse, crypto, genre, quantités, dollars."""
+        days: dict[int, list] = {}
+        for row in self.traders.take_moves():
+            days.setdefault(row[0] // (24 * HOUR_MS) * 24 * HOUR_MS, []).append(row)
+        for day, rows in days.items():
+            path = self.state / "adresses" / f"mouvements-{day}.jsonl"
+            with path.open("a", encoding="utf-8") as stream:
+                stream.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+            path.chmod(0o644)
+
     def write_derivatives(self, book: Book) -> None:
         with book.lock:
             doc = {"schema": "market-tape-derivatives/1", "symbol": book.symbol, **book.derivatives}
@@ -610,6 +621,11 @@ class Tape:
                 self.write(self.live / "traders.json", doc)
                 if everything:
                     self.write(self.state / "traders.json", doc)
+            self.write_moves()
+            if everything or at_ms // SAMPLE_MS != self._flows_ms // SAMPLE_MS:
+                self._flows_ms = at_ms
+                for asset in self.traders.assets:
+                    self.write(self.state / "adresses" / f"{asset}_USDT.json", self.traders.flow_document(asset, at_ms))
         self.write(self.live / "etat.json", {
             "schema": "market-tape-state/1", "written_ms": at_ms, "started_ms": self.started_ms,
             "symbols": [book.symbol for book in self.books.values()], "venues": self.status,
@@ -639,6 +655,10 @@ class Tape:
         for path in (self.state / "carnets").glob("*/*.jsonl*"):
             hour = path.name.split(".")[0]
             if hour.isdigit() and int(hour) < now_ms() - BOOK_DAYS * 24 * HOUR_MS:
+                path.unlink(missing_ok=True)
+        for path in (self.state / "adresses").glob("mouvements-*.jsonl"):
+            day = path.stem.removeprefix("mouvements-")
+            if day.isdigit() and int(day) < now_ms() - BOOK_DAYS * 24 * HOUR_MS:
                 path.unlink(missing_ok=True)
         for path in [*(self.state / "derives").glob("*.json"), *(self.state / "passe").glob("*.json")]:
             if path.stem.removesuffix("_USDT") not in self.books and path.stat().st_mtime * 1000 < oldest:
@@ -676,6 +696,11 @@ class Tape:
             pass
 
     def _restore_traders(self) -> None:
+        for asset in self.traders.assets:
+            try:
+                self.traders.restore_flows(asset, json.loads((self.state / "adresses" / f"{asset}_USDT.json").read_bytes()))
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         for folder in (self.live, self.state):
             try:
                 return self.traders.restore(json.loads((folder / "traders.json").read_bytes()))

@@ -785,7 +785,7 @@ def test_only_the_largest_accounts_stay(monkeypatch):
 
 
 def test_restored_accounts_keep_their_history():
-    answers = {"clearinghouseState": account(2), "metaAndAssetCtxs": [{"universe": [{"name": "BTC", "maxLeverage": 40}]}, [{"markPx": "100"}]]}
+    answers = {"clearinghouseState": account(2), "metaAndAssetCtxs": [{"universe": [{"name": "BTC", "maxLeverage": 40}]}, [{"markPx": "100", "openInterest": "5"}]]}
     book = follow(answers)
     assert book.document(HOUR) is None
     book.read_marks()
@@ -793,7 +793,7 @@ def test_restored_accounts_keep_their_history():
     again = follow({"clearinghouseState": account(3)})
     again.restore(json.loads(json.dumps(book.document(HOUR))))
     again.read(ONE, HOUR + MIN)
-    assert again.accounts[ONE]["positions"]["BTC"]["event"] == ["increase", HOUR + MIN] and again.accounts[ONE]["since_ms"] == HOUR
+    assert again.accounts[ONE]["positions"]["BTC"]["event"] == ["increase", HOUR + MIN, 33_333] and again.accounts[ONE]["since_ms"] == HOUR
 
 
 @pytest.fixture

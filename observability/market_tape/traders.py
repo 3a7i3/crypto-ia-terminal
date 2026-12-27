@@ -20,6 +20,7 @@ import urllib.parse
 from observability.scanner_radar.compute import SourceInvalid
 
 SCHEMA = "market-tape-traders/1"
+FLOW_SCHEMA = "market-tape-trader-flows/1"
 HOST = "api.hyperliquid.xyz"
 ADDRESS = re.compile(r"0x[0-9a-f]{40}")
 KEPT = 400  # adresses gardées, par plus grosse position sur un actif suivi
@@ -27,7 +28,14 @@ SMALLEST_USD = 25_000  # position minimale pour garder une adresse
 QUEUE = 5_000
 AGAIN_MS = 3 * 3_600_000  # délai avant de relire une adresse trop petite
 CLOSED_MS = 24 * 3_600_000  # une position fermée reste visible un jour
-MARKS_EVERY_S, TRADES_EVERY_S = 30.0, 3.0
+MARKS_EVERY_S, TRADES_EVERY_S, RECORD_EVERY_S = 30.0, 6.0, 10.0
+RECORD_AGAIN_MS = 6 * 3_600_000  # résultats passés d'une adresse, relus quatre fois par jour
+REREADS = 3  # une découverte pour deux relectures : une position à jour vaut mieux qu'une adresse de plus
+SLOT_MS = 5 * 60_000
+FLOW_DAYS = 60
+LONGEST_GAP_MS = 15 * 60_000
+FAST = 30.0  # volume d'un mois divisé par les positions du moment : au-delà, sans doute un programme ou un teneur de marché
+SMALL_MOVE_USD = 1_000  # en dessous, le mouvement change la position gardée sans être noté
 WEIGHT_PER_MIN = 700  # Hyperliquid accepte 1 200 par minute et par adresse IP
 MAX_RESPONSE = 8_000_000
 TIMEOUT_S = 10
@@ -101,6 +109,33 @@ def positions(answer: dict, assets) -> tuple[float | None, dict[str, dict]]:
     return _float(answer["marginSummary"]["accountValue"]), found
 
 
+def result(answer: list) -> dict:
+    """Résultat en dollars sur les contrats perpétuels, publié par Hyperliquid, et volume échangé en un mois."""
+    periods = dict(answer)
+
+    def total(name: str) -> float | None:
+        rows = periods[name]["pnlHistory"]
+        return _float(rows[-1][1]) if rows else None
+
+    return {
+        "week": total("perpWeek"), "month": total("perpMonth"), "all": total("perpAllTime"),
+        "volume_month": _float(periods["perpMonth"]["vlm"]),
+    }  # fmt: skip
+
+
+def turnover(account: dict) -> float | None:
+    """Nombre de fois où l'adresse échange en un mois la valeur de ses positions du moment."""
+    volume, total = (account.get("record") or {}).get("volume_month"), account.get("total_usd")
+    return volume / total if volume is not None and total else None
+
+
+def moved(before: dict | None, now: dict | None) -> float:
+    """Dollars achetés (positif) ou vendus entre deux lectures, au prix de la dernière position connue."""
+    row = now or before
+    price = row["usd"] / abs(row["quantity"])
+    return ((now["quantity"] if now else 0.0) - (before["quantity"] if before else 0.0)) * price
+
+
 def changed(before: dict | None, now: dict | None) -> str | None:
     """Ce qui a changé entre deux lectures ; ``None`` : rien."""
     old, new = before["quantity"] if before else 0.0, now["quantity"] if now else 0.0
@@ -127,13 +162,17 @@ class Traders:
         self.checked = 0
         self.read_ms: int | None = None
         self.error: list | None = None
+        self.flows_since: int | None = None  # premier relevé des mouvements
+        self.moves: list[list] = []  # mouvements pas encore écrits
+        self.flows: dict[str, dict[int, list]] = {asset: {} for asset in self.assets}  # actif → tranche → achats, ventes, mouvements, puis part des adresses rapides
 
     # ── Lecture ──────────────────────────────────────────────────────────────
     def read_marks(self) -> None:
         meta, contexts = self.info.ask(20, type="metaAndAssetCtxs")
         for row, context in zip(meta["universe"], contexts, strict=True):
             if row["name"] in self.assets:
-                self.marks[row["name"]] = {"price": _float(context["markPx"]), "max_leverage": int(row["maxLeverage"])}
+                self.marks[row["name"]] = {"price": _float(context["markPx"]), "max_leverage": int(row["maxLeverage"]),
+                                             "oi_usd": _float(context["openInterest"]) * _float(context["markPx"])}  # fmt: skip
 
     def discover(self, asset: str, at_ms: int) -> None:
         for trade in self.info.ask(20, type="recentTrades", coin=asset):
@@ -150,12 +189,43 @@ class Traders:
 
     def read(self, address: str, at_ms: int) -> None:
         self.queue.pop(address, None)
-        equity, found = positions(self.info.ask(2, type="clearinghouseState", user=address), self.assets)
+        answer = self.info.ask(2, type="clearinghouseState", user=address)
+        equity, found = positions(answer, self.assets)
         with self.lock:
-            self.keep(address, equity, found, at_ms)
+            self.keep(address, equity, found, at_ms, _float(answer["marginSummary"].get("totalNtlPos")))
         self.read_ms = at_ms
+        self.flows_since = self.flows_since or at_ms
 
-    def keep(self, address: str, equity: float | None, found: dict[str, dict], at_ms: int) -> None:
+    def read_record(self, at_ms: int) -> None:
+        """Résultats de l'adresse dont le relevé est le plus ancien, s'il est à refaire."""
+        with self.lock:
+            address = min(self.accounts, key=lambda name: (self.accounts[name].get("record") or {}).get("at", 0), default=None)
+            held = (self.accounts[address].get("record") or {}).get("at", 0) if address else at_ms
+        if at_ms - held < RECORD_AGAIN_MS:
+            return
+        try:
+            found = result(self.info.ask(20, type="portfolio", user=address))
+        except (KeyError, IndexError, TypeError, ValueError):
+            found = {}  # réponse illisible : rien n'est affirmé, et l'adresse suivante passe
+        with self.lock:
+            if address in self.accounts:
+                self.accounts[address]["record"] = {**found, "at": at_ms}
+
+    def note(self, address: str, asset: str, kind: str, before: dict | None, now: dict | None, read_ms: int, at_ms: int) -> float:
+        """Garde un mouvement : une ligne pour l'étude, et la somme de sa tranche de cinq minutes."""
+        usd = moved(before, now)
+        if abs(usd) >= SMALL_MOVE_USD:
+            old, new = (row["quantity"] if row else 0.0 for row in (before, now))
+            self.moves.append([at_ms, read_ms, address, asset, kind, old, new, round(usd)])
+            if at_ms - read_ms <= LONGEST_GAP_MS:  # après un arrêt, l'heure du mouvement n'est pas connue
+                slot = self.flows[asset].setdefault(at_ms // SLOT_MS * SLOT_MS, [0] * 5)
+                slot[0 if usd > 0 else 1] += round(abs(usd))
+                slot[2] += 1
+                if (turnover(self.accounts.get(address, {})) or 0.0) >= FAST:
+                    slot[3 if usd > 0 else 4] += round(abs(usd))
+        return usd
+
+    def keep(self, address: str, equity: float | None, found: dict[str, dict], at_ms: int, total: float | None = None) -> None:
         held = self.accounts.get(address)
         if held is None:
             self.checked += 1
@@ -170,11 +240,14 @@ class Traders:
             # Au premier relevé, ce qui précédait est inconnu : aucune évolution n'est annoncée.
             kind = changed(old, now) if address in self.accounts else None
             row = now or {**old, "quantity": 0.0, "usd": 0.0, "pnl": None, "liquidation": None, "margin": None}
-            event = [kind, at_ms] if kind else (old or {}).get("event")
+            if kind:
+                event = [kind, at_ms, round(self.note(address, asset, kind, old if old and old["quantity"] else None, now, held["read_ms"], at_ms))]
+            else:
+                event = (old or {}).get("event")
             if now is None and at_ms - event[1] > CLOSED_MS:
                 continue
             merged[asset] = {**row, "event": event}
-        self.accounts[address] = {**held, "read_ms": at_ms, "equity": equity, "positions": merged}
+        self.accounts[address] = {**held, "read_ms": at_ms, "equity": equity, "total_usd": total, "positions": merged}
         if not merged:
             del self.accounts[address]
             self.small[address] = at_ms
@@ -189,11 +262,11 @@ class Traders:
         """Alterne la découverte des plus gros échanges et la relecture de l'adresse lue depuis le plus longtemps."""
         oldest = min(self.accounts, key=lambda name: self.accounts[name]["read_ms"], default=None)
         largest = max(self.queue, key=self.queue.__getitem__, default=None)
-        self._turn = not getattr(self, "_turn", False)
-        return largest or oldest if self._turn else oldest or largest
+        self._turn = (getattr(self, "_turn", -1) + 1) % REREADS
+        return oldest or largest if self._turn else largest or oldest
 
     def follow(self, now_ms, failures) -> None:
-        marks_due = trades_due = 0.0
+        marks_due = trades_due = record_due = 0.0
         turn = 0
         while not self.stop.is_set():
             try:
@@ -204,6 +277,9 @@ class Traders:
                     trades_due = time.monotonic() + TRADES_EVERY_S
                     turn += 1
                     self.discover(self.assets[turn % len(self.assets)], now_ms())
+                if time.monotonic() >= record_due:
+                    record_due = time.monotonic() + RECORD_EVERY_S
+                    self.read_record(now_ms())
                 if address := self.next_address():
                     self.read(address, now_ms())
                 else:
@@ -227,6 +303,23 @@ class Traders:
             "schema": SCHEMA, "written_ms": at_ms, "read_ms": self.read_ms, "since_ms": self.since_ms, "checked": self.checked,
             "smallest_usd": SMALLEST_USD, "marks": dict(self.marks), "accounts": accounts, "error": self.error,
         }  # fmt: skip
+
+    def take_moves(self) -> list[list]:
+        """Mouvements à écrire, rendus une seule fois."""
+        with self.lock:
+            out, self.moves = self.moves, []
+        return out
+
+    def flow_document(self, asset: str, at_ms: int) -> dict:
+        with self.lock:
+            slots = self.flows[asset] = {at: row for at, row in self.flows[asset].items() if at >= at_ms - FLOW_DAYS * 86_400_000}
+            return {"schema": FLOW_SCHEMA, "symbol": f"{asset}_USDT", "since_ms": self.flows_since, "slots": [[at, *row] for at, row in sorted(slots.items())]}
+
+    def restore_flows(self, asset: str, doc: dict) -> None:
+        if doc["schema"] != FLOW_SCHEMA or doc["symbol"] != f"{asset}_USDT":
+            raise ValueError("schéma")
+        self.flows[asset] = {int(at): [int(value) for value in row] for at, *row in doc["slots"]}
+        self.flows_since = min(self.flows_since or doc["since_ms"], doc["since_ms"]) if doc["since_ms"] else self.flows_since
 
     def restore(self, doc: dict) -> None:
         if doc["schema"] != SCHEMA:
