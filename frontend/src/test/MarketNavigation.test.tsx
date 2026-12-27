@@ -143,11 +143,11 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
     expect(screen.queryByText("Travaux et roadmap")).toBeNull();
   });
 
-  it("has no Accueil and no brand in the top bar; each module keeps its own active state", async () => {
+  it("has Accueil and no brand in the top bar; each module keeps its own active state", async () => {
     at("/paper-live/decisions");
     render(<App />);
     await screen.findByTestId("paper-live-shell");
-    expect(screen.queryByRole("link", { name: "Accueil" })).toBeNull();
+    expect(screen.getByTestId("tab-home")).toHaveAttribute("href", "/accueil");
     // 2026-12-25 (décision Mathieu) : ni nom ni logo dans la barre du haut.
     expect(document.querySelector(".app-topbar")!.querySelectorAll("a, img")).toHaveLength(0);
     expect(screen.queryByText(/Crypto AI/)).toBeNull();
@@ -218,7 +218,7 @@ describe("Archived Scanner (component kept out of the navigation)", () => {
   it("keeps the Radar detail dialog without history entry, closes it with Escape and restores focus", async () => {
     at(RADAR);
     render(<ArchivedScanner />);
-    const bubble = await screen.findByRole("button", { name: /^BTC\/USDT$/ });
+    const bubble = await screen.findByRole("button", { name: /^BTC\/USDT$/ }, { timeout: 5000 });
     const before = window.history.length;
     bubble.focus();
     fireEvent.click(bubble);

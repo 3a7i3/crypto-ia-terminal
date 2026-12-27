@@ -17,19 +17,15 @@ describe("Module workspace routing", () => {
     vi.stubGlobal("fetch", fetchMock);
   });
   afterEach(() => vi.unstubAllGlobals());
-  // M1-C1 reconciliation (EO-022). Was: "/" opened the six-domain Direction home
-  // (ModuleHome, six cards). Decision D-C5: Market stays the home during M1 and
-  // the Direction home is not promoted (ModuleHome stays in the sources, unrouted).
-  // Preserved: one home, one primary navigation, no scores or burn-in surface.
-  it("opens Marché with five modules and one primary navigation", async () => {
+  it("opens the experiment register with one primary navigation", async () => {
+    window.history.replaceState({}, "", "/");
     render(<App />);
-    await screen.findByTestId("scanner-radar");
-    // 2026-12-26 (décision Mathieu) : l'Accueil est supprimé, l'application s'ouvre sur Marché.
-    expect(window.location.pathname).toBe("/paper-live/market");
+    await screen.findByTestId("trial-register");
+    expect(window.location.pathname).toBe("/accueil");
     expect(screen.queryByTestId("module-home")).toBeNull();
     const primary = screen.getAllByRole("navigation", { name: "Modules de la machine" });
     expect(primary).toHaveLength(1);
-    expect(within(primary[0]).getAllByRole("link").map(link => link.textContent)).toEqual(["Marché", "Pilote", "Positions", "Wallet", "Système"]);
+    expect(within(primary[0]).getAllByRole("link").map(link => link.textContent)).toEqual(["Accueil", "Marché", "Pilote", "Positions", "Wallet", "Système"]);
     expect(screen.queryByText("Ordres & Burn-in")).toBeNull();
     expect(screen.queryByTestId("tab-scores")).toBeNull();
   });
@@ -43,7 +39,8 @@ describe("Module workspace routing", () => {
       method: "GET",
     });
   });
-  it("home reads four sources, shares canonical metadata and never requests burn-in", async () => {
+  it("Market reads four sources, shares canonical metadata and never requests burn-in", async () => {
+    window.history.replaceState({}, "", "/paper-live/market");
     render(<App />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -60,6 +57,7 @@ describe("Module workspace routing", () => {
   });
   it("keeps four source owners when StrictMode repeats development mount effects", async () => {
     const { StrictMode } = await import("react");
+    window.history.replaceState({}, "", "/paper-live/market");
     render(<StrictMode><App /></StrictMode>);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -72,8 +70,9 @@ describe("Module workspace routing", () => {
   // Decision D-C5: no Direction home during M1; the home reaches each owned source
   // through the single primary navigation. Preserved: Décisions opens its own route.
   it("opens the owned source from a home card", async () => {
+    window.history.replaceState({}, "", "/accueil");
     render(<App />);
-    await screen.findByTestId("scanner-radar");
+    await screen.findByTestId("trial-register");
     fireEvent.click(
       within(
         screen.getByRole("navigation", { name: "Modules de la machine" }),
