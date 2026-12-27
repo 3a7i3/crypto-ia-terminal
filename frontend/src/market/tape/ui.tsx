@@ -60,8 +60,8 @@ export const Chips: React.FC<{ title: string; items: readonly (readonly [string,
   <div role="group" aria-label={title}><p className="mk-note">{title}</p><div className="mk-chips">{items.map(([key, name]) => <button type="button" className="mk-chip" key={key} aria-pressed={on[key]} onClick={() => toggle(key)}>{name}</button>)}</div></div>;
 
 /** Un trou de lecture reste dit : les montants affichés sont alors des minimums. */
-export const Gaps: React.FC<{ venues: Venue[]; what: string }> = ({ venues, what }) =>
-  venues.length ? <p className="mk-gap" role="note">{what} incomplet : {names(venues)} pas lu{venues.length > 1 ? "s" : ""} en entier. Les montants sont des minimums.</p> : null;
+export const Gaps: React.FC<{ venues: Venue[]; what: string; unit?: string }> = ({ venues, what, unit = "montants" }) =>
+  venues.length ? <p className="mk-gap" role="note">{what} incomplet : {names(venues)} pas lu{venues.length > 1 ? "s" : ""} en entier. Les {unit} sont des minimums.</p> : null;
 
 export const useWidth = (start = 360) => {
   const ref = useRef<HTMLDivElement>(null);

@@ -78,7 +78,7 @@ const ProfileChart: React.FC<{ doc: ProfileDoc; price: number | null }> = ({ doc
       <th scope="row">{px(y * step, step)}</th></tr>)}</tbody>
     <tfoot><tr>{columns.map((column, i) => <th scope="col" key={i} aria-current={!single && i === chosen || undefined}><button type="button" className="fp-key" onClick={() => setPicked(i)}>{single ? `${stamp(column.start_ms, doc.served_ms)} – ${stamp(column.end_ms, column.start_ms)}` : nameOf(column, doc.served_ms)}</button></th>)}<th /></tr></tfoot></table></div>
     {facts.length > 0 && <dl className="in-facts">{facts.map(([name, value, part]) => <div key={name}><dt>{name}</dt><dd data-part={part}>{value}</dd></div>)}</dl>}
-    <Gaps venues={[...new Set(columns.flatMap(column => column.gaps))]} what="Profil" /></>;
+    <Gaps venues={[...new Set(columns.flatMap(column => column.gaps))]} what="Profil" unit={kind === "tpo" ? "temps" : "montants"} /></>;
 };
 
 const Profile: React.FC<{ scope: Scope; tpo: boolean; price: number | null }> = ({ scope, tpo, price }) => {

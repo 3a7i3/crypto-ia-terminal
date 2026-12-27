@@ -179,7 +179,7 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
       ...(look.totals ? [["Delta", (bar: FootBar) => total(bar.delta, true), (bar: FootBar) => bar.delta], ["Volume", (bar: FootBar) => total(bar.buy === null || bar.sell === null ? null : bar.buy + bar.sell)]] as typeof amounts : []),
       ...(look.flow ? [["Max / min", (bar: FootBar) => bar.max === null || bar.min === null ? "—" : <><b data-way="up">{total(bar.max)}</b>/<b data-way="down">{total(bar.min)}</b></>], ["CVD", (bar: FootBar) => total(bar.cvd, true), (bar: FootBar) => bar.cvd]] as typeof amounts : [])];
     if (!amounts.length && !look.pane) return null;
-    const max = (pick: (bar: FootBar) => (number | null)[]) => Math.max(1, ...bars.slice(first, first + columns).flatMap(pick).map(value => Math.abs(value ?? 0)));
+    const max = (pick: (bar: FootBar) => (number | null)[]) => Math.max(0, ...bars.slice(first, first + columns).flatMap(pick).map(value => Math.abs(value ?? 0)));
     const most = max(bar => pane === "positions" ? [bar.oi_delta] : pane === "cvd" ? [bar.delta] : [bar.long_liq, bar.short_liq]), widest = max(bar => pane === "cvd" ? [bar.cvd] : [bar.net_longs, bar.net_shorts]);
     // Résumé du profil et du carnet, sous leur colonne.
     const nodes: React.ReactNode[] = [<b data-way={way(doc.profile_delta)}>{total(doc.profile_delta, true)}</b>, `HVN ${doc.nodes.high.length}`, `LVN ${doc.nodes.low.length}`];
@@ -190,8 +190,8 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
       {look.pane && <><tr className="fp-tabs"><td colSpan={bars.length + 1 + Number(look.profile > 0) + Number(look.book > 0)}><div style={{ width: look.width - look.trades }} role="group" aria-label="Petit graphique">
         {PANES.map(([name, label]) => <button type="button" className="fp-key" key={name} aria-pressed={pane === name} onClick={() => onPane(name)}>{label}</button>)}
         {look.cumulative && <span>{LEGEND[pane].map(([way, label]) => <small key={way}><i data-way={way} />{label}</small>)}</span>}</div></td></tr>
-        <tr className="fp-tall"><th scope="row">{pane === "positions" && short ? "dès 5 min" : <><small>+{tight(most)}</small><small>{"\u2212"}{tight(most)}</small></>}</th>{look.profile > 0 && <td className="fp-prof" />}
-          {bars.map((bar, i) => <PaneCell key={bar.at} bars={bars} i={i} pane={pane} most={most} widest={widest} onPick={() => onPanel(bar)} />)}{look.book > 0 && <td className="fp-book" />}</tr></>}</tfoot>;
+        <tr className="fp-tall"><th scope="row">{pane === "positions" && short ? "dès 5 min" : most > 0 && <><small>+{tight(most)}</small><small>{"\u2212"}{tight(most)}</small></>}</th>{look.profile > 0 && <td className="fp-prof" />}
+          {bars.map((bar, i) => <PaneCell key={bar.at} bars={bars} i={i} pane={pane} most={most || 1} widest={widest || 1} onPick={() => onPanel(bar)} />)}{look.book > 0 && <td className="fp-book" />}</tr></>}</tfoot>;
   }, [doc, orders, look, millions, pane, short, first]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rows.length) return <p className="mk-state">Aucune transaction lue sur cette période.</p>;

@@ -387,7 +387,7 @@
 .mk-frame .in-profile td[data-open]::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--mk-down); }
 .mk-frame .in-profile td b { position: absolute; right: 6px; top: 50%; translate: 0 -50%; padding: 0 4px; border-radius: 3px; background: var(--mk-card); color: var(--mk-accent); font-size: 12px; line-height: 15px; }
 .mk-frame .in-profile td b[data-part="poc"] { color: var(--mk-down); }
-.mk-frame .in-profile tfoot button { width: 100%; min-height: 34px; overflow: hidden; text-overflow: ellipsis; text-align: left; padding-left: 5px; font-size: 12px; color: var(--mk-soft); }
+.mk-frame .in-profile tfoot button { width: 100%; min-height: 34px; white-space: normal; line-height: 1.25; vertical-align: top; text-align: left; padding: 4px 2px 4px 5px; font-size: 12px; color: var(--mk-soft); }
 .mk-frame .in-profile tfoot [aria-current] button { color: var(--mk-accent); font-weight: 700; }
 .mk-frame .in-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 10px 6px 4px; }
 .mk-frame .in-facts div { display: block; padding: 0; border: 0; }
