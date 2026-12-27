@@ -11,7 +11,7 @@ Ce dépôt est **public**. Aucune clé, token ou credential ne doit jamais y êt
 2. **Hook `gitleaks`** dans `.pre-commit-config.yaml` : **refuse** tout commit
    contenant un motif de clé/token. Contrairement à `bandit` (qui tourne en
    `--exit-zero` et ne bloque pas), gitleaks fait échouer le commit.
-3. **Contrôle GitHub** `.github/workflows/secrets.yml` : le même outil lit chaque
+3. **Contrôle GitHub** `.github/workflows/gitleaks.yml` : le même outil lit chaque
    commit d'une demande de fusion, même si le hook local n'est pas installé.
 
 ## Clés d'exchanges

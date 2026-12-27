@@ -1,0 +1,33 @@
+name: Secrets
+
+# Dépôt public : une clé poussée ici est perdue. Refuse toute demande de fusion dont un commit contient une clé.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: "AUCUNE CLE DANS LE CODE"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Chercher une clé dans chaque commit ajouté
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  gitleaks.tgz" | sha256sum --check
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks git "$GITHUB_WORKSPACE" --log-opts="$BASE..HEAD" --redact --verbose --no-banner
