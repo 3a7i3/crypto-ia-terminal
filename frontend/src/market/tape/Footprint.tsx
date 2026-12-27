@@ -182,6 +182,8 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
       ...(look.totals ? [["Delta", (bar: FootBar) => total(bar.delta, true), (bar: FootBar) => bar.delta], ["Volume", (bar: FootBar) => total(bar.buy === null || bar.sell === null ? null : bar.buy + bar.sell)]] as typeof amounts : []),
       ...(look.flow ? [["Max / min", (bar: FootBar) => bar.max === null || bar.min === null ? "—" : <><b data-way="up">{total(bar.max)}</b>/<b data-way="down">{total(bar.min)}</b></>], ["CVD", (bar: FootBar) => total(bar.cvd, true), (bar: FootBar) => bar.cvd]] as typeof amounts : [])];
     if (!amounts.length && !look.pane) return null;
+    // « Max / min » porte deux montants : sa police se réduit pour qu’ils tiennent dans la colonne.
+    const pair = Math.max(1, ...bars.map(bar => `${total(bar.max)}/${total(bar.min)}`.length)), fit = (name: string) => name === "Max / min" ? { fontSize: `min(calc(var(--line) * .5), ${(cell - 4) / pair / 0.62}px)` } : undefined;
     const max = (pick: (bar: FootBar) => (number | null)[]) => Math.max(0, ...bars.slice(first, first + columns).flatMap(pick).map(value => Math.abs(value ?? 0)));
     const most = max(bar => pane === "positions" ? [bar.oi_delta] : pane === "cvd" ? [bar.delta] : [bar.long_liq, bar.short_liq]), widest = max(bar => pane === "cvd" ? [bar.cvd] : [bar.net_longs, bar.net_shorts]);
     // Résumé du profil et du carnet, sous leur colonne.
@@ -189,7 +191,7 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     const balance = orders?.balance, gap = orders?.spread, buying = balance ? Math.round(balance.buy_pct) : null, note = balance ? `Ordres jusqu’à ${num(balance.pct, 2)} % du prix` : undefined;
     const share: React.ReactNode[] = [buying === null ? "—" : <b data-way="up" title={note}>{look.cumulative && "Achats "}{buying} %</b>, buying === null ? "—" : <b data-way="down" title={note}>{look.cumulative && "Ventes "}{100 - buying} %</b>], spread = gap ? <span title={`Écart ${VENUE_LABEL[gap.venue]}`}>{look.cumulative && "Écart "}{num(gap.bps, gap.bps < 0.095 ? 2 : gap.bps < 9.95 ? 1 : 0)} pb</span> : "—";
     const books = amounts.length > 2 ? [...share, spread] : [share[0], spread];
-    return <tfoot>{amounts.map(([name, show, tone], k) => <tr key={name}><th scope="row">{name}</th>{look.profile > 0 && <td className="fp-prof">{nodes[k]}</td>}{bars.map(bar => <td key={bar.at} data-way={tone && way(tone(bar))}>{show(bar)}</td>)}{look.book > 0 && <td className="fp-book">{books[k]}</td>}</tr>)}
+    return <tfoot>{amounts.map(([name, show, tone], k) => <tr key={name}><th scope="row">{name}</th>{look.profile > 0 && <td className="fp-prof">{nodes[k]}</td>}{bars.map(bar => <td key={bar.at} style={fit(name)} data-way={tone && way(tone(bar))}>{show(bar)}</td>)}{look.book > 0 && <td className="fp-book">{books[k]}</td>}</tr>)}
       {look.pane && <><tr className="fp-tabs"><td colSpan={bars.length + 1 + Number(look.profile > 0) + Number(look.book > 0)}><div style={{ width: look.width - look.trades }} role="group" aria-label="Petit graphique">
         {PANES.map(([name, label]) => <button type="button" className="fp-key" key={name} aria-pressed={pane === name} onClick={() => onPane(name)}>{label}</button>)}
         {look.cumulative && <span>{LEGEND[pane].map(([way, label]) => <small key={way}><i data-way={way} />{label}</small>)}</span>}</div></td></tr>

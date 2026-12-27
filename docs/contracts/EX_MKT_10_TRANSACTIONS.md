@@ -76,6 +76,8 @@ remplissent à partir de là.
 - **Résultat d'une adresse** : celui que publie Hyperliquid, contrats perpétuels, relu toutes les six heures.
 - **Variation des positions ouvertes** : calculée en quantité de crypto, pour qu'un mouvement de prix ne soit pas pris
   pour une ouverture.
+- **Relevé isolé aberrant** : une quantité ouverte à plus de 10 % de ses deux voisines, elles-mêmes à moins de 2 % l'une
+  de l'autre, est inconnue à cet instant (vu chez HTX). Le fichier garde la valeur publiée ; un vrai mouvement reste.
 
 Mesuré le 2026-12-25 sur BTC, SOL et XRP : pour chaque minute lue en entier, la somme des transactions gardées égale le
 volume de la bougie publiée par l'exchange, sur les six (écart maximal 0,01 %, HTX sur un petit volume).
