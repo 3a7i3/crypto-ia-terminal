@@ -97,6 +97,10 @@ les vues s'arrêtent à sa dernière écriture.
 | Repère proche | niveau désigné par le plus de lectures ; s'y ajoutent les murs présents depuis 5 min et le plus gros niveau de liquidation des adresses lues, à moins de 2 % |
 | Zone de valeur | 70 % du volume, étendue depuis le prix le plus échangé |
 | Carte de liquidations | **estimation** : chaque bougie ouvre des positions à son prix moyen, à parts fixes de levier (×10 30 %, ×25 35 %, ×50 20 %, ×100 15 %), avec 0,4 % de marge de maintien |
+| Lecture des dérivés (`reading`) | sens du prix et des positions sur la période affichée ; 0 (« calme ») sous la moitié de la variation habituelle |
+| Habituel (`usual_pct`) | médiane, sans le signe, des variations sur la même durée dans tout l'historique gardé ; absent sous 24 h ou trois périodes d'historique, le seuil est alors de 0,1 % |
+| Ouvert ou fermé (`oi_flow`) | variation de quantité pendant la bougie, au prix de sa fin |
+| Coût (`funding.level`) | comparé au taux de base de 0,03 % par jour : moins du tiers, jusqu'à 1,5 fois, moins de 3 fois, au-delà |
 
 Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.
 

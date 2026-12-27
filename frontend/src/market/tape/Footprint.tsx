@@ -9,7 +9,7 @@ import { OrderBook } from "./Orders";
 import { ProfilePanel } from "./Profile";
 import { Icon } from "../icons";
 import { DomTape } from "./Dom";
-import { Amount, Block, Gaps, names, num, px, Ready, ScopeBar, Segments, stamp, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
+import { Amount, Block, Chips, Gaps, names, num, px, Ready, ScopeBar, Segments, stamp, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
 
 /** Ce que chaque case montre ; au moins un des trois. */
 const CONTENTS = [["bidAsk", "Bid × Ask"], ["delta", "Delta"], ["clusters", "Clusters"]] as const;
@@ -211,9 +211,6 @@ const Signals: React.FC<{ doc: FootDoc }> = ({ doc }) => {
     <Block title="Pour un futur agent" note="Transactions, volume relatif, et delta comme contexte, avec les manques. Il observe, il ne décide pas.">
       <button type="button" className="mk-cta" onClick={() => void copy()}>{copied}</button><details><summary>Voir le format</summary><pre>{json}</pre></details></Block></>;
 };
-
-const Chips: React.FC<{ title: string; items: readonly (readonly [string, string, ...string[]])[]; on: Record<string, boolean>; toggle: (key: string) => void }> = ({ title, items, on, toggle }) =>
-  <div role="group" aria-label={title}><p className="mk-note">{title}</p><div className="mk-chips">{items.map(([key, name]) => <button type="button" className="mk-chip" key={key} aria-pressed={on[key]} onClick={() => toggle(key)}>{name}</button>)}</div></div>;
 
 const LEGEND: Record<Content, string> = { bidAsk: "ventes à gauche, achats à droite", delta: "delta en couleur", clusters: "volume total en gris" };
 const Main: React.FC<{ doc: FootDoc; scope: Scope; tools: Record<Tool, boolean>; shown: Shown }> = ({ doc, scope, tools, shown }) => {

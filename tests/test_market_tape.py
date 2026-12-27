@@ -430,6 +430,26 @@ def test_derivatives(served):
     assert doc["funding"]["per_day_pct"] == pytest.approx(0.03)
     assert len(doc["map"]["columns"]) == len(doc["bars"]) and len(doc["map"]["longs"]) == reader.MAP_ROWS
     served("derivatives", 400, leverage="33")
+    flows = [bar["oi_flow"] for bar in doc["bars"] if bar["oi_flow"] is not None]
+    assert flows and sum(flows) == pytest.approx(doc["oi"]["window_pct"] / 100 * 6e6, rel=0.05)  # la somme des bougies fait la période
+    assert doc["reading"]["oi"] in (0, 1) and doc["usual_pct"]["oi"] > 0
+    assert doc["funding"]["level"] == "usual"
+
+
+def test_reading_is_calm_below_half_of_the_usual_move():
+    five, day = 5 * MIN, 24 * 60 * MIN
+    rows = [[n * five, {"OKX": [100.0 * (1 + 0.01 * (n % 2)), 1000.0 * (1 + 0.01 * (n % 2)) * (1 + 0.02 * (n % 2)), 0]}] for n in range(1, 400)]
+    usual = reader._usual({"samples": rows}, ["OKX"], five)
+    assert usual["price"] == pytest.approx(1, abs=0.02) and usual["oi"] == pytest.approx(2, abs=0.05)
+    assert reader._reading(0.4, -1.1, usual) == {"price": 0, "oi": -1}
+    assert reader._reading(0.6, 0.9, usual) == {"price": 1, "oi": 0}
+    assert reader._usual({"samples": rows}, ["OKX"], day) == {"oi": None, "price": None}  # trop court : rien d'habituel n'est inventé
+    assert reader._usual({"samples": []}, ["OKX"], five) == {"oi": None, "price": None}
+    assert reader._reading(None, 1.0, usual) is None and reader._reading(0.2, 0.05, {"oi": None, "price": None}) == {"price": 1, "oi": 0}
+
+
+def test_funding_level_compares_with_the_base_rate():
+    assert [reader._funding_level(v) for v in (None, 0.0, -0.005, 0.03, -0.045, 0.06, -0.09)] == [None, "tiny", "tiny", "usual", "usual", "raised", "high"]
 
 
 def test_a_price_move_alone_does_not_open_positions():

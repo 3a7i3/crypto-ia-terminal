@@ -484,3 +484,22 @@
 .mk-frame .mk-dom-facts dt { font-size: 14px; color: var(--mk-soft); }
 .mk-frame .mk-dom-facts dd { text-align: left; margin: 0; font-size: 17px; font-weight: 650; }
 .mk-frame .mk-dom-facts small { display: block; font-size: 13px; font-weight: 400; }
+/* Dérivés */
+.mk-deriv-now { padding: 6px 8px 10px; }
+.mk-frame .mk-deriv-now h3 { margin: 2px 0 4px; font-size: 20px; line-height: 1.3; font-weight: 700; }
+.mk-frame .mk-deriv-now > p { font-size: 15.5px; line-height: 1.45; }
+.mk-frame .mk-deriv-now small { color: var(--mk-soft); font-size: 13px; }
+.mk-deriv-ways { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; padding: 0; list-style: none; font-size: 14.5px; }
+.mk-deriv-ways li { padding: 5px 10px; border-radius: 8px; background: var(--mk-soft-bg); }
+.mk-deriv-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 0 20px; padding: 0 8px; }
+.mk-deriv-row { padding: 10px 0 12px; border-top: 1px solid var(--mk-line); }
+.mk-frame .mk-block .mk-deriv-row h4 { margin: 0 0 2px; font-size: 14px; font-weight: 500; color: var(--mk-soft); }
+.mk-deriv-row > b { font-size: 17px; font-weight: 680; }
+.mk-frame .mk-deriv-row .mk-note { margin-top: 5px; font-size: 14px; line-height: 1.45; }
+.mk-deriv-gauge { position: relative; display: flex; justify-content: space-between; margin-top: 8px; padding-top: 14px; font-size: 12.5px; color: var(--mk-soft); }
+.mk-deriv-gauge::before { content: ""; position: absolute; inset: 0 0 auto; height: 10px; border-radius: 5px; background: linear-gradient(var(--mk-soft), var(--mk-soft)) center / 2px 100% no-repeat, var(--mk-soft-bg); }
+.mk-deriv-gauge i { position: absolute; top: 0; left: 50%; height: 10px; border-radius: 0 5px 5px 0; background: var(--mk-accent); }
+.mk-deriv-gauge i[data-side="short"] { left: auto; right: 50%; border-radius: 5px 0 0 5px; }
+.mk-deriv-split { height: 10px; margin-top: 8px; overflow: hidden; border-radius: 5px; background: var(--mk-up); }
+.mk-deriv-split i { display: block; height: 100%; background: var(--mk-down); }
+.mk-deriv-lesson { display: grid; gap: 9px; margin: 8px 0 6px; padding-left: 20px; font-size: 15px; line-height: 1.5; }
