@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -25,6 +26,7 @@ from observability.operator_api.bounded_file import read_regular_file
 from observability.scanner_radar.contract import SYMBOL
 
 STATE_ENV, LIVE_ENV = "OPERATOR_MARKET_TAPE_DIR", "OPERATOR_MARKET_TAPE_LIVE_DIR"
+COIN = re.compile(r"(xyz:)?[A-Za-z0-9]{1,16}")
 MAX_BYTES = 8_000_000
 SETTLE_MS = 20_000  # délai laissé aux exchanges et au collecteur avant de tenir une minute pour close
 LATE_AFTER_MS = 60_000
@@ -880,6 +882,40 @@ def traders(ask: Request) -> dict:
     }  # fmt: skip
 
 
+def _wallet_chart(ask: Request, coin: str) -> dict | None:
+    """Bougies d'une heure d'Hyperliquid, l'exchange de ces positions ; ``None`` : pas encore lues."""
+    try:
+        doc = _json(ask.disk / "bougies" / f"{coin.replace(':', '_')}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None
+        raise
+    if doc.get("schema") != wallets.CHART_SCHEMA or doc.get("coin") != coin:
+        raise TapeUnavailable("TAPE_INVALID")
+    return {"coin": coin, "at": doc["at"], "step_ms": HOUR_MS, "bars": doc["rows"]}
+
+
+def signals_history(ask: Request) -> dict:
+    """Historique des constats d'une crypto, une ligne par cinq minutes (``days`` : 1 à 7). Un trou reste un trou."""
+    asset, count = ask.symbol.removesuffix("_USDT"), int(ask.number("days", 1, 1, 7))
+    today, rows = ask.now // DAY_MS * DAY_MS, []
+    for day in range(today - count * DAY_MS, today + DAY_MS, DAY_MS):
+        try:
+            lines = (ask.disk / "adresses" / f"signaux-{day}.jsonl").read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise TapeUnavailable("TAPE_UNREADABLE") from None
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:  # dernière ligne en cours d'écriture
+                continue
+            if row["asset"] == asset and row["at"] > ask.now - count * DAY_MS:
+                rows.append(row)
+    return {"symbol": ask.symbol, "rows": rows}
+
+
 def portfolio(ask: Request) -> dict:
     """Un portefeuille public lu par le collecteur, sur toutes ses cryptos."""
     doc, address = _traders(ask), ask.params.get("address", "").lower()
@@ -896,6 +932,10 @@ def portfolio(ask: Request) -> dict:
             raise
         details = {"accounts": {}}
     found = wallets.portfolio(doc, address, details["accounts"].get(address, {}), ask.now)
+    if coin := ask.params.get("coin"):
+        if COIN.fullmatch(coin) is None:
+            raise _bad()
+        found["chart"] = _wallet_chart(ask, coin)
     return {"symbol": ask.symbol, **found, "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS}
 
 
@@ -913,13 +953,13 @@ def signals(ask: Request) -> dict:
 
 
 # Changent plusieurs fois par minute : pas de cache.
-LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders, "portfolio": portfolio, "signals": signals}
+LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders, "portfolio": portfolio, "signals": signals, "signals-history": signals_history}
 VIEWS = {
     **LIVE_VIEWS, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
     "derivatives": derivatives, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days",
-          "step", "strength", "side", "event", "who", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip
+          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 

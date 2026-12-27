@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { baseOf } from "../format";
-import { useTape, type TapeState } from "./client";
-import { TAPE_ASSETS, type Fill, type HistoryDoc, type PortfolioDoc, type PortfolioPosition, type TraderAlert, type TraderEvent, type TraderRow, type WaitingCoin } from "./contract";
-import { EntryChart } from "./EntryChart";
+import { useSteady, useTape } from "./client";
+import type { Fill, PortfolioDoc, PortfolioPosition, TraderAlert, TraderEvent, TraderRow, WaitingCoin } from "./contract";
+import { LevelChart } from "./LevelChart";
 import { away, Badge, closeness, RiskGauge, SignalBadge, signalOf } from "./Signals";
 import { Amount, Block, NBSP, num, px, Ready, stamp, Table, usd, useSetting } from "./ui";
 
@@ -89,19 +89,23 @@ function Few<T>({ rows, first, label, children }: { rows: T[]; first: number; la
   return <><ul className="mk-lines mk-lines-full" aria-label={label}>{(all ? rows : rows.slice(0, first)).map(children)}</ul>
     {rows.length > first && <button type="button" className="mk-link" onClick={() => setAll(!all)}>{all ? `Voir les ${first} plus grosses` : `Voir les ${rows.length}`}</button>}</>;
 }
-const pairOf = (coin: string) => `${coin}_USDT`;
-export const Portfolio: React.FC<{ address: string; symbol: string; followed: Followed; open: (address: string | null) => void; pick: (symbol: string) => void; past: TapeState<HistoryDoc> }> = ({ address, symbol, followed, open, pick, past }) => {
-  const state = useTape("portfolio", { symbol, address }), placed = useRef(false), positions = state.kind === "ready" ? state.doc.positions : null;
-  // À l’ouverture, le graphique va sur sa plus grosse position dont les bougies sont lues.
-  useEffect(() => { if (!positions || placed.current) return; placed.current = true; const best = positions.find(row => TAPE_ASSETS.includes(pairOf(row.coin)));
-    if (best && !positions.some(row => pairOf(row.coin) === symbol)) pick(pairOf(best.coin)); }, [positions, symbol, pick]);
-  return <Ready state={state}>{doc => { const coin = baseOf(symbol), row = doc.positions.find(item => item.coin === coin) ?? null, waitingOf = (name: string) => doc.waiting?.coins.find(item => item.coin === name), others = doc.waiting?.coins.filter(item => !doc.positions.some(held => held.coin === item.coin)) ?? [];
+const nameOfCoin = (coin: string) => coin.split(":").pop()!;
+export const Portfolio: React.FC<{ address: string; symbol: string; followed: Followed; open: (address: string | null) => void }> = ({ address, symbol, followed, open }) => {
+  // Sans choix, le graphique montre la crypto d’où l’on vient si ce compte en a, sinon sa plus grosse position.
+  const [picked, pick] = useState<string | null>(null), asset = baseOf(symbol), [coin, setCoin] = useState(asset), top = useRef<HTMLDivElement>(null);
+  const state = useSteady(useTape("portfolio", { symbol, address, coin }), address), doc = state.kind === "ready" ? state.doc : null;
+  const every = doc ? [...doc.positions, ...(doc.third ?? [])] : [], row = every.find(item => item.coin === picked) ?? every.find(item => item.coin === asset) ?? every[0] ?? null, wanted = row?.coin;
+  useEffect(() => { if (wanted) setCoin(wanted); }, [wanted]);
+  const show = (next: string) => { pick(next); top.current?.scrollIntoView?.({ block: "start", behavior: "smooth" }); };
+  const line = (item: PortfolioPosition) => <button type="button" className="mk-link" onClick={() => show(item.coin)}>{nameOfCoin(item.coin)}</button>;
+  return <Ready state={state}>{doc => { const waitingOf = (name: string) => doc.waiting?.coins.find(item => item.coin === name), others = doc.waiting?.coins.filter(item => !every.some(held => held.coin === item.coin)) ?? [];
     return <><Head {...{ doc, followed, open }} />
-      <Block title={`Où sa position ${coin} a été ouverte`}><EntryChart key={past.kind === "ready" ? `${symbol}|${past.doc.interval}` : symbol} past={past} row={row} fills={doc.fills} coin={coin} waiting={waitingOf(coin) ?? null} /></Block>
+      {row && <div ref={top} className="mk-anchor"><Block title={`${nameOfCoin(row.coin)} : ${row.side === "short" ? "short" : "long"} de ${usd(row.usd)}${NBSP}$`}>
+        {doc.chart && doc.chart.coin === row.coin && doc.chart.bars.length ? <LevelChart key={row.coin} chart={doc.chart} row={row} now={doc.served_ms} /> : <p className="mk-state">{coin !== row.coin || doc.chart && doc.chart.coin !== row.coin ? "Lecture…" : "Les bougies de cet actif ne sont pas encore lues."}</p>}</Block></div>}
       <Block title={`Ses ${plural(doc.positions.length, "position")} : taille, mouvement, liquidation`}>{!doc.positions.length && <p className="mk-state">Aucune position ouverte.</p>}
-        <Few rows={doc.positions} first={20} label="Positions">{item => <PositionLine key={item.coin} label={`Position ${item.coin}`} row={item} now={doc.served_ms} current={item.coin === coin} waiting={waitingOf(item.coin)} name={TAPE_ASSETS.includes(pairOf(item.coin)) ? <button type="button" className="mk-link" onClick={() => pick(pairOf(item.coin))}>{item.coin}</button> : <b>{item.coin}</b>} />}</Few>
-        <p className="mk-note">{doc.waiting ? `${plural(doc.waiting.count, "ordre")} en attente, lus à ${stamp(doc.waiting.at, doc.served_ms)} UTC.` : "Ses ordres en attente ne sont pas encore lus."}</p>
-        {others.length > 0 && <><h4>Ordres sans position ouverte</h4><Few rows={others} first={5} label="Ordres sans position">{item => <li key={item.coin}><b>{item.coin}</b><Waiting row={item} /></li>}</Few></>}
-        {doc.third && doc.third.length > 0 && <><h4>Actions et matières premières, marché XYZ</h4><Few rows={doc.third} first={8} label="Positions XYZ">{item => <PositionLine key={item.coin} label={`Position XYZ ${item.coin}`} row={item} brief name={<b>{item.coin}</b>} />}</Few></>}</Block>
+        <Few rows={doc.positions} first={20} label="Positions">{item => <PositionLine key={item.coin} label={`Position ${item.coin}`} row={item} now={doc.served_ms} current={item === row} waiting={waitingOf(item.coin)} name={line(item)} />}</Few>
+        <p className="mk-note">Touche le nom d’un actif pour voir son graphique. {doc.waiting ? `${plural(doc.waiting.count, "ordre")} en attente, lus à ${stamp(doc.waiting.at, doc.served_ms)} UTC.` : "Ses ordres en attente ne sont pas encore lus."}</p>
+        {others.length > 0 && <><h4>Ordres sans position ouverte</h4><Few rows={others} first={5} label="Ordres sans position">{item => <li key={item.coin}><b>{nameOfCoin(item.coin)}</b><Waiting row={item} /></li>}</Few></>}
+        {doc.third && doc.third.length > 0 && <><h4>Actions et matières premières, marché XYZ</h4><Few rows={doc.third} first={8} label="Positions XYZ">{item => <PositionLine key={item.coin} label={`Position XYZ ${nameOfCoin(item.coin)}`} row={item} brief current={item === row} waiting={waitingOf(item.coin)} name={line(item)} />}</Few></>}</Block>
       <Executions rows={doc.fills} now={doc.served_ms} /></>; }}</Ready>;
 };

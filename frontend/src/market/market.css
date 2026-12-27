@@ -509,7 +509,6 @@
 .mk-deriv-split { height: 10px; margin-top: 8px; overflow: hidden; border-radius: 5px; background: var(--mk-up); }
 .mk-deriv-split i { display: block; height: 100%; background: var(--mk-down); }
 .mk-deriv-lesson { display: grid; gap: 9px; margin: 8px 0 6px; padding-left: 20px; font-size: 15px; line-height: 1.5; }
-.mk-frame .mk-trader-read { min-height: 76px; }
 .mk-wallets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; margin-top: 8px; }
 .mk-wallet { padding: 10px 12px 12px; border: 1px solid var(--mk-line); border-radius: 14px; }
 .mk-wallet header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -571,3 +570,5 @@
 }
 .mk-wallet-head { display: flex; align-items: center; gap: 8px; }
 .mk-frame .mk-wallet-head input { min-width: 0; flex: 0 1 220px; height: 44px; padding: 0 10px; border: 1px solid var(--mk-line); border-radius: 10px; background: var(--mk-card); color: var(--mk-text); font-size: 16px; }
+.mk-level { font-size: 12.5px; font-weight: 700; paint-order: stroke; stroke: var(--mk-card); stroke-width: 3px; stroke-linejoin: round; }
+.mk-anchor { scroll-margin-top: 70px; }

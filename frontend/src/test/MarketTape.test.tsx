@@ -353,39 +353,43 @@ describe("Traders", () => {
     realized: { day: 3_150, week: null, month: null, covered: 3_150, from_ms: Date.now() - 86_400_000, at: Date.now(), bars: [[Date.now() - 86_400_000, 0], [Date.now(), 3_150]] } });
   const lines = (name: string) => within(screen.getByRole("list", { name })).getAllByRole("listitem");
   const later = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
-  it("tient en trois blocs, sans bouton d'affichage : graphique, liste, favoris", async () => {
+  it("tient en deux blocs, sans graphique ni bouton d'affichage : liste avec signaux, favoris", async () => {
     await open(at);
-    expect([...document.querySelectorAll('[data-testid="traders"] > .mk-block > h3')].map(node => node.textContent)).toEqual(["Ce que font les gros portefeuilles sur LINK", "Portefeuilles sur LINK", "Mes favoris"]);
+    expect([...document.querySelectorAll('[data-testid="traders"] > .mk-block > h3')].map(node => node.textContent)).toEqual(["Portefeuilles sur LINK", "Mes favoris"]);
     expect(screen.queryByRole("button", { name: /^Affichage/ })).toBeNull(); expect(document.querySelector('[data-testid="traders"] details')).toBeNull();
-    expect(screen.getByRole("img", { name: "Prix, achats et ventes des adresses lues" })).toBeInTheDocument();
+    expect(document.querySelector('[data-testid="traders"] .mk-chart')).toBeNull(); expect(screen.getByRole("group", { name: "Signaux" })).toBeInTheDocument();
     expect(lines("Liste des portefeuilles")).toHaveLength(Math.min(10, docs.traders.rows.length)); clean();
   });
-  it("ouvre la fiche d'un portefeuille : risque, entrées, positions réunies, exécutions", async () => {
+  it("ouvre la fiche d'un portefeuille : risque, niveaux de chaque actif, positions réunies, exécutions", async () => {
     docs.portfolio = wallet(); docs.traders.rows[0].address = address;
-    Object.assign(docs.portfolio.positions[0], { coin: "LINK", entry: docs.traders.price, openings: { rows: [[Date.now() - 90_000, docs.traders.price, 4e5]], complete: false } });
+    Object.assign(docs.portfolio.positions[0], { coin: "LINK", entry: docs.traders.price, liquidation: docs.traders.price * 1.01, exits: [["tp", docs.traders.price * 0.99, null], ["sl", docs.traders.price * 5, 4e5]] });
     docs.portfolio.waiting = { at: Date.now() - 60_000, count: 3, coins: [{ coin: "LINK", count: 2, buy: 5e4, sell: 0, stops: 1, rows: [["stop", false, docs.traders.price, null, true], ["limit", true, docs.traders.price, 5e4, false]] }, { coin: "SOL", count: 1, buy: 0, sell: 2e4, stops: 0, rows: [["limit", false, 200, 2e4, false]] }] };
-    docs.portfolio.third = [{ ...docs.portfolio.positions[1], coin: "GOLD" }];
-    const { bars, step_ms, interval, served_ms } = docs.traders;
-    docs.history = { schema: "market-tape-history/1", symbol: "LINK_USDT", source: "ALL", interval, step_ms, late: false, served_ms, price_venue: "OKX", past_sources: ["OKX"], bars: bars.map((bar: { at: number; o: number; h: number; l: number; c: number }) => [bar.at, bar.o, bar.h, bar.l, bar.c, 0, 0, 0, 0, false]) };
+    docs.portfolio.third = [{ ...docs.portfolio.positions[1], coin: "xyz:GOLD", exits: [] }];
+    const hour = 3_600_000, start = Math.floor(Date.now() / hour) * hour - 9 * hour, price = docs.traders.price;
+    docs.portfolio.chart = { coin: "LINK", at: Date.now() - 60_000, step_ms: hour, bars: Array.from({ length: 9 }, (_, i) => [start + i * hour, price, price * 1.005, price * 0.995, price]) };
     await open(at);
     fireEvent.click(within(lines("Liste des portefeuilles")[0]).getByRole("button", { name: /^0x/ })); await later();
     expect(last("portfolio").get("address")).toBe(address);
     const head = screen.getByRole("region", { name: "Portefeuille" });
     for (const value of ["Biais Short", /Marge consommée60 %/, /Marge libre42,9 k \$/, /Levier réel×4,2/, /Réalisé 30 jours—/, "santé du compte à 1,68"]) expect(head).toHaveTextContent(value);
-    const chart = screen.getByRole("region", { name: "Où sa position LINK a été ouverte" });
-    expect(within(chart).getByRole("img", { name: /prix d’ouverture/ })).toBeInTheDocument(); expect(within(chart).getAllByTestId("ouverture")).toHaveLength(1); expect(chart).toHaveTextContent("les plus anciennes manquent");
+    const chart = screen.getByRole("region", { name: /^LINK : short de/ });
+    expect(last("portfolio").get("coin")).toBe("LINK"); expect(within(chart).getByTestId("zone-liquidation")).toBeInTheDocument();
+    expect(within(chart).getAllByTestId("niveau").map(node => node.textContent!.split(" ")[0]).sort()).toEqual(["Entrée", "Liquidation", "SL", "TP"]); expect(chart).toHaveTextContent(/SL [^A-Z]*↑/);
     const [first, second] = lines("Positions");
-    expect(first).toHaveTextContent(/LINK.*Short.*900 k \$.*Entrée.*Liquidation 50 900.*à 2,8 %/); expect(first).toHaveAttribute("aria-current"); expect(second).toHaveTextContent(/kPEPE.*Long.*aucune/);
-    expect(first).toHaveTextContent(/En attente : achats 50 k \$ Stop à/); expect(within(chart).getAllByTestId("ordre")).toHaveLength(2);
+    expect(first).toHaveTextContent(/LINK.*Short.*900 k \$.*Entrée.*Liquidation.*à 2,8 %/); expect(first).toHaveAttribute("aria-current"); expect(second).toHaveTextContent(/kPEPE.*Long.*aucune/);
+    expect(first).toHaveTextContent(/En attente : achats 50 k \$ Stop à/);
     expect(text()).toContain("3 ordres en attente, lus à"); expect(text()).toContain("Ordres sans position ouverteSOL"); expect(screen.getByRole("listitem", { name: "Position XYZ GOLD" })).toBeInTheDocument();
     expect(screen.getAllByRole("table")).toHaveLength(1); clean();
+    docs.portfolio.chart = { ...docs.portfolio.chart, coin: "xyz:GOLD" };
+    fireEvent.click(screen.getByRole("button", { name: "GOLD" })); await later();
+    expect(last("portfolio").get("coin")).toBe("xyz:GOLD"); expect(screen.getByRole("region", { name: /^GOLD : long de/ })).toHaveTextContent("Aucun TP ni SL posé"); clean();
     fireEvent.click(screen.getByRole("button", { name: "‹ Traders" })); await later();
     expect(screen.getByRole("list", { name: "Liste des portefeuilles" })).toBeInTheDocument();
   });
   it("ouvre le graphique sur la plus grosse position quand la crypto choisie n'y est pas", async () => {
     docs.portfolio = wallet();
     await open(`${at}&portefeuille=${address}`); await later();
-    expect(last("portfolio").get("symbol")).toBe("BTC_USDT");
+    expect(last("portfolio").get("coin")).toBe("BTC");
   });
   it("suit un portefeuille sur toutes ses cryptos, avec un nom gardé dans ce navigateur", async () => {
     docs.portfolio = wallet(); localStorage.setItem("cat.market.suivis", JSON.stringify([address])); localStorage.setItem("cat.market.suivis.noms", JSON.stringify({ [address]: "Baleine" }));
@@ -405,19 +409,14 @@ describe("Traders", () => {
     await open(at + "&vue=adresses");
     expect(screen.queryByRole("listitem", { name: first.address })).toBeNull(); expect(lines("Liste des portefeuilles")).toHaveLength(Math.min(10, rest.length)); clean();
   });
-  it("montre les signaux et les mouvements tels que le serveur les donne", async () => {
+  it("montre les signaux tels que le serveur les donne", async () => {
     docs.traders.signals = [{ key: "bias", state: "short", tone: null, value: 22, count: 9 }, { key: "flow", state: "buy", tone: null, value: 83, count: 4, hours: 1, net_usd: 4e5 }, { key: "winners", state: "unknown", tone: null, value: null, count: 0 }, { key: "exposure", state: "danger", tone: "red", value: 4, count: 2 }];
     docs.traders.near = { pct: 5, long: 1e6, short: 5e5, lean: 1 };
     docs.traders.flows = { since_ms: docs.traders.bars.at(-3).at, step_ms: 300_000, spans: { "1": null, "4": null, "24": null }, bars: [[docs.traders.bars.at(-1).at, 5e5, 1e5, 4, 3e5, 0]] };
     await open(at);
     const line = screen.getByRole("group", { name: "Signaux" });
     for (const value of ["Biais Short 78 %", "Achètent 400 k $ en 1 h", "Gagnantes : pas encore lues", "Liquidations : risque fort : 1,5 M $"]) expect(line).toHaveTextContent(value);
-    expect(screen.getAllByTestId("mouvement")).toHaveLength(1); expect(screen.getByTestId("bougie-traders")).toHaveTextContent(/Achats 500 k \$/); clean();
-  });
-  it("ne prend pas une absence de relevé pour une absence de mouvement", async () => {
-    docs.traders.flows = null;
-    await open(at);
-    expect(text()).toContain("relevé des mouvements pas encore commencé"); expect(screen.getByTestId("bougie-traders")).toHaveTextContent("pas encore relevés"); clean();
+    clean();
   });
   it("suit une adresse dans ce navigateur", async () => {
     docs.portfolio = wallet();

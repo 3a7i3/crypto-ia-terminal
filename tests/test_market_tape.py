@@ -986,7 +986,7 @@ def test_waiting_orders_and_third_market_are_read_apart():
 
     def post(body):
         asked.append(body)
-        return answer if body["type"] == "frontendOpenOrders" else account(3, coin="xyz:GOLD") if body.get("dex") else account(2)
+        return ([] if body.get("dex") else answer) if body["type"] == "frontendOpenOrders" else account(3, coin="xyz:GOLD") if body.get("dex") else account(2)
 
     book = traders.Traders(("BTC",), threading.Event(), post=post)
     book.info.ask = lambda weight, **body: post(body)
@@ -997,18 +997,49 @@ def test_waiting_orders_and_third_market_are_read_apart():
     assert list(book.accounts[ONE]["positions"]) == ["BTC"] and list(side["third"]) == ["xyz:GOLD"]  # jamais mêlés
     doc = {"accounts": {ONE: book.accounts[ONE]}, "marks": {"BTC": {"price": 100.0}}, "prices": {}}
     found = traders.portfolio(doc, ONE, {"side": side}, 3_000)
-    assert found["waiting"]["at"] == 2_000 and [row["coin"] for row in found["waiting"]["coins"]] == ["BTC", "SOL"] and found["third"][0]["coin"] == "GOLD"
+    assert found["waiting"]["at"] == 2_000 and [row["coin"] for row in found["waiting"]["coins"]] == ["BTC", "SOL"] and found["third"][0]["coin"] == "xyz:GOLD"
+    assert found["positions"][0]["exits"] == [["sl", 80, None]]  # l'achat en attente n'est pas une sortie
     assert traders.portfolio(doc, ONE, {}, 3_000)["waiting"] is None
 
 
-def test_openings_walk_back_to_the_start_of_the_position():
-    fill = lambda at, way, size, price, coin="BTC": [at, coin, way, size, price, 0.0, 1, False]  # noqa: E731
-    rows = [fill(9, "Open Long", 5, 130), fill(8, "Open Long", 2, 110), fill(7, "Open Short", 9, 50, "ETH"), fill(6, "Close Long", 1, 120), fill(5, "Open Long", 4, 100), fill(4, "Open Long", 7, 90)]
-    found = traders.openings({"rows": rows}, "BTC", "long", 5.0, 8)  # l'exécution de 9 est plus récente que la position lue
-    assert found == {"rows": [[8, 110, 220], [5, 100, 400]], "complete": True}
-    assert traders.openings({"rows": rows[:2]}, "BTC", "long", 5.0, 8) == {"rows": [[8, 110, 220]], "complete": False}
-    assert traders.openings({"rows": [fill(3, "Short > Long", 9, 10)]}, "BTC", "long", 4.0, 8) == {"rows": [[3, 10, 40]], "complete": True}
-    assert traders.openings(None, "BTC", "long", 5.0, 8) is None and traders.openings({"rows": rows}, "BTC", None, 0.0, 8) is None
+def test_exits_are_take_profit_and_stop_only():
+    rows = [["stop", False, 80, None, True], ["take", False, 130, 50, True], ["limit", False, 120, 60, True], ["limit", False, 110, 60, False], ["limit", True, 90, 60, True]]
+    assert traders.exits({"rows": rows}, "long") == [["sl", 80, None], ["tp", 130, 50], ["tp", 120, 60]]
+    assert traders.exits({"rows": rows}, "short") == [["tp", 90, 60]] and traders.exits({}, "long") == [] and traders.exits(None, "long") is None
+
+
+def test_charts_cover_every_held_coin_in_turn(served):
+    bar = {"t": 0, "o": "1", "h": "3", "l": "0.5", "c": "2"}
+    book = follow({"candleSnapshot": [bar]})
+    coin = lambda usd: {"quantity": 1.0, "usd": usd}  # noqa: E731
+    book.accounts[ONE] = {"positions": {"BTC": coin(5.0), "ETH": {"quantity": 0.0, "usd": 9.0}}, "side": {"third": {"xyz:GOLD": coin(8.0)}}}
+    for at in (CLOCK, CLOCK + 1, CLOCK + 2):  # le troisième tour attend un quart d'heure
+        book.read_chart(at)
+    tape = collect.Tape(served.state, served.live, assets=("BTC",))
+    tape.traders.charts = book.charts
+    assert [doc["coin"] for doc in book.charts] == ["xyz:GOLD", "BTC"]
+    tape.write_charts()
+    assert json.loads((served.state / "bougies" / "xyz_GOLD.json").read_bytes())["rows"] == [[0, 1, 3, 0.5, 2]]
+    again = collect.Tape(served.state, served.live, assets=("BTC",))
+    assert again.traders.charted == {"xyz:GOLD": CLOCK, "BTC": CLOCK + 1}
+
+
+def test_a_portfolio_carries_the_chart_asked_for(lit):
+    assert lit("portfolio", address=TWO, coin="BTC")["chart"] is None and "chart" not in lit("portfolio", address=TWO)
+    (lit.state / "bougies").mkdir(exist_ok=True)
+    (lit.state / "bougies" / "BTC.json").write_text(json.dumps({"schema": traders.CHART_SCHEMA, "coin": "BTC", "at": 7, "rows": [[0, 1, 3, 0.5, 2]]}))
+    assert lit("portfolio", address=TWO, coin="BTC")["chart"] == {"coin": "BTC", "at": 7, "step_ms": cells.HOUR_MS, "bars": [[0, 1, 3, 0.5, 2]]}
+    assert lit("portfolio", 400, address=TWO, coin="../traders")["error_code"] == "TAPE_BAD_REQUEST"
+
+
+def test_signals_are_kept_with_the_price(lit):
+    tape = collect.Tape(lit.state, lit.live, assets=("BTC",))
+    doc = json.loads((lit.live / "traders.json").read_bytes())
+    tape.write_signals(doc, CLOCK)
+    tape.write_signals(doc, CLOCK + collect.SAMPLE_MS + 60_000)  # lecture arrêtée : pas de ligne
+    (row,) = lit("signals-history")["rows"]
+    assert (row["asset"], row["price"], row["long"][:2], row["short"][:2]) == ("BTC", 5_000, [75_000, 2], [100_000, 1])
+    assert row["signals"]["bias"][0] == lit("signals")["signals"][0]["state"]
 
 
 def test_signals_are_short_and_say_unknown(lit):

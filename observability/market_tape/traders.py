@@ -21,6 +21,7 @@ from observability.scanner_radar.compute import SourceInvalid
 
 SCHEMA = "market-tape-traders/1"
 FLOW_SCHEMA = "market-tape-trader-flows/1"
+CHART_SCHEMA = "market-tape-wallet-chart/1"
 DETAIL_SCHEMA = "market-tape-trader-details/1"
 DETAILS = ("fills", "alerts", "curve", "side")
 HOST = "api.hyperliquid.xyz"
@@ -31,11 +32,12 @@ QUEUE = 5_000
 AGAIN_MS = 3 * 3_600_000  # délai avant de relire une adresse trop petite
 CLOSED_MS = 24 * 3_600_000  # une position fermée reste visible un jour
 MARKS_EVERY_S, TRADES_EVERY_S, RECORD_EVERY_S, FILLS_EVERY_S, SIDE_EVERY_S = 30.0, 8.0, 10.0, 12.0, 12.0
+CHART_EVERY_S, CHART_BARS, HOUR_MS = 20.0, 240, 3_600_000  # bougies d'une heure, dix jours, pour chaque actif détenu
 FIRST = 100  # les plus gros comptes, dont les ordres sont relus une fois sur deux
-ORDERS_KEPT, ORDER_COINS = 8, 40  # par crypto, puis par compte : les plus gros
+ORDERS_KEPT, ORDER_COINS = 8, 60  # par crypto, puis par compte : les plus gros
 THIRD = "xyz"  # marché tiers d'Hyperliquid (actions, matières premières) ; les autres pèsent moins de 3 % des positions tierces
 FILLS = 2_000  # exécutions rendues au plus par appel ; au-delà de vingt, l'appel coûte plus cher
-FILLS_KEPT, FILL_DAYS, FILLS_AGAIN_MS = 100, 31, 10 * 60_000
+FILLS_KEPT, FILL_DAYS, FILLS_AGAIN_MS = 40, 31, 10 * 60_000
 DISTANCES_PCT = (10.0, 5.0, 2.0)  # distance à la liquidation dont le franchissement est signalé
 HEALTHS = (2.0, 1.25)  # valeur du compte divisée par la marge de maintien : liquidation à 1
 EXPOSED_PCT = 1.0  # part des montants lus, au bord de leur liquidation, à partir de laquelle une crypto est signalée
@@ -48,7 +50,7 @@ FLOW_DAYS = 60
 LONGEST_GAP_MS = 15 * 60_000
 FAST = 30.0  # volume d'un mois divisé par les positions du moment : l'adresse échange chaque jour autant qu'elle détient
 SMALL_MOVE_USD = 1_000  # en dessous, le mouvement change la position gardée sans être noté
-WEIGHT_PER_MIN = 700  # Hyperliquid accepte 1 200 par minute et par adresse IP
+WEIGHT_PER_MIN = 850  # Hyperliquid accepte 1 200 par minute et par adresse IP
 MAX_RESPONSE = 8_000_000
 TIMEOUT_S = 10
 
@@ -170,7 +172,7 @@ def orders(answer: list) -> dict:
     out: dict[str, dict] = {}
     for row in answer:
         coin, trigger = row["coin"], bool(row["isTrigger"])
-        if not _main(coin):
+        if not _main(coin) and not coin.startswith(f"{THIRD}:"):
             continue
         kind = "limit" if not trigger else "take" if row["orderType"].startswith("Take") else "stop"
         price, size, buy = _float(row["triggerPx"] if trigger else row["limitPx"]), _float(row["sz"]), row["side"] == "B"
@@ -182,8 +184,8 @@ def orders(answer: list) -> dict:
             held["buy" if buy else "sell"] += price * size
         held["rows"].append([kind, buy, price, price * size or None, bool(row["reduceOnly"])])
     for held in out.values():
-        # Les seuils d'abord : ils disent où le compte coupe ou encaisse.
-        held["rows"] = sorted(held["rows"], key=lambda row: (row[0] == "limit", -(row[3] or math.inf)))[:ORDERS_KEPT]
+        # Les seuils puis les sorties d'abord : ils disent où le compte coupe ou encaisse.
+        held["rows"] = sorted(held["rows"], key=lambda row: (row[0] == "limit", not row[4], -(row[3] or math.inf)))[:ORDERS_KEPT]
     kept = sorted(out, key=lambda coin: (-out[coin]["stops"], -out[coin]["buy"] - out[coin]["sell"]))[:ORDER_COINS]
     return {coin: out[coin] for coin in kept}
 
@@ -250,6 +252,8 @@ class Traders:
         self.prices: dict[str, float] = {}  # dernier prix de chaque contrat, suivi ou non
         self.error: list | None = None
         self.flows_since: int | None = None  # premier relevé des mouvements
+        self.charted: dict[str, int] = {}  # actif → heure de lecture de ses bougies
+        self.charts: list[dict] = []  # bougies pas encore écrites
         self.moves: list[list] = []  # mouvements pas encore écrits
         # Actif → tranche → achats, ventes, mouvements, puis achats et ventes des seules adresses rapides.
         self.flows: dict[str, dict[int, list]] = {asset: {} for asset in self.assets}
@@ -355,9 +359,34 @@ class Traders:
             return
         found = self.info.ask(20, type="frontendOpenOrders", user=address)
         third = positions(self.info.ask(2, type="clearinghouseState", user=address, dex=THIRD))[1]
+        if third:
+            found = [*found, *self.info.ask(20, type="frontendOpenOrders", user=address, dex=THIRD)]
         with self.lock:
             if address in self.accounts:
-                self.accounts[address]["side"] = {"at": at_ms, "count": sum(_main(row["coin"]) for row in found), "orders": orders(found), "third": third}
+                self.accounts[address]["side"] = {"at": at_ms, "count": sum(_main(row["coin"]) or row["coin"].startswith(f"{THIRD}:") for row in found), "orders": orders(found), "third": third}
+
+    def read_chart(self, at_ms: int) -> bool:
+        """Bougies d'un actif détenu : d'abord ceux jamais lus, du plus gros au plus petit, puis le plus ancien.
+        ``True`` : il en reste à lire une première fois."""
+        held: dict[str, float] = {}
+        with self.lock:
+            for account in self.accounts.values():
+                for coin, row in [*account["positions"].items(), *(account.get("side") or {}).get("third", {}).items()]:
+                    if row["quantity"]:
+                        held[coin] = held.get(coin, 0.0) + row["usd"]
+        coin = min(held, key=lambda name: (self.charted.get(name, 0), -held[name]), default=None)
+        if coin is None or at_ms - self.charted.get(coin, 0) < HOUR_MS // 4:
+            return False
+        self.charted[coin] = at_ms  # un actif illisible passe son tour
+        start = (at_ms // HOUR_MS - CHART_BARS + 1) * HOUR_MS
+        answer = self.info.ask(24, type="candleSnapshot", req={"coin": coin, "interval": "1h", "startTime": start, "endTime": at_ms})
+        rows = [[int(row["t"]), *(_float(row[key]) for key in "ohlc")] for row in answer]
+        self.charts.append({"schema": CHART_SCHEMA, "coin": coin, "at": at_ms, "rows": rows})
+        return any(name not in self.charted for name in held)
+
+    def take_charts(self) -> list[dict]:
+        taken, self.charts = self.charts, []
+        return taken
 
     def watch(self, address: str, at_ms: int) -> None:
         """Signale un seuil franchi, une fois : distance à la liquidation d'une position, puis marge du compte."""
@@ -459,7 +488,7 @@ class Traders:
         return oldest or largest if self._turn else largest or oldest
 
     def follow(self, now_ms, failures) -> None:
-        marks_due = trades_due = record_due = fills_due = side_due = 0.0
+        marks_due = trades_due = record_due = fills_due = side_due = chart_due = 0.0
         turn = 0
         while not self.stop.is_set():
             try:
@@ -480,6 +509,10 @@ class Traders:
                 if time.monotonic() >= side_due:
                     side_due = time.monotonic() + SIDE_EVERY_S
                     self.read_side(now_ms())
+                if time.monotonic() >= chart_due:
+                    chart_due = time.monotonic() + CHART_EVERY_S
+                    if self.read_chart(now_ms()):
+                        chart_due -= CHART_EVERY_S / 2  # après l'installation, remplir deux fois plus vite
                 if address := self.next_address():
                     self.read(address, now_ms())
                 else:
@@ -721,6 +754,19 @@ def wallet_signals(held: list[dict], value: float | None, danger: float | None) 
     return [_camp("bias", split(held)), {"key": "margin", "state": state, "tone": color, "value": danger, "count": None}, _nearest(held)]
 
 
+def journal(doc: dict, asset: str, flow: dict | None, at_ms: int) -> dict:
+    """Une ligne d'historique : les constats du moment et les montants dont ils viennent, pour mesurer plus tard s'ils annoncent le prix."""
+    held = [row for row in listed(doc, asset) if row["side"]]
+    spans, camps, mark = (flows(flow, SLOT_MS, at_ms) or {}).get("spans"), split(held), doc["marks"][asset]
+    return {
+        "at": at_ms, "read_ms": doc["read_ms"], "asset": asset, "price": mark["price"], "oi_usd": mark.get("oi_usd"),
+        **{side: [round(camps[side]["usd"]), camps[side]["count"], round(camps[side]["pnl"])] for side in ("long", "short")},
+        "near": [round(within(held, 5)[side]) for side in ("long", "short")],
+        "signals": {row["key"]: [row["state"], None if row["value"] is None else round(row["value"], 2)] for row in signals(held, spans)},
+        "net_usd": {hours: span and span["net"] for hours, span in (spans or {}).items()},
+    }  # fmt: skip
+
+
 def flows(doc: dict | None, step: int, now: int, hours=(1, 4, 24), most: int = 1_500) -> dict | None:
     """Achats et ventes des adresses déjà connues, par bougie et sur des durées ; une durée non couverte est ``None``."""
     if doc is None or doc["since_ms"] is None:
@@ -761,24 +807,13 @@ def realized(fills: dict | None, now: int) -> dict | None:
     }  # fmt: skip
 
 
-def openings(fills: dict | None, coin: str, side: str | None, quantity: float, read_ms: int) -> dict | None:
-    """Où une position a été ouverte : ses exécutions remontées depuis la taille actuelle jusqu'à zéro.
-    ``complete`` est faux quand le début est plus vieux que les exécutions gardées ; ``None`` : exécutions pas encore lues."""
-    if fills is None or side is None:
+def exits(orders: dict | None, side: str | None) -> list[list] | None:
+    """Où ce compte sort de la position : ``["tp" ou "sl", prix, dollars]``. Une limite qui ne fait que réduire compte comme objectif.
+    ``None`` : ordres pas encore lus."""
+    if orders is None:
         return None
-    name, held, size, rows = side.capitalize(), abs(quantity), abs(quantity), []
-    for at, traded, way, amount, price, *_ in fills["rows"]:
-        if traded != coin or at > read_ms:
-            continue
-        if way == f"Open {name}" or way.endswith(f"> {name}"):
-            taken = min(amount, held) if ">" in way else amount
-            rows.append([at, price, taken * price])
-            held = 0.0 if ">" in way else held - amount
-        elif way == f"Close {name}":
-            held += amount
-        if held <= 0.01 * size:
-            break
-    return {"rows": rows, "complete": held <= 0.01 * size}
+    closing = [row for row in orders.get("rows", []) if row[1] is (side == "short") and row[4]]
+    return [["sl" if row[0] == "stop" else "tp", row[2], row[3]] for row in closing]
 
 
 def portfolio(doc: dict, address: str, details: dict, now: int) -> dict:
@@ -801,7 +836,7 @@ def portfolio(doc: dict, address: str, details: dict, now: int) -> dict:
         # Lus plus rarement que les positions : l'heure est donnée, et ``None`` veut dire pas encore lus.
         "waiting": side and {"at": side["at"], "count": side["count"], "coins": [{"coin": coin, **row} for coin, row in waiting.items()]},
         "third": side and sorted(({
-            **row, "coin": coin.split(":")[-1], "side": "long" if row["quantity"] > 0 else "short", "price": (price := row["usd"] / abs(row["quantity"])), "event": None,
+            **row, "coin": coin, "exits": exits(waiting.get(coin, {}), "long" if row["quantity"] > 0 else "short"), "side": "long" if row["quantity"] > 0 else "short", "price": (price := row["usd"] / abs(row["quantity"])), "event": None,
             "distance_pct": (away := (row["liquidation"] / price - 1) * 100 if row["liquidation"] is not None else None), "tone": tone(abs(away) if away is not None else None, DISTANCES_PCT[-2:]),
         } for coin, row in side["third"].items()), key=lambda row: -row["usd"]),
         "signals": wallet_signals(held, value, danger),
@@ -809,7 +844,7 @@ def portfolio(doc: dict, address: str, details: dict, now: int) -> dict:
         "health": value, "danger_pct": danger, "real_leverage": real_leverage(account), "turnover": turnover(account), "camps": split(held),
         "positions": [{
             **row, "share_pct": 100 * row["usd"] / total if total else None, "tone": tone(abs(row["distance_pct"]) if row["distance_pct"] is not None else None, DISTANCES_PCT[-2:]),
-            "openings": openings(details.get("fills"), row["coin"], row["side"], row["quantity"], account["read_ms"]),
+            "exits": exits(waiting.get(row["coin"], {}) if side else None, row["side"]),
         } for row in held],
         "closed": sorted((row for row in rows if not row["side"]), key=lambda row: -row["event"][1]),
         "record": {key: record.get(key) for key in ("week", "month", "all")} if record else None, "curve": details.get("curve", []),

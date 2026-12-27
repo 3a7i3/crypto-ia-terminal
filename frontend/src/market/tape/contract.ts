@@ -116,10 +116,13 @@ export interface Signal {
   hours?: number | null; net_usd?: number | null; side?: "long" | "short" | null; coin?: string | null;
 }
 export interface PortfolioPosition { coin: string; side: "long" | "short" | null; quantity: number; entry: number; usd: number; pnl: number | null; leverage: number; cross: boolean; liquidation: number | null; price: number | null; distance_pct: number | null; event: TraderRow["event"]; share_pct?: number | null; tone?: Signal["tone"];
-  /** heure, prix et dollars de chaque ouverture ; `complete` faux : le début est plus vieux que les exécutions gardées ; nul : pas encore lu */ openings?: { rows: [number, number, number][]; complete: boolean } | null }
+  /** sorties posées : genre, prix, dollars (nul : toute la position) ; nul : ordres pas encore lus */ exits?: ["tp" | "sl", number, number | null][] | null }
 /** Ordres en attente d'une crypto. `rows` : genre, achat, prix, dollars (nul : toute la position), ne fait que réduire. */
 export interface WaitingCoin { coin: string; count: number; buy: number; sell: number; stops: number; rows: ["limit" | "stop" | "take", boolean, number, number | null, boolean][] }
+/** Bougies d'une heure d'Hyperliquid : début, o, h, l, c. */
+export interface WalletChart { coin: string; at: number; step_ms: number; bars: [number, number, number, number, number][] }
 export interface PortfolioDoc {
+  /** nul : pas encore lues */ chart?: WalletChart | null;
   symbol: string; address: string; read_ms: number; since_ms: number; served_ms: number; late: boolean; stale: boolean; equity: number | null;
   margin: { free: number | null; used: number | null; maintenance: number | null; cross: number | null } | null;
   /** valeur divisée par la marge de maintien ; 1 : liquidation */ health: number | null; /** l'inverse, en % ; 100 : liquidation */ danger_pct: number | null; real_leverage: number | null; turnover: number | null;

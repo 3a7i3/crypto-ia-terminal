@@ -18,7 +18,7 @@ Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
 | Prix, positions ouvertes, financement | 1 min, un relevé gardé toutes les 5 min | six |
 | Liquidations réelles | 1 min | OKX, Gate et HTX ; les trois autres n'en publient pas |
 | Carnets d'ordres | 15 s environ, un relevé gardé par minute | six |
-| Positions d'adresses | en continu, 700 unités de poids par minute au plus (limite publiée : 1 200) | Hyperliquid |
+| Positions d'adresses | en continu, 850 unités de poids par minute au plus (limite publiée : 1 200) | Hyperliquid |
 
 | Fichier | Contenu | Durée |
 | --- | --- | --- |
@@ -90,8 +90,9 @@ ou 4h. Aucune route n'écrit.
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
 | `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) |
 | `traders` | positions des adresses, camps, groupes, achats et ventes, prix d'entrée, liquidations par distance ; les filtres `side`, `who`, `event`, `address`, `min_*`, `max_*` ne changent que `rows` |
-| `portfolio` | un portefeuille (`address`) : marge, santé, toutes ses positions, les prix où chacune a été ouverte (`openings`), ordres en attente (`waiting`) et positions du marché XYZ (`third`) avec leur heure de lecture, alertes, exécutions, PnL réalisé |
+| `portfolio` | un portefeuille (`address`) : marge, santé, toutes ses positions, leurs sorties posées (`exits` : TP, SL), les bougies d'une heure de l'actif demandé (`coin`), ordres en attente (`waiting`) et positions du marché XYZ (`third`) avec leur heure de lecture, alertes, exécutions, PnL réalisé |
 | `signals` | la lecture courte pour un agent : les seuls constats de `traders`, ou de `portfolio` si `address` est donné, avec les alertes. Chaque constat a une clé, un état (`long`, `short`, `buy`, `sell`, `split`, `none`, `unknown`, `ok`, `watch`, `danger`), une couleur et une valeur. L'écran affiche les mêmes. `exposure` est pesé en dollars : signalé quand 1 % des montants lus est à 5 % ou moins de sa liquidation. Un constat décrit, il ne conseille ni achat ni vente |
+| `signals-history` | les mêmes constats toutes les cinq minutes, avec les montants et le prix (`days` : 1 à 7) ; gardés 180 jours dans `adresses/signaux-<jour>.jsonl`. Une lecture arrêtée laisse un trou |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
 
 Réponses : 400 demande refusée, 404 actif ou exchange non collecté, 503 pour une panne (`TAPE_NOT_CONFIGURED`,
