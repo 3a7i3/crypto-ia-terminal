@@ -7,7 +7,6 @@ marché. Une adresse qui n'a rien échangé depuis le début de la lecture n'y f
 
 from __future__ import annotations
 
-import bisect
 import http.client
 import json
 import math
@@ -553,7 +552,7 @@ def bands(found: list[dict], price: float) -> list[dict]:
     for row in found:
         if row["distance_pct"] is None:
             continue
-        at = bisect.bisect_right(BANDS_PCT, abs(row["distance_pct"])) - 1
+        at = sum(limit <= abs(row["distance_pct"]) for limit in BANDS_PCT) - 1
         key = (1 if row["distance_pct"] >= 0 else -1, at)
         far = BANDS_PCT[at + 1] if at + 1 < len(BANDS_PCT) else None
         held = out.setdefault(key, {"side": key[0], "from_pct": BANDS_PCT[at], "to_pct": far, "usd": 0.0, "count": 0})
