@@ -9,7 +9,7 @@ const VIEWS: [string, string][] = [["both", "DOM + Tape"], ["dom", "DOM"], ["tap
 const FATE = { executed: "exécuté", withdrawn: "retiré", mixed: "mêlé" } as const;
 const WIDE = 760;
 const lasted = (ms: number) => ms < 60_000 ? `${Math.round(ms / 1000)}${NBSP}s` : `${Math.floor(ms / 60_000)}${NBSP}min${NBSP}${String(Math.floor(ms % 60_000 / 1000)).padStart(2, "0")}`;
-const signed = (value: number, digits: number) => `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${num(Math.abs(value), digits)}`;
+const signed = (value: number, digits: number) => Math.abs(value) < 0.5 / 10 ** digits ? num(0, digits) : `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${num(Math.abs(value), digits)}`;
 const least = (yes: boolean | undefined) => yes ? `≥${NBSP}` : "";
 
 const Side: React.FC<{ doc: DomDoc; rows: DomRow[]; sell: boolean }> = ({ doc, rows, sell }) => {
@@ -64,7 +64,7 @@ export const DomTape: React.FC<{ symbol: string; source: Source }> = ({ symbol, 
   const [view, setView] = useSetting("dom.vue", "both"), [group, setGroup] = useSetting("dom.pas", "1"), [size, setSize] = useSetting<DomSize>("dom.taille", "all");
   const { ref, width } = useWidth(), wide = width >= WIDE;
   const state = useSteady(useTape("dom", { symbol, source, step: group, size }), `${symbol}|${source}`);
-  return <div ref={ref} data-testid="dom-tape"><Segments label="Vue" value={view} options={VIEWS} onChange={setView} />
+  return <section ref={ref} className="mk-dom-block" data-testid="dom-tape" aria-label="DOM + Tape"><Segments label="Vue" value={view} options={VIEWS} onChange={setView} />
     <Ready state={state}>{doc => <>
       <div className="mk-dom-columns" data-wide={wide && view === "both" || undefined}>
         {view !== "tape" && <Ladder doc={doc} count={view === "dom" ? 14 : wide ? 12 : 8} group={group} setGroup={setGroup} />}
@@ -80,5 +80,5 @@ export const DomTape: React.FC<{ symbol: string; source: Source }> = ({ symbol, 
         <li><b>Tous les exchanges</b> : les ordres sont rangés selon leur distance au milieu de chaque carnet. KuCoin peut coter plus haut que les autres, et additionner les prix bruts mélangerait achats et ventes.</li>
         <li><b>Mur</b> : une ligne au moins {doc.wall_times} fois plus grosse que la ligne médiane de son côté. Aucun montant fixe.</li>
         <li><b>« non lu »</b> : aucun relevé aussi loin du prix. Ce n’est pas zéro. « ≥ » marque un minimum.</li>
-        <li><b>Transactions</b> : les exécutions du même exchange, à la même milliseconde et dans le même sens, forment une ligne.</li></ul></details></>}</Ready></div>;
+        <li><b>Transactions</b> : les exécutions du même exchange, à la même milliseconde et dans le même sens, forment une ligne.</li></ul></details></>}</Ready></section>;
 };

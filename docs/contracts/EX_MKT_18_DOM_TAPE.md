@@ -1,6 +1,6 @@
 # EX-MKT-18 · DOM + Tape en direct
 
-Vue « DOM + Tape » du Footprint, pour BTC, ETH et SOL. Elle lit l'historique continu d'[EX-MKT-17](EX_MKT_17_CARNETS.md).
+Bloc « DOM + Tape », juste sous les bougies du Footprint, pour BTC, ETH et SOL. Elle lit l'historique continu d'[EX-MKT-17](EX_MKT_17_CARNETS.md).
 Route : `GET /api/operator/v1/market/tape/dom?symbol&source&step&size`, schéma `market-tape-dom/1`. Observation seule :
 aucun signal, aucune décision, aucune écriture.
 

@@ -21,18 +21,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const open = async (query = "") => {
-  render(<MemoryRouter initialEntries={["/paper-live/market/footprint/BTC_USDT?vue=dom" + query]}><Routes><Route path="/paper-live/market/*" element={<MarketView />} /></Routes></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/paper-live/market/footprint/BTC_USDT?" + query]}><Routes><Route path="/paper-live/market/*" element={<MarketView />} /></Routes></MemoryRouter>);
   await wait();
 };
 const text = () => document.body.textContent!.replace(/\s/g, " ");
 const book = () => within(screen.getByRole("table", { name: "Ordres en attente" }));
 
 describe("DOM + Tape", () => {
-  it("vit dans le Footprint et ne demande pas le footprint lui-même", async () => {
+  it("vit dans le Footprint, sous les bougies, sans onglet à part", async () => {
     await open();
-    expect(screen.getByRole("link", { name: "DOM + Tape" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("navigation", { name: "Vues du footprint" })).toBeNull();
     expect(asked.some(url => url.includes("/market/tape/dom?"))).toBe(true);
-    expect(asked.some(url => url.includes("/market/tape/footprint?"))).toBe(false);
+    expect(asked.some(url => url.includes("/market/tape/footprint?"))).toBe(true);
     expect(text()).not.toMatch(/undefined|NaN|\bnull\b|Infinity|\[object/);
   });
   it("range les six exchanges par distance, et un seul exchange par vrai prix", async () => {
@@ -69,9 +69,9 @@ describe("DOM + Tape", () => {
   it("demande le pas et la taille choisis", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: /^5\s\$$/ })); await wait();
-    expect(asked[asked.length - 1]).toContain("step=5");
+    expect(asked.filter(url => url.includes("/dom?")).at(-1)).toContain("step=5");
     fireEvent.click(within(screen.getByRole("group", { name: "Taille minimale" })).getAllByRole("button")[2]); await wait();
-    expect(asked[asked.length - 1]).toContain("size=huge");
+    expect(asked.filter(url => url.includes("/dom?")).at(-1)).toContain("size=huge");
     fireEvent.click(screen.getByRole("button", { name: "Tape" }));
     expect(screen.queryByRole("table", { name: "Ordres en attente" })).toBeNull();
   });

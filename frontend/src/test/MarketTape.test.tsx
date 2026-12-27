@@ -76,8 +76,30 @@ describe("Footprint", () => {
     expect([...document.querySelectorAll(".fp-box tfoot tr")].map(row => row.querySelector("td")!.textContent)).toEqual(Array(6).fill("—"));
     clean();
   });
-  it("garde les outils, change le seuil et passe par les autres vues", async () => {
+  const menu = () => fireEvent.click(screen.getByRole("button", { name: /^Affichage et outils/ }));
+  const press = async (name: string) => { fireEvent.click(screen.getByRole("button", { name })); await act(async () => {}); };
+  it("réunit bid × ask, delta et volume dans la même case, au choix, sans jamais la vider", async () => {
     await open("footprint/LINK_USDT");
+    const doc = docs.footprint as FootDoc, i = doc.bars.length - 2, bar = doc.bars[i], [y, sell, buy] = bar.levels[0], cell = () => cellOf(doc, i, y);
+    const thousands = (value: number) => String(Math.round(Math.abs(value) / 1e3));
+    expect(cell().querySelector(".fp-volume")!.textContent).toBe(thousands(sell + buy));
+    expect(cell().querySelector(".fp-delta")!.textContent).toBe(thousands(buy - sell) === "0" ? "0" : (buy > sell ? "+" : "\u2212") + thousands(buy - sell));
+    menu(); await press("Bid × Ask"); await press("Clusters");
+    expect(cell().querySelector(".fp-sell")).toBeNull();
+    expect(cell().querySelector(".fp-volume")).toBeNull();
+    await press("Delta");
+    expect(cell().querySelector(".fp-delta")).not.toBeNull(); // le dernier contenu reste
+    clean();
+  });
+  it("met le DOM + Tape juste sous le footprint, même quand le footprint est en panne", async () => {
+    status.footprint = [503, "TAPE_EMPTY"]; status.dom = [404, "TAPE_DOM_NOT_READ"];
+    await open("footprint/LINK_USDT?vue=dom");
+    const block = screen.getByRole("region", { name: "Bougies et volumes" });
+    expect(block.nextElementSibling).toBe(screen.getByTestId("dom-tape"));
+    expect(text()).toContain("Le DOM en direct est lu pour BTC, ETH et SOL.");
+  });
+  it("garde les outils, change le seuil et ajoute les blocs choisis", async () => {
+    await open("footprint/LINK_USDT"); menu();
     const naked = screen.getByRole("button", { name: "POC non revisité" });
     expect(document.querySelectorAll(".fp-p")).toHaveLength(0);
     fireEvent.click(naked);
@@ -85,7 +107,7 @@ describe("Footprint", () => {
     expect(JSON.stringify(localStorage)).toContain("naked");
     fireEvent.click(screen.getByRole("button", { name: "×2" }));
     await waitFor(() => expect(last("footprint").get("ratio")).toBe("2"));
-    for (const name of ["Delta", "Clusters", "Signaux"]) { tab(name); await act(async () => {}); clean(); }
+    for (const name of ["Signaux", "Repères", "Delta cumulé", "Carnet d’ordres"]) { await press(name); clean(); }
     expect(text()).toContain("observation seulement");
     const agent = JSON.parse(document.querySelector("details pre")!.textContent!);
     expect(agent.activity).toEqual(docs.footprint.activity);
@@ -99,7 +121,7 @@ describe("Footprint", () => {
     expect([1, 2, 3, 4].map(bar => marks.get(`${bar}|11`)?.zone)).toEqual([undefined, "buy", "buy", undefined]);
   });
   it("demande chaque type de profil et refuse une plage inversée sans rien envoyer", async () => {
-    await open("footprint/LINK_USDT");
+    await open("footprint/LINK_USDT"); menu(); await press("Profil d\u00e9taill\u00e9");
     fireEvent.click(screen.getByRole("button", { name: "Plage fixe" }));
     await waitFor(() => expect([last("profile").get("range"), last("profile").get("from"), last("profile").get("to")]).toEqual(["fixed", "8", "12"]));
     const count = asked.filter(url => url.includes("/profile")).length;
@@ -198,6 +220,7 @@ describe("Pannes", () => {
 });
 
 describe("Carnet d'ordres", () => {
+  beforeEach(() => localStorage.setItem("cat.market.footprint.blocs", JSON.stringify({ carnet: true })));
   const block = () => screen.getByRole("region", { name: "Carnet d’ordres" });
   it("montre achats et ventes par prix, tels que lus, et marque les minimums", async () => {
     await open("footprint/LINK_USDT");
@@ -231,6 +254,7 @@ describe("Carnet d'ordres", () => {
   it("ajoute la colonne au footprint seulement avec l'outil", async () => {
     await open("footprint/LINK_USDT");
     expect(document.querySelector(".fp-book")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Affichage et outils/ }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Carnet", hidden: true })); await new Promise(done => setTimeout(done, 20)); });
     expect(document.querySelectorAll("th.fp-book")).toHaveLength(1);
     expect(asked.some(url => url.includes("orders?") && url.includes("step=" + docs.footprint.group))).toBe(true);
