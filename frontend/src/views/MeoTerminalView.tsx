@@ -99,8 +99,9 @@ function ReportDetail({ report, back, showRibbon }: { report: MeoReport; back: (
   </article>;
 }
 
-export function MeoTerminalView({ collection = DISCONNECTED, activity, live, expert, spotOverview }: {
-  collection?: MeoCollection; activity?: SyntheticActivity; live?: MeoLive; expert?: ExpertState; spotOverview?: boolean;
+export function MeoTerminalView({ collection = DISCONNECTED, activity, live, expert, spotOverview, embedded }: {
+  /** Dans Marché, sous les carnets : ni titre, ni second pli, ni carnets répétés. */
+  embedded?: boolean; collection?: MeoCollection; activity?: SyntheticActivity; live?: MeoLive; expert?: ExpertState; spotOverview?: boolean;
 }) {
   const { reports, errors } = useMemo(() => readMeoCollection(collection), [collection]);
   const [query, setQuery] = useState("");
@@ -118,18 +119,19 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
   const [journalOpen, setJournalOpen] = useState(demo);
   const connected = collection.kind === "connected";
 
-  return <section className="meo-terminal" aria-labelledby="meo-title">
-    <header className="meo-header" ref={header}>
+  const Fold = embedded ? "div" : "details";
+  return <section className="meo-terminal" {...(embedded ? { "aria-label": "Univers spot et rapports BTC" } : { "aria-labelledby": "meo-title" })}>
+    {!embedded && <header className="meo-header" ref={header}>
       <div className="meo-title-line">
         <h1 id="meo-title"><span aria-hidden="true" className="meo-prompt">›_</span> MEO</h1>
       </div>
       <TerminalClock instrumentId="BTC/USDT" activity={demo ? activity : undefined} ribbon={demo}
         publication={selected?.publication.published_at} reportId={selectedId} />
-    </header>
+    </header>}
     {demo && <p className="meo-demo">Démonstration · publications fictives</p>}
-    {spotOverview && <AssetMarket />}
-    <details open={!spotOverview || undefined} className="market-archive">
-    <summary>Univers spot · Kraken et MEXC & rapports BTC</summary>
+    {spotOverview && !embedded && <AssetMarket />}
+    <Fold {...(embedded ? {} : { open: !spotOverview || undefined })} className="market-archive">
+    {!embedded && <summary>Univers spot · Kraken et MEXC & rapports BTC</summary>}
     {spotOverview && <MeoSpotOverview onOpenDetailed={() => document.getElementById("meo-detailed-btc")?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
     {spotOverview && <h2 id="meo-detailed-btc" className="meo-mx-divider" tabIndex={-1}>Observation détaillée · Kraken spot BTC/USDT</h2>}
     {connected && <p className="meo-freshness" data-late={feedLate(collection.generatedAt) ? "true" : undefined}>
@@ -206,14 +208,15 @@ export function MeoTerminalView({ collection = DISCONNECTED, activity, live, exp
         window.requestAnimationFrame(() => (button ?? searchInput.current)?.focus());
       }} />}
     </div></details>}
-    </details>
+    </Fold>
   </section>;
 }
 
 /** Route of the Terminal: reads the GET-only report feed every minute and the raw live tape every
  * 2 s (paused while the page is hidden); a failure of either stays visible. */
 export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REFRESH_MS,
-  loadLive = fetchMeoLive, liveRefreshMs = MEO_LIVE_REFRESH_MS }: {
+  loadLive = fetchMeoLive, liveRefreshMs = MEO_LIVE_REFRESH_MS, embedded }: {
+  embedded?: boolean;
   load?: (signal?: AbortSignal) => Promise<MeoCollection>; refreshMs?: number;
   loadLive?: (signal?: AbortSignal) => Promise<MeoLive>; liveRefreshMs?: number;
 }) {
@@ -246,5 +249,5 @@ export function MeoTerminalRoute({ load = fetchMeoFeed, refreshMs = MEO_FEED_REF
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [loadLive, liveRefreshMs]);
   const expert = useExpertReviews(INVOCATION_FLAG_ON, MEO_EXPERT_TARGET);
-  return <MeoTerminalView spotOverview collection={collection} live={live} expert={INVOCATION_FLAG_ON ? expert : undefined} />;
+  return <MeoTerminalView spotOverview embedded={embedded} collection={collection} live={live} expert={INVOCATION_FLAG_ON ? expert : undefined} />;
 }

@@ -20,14 +20,14 @@ def test_no_other_service_is_touched():
 
 def test_same_folders_everywhere():
     start = re.search(r"^ExecStart=(.*)$", UNIT, re.MULTILINE).group(1)
-    assert start.endswith("--state /var/lib/cat-market-tape --live /run/cat-market-tape")
+    assert start.endswith("--state /var/lib/cat-market-tape --live /run/cat-market-tape --radar /var/lib/cat-market-radar/radar.json")
     assert "STATE=/var/lib/$N; LIVE=/run/$N\n" in INSTALL
     assert "TAPE=/var/lib/cat-market-tape; TAPE_LIVE=/run/cat-market-tape\n" in SWITCH
     assert "OPERATOR_MARKET_TAPE_DIR=$TAPE" in SWITCH and "OPERATOR_MARKET_TAPE_LIVE_DIR=$TAPE_LIVE" in SWITCH
 
 
 def test_unit_is_bounded_unprivileged_and_keyless():
-    for line in ("User=cat-market", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "CPUQuota=40%",
+    for line in ("User=cat-market", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "CPUQuota=60%",
                  "Restart=always", "RuntimeDirectoryPreserve=yes"):  # fmt: skip
         assert f"\n{line}\n" in UNIT
     assert "169.254.0.0/16" in re.search(r"^IPAddressDeny=(.*)$", UNIT, re.MULTILINE).group(1)
@@ -41,6 +41,6 @@ def test_only_code_from_main_is_installed():
 def test_collector_uses_the_standard_library_only():
     for path in Path("observability/market_tape").glob("*.py"):
         for name in re.findall(r"(?m)^(?:from|import) ([a-z_]+)", path.read_text(encoding="utf-8")):
-            assert name in {"__future__", "argparse", "collections", "decimal", "fcntl", "http", "json", "math", "observability",
+            assert name in {"__future__", "argparse", "collections", "decimal", "fcntl", "gzip", "http", "json", "math", "observability",
                             "os", "pathlib", "re", "signal", "ssl", "statistics", "sys", "tempfile", "threading", "time", "typing",
                             "urllib"}, name  # fmt: skip

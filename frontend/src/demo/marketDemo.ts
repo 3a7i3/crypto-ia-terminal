@@ -85,5 +85,6 @@ export function demoSources(scenario: string): MarketSources {
     useRadar: () => scenario === "missing" ? missing : { kind: "ready", doc: RADAR_DEMO, asOf: END, ...(scenario === "stale" ? { interrupted: "Mise à jour interrompue · dernière lecture 14:30 UTC" } : {}) },
     useMicro: (symbol, interval) => scenario === "missing" ? missing : microDemo(symbol, interval),
     useMarketContext: () => ({ kind: "unavailable", detail: "non illustré dans la démo" }),
+    useSignals: () => ({ doc: null, detail: null }),
   };
 }

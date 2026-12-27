@@ -1,0 +1,50 @@
+# EX-MKT-17 · carnets et transactions de BTC, ETH et SOL sur six exchanges, en lecture publique continue, gardes sur disque.
+[Unit]
+Description=CAT Market Books - carnets publics de six exchanges (aucune cle, aucun ordre)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=cat-market
+Group=cat-market
+WorkingDirectory=/opt/cat-market-books/current
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/nonexistent LC_ALL=C.UTF-8 TZ=UTC
+UMask=0022
+StateDirectory=cat-market-books
+StateDirectoryMode=0755
+RuntimeDirectory=cat-market-books
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 -B -s -E -m observability.market_books.collect --state /var/lib/cat-market-books --live /run/cat-market-books
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+# HTTPS public seulement : ni API locale, ni reseau prive, ni serveur de metadonnees.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressAllow=127.0.0.53/32
+IPAddressDeny=127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=256M
+TasksMax=24
+CPUQuota=30%
+Nice=15
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cat-market-books
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=50
+
+[Install]
+WantedBy=multi-user.target

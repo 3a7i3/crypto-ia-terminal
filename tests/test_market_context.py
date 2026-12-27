@@ -321,6 +321,7 @@ def main(tmp_path, monkeypatch, *more):
     doc = {**radar(), "coverage": {}, "venues": []}
     monkeypatch.setattr(collect, "run_pass", lambda clients, previous, store: clients["MEXC"].data("ticker") and (doc, {}))
     monkeypatch.setattr(collect.time, "time_ns", lambda: NOW * 1_000_000)
+    monkeypatch.setattr(collect.signals, "publish", lambda *_: True)  # essayés dans test_radar_signals.py
     return collect.main(["--output", str(tmp_path / "radar.json"), *more], clients={"MEXC": source})
 
 

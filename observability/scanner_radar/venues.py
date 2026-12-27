@@ -201,7 +201,7 @@ class Okx(Venue):
             yield contract, base, size
 
     def bars(self, client, contract, step, start, end):
-        name, out, after = {900: "15m", 60: "1m"}[step], {}, end + step
+        name, out, after = {3600: "1H", 900: "15m", 300: "5m", 60: "1m"}[step], {}, end + step
         source, most = "candles", 300  # par page, de la plus récente à la plus ancienne
         while after > start:
             path = f"market/{source}?instId={contract}&bar={name}&limit={min(most, (after - start) // step)}"
@@ -268,7 +268,7 @@ class Gate(Venue):
             yield contract, base, item.get("quanto_multiplier")
 
     def bars(self, client, contract, step, start, end):
-        name = {900: "15m", 60: "1m"}[step]
+        name = {3600: "1h", 900: "15m", 300: "5m", 60: "1m"}[step]
         # Une bougie demandée comme dernière revient à zéro, même close : la demande va une bougie plus loin. Si la dernière
         # est quand même vide sans que la suivante existe, rien ne dit que ce vide est vrai : elle manque.
         data = client.data(f"candlesticks?contract={contract}&interval={name}&from={start}&to={end + step}")

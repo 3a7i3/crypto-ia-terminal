@@ -20,6 +20,7 @@ Every route in this module is a GET. There is no mutating business route.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict
 
@@ -979,6 +980,18 @@ def get_market_candles(symbol: str = "", interval: str = ""):
         return JSONResponse({"error_code": exc.code, "read_ms": exc.read_ms}, status_code=exc.status, headers=headers)
 
 
+@app.get("/api/operator/v1/market/signals")
+def get_market_signals():
+    """EX-MKT-14 : volume en plus, propagation et cycle de vie du classement. GET seul, sans calcul."""
+    from observability.operator_api.market_signals_reader import SignalsUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(), headers=headers)
+    except SignalsUnavailable as exc:
+        return JSONResponse({"error_code": str(exc)}, status_code=503, headers=headers)
+
+
 @app.get("/api/operator/v1/market/context")
 def get_market_context():
     """EX-MKT-06 : positions ouvertes, financement et historique du classement. GET seul, sans calcul."""
@@ -994,12 +1007,14 @@ def get_market_context():
 @app.get("/api/operator/v1/market/tape/{view}")
 def get_market_tape(view: str, request: Request):
     """EX-MKT-10 : transactions, footprint, profil, dérivés et comparaison de six exchanges. GET seul."""
+    from observability.operator_api import market_dom_reader as dom
     from observability.operator_api.market_tape_reader import TapeUnavailable, read
 
     headers = {"Cache-Control": "no-store"}
+    params = dict(request.query_params)
     try:
-        return JSONResponse(read(view, dict(request.query_params)), headers=headers)
-    except TapeUnavailable as exc:
+        return JSONResponse(dom.read(params, time.time_ns() // 1_000_000) if view == "dom" else read(view, params), headers=headers)
+    except (TapeUnavailable, dom.DomUnavailable) as exc:
         return JSONResponse({"error_code": exc.code}, status_code=exc.status, headers=headers)
 
 

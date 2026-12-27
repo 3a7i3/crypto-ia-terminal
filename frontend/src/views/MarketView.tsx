@@ -9,13 +9,11 @@ import { ScannerUniverse, useScannerUniverse } from "./ScannerUniverse";
 import { admittedMexcSpot, admittedKeys, mexcSpotAssets } from "../lib/scannerUniverseClient";
 import { normalizeQuery, parseCoverage, withAssetSearch } from "../lib/scannerAssetSearch";
 import React, { useEffect, useState } from "react";
-import { Link, MemoryRouter, Navigate, Route, Routes, useInRouterContext, useParams, useSearchParams } from "react-router-dom";
-import { MeoTerminalRoute } from "./MeoTerminalView";
+import { MemoryRouter, Navigate, Route, Routes, useInRouterContext, useParams, useSearchParams } from "react-router-dom";
 import { MARKET_BASE } from "../lib/moduleNavigation";
 import { Microstructure } from "../market/Microstructure";
-import { DEFAULT_PAIR, derivativesPath, exchangesPath, footprintPath, MEO_PATH, microPath, validPair } from "../market/paths";
-import { RankHistory } from "../market/RankHistory";
-import { ScannerRadar } from "../market/ScannerRadar";
+import { booksPath, DEFAULT_PAIR, derivativesPath, exchangesPath, footprintPath, MACHINE_PATH, microPath, validPair } from "../market/paths";
+import { RadarBlock } from "../market/RadarBlock";
 import { Derivatives } from "../market/tape/Derivatives";
 import { Exchanges } from "../market/tape/Exchanges";
 import { Traders } from "../market/tape/Traders";
@@ -25,8 +23,9 @@ import "../market-venues.css";
 import "../market-navigation.css";
 
 // EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec Microstructure en
-// second onglet. Remplace le choix du 2026-12-08 (Terminal MEO seul) : MEO reste joignable à /meo, en diagnostic.
-// Une seule vue est montée à la fois : la collecte MEO ne tourne que lorsque son diagnostic est ouvert.
+// second onglet.
+// 2026-12-26 (décision Mathieu) : plus de page MEO séparée. Ses carnets sont une vue d'Exchanges, et l'Accueil
+// est devenu la ligne Machine du Radar. Classement, historique et machine tiennent dans un seul bloc, sans favoris. Une seule vue est montée à la fois.
 
 export type MarketProduct = "spot" | "spot-radar" | "signals-demo";
 // Scanner refonte (2026-11-23): Bulles Intraday is retired. An old bookmark
@@ -93,11 +92,6 @@ export const RadarPanel: React.FC = () => {
   </>;
 };
 
-const MeoDiagnostic: React.FC = () => <>
-  <Link className="module-secondary-link" to={MARKET_BASE}>← Scanner Radar</Link>
-  <MeoTerminalRoute />
-</>;
-
 const Panel: React.FC<{ view: string; children: React.ReactNode }> = ({ view, children }) =>
   <div id="market-panel" data-testid="market-panel" data-market-view={view}>{children}</div>;
 
@@ -109,17 +103,16 @@ const Pair: React.FC<{ view: React.FC<{ symbol: string }>; path: (pair: string) 
 
 const MarketWorkspace: React.FC = () => <div className="market-workspace" data-testid="market-workspace">
   <Routes>
-    <Route index element={<Panel view="scanner"><ScannerRadar /></Panel>} />
+    <Route index element={<Panel view="scanner"><RadarBlock /></Panel>} />
     <Route path="microstructure/:symbol" element={<Panel view="microstructure"><Microstructure /></Panel>} />
     <Route path="microstructure" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
     {([["footprint", Footprint, footprintPath], ["derives", Derivatives, derivativesPath], ["exchanges", Exchanges, exchangesPath]] as const).flatMap(([name, view, path]) => [
       <Route key={name} path={`${name}/:symbol`} element={<Panel view={name}><Pair view={view} path={path} /></Panel>} />,
       <Route key={`${name}/`} path={name} element={<Navigate to={path(DEFAULT_PAIR)} replace />} />])}
     <Route path="traders" element={<Panel view="traders"><Traders /></Panel>} />
-    <Route path="historique" element={<Panel view="historique"><RankHistory /></Panel>} />
     <Route path="lmi/*" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
-    <Route path="meo" element={<Panel view="meo"><MeoDiagnostic /></Panel>} />
-    {["meo/*", "venues/*", "flow/*"].map(path => <Route key={path} path={path} element={<Navigate to={MEO_PATH} replace />} />)}
+    <Route path="machine" element={<Navigate to={MACHINE_PATH} replace />} />
+    {["meo/*", "venues/*", "flow/*"].map(path => <Route key={path} path={path} element={<Navigate to={booksPath(DEFAULT_PAIR)} replace />} />)}
     <Route path="*" element={<Navigate to={MARKET_BASE} replace />} />
   </Routes>
 </div>;

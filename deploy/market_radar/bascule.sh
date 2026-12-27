@@ -6,7 +6,7 @@
 # Ne touche ni PAPER, ni un collecteur, ni les données. ./dist et DIST_SHA256SUMS sont livrés à côté du script.
 set -Eeuo pipefail
 fail() { printf 'ARRÊT — %s\n' "$*" >&2; exit 1; }
-[[ $(hostname -s) == cat-operators || -f /etc/cat-vm-transfer/installe ]] || fail "VM différente de cat-operators."
+[[ $(hostname -s) =~ ^cat-(operators|workers01)$ || -f /etc/cat-vm-transfer/installe ]] || fail "VM différente de cat-operators et cat-workers01."
 [[ $EUID == 0 ]] || fail "Lancer avec sudo."
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO=https://github.com/3a7i3/crypto-ia-terminal.git
@@ -16,6 +16,7 @@ RUNTIME_FE=$WEB_RELEASES/CAT-FOOTPRINT-FINANCE-V6-RC1/frontend
 RADAR=/var/lib/cat-market-radar/radar.json; BARS=/run/cat-market-radar/bougies
 CONTEXT=/var/lib/cat-market-radar/contexte/contexte.json
 TAPE=/var/lib/cat-market-tape; TAPE_LIVE=/run/cat-market-tape
+BOOKS=/var/lib/cat-market-books; BOOKS_LIVE=/run/cat-market-books
 ETC=/etc/systemd/system; ENV_CONF=$ETC/$API.d/42-market-radar.conf
 BACKUPS=/var/backups/cat-market-radar; LAST=$BACKUPS/derniere
 BASE=http://127.0.0.1:8090
@@ -75,14 +76,22 @@ py=$(systemctl show "$API" -p ExecStart --value | sed -n 's/^{ path=\([^ ;]*\).*
 [[ -x $py ]] || fail "Python de l'API introuvable."
 runuser -u "$ACCOUNT" -- env -C "$api_dir" "$py" -B -c 'import observability.operator_api.app' \
   || fail "La nouvelle API ne se charge pas avec le Python installé."
+# Un fichier relié à /run (relevé en direct, comme f01/quality.json) change sans cesse : le lien est gardé tel quel,
+# jamais écrasé, et exclu du contrôle des empreintes.
+mapfile -t linked < <(cd "$prev_dist" && find . -type l -lname '/run/*' -printf '%P\n' | sort)
+sums=$work/sums; cp -- "$here/DIST_SHA256SUMS" "$sums"; cp -r -- "$here/dist" "$work/dist"
+for f in "${linked[@]}"; do
+  rm -f -- "$work/dist/$f"
+  awk -v f="$f" '{ n = substr($0, 67); sub(/^\.\//, "", n); if (n != f) print }' "$sums" > "$sums.tmp"; mv -- "$sums.tmp" "$sums"
+done
 if [[ ! -d $web_rel ]]; then
   # Les anciens fichiers restent servis aux téléphones qui ont encore l'ancienne page.
   rm -rf "$web_rel.tmp"; install -d -m 0755 "$web_rel.tmp/server"
-  cp -a -- "$prev_dist" "$web_rel.tmp/dist"; cp -r --no-preserve=ownership,mode -- "$here/dist/." "$web_rel.tmp/dist/"
+  cp -a -- "$prev_dist" "$web_rel.tmp/dist"; cp -r --no-preserve=ownership,mode -- "$work/dist/." "$web_rel.tmp/dist/"
   cp -- "$api_dir/frontend/scripts/web01_local_frontend_server.mjs" "$web_rel.tmp/server/"
   chown -R root:root "$web_rel.tmp"; chmod -R a+rX,go-w "$web_rel.tmp"; mv "$web_rel.tmp" "$web_rel"
 fi
-( cd "$web_rel/dist" && sha256sum --quiet --check "$here/DIST_SHA256SUMS" ) || fail "Copie de l'interface incomplète."
+( cd "$web_rel/dist" && sha256sum --quiet --check "$sums" ) || fail "Copie de l'interface incomplète."
 
 # Toute route sans paramètre qui répond aujourd'hui doit encore répondre après.
 # Seule exception : la profondeur, refusée tant que son collecteur n'est pas mis à jour.
@@ -106,7 +115,8 @@ trap recover ERR INT TERM
 put() { local t; t=$(mktemp "$1.XXXXXX"); printf '%s\n' "${@:2}" > "$t"; chmod 0644 "$t"; mv -f -- "$t" "$1"; }
 put "$ENV_CONF" "[Service]" "Environment=OPERATOR_SCANNER_RADAR_PATH=$RADAR" "Environment=OPERATOR_MARKET_CANDLES_DIR=$BARS" \
   "Environment=OPERATOR_MARKET_CONTEXT_PATH=$CONTEXT" \
-  "Environment=OPERATOR_MARKET_TAPE_DIR=$TAPE" "Environment=OPERATOR_MARKET_TAPE_LIVE_DIR=$TAPE_LIVE"
+  "Environment=OPERATOR_MARKET_TAPE_DIR=$TAPE" "Environment=OPERATOR_MARKET_TAPE_LIVE_DIR=$TAPE_LIVE" \
+  "Environment=OPERATOR_MARKET_BOOKS_DIR=$BOOKS" "Environment=OPERATOR_MARKET_BOOKS_LIVE_DIR=$BOOKS_LIVE"
 put "$REL_API" "# CAT MAIN $s12" "[Service]" "WorkingDirectory=$api_dir" "BindReadOnlyPaths=$api_dir"
 put "$REL_WEB" "# CAT MAIN $s12" "[Service]" "BindReadOnlyPaths=" "BindReadOnlyPaths=$web_rel/dist:$RUNTIME_FE/dist:rbind" \
   "BindReadOnlyPaths=$web_rel/server/web01_local_frontend_server.mjs:$RUNTIME_FE/scripts/web01_local_frontend_server.mjs:rbind"
@@ -118,6 +128,7 @@ answers() { [[ $(code "$1") == 200 ]]; }
 for r in "${alive[@]}"; do step="route $r"; wait_ok answers "$r"; done
 step="classement du Scanner"; answers /api/operator/v1/market/scanner-radar
 step="positions et historique"; answers /api/operator/v1/market/context
+step="signaux du Radar"; answers /api/operator/v1/market/signals
 symbol=$(find "$BARS" -name '*_USDT.json' -printf '%f\n' | sort | head -1); symbol=${symbol%.json}
 step="bougies de $symbol"; answers "/api/operator/v1/market/candles?symbol=$symbol&interval=5m"
 for view in live micro footprint profile derivatives venues; do
@@ -126,13 +137,14 @@ done
 # Carnets et adresses : contrôlés quand le collecteur les publie ; sinon l'écran dit la panne.
 [[ ! -f $TAPE_LIVE/carnet-BTC_USDT.json ]] || { step="carnets"; answers "/api/operator/v1/market/tape/orders?symbol=BTC_USDT"; }
 [[ ! -f $TAPE_LIVE/traders.json ]] || { step="adresses"; answers "/api/operator/v1/market/tape/traders?symbol=BTC_USDT"; }
+[[ ! -f $BOOKS_LIVE/etat.json ]] || { step="DOM en direct"; answers "/api/operator/v1/market/tape/dom?symbol=BTC_USDT"; }
 step="lecture seule"; [[ $(code /api/operator/v1/market/scanner-radar POST) == 405 ]]
 
 step="démarrage de l'interface"; systemctl restart "$WEB"; wait_ok serves "$(sha_of "$here/dist/index.html")"
-while read -r h f; do step="fichier $f"; f=${f#\*}; f=${f#./}; [[ $f == index.html || $(web_sha "/$f") == "$h" ]]; done < "$here/DIST_SHA256SUMS"
+while read -r h f; do step="fichier $f"; f=${f#\*}; f=${f#./}; [[ $f == index.html || $(web_sha "/$f") == "$h" ]]; done < "$sums"
 step="Scanner à travers l'interface"; web /api/operator/v1/market/scanner-radar > /dev/null
 trap - ERR INT TERM
 
 [[ $(paper) == "$paper_before" ]] && echo "session PAPER : identique" || echo "session PAPER : fichier renouvelé, à regarder"
 echo "profondeur du carnet : HTTP $(code '/api/operator/v1/meo/perp-depth?contract=3') (503 attendu tant que son collecteur est l'ancien)"
-echo "MARCHE-BASCULE-OK commit $s12, ${#alive[@]} routes vérifiées. Retour arrière : sudo bash $here/bascule.sh --rollback"
+echo "MARCHE-BASCULE-OK commit $s12, ${#alive[@]} routes vérifiées, ${#linked[@]} fichier(s) en direct gardé(s). Retour arrière : sudo bash $here/bascule.sh --rollback"

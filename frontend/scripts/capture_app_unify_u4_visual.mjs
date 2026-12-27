@@ -45,13 +45,13 @@ try {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(out, `research-${scenario}-${width}.png`), fullPage: true });
     if (["published", "missing"].includes(scenario)) {
-      // 2026-12-09 (simplification, plan validé par l'opérateur) : /direction ouvre l'Accueil (vue machine) et
+      // 2026-12-09 (simplification, plan validé par l'opérateur) : /direction ouvre Marché (l'Accueil est supprimé depuis le 2026-12-26) et
       // Laboratoire n'est plus dans le menu principal. Préservé : Research reste un module indépendant, joignable
       // par son lien direct, avec son propre état publié/indisponible, et l'Accueil ne le lit jamais.
       const before = requests.length;
       await page.goto(`${base}/direction`, { waitUntil: "networkidle" });
-      await page.waitForURL(/\/paper-live\/overview$/);
-      await page.getByTestId("home-view").waitFor();
+      await page.waitForURL(/\/paper-live\/market$/);
+      await page.getByTestId("market-frame").waitFor();
       assert(!requests.slice(before).some((r) => r.endsWith("/research-lab")), "Home read Research");
       assert(await page.getByRole("navigation", { name: "Modules de la machine" }).getByRole("link", { name: /Laboratoire/ }).count() === 0, "Laboratoire still in the primary navigation");
       await page.goto(`${base}/research`, { waitUntil: "networkidle" });
@@ -64,7 +64,7 @@ try {
       else assert(await settled(lab.getByText(/NON AUTORITAIRE/)) && await settled(page.getByTestId("research-metric-card")), "Home hides independent Research");
       await lab.screenshot({ path: path.join(out, `direction-research-${scenario}-${width}.png`), style: ".operator-header, .direction-header { visibility: hidden !important; }" });
       await page.goto(`${base}/direction`, { waitUntil: "networkidle" });
-      await page.waitForURL(/\/paper-live\/overview$/);
+      await page.waitForURL(/\/paper-live\/market$/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), "Direction overflow");
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: path.join(out, `direction-full-${scenario}-${width}.png`), fullPage: true });

@@ -1,0 +1,15 @@
+[Unit]
+Description=CAT HIST-08 48h multi-venue transaction qualification
+[Service]
+WorkingDirectory=%h/cat-hist-v1
+ExecStart=/usr/bin/python3 -B %h/cat-hist-v1/watch08.py
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CPUQuota=40%
+MemoryMax=256M
+Nice=15
+Restart=on-failure
+RestartSec=30
+[Install]
+WantedBy=default.target

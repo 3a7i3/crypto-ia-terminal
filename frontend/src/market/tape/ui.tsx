@@ -4,8 +4,8 @@ import { Choice } from "../Choice";
 import { baseOf, nativeDecimal, shortAmount, signedAmount, signedPct } from "../format";
 import { INTERVAL_PARAM, VENUE_PARAM, VIEW_PARAM } from "../paths";
 import { isVenue, VENUE_LABEL, type Venue } from "../radarContract";
-import { useTape, type TapeState } from "./client";
-import { TAPE_ASSETS, TAPE_INTERVAL_LABEL, TAPE_INTERVALS, type Source, type TapeInterval } from "./contract";
+import { useTape, useTapeAssets, type TapeState } from "./client";
+import { TAPE_INTERVAL_LABEL, TAPE_INTERVALS, type Source, type TapeInterval } from "./contract";
 
 export const NBSP = "\u00a0";
 /** Prix arrondi pour l'écran selon sa taille ; `step` impose les décimales du pas. */
@@ -55,9 +55,13 @@ export const Split: React.FC<{ buy: number; sell: number; left?: string; right?:
     <ul className="mk-legend"><li data-side="buy">{left} {usd(buy)}{NBSP}$</li><li data-side="sell">{right} {usd(sell)}{NBSP}$</li></ul></>;
 };
 
+/** Outils à cocher d'un bouton déroulant. */
+export const Chips: React.FC<{ title: string; items: readonly (readonly [string, string, ...string[]])[]; on: Record<string, boolean>; toggle: (key: string) => void }> = ({ title, items, on, toggle }) =>
+  <div role="group" aria-label={title}><p className="mk-note">{title}</p><div className="mk-chips">{items.map(([key, name]) => <button type="button" className="mk-chip" key={key} aria-pressed={on[key]} onClick={() => toggle(key)}>{name}</button>)}</div></div>;
+
 /** Un trou de lecture reste dit : les montants affichés sont alors des minimums. */
-export const Gaps: React.FC<{ venues: Venue[]; what: string }> = ({ venues, what }) =>
-  venues.length ? <p className="mk-gap" role="note">{what} incomplet : {names(venues)} pas lu{venues.length > 1 ? "s" : ""} en entier. Les montants sont des minimums.</p> : null;
+export const Gaps: React.FC<{ venues: Venue[]; what: string; unit?: string }> = ({ venues, what, unit = "montants" }) =>
+  venues.length ? <p className="mk-gap" role="note">{what} incomplet : {names(venues)} pas lu{venues.length > 1 ? "s" : ""} en entier. Les {unit} sont des minimums.</p> : null;
 
 export const useWidth = (start = 360) => {
   const ref = useRef<HTMLDivElement>(null);
@@ -105,11 +109,21 @@ export const SubTabs: React.FC<{ label: string; views: [string, string][]; curre
   })}</nav>;
 };
 
+export const NOT_READ = "Une crypto est lue dès qu’elle entre dans les dix premières du Radar, et jusqu’à une heure après sa sortie.";
+
+/** Un exchange ou tous : le choix suit d'une vue à l'autre. `listed` : ceux qui cotent la crypto, quand la réponse est connue. */
+export const VenueChoice: React.FC<{ scope: ReturnType<typeof useScope>; listed?: Venue[] }> = ({ scope, listed = [] }) =>
+  <Choice name="Exchange" value={scope.source} options={[{ value: "ALL", label: "Tous les exchanges" },
+    ...(["MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX"] as Venue[]).map(venue => ({ value: venue, label: VENUE_LABEL[venue], unavailable: listed.length && !listed.includes(venue) ? "ne cote pas cette crypto" : undefined }))]}
+    onChange={venue => scope.set(VENUE_PARAM, venue === "ALL" ? null : venue)} />;
+
 /** Actif, exchange et durée, puis prix en direct et état des sources. */
-export const ScopeBar: React.FC<{ scope: ReturnType<typeof useScope>; path: (symbol: string) => string; interval?: boolean; venues?: boolean; assets?: string[]; pick?: (symbol: string) => void }> = ({ scope, path, pick, interval = true, venues = true, assets = TAPE_ASSETS }) => {
+export const ScopeBar: React.FC<{ scope: ReturnType<typeof useScope>; path: (symbol: string) => string; interval?: boolean; venues?: boolean; assets?: string[]; pick?: (symbol: string) => void }> = ({ scope, path, pick, interval = true, venues = true, assets }) => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [open, setOpen] = useState(false);
+  const read = useTapeAssets(!assets), symbols = assets ?? read.symbols;
+  const rank = new Map(read.followed.map(item => [item.symbol, item.rank]));
   const live = useTape("live", { symbol: scope.symbol, source: venues ? scope.source : "ALL" });
   const doc = live.kind === "ready" ? live.doc : null;
   const listed = doc?.venues.filter(item => item.listed) ?? [];
@@ -117,11 +131,9 @@ export const ScopeBar: React.FC<{ scope: ReturnType<typeof useScope>; path: (sym
   const warn = live.kind === "ready" && (live.interrupted || doc!.late || recent.length < listed.length);
   return <section className="mk-scope" aria-label="Actif, exchange et période">
     <div className="mk-scope-row">
-      <Choice name="Crypto" value={scope.symbol} options={(assets.includes(scope.symbol) ? assets : [scope.symbol, ...assets]).map(symbol => ({ value: symbol, label: baseOf(symbol) }))}
+      <Choice name="Crypto" value={scope.symbol} options={(symbols.includes(scope.symbol) ? symbols : [scope.symbol, ...symbols]).map(symbol => ({ value: symbol, label: baseOf(symbol), note: rank.has(symbol) ? `Radar n° ${rank.get(symbol)}` : undefined }))}
         onChange={symbol => pick ? pick(symbol) : navigate({ pathname: path(symbol), search: params.toString() }, { replace: true })} />
-      {venues && <Choice name="Exchange" value={scope.source} options={[{ value: "ALL", label: "Tous les exchanges" },
-        ...(["MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX"] as Venue[]).map(venue => ({ value: venue, label: VENUE_LABEL[venue], unavailable: listed.length && !listed.some(item => item.venue === venue) ? "ne cote pas cette crypto" : undefined }))]}
-        onChange={value => scope.set(VENUE_PARAM, value === "ALL" ? null : value)} />}
+      {venues && <VenueChoice scope={scope} listed={listed.map(item => item.venue)} />}
       {interval && <Choice name="Période" value={scope.interval} className="mk-duration" options={TAPE_INTERVALS.map(value => ({ value, label: TAPE_INTERVAL_LABEL[value] }))} onChange={value => scope.set(INTERVAL_PARAM, value)} />}
     </div>
     <div className="mk-scope-row mk-scope-live">
@@ -139,7 +151,7 @@ export const ScopeBar: React.FC<{ scope: ReturnType<typeof useScope>; path: (sym
 export function Ready<T extends { late: boolean }>({ state, children }: { state: TapeState<T>; children: (doc: T) => React.ReactNode }) {
   if (state.kind === "loading") return <p className="mk-state" role="status">Lecture…</p>;
   if (state.kind === "unavailable") return <div className="mk-block" role="status"><h3>Vue indisponible</h3><p className="mk-missing">{state.detail}</p>
-    {state.code === "TAPE_ASSET_NOT_COLLECTED" && <p className="mk-note">Cryptos lues en continu : {TAPE_ASSETS.map(baseOf).join(", ")}.</p>}</div>;
+    {state.code === "TAPE_ASSET_NOT_COLLECTED" && <p className="mk-note">{NOT_READ}</p>}</div>;
   return <>{(state.interrupted || state.doc.late) && <p className="mk-gap" role="status">{state.interrupted ? "Connexion interrompue : dernières valeurs reçues." : "La lecture du marché est arrêtée sur le serveur : dernières valeurs lues."}</p>}{children(state.doc)}</>;
 }
 

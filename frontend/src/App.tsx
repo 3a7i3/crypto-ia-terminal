@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import "./tokens.css";
+import { Trials } from "./views/Trials";
 import "./operator.css";
 import "./clarity.css";
 import "./mobile-operator.css";
@@ -31,14 +32,12 @@ import { ResearchStrategyBoardView } from "./views/ResearchStrategyBoardView";
 import { ResearchLabView } from "./views/ResearchLabView";
 import { LabExperimentRegistry } from "./views/LabExperimentRegistry";
 import { HOME_PATH } from "./lib/moduleNavigation";
-import { HomeView } from "./views/HomeView";
+import { MACHINE_PATH } from "./market/paths";
 
-// M1-C1 (EO-022, D-C5): Market stays the home during M1. Former entry points land
-// on the canonical Radar route with replace, keeping their query so historical
-// bookmarks (?intraday=1) keep their meaning. Since M1-C3 (EO-024) an obsolete
-// ?radar=0 is dropped by the Radar view itself and opens Radar Spot.
+// Keep historical market bookmarks, including query-driven views.
 const HomeRedirect: React.FC = () => {
-  const { search } = useLocation();
+  const { pathname, search } = useLocation();
+  if (pathname === "/" && !search) return <Navigate to="/accueil" replace />;
   return <Navigate to={{ pathname: HOME_PATH, search }} replace />;
 };
 
@@ -47,10 +46,11 @@ const App: React.FC = () => (
     <Routes>
       <Route element={<AppFrame />}>
         <Route path="/" element={<HomeRedirect />} />
+        <Route path="/accueil" element={<Trials />} />
         <Route path="/paper-live" element={<PaperLiveShell />}>
           <Route index element={<HomeRedirect />} />
-          {/* 2026-12-09 : l'Accueil est la vue « la machine en un coup d'œil ». */}
-          <Route path="overview" element={<HomeView />} />
+          {/* 2026-12-26 : un ancien favori ouvre la vue Machine du Marché. */}
+          <Route path="overview" element={<Navigate to={MACHINE_PATH} replace />} />
           <Route path="market/*" element={<MarketRoute />} />
           <Route path="portfolio" element={<PortfolioRoute />} />
           <Route path="advisor-archive" element={<AdvisorPortfolioRoute />} />

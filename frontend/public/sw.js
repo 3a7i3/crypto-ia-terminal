@@ -5,13 +5,13 @@
 importScripts("/pwa-policy.js");
 
 const SHELL_CACHE_PREFIX = "crypto-ai-operator-shell-";
-const SHELL_CACHE = `${SHELL_CACHE_PREFIX}cat-meo-t07`;
+const SHELL_CACHE = `${SHELL_CACHE_PREFIX}cat-brand-v1-69f8c0507a09`;
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
   "/pwa-policy.js",
-  "/icons/operator-agents-5f8e38bca670-192.png",
-  "/icons/operator-agents-48308c17cac2-512.png",
+  "/icons/operator-throne-0aebbc9df42b8-192.png",
+  "/icons/operator-throne-42c83b205546-512.png",
 ];
 
 const policy = self.WEB01B_PWA_POLICY;

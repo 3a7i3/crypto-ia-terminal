@@ -9,14 +9,16 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
 
+from observability.market_tape import follow, views
+from observability.market_tape import past as archive
 from observability.market_tape import orders as books
 from observability.market_tape import traders as wallets
-from observability.market_tape import views
 from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
 from observability.market_tape.sources import READERS
 from observability.market_tape.views import DAY_MS, INTERVALS, RATIOS, VENUES
@@ -24,6 +26,7 @@ from observability.operator_api.bounded_file import read_regular_file
 from observability.scanner_radar.contract import SYMBOL
 
 STATE_ENV, LIVE_ENV = "OPERATOR_MARKET_TAPE_DIR", "OPERATOR_MARKET_TAPE_LIVE_DIR"
+COIN = re.compile(r"(xyz:)?[A-Za-z0-9]{1,16}")
 MAX_BYTES = 8_000_000
 SETTLE_MS = 20_000  # délai laissé aux exchanges et au collecteur avant de tenir une minute pour close
 LATE_AFTER_MS = 60_000
@@ -31,9 +34,15 @@ CLOCK_TOLERANCE_MS = 60_000
 FUTURE_HOUR_MS = 90 * MINUTE_MS
 REFERENCE_ORDER = ("OKX", "BITGET", "GATE", "MEXC", "KUCOIN", "HTX")
 LIQUIDATION_VENUES = tuple(name for name, reader in READERS.items() if reader.liquidations_published)
+ACTIVITY_BARS = 20
+RECENT = 300  # dernières exécutions, tous exchanges réunis
 SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
+LONE_JUMP, LONE_RETURN = 0.10, 0.02  # un relevé seul à plus de 10 % de ses deux voisins, eux-mêmes à moins de 2 %
 MAP_ROWS = 64
+USUAL_DAYS_MS = 24 * 60 * MINUTE_MS  # historique minimal pour dire ce qui est habituel
+QUIET_PCT = 0.1  # seuil de repli, en %, tant que l'historique est trop court
+FUNDING_BASE = 0.03  # % par jour : taux de base courant des contrats perpétuels, soit 0,01 % toutes les huit heures
 CACHE_SIZE = 48
 WALL, WALL_MINUTES, WALL_WITHIN_PCT = 5, 5, 2.0  # murs retenus comme repères du footprint
 
@@ -70,6 +79,30 @@ def _folder(name: str) -> Path:
     return Path(value)
 
 
+def _state(live: Path, now_ms: int) -> tuple[dict, bool]:
+    """État publié par le collecteur, et vrai s'il est arrêté."""
+    state = _json(live / "etat.json")
+    written = state.get("written_ms")
+    if state.get("schema") != "market-tape-state/1" or type(written) is not int:
+        raise TapeUnavailable("TAPE_INVALID")
+    if written - now_ms > CLOCK_TOLERANCE_MS:
+        raise TapeUnavailable("TAPE_FUTURE")
+    return state, now_ms - written > LATE_AFTER_MS
+
+
+def assets(now_ms: int) -> dict:
+    """Cryptos lues en ce moment : les fixes, puis celles que le Radar a fait entrer, avec leur dernier rang."""
+    state, late = _state(_folder(LIVE_ENV), now_ms)
+    followed = state.get("followed", {})  # absent d'un collecteur plus ancien : cryptos fixes seulement
+    rows = [{"symbol": name, "since_ms": row["since_ms"], "seen_ms": row["seen_ms"], "rank": row["rank"]} for name, row in followed.items()]
+    return {
+        "fixed": [name for name in state["symbols"] if name not in followed],
+        "followed": sorted(rows, key=lambda row: (-row["seen_ms"], row["rank"])),
+        "top": follow.TOP, "multiple": follow.MULTIPLE, "stay_ms": follow.STAY_MS, "late": late,
+        "radar_read": state.get("radar_error") is None,
+    }  # fmt: skip
+
+
 class Request:
     """Une demande contrôlée, l'état du collecteur et l'heure du serveur."""
 
@@ -79,19 +112,13 @@ class Request:
         if SYMBOL.fullmatch(self.symbol) is None:
             raise _bad()
         self.disk, self.live = _folder(STATE_ENV), _folder(LIVE_ENV)
-        self.state = _json(self.live / "etat.json")
-        written = self.state.get("written_ms")
-        if self.state.get("schema") != "market-tape-state/1" or type(written) is not int:
-            raise TapeUnavailable("TAPE_INVALID")
-        if written - now_ms > CLOCK_TOLERANCE_MS:
-            raise TapeUnavailable("TAPE_FUTURE")
-        self.late = now_ms - written > LATE_AFTER_MS
+        self.state, self.late = _state(self.live, now_ms)
         self.symbols = self.state["symbols"]
         if self.symbol not in self.symbols:
             raise TapeUnavailable("TAPE_ASSET_NOT_COLLECTED", 404)
         self.listed = [name for name in VENUES if self.symbol in self.state["venues"][name]["contracts"]]
         # Un collecteur arrêté laisse ses dernières minutes visibles, à leur heure, avec ``late``.
-        self.until = min(now_ms, written)
+        self.until = min(now_ms, self.state["written_ms"])
         self.minute = (self.until - SETTLE_MS) // MINUTE_MS * MINUTE_MS
 
     def choice(self, name: str, allowed, default):
@@ -161,7 +188,7 @@ def reference(sources) -> str:
 class Window:
     """Bougies closes d'un actif et tout ce qui a servi à les calculer."""
 
-    def __init__(self, ask: Request, before: int = 0, day: bool = False, rows: int | None = 8):
+    def __init__(self, ask: Request, before: int = 0, day: bool = False, rows: int | None = 8, fit: int = 0):
         self.interval = ask.choice("interval", INTERVALS, "5m")
         length, self.count = INTERVALS[self.interval]
         self.step = length * MINUTE_MS
@@ -181,7 +208,9 @@ class Window:
         self.found = [minute for minute in self.all if minute.at >= self.start]
         self.last_hour = views.minutes(self.docs, self.sources, hour, ask.minute)
         self.group = 1
-        if rows:
+        if fit:
+            self.group = views.grouping(self._reach(fit) or self.tick * rows, self.tick, rows - 1)  # une tranche entamée à chaque bout
+        elif rows:
             spread = [(m.h - m.l) for m in self._outline() if m.h > m.l]
             self.group = views.grouping(views.middle(spread) or self.tick * rows, self.tick, rows)
         self.price_step = self.tick * self.group
@@ -196,6 +225,11 @@ class Window:
             held = spans.setdefault((minute.at - self.start) // self.step, views.Minute(0, "", [0, 0, math.inf, 0, 0, (), ()]))
             held.h, held.l = max(held.h, minute.h), min(held.l, minute.l)
         return spans.values()
+
+    def _reach(self, fit: int) -> float:
+        """Du plus bas au plus haut échangés sur les ``fit`` dernières bougies, tous exchanges retenus."""
+        ranks = [cell[0] for minute in self.found if minute.at >= self.end - fit * self.step for cell in minute.cells]
+        return (max(ranks) - min(ranks) + 1) * self.tick if ranks else 0.0
 
     def head(self, ask: Request) -> dict:
         return {**ask.head(self.docs, self.asked, self.sources), "interval": self.interval, "step_ms": self.step,
@@ -225,14 +259,15 @@ def live(ask: Request) -> dict:
     """Dernières exécutions et état de chaque source. Relue toutes les quelques secondes."""
     doc = _json(ask.live / f"{ask.symbol}.json")
     asked = ask.choice("source", ("ALL", *VENUES), "ALL")
-    recent = [row for row in doc["recent"] if asked in ("ALL", row[1])]
+    # Au-delà des 300 dernières, le fichier garde la suite des exchanges lents : utile à eux seuls, trouée pour l'ensemble.
+    recent = doc["recent"][-RECENT:] if asked == "ALL" else [row for row in doc["recent"] if row[1] == asked]
     sources = [name for name in VENUES if name in ask.listed]
     first = reference(sources) if asked == "ALL" and sources else asked
     last = next((row for row in reversed(recent) if row[1] == first), None)
     return {
         "symbol": ask.symbol, "source": asked, "late": ask.late, "reference": first, "written_ms": doc["written_ms"],
         "price": None if last is None else {"value": last[2], "venue": last[1], "at_ms": last[0]},
-        "recent": recent[::-1],
+        "recent": recent[::-1], "per_second": _pace(recent),
         "venues": [
             {
                 "venue": name, "listed": name in ask.listed, "contract": ask.state["venues"][name]["contracts"].get(ask.symbol),
@@ -243,6 +278,13 @@ def live(ask: Request) -> dict:
             for name in VENUES
         ],
     }  # fmt: skip
+
+
+def _pace(recent: list[list]) -> float | None:
+    """Transactions par seconde sur la dernière minute lue ; moins si les 300 gardées ne la couvrent pas."""
+    kept = [row[0] for row in recent if row[0] > recent[-1][0] - MINUTE_MS]
+    seconds = MINUTE_MS / 1000 if len(kept) < len(recent) else (kept[-1] - kept[0]) / 1000 if kept else 0
+    return round(len(kept) / seconds, 2) if seconds >= 1 else None
 
 
 def _largest(found: list[views.Minute], count: int) -> list[list]:
@@ -264,7 +306,7 @@ def micro(ask: Request) -> dict:
 
 def executions(ask: Request) -> dict:
     """Plus grosses exécutions gardées d'une bougie : cinq par minute et par exchange, pas toutes les transactions."""
-    start, end = ask.number("from", 0, 0, 1e14), ask.number("to", 0, 0, 1e14)
+    start, end, floor = ask.number("from", 0, 0, 1e14), ask.number("to", 0, 0, 1e14), ask.number("min_usd", 0, 0, 1e9)
     if start % MINUTE_MS or end % MINUTE_MS or not 0 < end - start <= 4 * HOUR_MS or end > ask.now:
         raise _bad()
     docs = ask.hours(int(start), int(end))
@@ -276,41 +318,98 @@ def executions(ask: Request) -> dict:
         "buy": round(sum(cell[1] for m in found for cell in m.cells)), "sell": round(sum(cell[2] for m in found for cell in m.cells)),
         "count": sum(minute.count for minute in found), "gaps": views.missing(spans, int(start), int(end)),
         "largest": _largest(found, 60),
+        # Grosses exécutions, de la plus récente à la plus ancienne : même limite de cinq par minute et par exchange.
+        "latest": sorted((row for row in _largest(found, len(found) * 5) if row[3] >= floor), key=lambda row: -row[0])[:60] if floor else [],
     }  # fmt: skip
+
+
+def _activity(bars: list[dict]) -> dict | None:
+    """Volume de la dernière bougie contre la médiane des vingt d'avant : agitation, pas sens. ``None`` dès qu'il en manque une."""
+    held = bars[-ACTIVITY_BARS - 1 :]
+    if len(held) <= ACTIVITY_BARS or any(bar["gaps"] or bar["buy"] is None or bar["sell"] is None for bar in held):
+        return None
+    *before, last = (bar["buy"] + bar["sell"] for bar in held)
+    usual = views.middle(before)
+    return {"relative_volume": round(last / usual, 3), "bars": ACTIVITY_BARS} if usual > 0 else None
+
+
+def _with_liquidations(bars: list[dict], doc: dict, sources, step: int) -> tuple[list[str], dict, list]:
+    """Ajoute longs et shorts sortis de force pendant chaque bougie ; rend qui publie, depuis quand, et les sorties."""
+    published = [name for name in sources if name in LIQUIDATION_VENUES]
+    since = {name: doc["liquidations_since"].get(name) for name in published}
+    forced = [row for row in doc["liquidations"] if row[1] in published and bars[0]["at"] <= row[0] < bars[-1]["at"] + step]
+    for bar in bars:
+        inside = [row for row in forced if bar["at"] <= row[0] < bar["at"] + step]
+        bar["long_liq"] = round(sum(row[4] for row in inside if row[2]))
+        bar["short_liq"] = round(sum(row[4] for row in inside if not row[2]))
+        bar["liq_known"] = bool(published) and all(at is not None and at <= bar["at"] for at in since.values())
+    return published, since, forced
+
+
+def _with_positions(bars: list[dict]) -> None:
+    """Lecture usuelle des positions ouvertes, déduite du sens de la bougie : une convention, pas un fait publié.
+
+    Positions en hausse : nouveaux longs si le prix monte, nouveaux shorts s'il baisse. En baisse : shorts rachetés si
+    le prix monte, longs sortis s'il baisse. ``net_longs`` et ``net_shorts`` cumulent depuis la première bougie ; une
+    variation inconnue ou un prix immobile n'y entre pas.
+    """
+    longs = shorts = 0
+    for bar in bars:
+        change, bar["oi_kind"], bar["net_longs"], bar["net_shorts"] = bar["oi_delta"], None, None, None
+        if change is None:
+            continue
+        if change and bar["c"] != bar["o"]:
+            up = bar["c"] > bar["o"]
+            bar["oi_kind"] = ("new_longs" if up else "new_shorts") if change > 0 else ("short_cover" if up else "long_exit")
+            if bar["oi_kind"] in ("new_longs", "long_exit"):
+                longs += change
+            else:
+                shorts += change
+        bar["net_longs"], bar["net_shorts"] = longs, shorts
 
 
 def footprint(ask: Request) -> dict:
     ratio = ask.number("ratio", 3, 1.5, 4)
     if ratio not in RATIOS:
         raise _bad()
-    window = Window(ask, day=True)
+    # ``fit`` : l'écran dit combien de bougies il montre ; elles tiennent alors ensemble en ``rows`` prix.
+    fit = int(ask.number("fit", 0, 0, 48))
+    window = Window(ask, day=True, rows=int(ask.number("rows", 12, 6, 120)) if fit else 8, fit=fit)
     bars, step = window.bars, window.price_step
     views.with_cumulative(window.all, bars, window.step)
     views.with_vwap(window.all, bars, window.step, window.tick)
     marks = views.readings(bars, step, ratio)
     held = [bar for bar in bars if bar["levels"]]
-    total: dict[int, float] = {}
+    total: dict[int, list[float]] = {}
     for bar in held:
         for y, sell, buy in bar["levels"]:
-            total[y] = total.get(y, 0.0) + sell + buy
-    area = views.value_area(sorted(total.items()))
-    oi = _held_series(_derivatives(ask), window.sources, [bar["at"] + window.step for bar in bars])
+            row = total.setdefault(y, [0.0, 0.0])
+            row[0], row[1] = row[0] + sell, row[1] + buy
+    rows = [[y, sell + buy, buy] for y, (sell, buy) in sorted(total.items())]
+    area, average = views.value_area([row[:2] for row in rows]), sum(row[1] for row in rows) / len(rows) if rows else 0
+    published = _derivatives(ask)
+    liquidated, _, _ = _with_liquidations(bars, published, window.sources, window.step)
+    oi = _held_series(published, window.sources, [bar["at"] + window.step for bar in bars])
     for bar, before, after in zip(bars, [None, *oi["quantity"]], oi["quantity"]):
         # En quantité puis au prix de la bougie : un simple mouvement de prix ne crée pas de position.
         # Une bougie plus courte que l'écart entre deux relevés n'a pas de variation à elle.
         known = window.step >= SAMPLE_EVERY_MS and before is not None and after is not None and bar["c"] is not None
         bar["oi_delta"] = round((after - before) * bar["c"]) if known else None
+    _with_positions(bars)
     midnight = max(window.end - 1, 0) // DAY_MS * DAY_MS
     out = []
     for bar in bars:
         out.append({**_plain(bar, "big"), "levels": _cells(bar["levels"])})
     return {
         **window.head(ask), "price_step": step, "group": window.group, "ratio": ratio, "bars": out, "readings": marks,
-        "profile": [[y, round(volume)] for y, volume in sorted(total.items())], "area": area,
+        "activity": _activity(bars),
+        "profile": [[y, round(volume), round(buy)] for y, volume, buy in rows], "area": area,
+        "profile_delta": round(sum(2 * buy - volume for _, volume, buy in rows)) if rows else None,
+        "nodes": {"high": [row[0] for row in rows if row[1] >= 1.5 * average], "low": [row[0] for row in rows if row[1] <= 0.5 * average]},
         "day": {"from_ms": midnight, "gaps": views.missing(window.spans, midnight, window.end)},
         "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step,
                                 _wall_marks(ask, window.sources, step), _liquidation_marks(ask, step)),
-        "oi_sources": oi["sources"],
+        "oi_sources": oi["sources"], "liq_sources": liquidated,
     }  # fmt: skip
 
 
@@ -338,6 +437,22 @@ def _landmarks(marks: dict, price, step: float, *others: dict[int, str]) -> dict
         return {"level": y, "why": sorted(kinds), "distance_pct": ((y + 0.5) * step / price - 1) * 100}
 
     return {"above": best(1), "below": best(-1)}
+
+
+def _shape(area: dict | None, rows: list) -> str | None:
+    """Forme usuelle : prix le plus fréquenté dans le tiers haut (« P »), le tiers bas (« b ») ou au milieu (« D »)."""
+    if area is None or len(rows) < 3:
+        return None
+    place = (area["poc"] - rows[0][0]) / (rows[-1][0] - rows[0][0])
+    return "P" if place > 2 / 3 else "b" if place < 1 / 3 else "D"
+
+
+def _with_open_poc(columns: list[dict]) -> None:
+    """``poc_open`` : aucun bloc suivant n'est repassé par ce prix. Inconnu pour le dernier, et si un bloc suivant a un trou."""
+    for i, column in enumerate(columns):
+        later = columns[i + 1 :]
+        seen = column["area"] and any(row[0] == column["area"]["poc"] for other in later for row in other["rows"])
+        column["poc_open"] = None if not column["area"] or not later else False if seen else None if any(c["gaps"] for c in later) else True
 
 
 def profile(ask: Request) -> dict:
@@ -377,7 +492,7 @@ def profile(ask: Request) -> dict:
     prices = [(m.l, m.h) for found in sets for m in found]
     if not prices:
         raise TapeUnavailable("TAPE_EMPTY")
-    group = views.grouping(max(h for _, h in prices) - min(low for low, _ in prices), tick, 44)
+    group = views.grouping(max(h for _, h in prices) - min(low for low, _ in prices), tick, int(ask.number("rows", 44, 6, 120)))
     step, out = tick * group, []
     for (name, start, stop), found in zip(columns, sets):
         first_hour = None
@@ -402,11 +517,14 @@ def profile(ask: Request) -> dict:
             "name": name, "start_ms": start, "end_ms": stop,
             "running": scope == "sessions" and kind != "tpo" and stop == end or kind == "tpo" and stop == end,
             "rows": [[y, round(sell), round(buy), round(amount)] for y, sell, buy, amount in rows],
-            "area": views.value_area([[row[0], row[3]] for row in rows]), "total": round(total),
+            "area": (area := views.value_area([[row[0], row[3]] for row in rows])), "total": round(total),
+            "shape": _shape(area, rows) if kind == "tpo" else None,
             "delta": round(sum(row[2] - row[1] for row in rows)), "first_hour": first_hour,
             "high_nodes": sum(row[3] >= 1.5 * average for row in rows), "low_nodes": sum(row[3] <= 0.5 * average for row in rows),
             "gaps": views.missing({first: spans[first]} if kind == "tpo" else spans, start, stop),
         })  # fmt: skip
+    if kind == "tpo":
+        _with_open_poc(out)
     return {**ask.head(docs, asked, sources), "kind": kind, "range": scope, "price_step": step, "columns": out}
 
 
@@ -420,7 +538,31 @@ def _derivatives(ask: Request) -> dict:
         raise
     if doc.get("schema") != "market-tape-derivatives/1" or doc.get("symbol") != ask.symbol:
         raise TapeUnavailable("TAPE_INVALID")
-    return doc
+    return {**doc, "samples": _without_lone_values(doc["samples"])}
+
+
+def _without_lone_values(samples: list) -> list:
+    """Quantité aberrante d'un seul relevé : inconnue à cet instant. Le fichier garde la valeur publiée.
+
+    HTX a ainsi répondu une fois 1 305 BTC entre deux relevés à 1 654 et 1 659 ; son historique officiel disait 1 656.
+    """
+
+    def quantity(row: dict, name: str) -> float | None:
+        price, usdt = row.get(name, (None, None))[:2]
+        return usdt / price if price and usdt is not None else None
+
+    kept = list(samples)
+    for k in range(1, len(samples) - 1):
+        before, (at, row), after = kept[k - 1], samples[k], samples[k + 1]
+        if after[0] - before[0] > 2 * SAMPLE_TOLERANCE_MS:
+            continue
+        for name in row:
+            old, value, new = (quantity(item, name) for item in (before[1], row, after[1]))
+            if not old or value is None or not new or abs(new / old - 1) > LONE_RETURN:
+                continue
+            if min(abs(value / old - 1), abs(value / new - 1)) > LONE_JUMP:
+                kept[k] = [at, {**kept[k][1], name: [row[name][0], None, *row[name][2:]]}]
+    return kept
 
 
 def _held_series(doc: dict, sources, instants: list[int]) -> dict:
@@ -444,6 +586,38 @@ def _held_series(doc: dict, sources, instants: list[int]) -> dict:
 def _change(series: list) -> float | None:
     before, after = series[0], series[-1]
     return (after / before - 1) * 100 if before and after is not None else None
+
+
+def _usual(doc: dict, sources, length: int) -> dict:
+    """Variation habituelle du prix et des positions sur une même durée : médiane, sans le signe, de tout l'historique."""
+    samples = doc["samples"]
+    if not samples or samples[-1][0] - samples[0][0] < max(USUAL_DAYS_MS, 3 * length):
+        return {"oi": None, "price": None}
+    ends = [row[0] for row in samples if row[0] - length >= samples[0][0]]
+    after, before = (_held_series(doc, sources, instants) for instants in (ends, [at - length for at in ends]))
+    oi = [abs(b / a - 1) * 100 for a, b in zip(before["quantity"], after["quantity"]) if a and b is not None]
+    name = reference(sources)
+    prices = {row[0]: row[1][name][0] for row in samples if name in row[1] and row[1][name][0]}
+    price = [abs(prices[at] / prices[at - length] - 1) * 100 for at in ends if at in prices and at - length in prices]
+    return {"oi": views.middle(oi), "price": views.middle(price)}
+
+
+def _reading(price, oi, usual: dict) -> dict | None:
+    """Sens du prix et des positions. Un mouvement plus petit que la moitié de l'habituel est « calme »."""
+    if price is None or oi is None:
+        return None
+
+    def way(value: float, common: float | None) -> int:
+        return 0 if abs(value) < (common / 2 if common else QUIET_PCT) else 1 if value > 0 else -1
+
+    return {"price": way(price, usual["price"]), "oi": way(oi, usual["oi"])}
+
+
+def _funding_level(per_day) -> str | None:
+    if per_day is None:
+        return None
+    size = abs(per_day) / FUNDING_BASE
+    return "tiny" if size < 1 / 3 else "usual" if size <= 1.5 else "raised" if size < 3 else "high"
 
 
 def derivatives(ask: Request) -> dict:
@@ -475,14 +649,7 @@ def derivatives(ask: Request) -> dict:
             "liquidations": name in LIQUIDATION_VENUES,
         })  # fmt: skip
     totals = [row["oi_usdt"] for row in venues]
-    published = [name for name in window.sources if name in LIQUIDATION_VENUES]
-    since = {name: doc["liquidations_since"].get(name) for name in published}
-    forced = [row for row in doc["liquidations"] if row[1] in published and bars[0]["at"] <= row[0] < window.end]
-    for bar in bars:
-        inside = [row for row in forced if bar["at"] <= row[0] < bar["at"] + window.step]
-        bar["long_liq"] = round(sum(row[4] for row in inside if row[2]))
-        bar["short_liq"] = round(sum(row[4] for row in inside if not row[2]))
-        bar["liq_known"] = bool(published) and all(at is not None and at <= bar["at"] for at in since.values())
+    published, since, forced = _with_liquidations(bars, doc, window.sources, window.step)
     priced = [bar for bar in bars if bar["o"] is not None]
     chart = None
     if priced:
@@ -495,18 +662,24 @@ def derivatives(ask: Request) -> dict:
     history = []
     for row in doc["samples"][:: -1][:: 8 * 12][:6]:  # un relevé toutes les huit heures, du plus récent au plus ancien
         history.append([row[0], {name: value[2] for name, value in row[1].items() if name in window.sources}])
+    flows = []
+    for before, after, usdt in zip(held["quantity"], held["quantity"][1:], held["usdt"][1:]):
+        flows.append(round((after - before) * usdt / after) if before is not None and after else None)
     price_change = (priced[-1]["c"] / priced[0]["o"] - 1) * 100 if priced else None
+    oi_change, usual = _change(held["quantity"]), _usual(doc, window.sources, window.count * window.step)
+    funding = views.middle(row["per_day_pct"] for row in venues)
     return {
         **window.head(ask),
+        "reading": _reading(price_change, oi_change, usual), "usual_pct": usual,
         "bars": [
-            {**{key: bar[key] for key in ("at", "o", "h", "l", "c", "gaps", "long_liq", "short_liq", "liq_known")}, "oi_usdt": oi}
-            for bar, oi in zip(bars, held["usdt"][1:])
+            {**{key: bar[key] for key in ("at", "o", "h", "l", "c", "gaps", "long_liq", "short_liq", "liq_known")}, "oi_usdt": oi, "oi_flow": flow}
+            for bar, oi, flow in zip(bars, held["usdt"][1:], flows)
         ],
         "oi": {"sources": held["sources"], "usdt": sum(v for v in totals if v is not None) if any(totals) else None,
                "missing": [row["venue"] for row in venues if row["oi_usdt"] is None],
-               "window_pct": _change(held["quantity"]), "changes_pct": changes, "sampled_ms": now if doc["samples"] else None},
+               "window_pct": oi_change, "changes_pct": changes, "sampled_ms": now if doc["samples"] else None},
         "price_change_pct": price_change, "venues": venues,
-        "funding": {"per_day_pct": views.middle(row["per_day_pct"] for row in venues), "history": history},
+        "funding": {"per_day_pct": funding, "level": _funding_level(funding), "base_pct": FUNDING_BASE, "history": history},
         "liquidations": {
             "venues": published, "since_ms": since, "long": sum(bar["long_liq"] for bar in bars),
             "short": sum(bar["short_liq"] for bar in bars), "known": all(bar["liq_known"] for bar in bars),
@@ -515,6 +688,69 @@ def derivatives(ask: Request) -> dict:
         "map": chart, "leverage": lever or None,
         "hypotheses": {"shares": {str(k): v for k, v in views.LEVERAGE.items()}, "maintenance": views.MAINTENANCE},
     }  # fmt: skip
+
+
+PAST_MINUTES = 480  # à une minute, bougies tirées des heures lues : huit heures
+
+
+def _past_rows(ask: Request, step: int) -> tuple[str | None, list[list]]:
+    """Exchange des bougies et périodes closes du passé public, réunies à la durée demandée."""
+    try:
+        doc = _json(ask.disk / "passe" / f"{ask.symbol}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None, []  # pas encore lu : rien n'est affirmé
+        raise
+    archive.validate(doc, ask.symbol)
+    name = "fine" if step < HOUR_MS else "coarse"
+    return doc["price_venue"], archive.grouped(doc[name], step, archive.SERIES[name][0] * 1000)
+
+
+def history(ask: Request) -> dict:
+    """Bougies closes de tout l'historique gardé. ``wide`` : tous les exchanges lus ; sinon OKX et Gate seulement.
+
+    Chaque ligne : ``[début, o, h, l, c, positions, ouvert ou fermé, longs sortis, shorts sortis, wide]``."""
+    interval = ask.choice("interval", INTERVALS, "5m")
+    step = INTERVALS[interval][0] * MINUTE_MS
+    asked = ask.choice("source", ("ALL", *VENUES), "ALL")
+    sources = ask.listed if asked == "ALL" else [asked]
+    if step < SAMPLE_EVERY_MS:
+        window = Window(ask, before=PAST_MINUTES - INTERVALS[interval][1], rows=None)
+        venue = window.reference
+        rows = [[bar["at"], *(bar[key] for key in "ohlc"), None, None, None, None] for bar in window.bars]
+        rows = rows[next((i for i, row in enumerate(rows) if row[1] is not None), len(rows)) :]
+    else:
+        venue, rows = _past_rows(ask, step)
+        rows = [row for row in rows if row[0] + step <= ask.minute]
+    doc = _derivatives(ask)
+    held = _held_series(doc, sources, [at for row in rows for at in (row[0], row[0] + step)])
+    published = [name for name in sources if name in LIQUIDATION_VENUES]
+    since = [doc["liquidations_since"].get(name) for name in published]
+    forced: dict[int, list[float]] = {}
+    for at_ms, name, long, _, usdt in doc["liquidations"]:
+        if name in published:
+            forced.setdefault(at_ms // step * step, [0.0, 0.0])[0 if long else 1] += usdt
+    public = [column - 5 for name, column in archive.POSITIONS.items() if name in sources]
+    out, before = [], None
+    for i, (at, o, h, low, c, *positions, long, short) in enumerate(rows):
+        start, end = held["quantity"][2 * i], held["quantity"][2 * i + 1]
+        wide = start is not None and end is not None
+        if wide:
+            usdt, flow = held["usdt"][2 * i + 1], (end - start) * held["usdt"][2 * i + 1] / end if end else None
+            counted = bool(published) and all(value is not None and value <= at for value in since)
+            long, short = forced.get(at, [0.0, 0.0]) if counted else (None, None)
+        else:
+            usdt = sum(positions[k] for k in public) * c if public and c and all(positions[k] is not None for k in public) else None
+            joined = usdt is not None and before is not None and before[0] == at - step and all(before[1][k] is not None for k in public)
+            flow = sum(positions[k] - before[1][k] for k in public) * c if joined else None
+            if "GATE" not in sources:
+                long = short = None
+        before = (at, positions)
+        numbers = (None if value is None else round(value) for value in (usdt, flow, long, short))
+        out.append([at, o, h, low, c, *numbers, wide])
+    return {"symbol": ask.symbol, "source": asked, "interval": interval, "step_ms": step, "price_venue": venue,
+            "past_sources": [name for name in archive.POSITIONS if name in sources], "bars": out}  # fmt: skip
+
 
 
 def venues(ask: Request) -> dict:
@@ -617,6 +853,7 @@ def _liquidation_marks(ask: Request, step: float) -> dict[int, str]:
 def orders(ask: Request) -> dict:
     """Carnet actuel par niveau de prix, une heure de relevés à la minute, et murs."""
     group, strength = int(ask.number("step", 1, 1, 100_000)), ask.number("strength", 5, 2, 50)
+    count = int(ask.number("levels", 0, 0, 40))  # prix montrés de chaque côté : le regroupement s'y adapte
     doc, found = _current_books(ask)
     if doc is None:
         raise TapeUnavailable("TAPE_ORDERS_MISSING")
@@ -628,6 +865,8 @@ def orders(ask: Request) -> dict:
     unit, held = doc["unit"], _orders(ask, "carnets") or {"minutes": [], "unit": doc["unit"]}
     minutes = held["minutes"] if held["unit"] == unit else []
     middle = views.middle([(row["bid"] + row["ask"]) / 2 for row in found.values()])
+    if count and middle is not None:
+        group = books.readable(found, middle, unit, count)
     bands = []
     for i, share in enumerate(books.BANDS_PCT):
         counted = [name for name, row in found.items() if row["bands"][i]]
@@ -640,13 +879,22 @@ def orders(ask: Request) -> dict:
     for at, past, price in minutes:
         kept = {name: past[name] for name in sources if name in past}
         history.append([at, price if kept else None, [row[:3] for row in books.rows(kept, group)]])
+    first = found.get(reference(sources))
+    full = [band for band in bands if len(band["venues"]) == len(found) and band["buy_pct"] is not None]
+    rows = books.rows(found, group)
     return {
         "symbol": ask.symbol, "symbols": ask.symbols, "source": asked, "sources": sources, "listed": ask.listed,
+        "spread": None if first is None else {
+            "venue": reference(sources), "price": first["ask"] - first["bid"],
+            "bps": (first["ask"] - first["bid"]) / (first["ask"] + first["bid"]) * 2e4,
+        },
+        "balance": {"pct": full[-1]["pct"], "buy_pct": full[-1]["buy_pct"]} if full else None,
+        "depth": [] if middle is None else books.depth(rows, math.floor(middle / (unit * group) + 1e-9)),
         "reference": reference(sources), "until_ms": ask.until, "price_step": unit * group, "unit": unit, "middle": middle,
         "read": [{"venue": name, "at_ms": row["at"], "bid": row["bid"], "ask": row["ask"],
                   "low": row["first"] * unit, "high": (row["first"] + len(row["buy"])) * unit} for name, row in found.items()],
         "missing": [name for name in sources if name not in found],
-        "rows": books.rows(found, group), "bands": bands, "minutes": history, "strength": strength,
+        "rows": rows, "bands": bands, "minutes": history, "strength": strength,
         "walls": books.walls(found, minutes, strength, unit)[:24],
     }  # fmt: skip
 
@@ -663,15 +911,36 @@ def _traders(ask: Request) -> dict | None:
     return doc
 
 
+def _trader_flows(ask: Request) -> dict | None:
+    """Mouvements additionnés par le collecteur ; ``None`` tant qu'il n'en a pas écrit."""
+    try:
+        doc = _json(ask.disk / "adresses" / f"{ask.symbol}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None
+        raise
+    if doc.get("schema") != wallets.FLOW_SCHEMA or doc.get("symbol") != ask.symbol:
+        raise TapeUnavailable("TAPE_INVALID")
+    return doc
+
+
+def _kept_from(doc: dict) -> float:
+    """Plus petite position qui fait garder une adresse : la limite du collecteur, ou plus quand sa liste est pleine."""
+    largest = [max(row["usd"] for coin, row in account["positions"].items() if coin in doc["marks"]) for account in doc["accounts"].values()]
+    return max(doc["smallest_usd"], min(largest)) if len(largest) >= wallets.KEPT else doc["smallest_usd"]
+
+
 def traders(ask: Request) -> dict:
-    """Positions publiques d'adresses Hyperliquid sur un actif, filtrées puis additionnées ici."""
+    """Positions publiques d'adresses Hyperliquid sur un actif. Les filtres ne touchent que ``rows`` : les totaux portent
+    toujours sur toutes les adresses lues."""
     doc, asset = _traders(ask), ask.symbol.removesuffix("_USDT")
     if doc is None:
         raise TapeUnavailable("TAPE_TRADERS_MISSING")
     if asset not in doc["marks"]:
-        raise TapeUnavailable("TAPE_VENUE_WITHOUT_ASSET", 404)
+        raise TapeUnavailable("TAPE_TRADERS_NOT_READ", 404)
     side = ask.choice("side", ("all", "long", "short"), "all")
     event = ask.choice("event", ("all", "open", "increase", "reduce", "flip", "close"), "all")
+    who = ask.choice("who", ("all", "winners", "losers", "slow", "fast"), "all")
     address = ask.params.get("address", "").lower()
     if any(letter not in "0123456789abcdefx" for letter in address):
         raise _bad()
@@ -680,17 +949,23 @@ def traders(ask: Request) -> dict:
     near = ask.number("max_distance", 1e9, 0, 1e9)
     mark, everyone = doc["marks"][asset], wallets.listed(doc, asset)
 
+    def belongs(row: dict) -> bool:
+        if who in ("slow", "fast"):
+            return row["fast"] is (who == "fast")
+        month = (row["record"] or {}).get("month") or 0
+        return who == "all" or (month > 0 if who == "winners" else month < 0)
+
     def kept(row: dict) -> bool:
         return (
             address in row["address"] and side in ("all", row["side"])
-            and (event == "all" or bool(row["event"]) and row["event"][0] == event)
+            and (event == "all" or bool(row["event"]) and row["event"][0] == event) and belongs(row)
             and row["usd"] >= lowest["usd"] and abs(row["quantity"]) >= lowest["quantity"] and row["leverage"] >= lowest["leverage"]
             and (row["pnl"] is None or pnl[0] <= row["pnl"] <= pnl[1])
             and (near >= 1e9 or row["distance_pct"] is not None and abs(row["distance_pct"]) <= near)
         )  # fmt: skip
 
     found = [row for row in everyone if kept(row)]
-    held = [row for row in found if row["side"]]
+    held = [row for row in everyone if row["side"]]
     window = Window(ask, rows=None)
     prices = [(bar["h"], bar["l"]) for bar in window.bars if bar["h"] is not None]
     chart = None
@@ -699,36 +974,114 @@ def traders(ask: Request) -> dict:
         room = (high - low or high * 0.001) * 0.35
         high, low = high + room, low - room
         chart = {"low": low, "high": high, **wallets.entries(held, low, high, 32)}
-    long = sum(row["usd"] for row in held if row["side"] == "long")
-    total = sum(row["usd"] for row in held)
+    camps, whole = wallets.split(held), mark.get("oi_usd")
+    flows = wallets.flows(_trader_flows(ask), window.step, ask.now)
     return {
         **window.head(ask), "bars": [_plain(bar, "levels", "poc", "max", "min", "big") for bar in window.bars],
         "price": mark["price"], "max_leverage": mark["max_leverage"], "maintenance_pct": 50 / mark["max_leverage"],
-        "read_ms": doc["read_ms"], "collected_since_ms": doc["since_ms"], "checked": doc["checked"],
-        "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS, "smallest_usd": doc["smallest_usd"],
+        "read_ms": doc["read_ms"], "collected_since_ms": doc["since_ms"],
+        "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS, "smallest_usd": _kept_from(doc),
+        "oldest_ms": min((row["read_ms"] for row in held), default=None), "read_accounts": len(doc["accounts"]),
         "accounts": len(everyone), "rows": found, "entries": chart,
+        "fragile": sorted((row for row in held if row["distance_pct"] is not None and abs(row["distance_pct"]) <= 5),
+                          key=lambda row: abs(row["distance_pct"]))[:5],
         "zones": {side: wallets.zones(held, side, mark["price"]) for side in ("long", "short")},
         "bands": wallets.bands(held, mark["price"]), "unliquidated": sum(row["distance_pct"] is None for row in held),
-        "long_usd": long, "short_usd": total - long, "long_pct": 100 * long / total if total else None, "held": len(held),
+        "held": len(held), "camps": camps, "groups": wallets.groups(held), "near": wallets.within(held, 5), "fast_from": wallets.FAST,
+        "open_interest_usd": whole, "read_pct": {side: 100 * camps[side]["usd"] / whole if whole else None for side in ("long", "short")},
+        "flows": flows, "signals": wallets.signals(held, flows and flows["spans"]),
     }  # fmt: skip
 
 
-LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders}  # changent plusieurs fois par minute : pas de cache
+def _wallet_chart(ask: Request, coin: str) -> dict | None:
+    """Bougies d'une heure d'Hyperliquid, l'exchange de ces positions ; ``None`` : pas encore lues."""
+    try:
+        doc = _json(ask.disk / "bougies" / f"{coin.replace(':', '_')}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None
+        raise
+    if doc.get("schema") != wallets.CHART_SCHEMA or doc.get("coin") != coin:
+        raise TapeUnavailable("TAPE_INVALID")
+    return {"coin": coin, "at": doc["at"], "step_ms": HOUR_MS, "bars": doc["rows"]}
+
+
+def signals_history(ask: Request) -> dict:
+    """Historique des constats d'une crypto, une ligne par cinq minutes (``days`` : 1 à 7). Un trou reste un trou."""
+    asset, count = ask.symbol.removesuffix("_USDT"), int(ask.number("days", 1, 1, 7))
+    today, rows = ask.now // DAY_MS * DAY_MS, []
+    for day in range(today - count * DAY_MS, today + DAY_MS, DAY_MS):
+        try:
+            lines = (ask.disk / "adresses" / f"signaux-{day}.jsonl").read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise TapeUnavailable("TAPE_UNREADABLE") from None
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:  # dernière ligne en cours d'écriture
+                continue
+            if row["asset"] == asset and row["at"] > ask.now - count * DAY_MS:
+                rows.append(row)
+    return {"symbol": ask.symbol, "rows": rows}
+
+
+def portfolio(ask: Request) -> dict:
+    """Un portefeuille public lu par le collecteur, sur toutes ses cryptos."""
+    doc, address = _traders(ask), ask.params.get("address", "").lower()
+    if wallets.ADDRESS.fullmatch(address) is None:
+        raise _bad()
+    if doc is None:
+        raise TapeUnavailable("TAPE_TRADERS_MISSING")
+    if address not in doc["accounts"]:
+        raise TapeUnavailable("TAPE_ADDRESS_NOT_READ", 404)
+    try:
+        details = _json(ask.live / "portefeuilles.json")
+    except TapeUnavailable as exc:
+        if exc.code != "TAPE_MISSING":
+            raise
+        details = {"accounts": {}}
+    found = wallets.portfolio(doc, address, details["accounts"].get(address, {}), ask.now)
+    if coin := ask.params.get("coin"):
+        if COIN.fullmatch(coin) is None:
+            raise _bad()
+        found["chart"] = _wallet_chart(ask, coin)
+    return {"symbol": ask.symbol, **found, "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS}
+
+
+def signals(ask: Request) -> dict:
+    """La lecture courte pour un agent : les constats seuls, d'une crypto ou d'un portefeuille (``address``)."""
+    if ask.params.get("address"):
+        found = portfolio(ask)
+        return {key: found[key] for key in ("symbol", "address", "read_ms", "stale", "signals", "alerts")}
+    found = traders(ask)
+    short = ("address", "side", "usd", "liquidation", "distance_pct")
+    return {
+        **{key: found[key] for key in ("symbol", "price", "read_ms", "stale", "signals", "read_pct")},
+        "alerts": [{key: row[key] for key in short} for row in found["fragile"]],
+    }  # fmt: skip
+
+
+# Changent plusieurs fois par minute : pas de cache.
+LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders, "portfolio": portfolio, "signals": signals, "signals-history": signals_history}
 VIEWS = {
     **LIVE_VIEWS, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
-    "derivatives": derivatives, "venues": venues,
+    "derivatives": derivatives, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days",
-          "step", "strength", "side", "event", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip
+          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows", "levels")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 
 
 def read(view: str, params: dict, now_ms: int | None = None) -> dict:
-    if view not in VIEWS or any(name not in PARAMS or len(value) > 42 for name, value in params.items()):
+    if view not in (*VIEWS, "assets") or (view == "assets" and params) or any(name not in PARAMS or len(value) > 42 for name, value in params.items()):
         raise _bad()
     now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
     try:
+        if view == "assets":
+            return {"schema": "market-tape-assets/1", **assets(now), "served_ms": now}
         ask = Request(params, now)
         if view == "live":
             body = live(ask)

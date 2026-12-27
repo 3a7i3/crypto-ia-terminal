@@ -190,15 +190,19 @@ describe("Écran Microstructure réel", () => {
     expect(screen.queryByTestId("reticule")).toBeNull();
   });
 
-  it("boutons et clavier font la même chose", async () => {
+  it("sans boutons de zoom : clavier et molette avec Ctrl", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "Zoom avant" }));
+    expect(screen.queryByRole("button", { name: /Zoom/ })).toBeNull();
+    fireEvent.keyDown(chart(), { key: "+" });
     expect(bars()).toBe(42);
-    fireEvent.click(screen.getByRole("button", { name: "Zoom arrière" }));
+    fireEvent.keyDown(chart(), { key: "-" });
     expect(bars()).toBe(59);
+    expect(fireEvent.wheel(chart(), { deltaY: -50 })).toBe(true); // la page défile
+    expect(bars()).toBe(59);
+    expect(fireEvent.wheel(chart(), { deltaY: -50, ctrlKey: true })).toBe(false);
+    expect(bars()).toBeLessThan(42);
     for (let i = 0; i < 8; i++) fireEvent.keyDown(chart(), { key: "-" });
     expect(bars()).toBe(200);
-    expect(screen.getByRole("button", { name: "Zoom arrière" })).toBeDisabled();
     fireEvent.keyDown(chart(), { key: "ArrowLeft" }); fireEvent.keyDown(chart(), { key: "ArrowLeft" });
     expect(readout()).toContain("24/12 09:35 UTC");
     fireEvent.keyDown(chart(), { key: "Escape" });
@@ -247,6 +251,14 @@ describe("Écran Microstructure réel", () => {
     expect(text()).not.toContain("prix de");
   });
 
+  it("dézoome l'échelle des prix quand le doigt descend, et la rend avec « Dernières »", async () => {
+    await open();
+    const lines = () => [...chart().querySelectorAll("g > title + line")].map(line => Math.abs(Number(line.getAttribute("y1")) - Number(line.getAttribute("y2")))), start = Math.max(...lines());
+    fireEvent.pointerDown(chart(), { pointerId: 1, clientX: 150, clientY: 60, pointerType: "touch" });
+    for (const send of [fireEvent.pointerMove, fireEvent.pointerUp]) send(chart(), { pointerId: 1, clientX: 153, clientY: 200, pointerType: "touch" });
+    expect(Math.max(...lines())).toBeLessThan(start * 0.6);
+    fireEvent.click(screen.getByRole("button", { name: "Dernières" })); expect(Math.max(...lines())).toBeCloseTo(start, 3);
+  });
   it("une vue déplacée ne bouge pas quand une bougie arrive", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await open();

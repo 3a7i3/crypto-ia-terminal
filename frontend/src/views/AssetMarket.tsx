@@ -20,8 +20,11 @@ function side(b:Book,bp:number,i:0|1):Band{
  const v=i===0?b.buy:b.sell;
  return bp===5 && v!=null && Number.isFinite(v)?[v,0,0]:null;
 }
-export function AssetMarket(){
- const [asset,select]=useState("BTC"),[tab,show]=useState(0),[bp,range]=useState(5);
+export const BOOK_ASSETS=["BTC","ETH","SOL","DOGE","SUI"];
+/** `locked` : l'actif est choisi par la page qui l'accueille, la liste des actifs disparaît. */
+export function AssetMarket({locked}:{locked?:string}={}){
+ const [picked,select]=useState("BTC"),asset=locked??picked;
+ const [tab,show]=useState(0),[bp,range]=useState(5);
  const {frames,frame,elapsed,failed}=useDepth(true,300);
  const now=frame?frame.served_ms+elapsed:0;
  const books=frames[0]?.assets[asset]??{};
@@ -43,7 +46,7 @@ export function AssetMarket(){
  const label=["Milieu","Achats","Achats",""][tab];
  const low=Math.min(...history.map(h=>h.mid)),high=Math.max(...history.map(h=>h.mid));
  return <section className="am" aria-label="Marché par actif">
-  <div className="am-assets">{["BTC","ETH","SOL","DOGE","SUI"].map(a=><button key={a} aria-pressed={asset===a} onClick={()=>select(a)}>{a}</button>)}</div>
+  {!locked&&<div className="am-assets">{BOOK_ASSETS.map(a=><button key={a} aria-pressed={asset===a} onClick={()=>select(a)}>{a}</button>)}</div>}
   <div className="am-hero">
    <small>{asset}/USDT · PERPÉTUELS</small>
    <strong>{mids.length?fmt(median(mids)):"—"} <small>USDT</small></strong>
