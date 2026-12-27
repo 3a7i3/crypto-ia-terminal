@@ -13,10 +13,10 @@ export function frameOf(bars: Ohlc[], width: number, height: number, pad = 0.08,
   return { plot, slot: plot / bars.length, high, low, axis, y: price => height * (high - price) / (high - low) };
 }
 /** Bougies, échelle et dernier prix : fond commun des graphiques des dérivés. */
-export const PriceFrame: React.FC<{ bars: Ohlc[]; frame: Frame; width: number; height: number }> = ({ bars, frame, width, height }) => {
+export const PriceFrame: React.FC<{ bars: Ohlc[]; frame: Frame; width: number; height: number; /** Faux dans le passé : la dernière bougie visible n’est pas le dernier prix. */ live?: boolean }> = ({ bars, frame, width, height, live = true }) => {
   const { y, slot, plot, high, low, axis } = frame, last = [...bars].reverse().find(bar => bar.c !== null)!.c!, tag = Math.min(height - 9, Math.max(9, y(last)));
-  return <>{[0, 1, 2, 3, 4].map(i => { const price = high - (high - low) * (i + 0.5) / 5; return <g key={i}><path d={`M0 ${y(price)}H${plot}`} className="mk-grid" />{Math.abs(y(price) - tag) > 16 && <text x={width - 3} y={y(price) + 4} textAnchor="end" className="mk-tick">{px(price)}</text>}</g>; })}
+  return <>{[0, 1, 2, 3, 4].map(i => { const price = high - (high - low) * (i + 0.5) / 5; return <g key={i}><path d={`M0 ${y(price)}H${plot}`} className="mk-grid" />{(!live || Math.abs(y(price) - tag) > 16) && <text x={width - 3} y={y(price) + 4} textAnchor="end" className="mk-tick">{px(price)}</text>}</g>; })}
     {bars.map((bar, i) => { if (bar.o === null) return null; const x = (i + 0.5) * slot, tone = bar.c! >= bar.o ? "var(--mk-up)" : "var(--mk-down)", top = y(Math.max(bar.o, bar.c!));
       return <g key={bar.at}><path d={`M${x} ${y(bar.h!)}V${y(bar.l!)}`} stroke={tone} /><rect x={x - slot * 0.35} y={top} width={slot * 0.7} height={Math.max(1, y(Math.min(bar.o, bar.c!)) - top)} fill={tone} /></g>; })}
-    <path d={`M0 ${y(last)}H${plot}`} className="mk-last" /><g className="mk-tag"><rect x={plot + 1} y={tag - 9} width={axis - 2} height="18" rx="3" /><text x={width - 4} y={tag + 4} textAnchor="end">{px(last)}</text></g></>;
+    {live && <><path d={`M0 ${y(last)}H${plot}`} className="mk-last" /><g className="mk-tag"><rect x={plot + 1} y={tag - 9} width={axis - 2} height="18" rx="3" /><text x={width - 4} y={tag + 4} textAnchor="end">{px(last)}</text></g></>}</>;
 };

@@ -33,7 +33,7 @@ from observability.scanner_radar.collect import SLOW_DOWN_S
 from observability.scanner_radar.compute import SourceInvalid
 from observability.scanner_radar.venues import VENUES, Listing
 
-from . import follow, orders
+from . import follow, orders, past
 from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
 from .sources import READERS, Trade
 from .traders import Traders
@@ -52,6 +52,7 @@ BACK_MS = HOUR_MS  # passé relu à l'entrée d'une crypto suivie, si l'exchange
 BACK_PAGES = 10
 BACK_FOR_MS = 3 * MINUTE_MS  # délai laissé à chaque exchange pour rendre ce passé
 LATE_MS = 5 * MINUTE_MS  # délai laissé aux transactions publiées après la fin de leur heure
+PAST_EVERY_S, PAST_AGAIN_S = 3_600.0, 300.0  # passé public d'OKX et de Gate, puis nouvel essai après un échec
 RECENT = 300
 SEEN = 6_000
 FASTEST_S, SLOWEST_S = 2.0, 15.0
@@ -264,7 +265,7 @@ class Tape:
         # des exchanges en parcourent une version entière.
         self.books = {asset: Book(asset) for asset in assets}
         self.stop = threading.Event()
-        self.started_ms = now_ms()
+        self.started_ms, self.began = now_ms(), time.monotonic()
         self.status = {name: {"contracts": {}, "trades_ms": None, "derivatives_ms": None, "orders_ms": None, "error": None} for name in VENUES}
         self.latest: dict[str, dict] = {asset: {} for asset in assets}
         self._listings: dict[str, dict[str, Listing]] = {}
@@ -273,7 +274,7 @@ class Tape:
         self.traders = Traders(assets, self.stop)
         self._traders_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
-        for part in ("heures", "derives", "carnets"):
+        for part in ("heures", "derives", "carnets", "passe"):
             (state / part).mkdir(exist_ok=True)
         for book in self.books.values():
             self._restore(book)
@@ -439,6 +440,42 @@ class Tape:
                         self._failed(name, exc)
             self.stop.wait(max(1.0, DERIVATIVES_EVERY_S - (time.monotonic() - began)) if items else 2.0)
 
+    def follow_past(self) -> None:
+        """Passé public de chaque crypto suivie, relu une fois par heure ; une nouvelle crypto passe au tour suivant."""
+        clients = {name: self.client(name) for name in past.VENUES}
+        due: dict[str, float] = {}
+        while not self.stop.is_set():
+            listed = {name: self.items(name) for name in past.VENUES}
+            ready = all(self._listings.get(name) for name in past.VENUES) or time.monotonic() - self.began > PAST_AGAIN_S
+            for asset in list(self.books) if ready else ():
+                if self.stop.is_set():
+                    return
+                items = {name: found[asset] for name, found in listed.items() if asset in found}
+                if items and time.monotonic() >= due.get(asset, 0.0):
+                    due[asset] = time.monotonic() + (PAST_EVERY_S if self.take_past(asset, clients, items) else PAST_AGAIN_S)
+            self.stop.wait(5.0)
+
+    def take_past(self, asset: str, clients: dict, items: dict[str, Listing]) -> bool:
+        symbol, errors = f"{asset}_USDT", []
+        path = self.state / "passe" / f"{symbol}.json"
+        venue = next(name for name in past.VENUES if name in items)
+        try:
+            held = past.validate(json.loads(path.read_bytes()), symbol)
+            if held["price_venue"] != venue:
+                held = {}  # deux exchanges ne se mélangent pas dans une même suite de bougies
+        except (OSError, ValueError, KeyError, TypeError):
+            held = {}
+
+        def failed(name: str, exc: Exception) -> None:
+            errors.append(name)
+            self._failed(name, exc)
+
+        doc = {"schema": past.SCHEMA, "symbol": symbol, "price_venue": venue, "written_ms": now_ms()}
+        for name in past.SERIES:
+            doc[name] = past.extend(held.get(name, []), name, clients, items, now_ms() // 1000, FAILURES, failed)
+        self.write(path, doc)
+        return not errors
+
     def follow_orders(self, name: str) -> None:
         client, reader = self.client(name), READERS[name]
         while not self.stop.is_set():
@@ -603,7 +640,7 @@ class Tape:
             hour = path.name.split(".")[0]
             if hour.isdigit() and int(hour) < now_ms() - BOOK_DAYS * 24 * HOUR_MS:
                 path.unlink(missing_ok=True)
-        for path in (self.state / "derives").glob("*.json"):
+        for path in [*(self.state / "derives").glob("*.json"), *(self.state / "passe").glob("*.json")]:
             if path.stem.removesuffix("_USDT") not in self.books and path.stat().st_mtime * 1000 < oldest:
                 path.unlink(missing_ok=True)
 
@@ -654,7 +691,7 @@ class Tape:
             for name in VENUES
             for work in (self.follow_trades, self.follow_derivatives, self.follow_orders)
         ]
-        threads.append(threading.Thread(target=self.follow_traders, name="traders", daemon=True))
+        threads += [threading.Thread(target=work, name=work.__name__, daemon=True) for work in (self.follow_traders, self.follow_past)]
         for thread in threads:
             thread.start()
         pruned = 0.0

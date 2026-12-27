@@ -4,9 +4,10 @@ import { Icon } from "../icons";
 import { derivativesPath } from "../paths";
 import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
-import type { DerivBar, DerivDoc } from "./contract";
+import type { DerivDoc } from "./contract";
+import { DerivChart } from "./DerivChart";
 import { frameOf, PriceFrame } from "./PriceFrame";
-import { Axis, Block, Chips, clock, Gaps, names, NBSP, num, Pct, px, Ready, ScopeBar, Segments, stamp, Table, usd, useScope, useSetting, useWidth } from "./ui";
+import { Axis, Block, Chips, clock, names, NBSP, num, Pct, px, Ready, ScopeBar, Segments, stamp, Table, usd, useScope, useSetting, useWidth } from "./ui";
 
 /** Ce que l'on peut ajouter sous le graphique, dans le même bloc. */
 const PANELS = [["comprendre", "Comprendre"], ["venues", "Par exchange"], ["total", "Total des paris"], ["carte", "Carte estimée"], ["sorties", "Plus grosses sorties"], ["passe", "Coût passé"]] as const;
@@ -32,31 +33,6 @@ const LEVEL = { tiny: "presque rien", usual: "habituel", raised: "plus cher que 
 const dollars = (rate: number) => rate * 100;
 const signed = (value: number, digits: number) => signedPct(value, digits).replace(/\u00a0%$/, "");
 const lengthOf = (doc: DerivDoc) => { const hours = Math.round((doc.end_ms - doc.bars[0].at) / 3_600_000); return hours % 24 ? `${hours}${NBSP}h` : `${hours / 24}${NBSP}jour${hours > 24 ? "s" : ""}`; };
-
-const DerivChart: React.FC<{ doc: DerivDoc; total: boolean }> = ({ doc, total }) => {
-  const { ref, width } = useWidth(), P = width < 700 ? 200 : 270, F = 84, L = 76, T = total ? 76 : 0, G = 22;
-  const { bars } = doc, frame = frameOf(bars, width, P), flowTop = P + G, liqTop = flowTop + F + G, totalTop = liqTop + L + G, height = liqTop + L + (T ? G + T : 0);
-  const most = Math.max(1, ...bars.map(bar => Math.abs(bar.oi_flow ?? 0))), forced = Math.max(1, ...bars.flatMap(bar => [bar.long_liq, bar.short_liq]));
-  const known = bars.map(bar => bar.oi_usdt).filter((value): value is number => value !== null), low = Math.min(...known), high = Math.max(...known);
-  const bar = (x: number, base: number, size: number, up: boolean, fill: string) => <rect x={x} width={frame!.slot * 0.7} y={up ? base - size : base} height={size} fill={fill} />;
-  let pen = false;
-  const path = frame && T ? bars.map((item, i) => { if (item.oi_usdt === null) { pen = false; return ""; } const step = `${pen ? "L" : "M"}${((i + 0.5) * frame.slot).toFixed(1)} ${(totalTop + T - 6 - (item.oi_usdt - low) / (high - low || 1) * (T - 14)).toFixed(1)}`; pen = true; return step; }).join("") : "";
-  const strip = (y: number, name: string) => <><path d={`M0 ${y - G + 5}H${width}`} className="mk-grid" /><text x="4" y={y - 3} className="mk-tick">{name}</text></>;
-  const side = (y: number, name: string, fill: string) => <text x={width - 3} y={y} textAnchor="end" className="mk-tick" style={{ fill }}>{name}</text>;
-  return <><div ref={ref} className="mk-invert mk-plot">{!frame ? <p className="mk-state">Aucune transaction lue sur cette période.</p> :
-    <svg width={width} height={height} role="img" aria-label="Prix, paris ouverts et fermés, sorties de force">
-      <PriceFrame bars={bars} frame={frame} width={width} height={P} />
-      {strip(flowTop, "Paris ouverts et fermés, à chaque bougie")}<path d={`M0 ${flowTop + F / 2}H${frame.plot}`} className="mk-axis" opacity=".5" />
-      {known.length ? bars.map((item: DerivBar, i) => item.oi_flow ? <g key={item.at}>{bar((i + 0.15) * frame.slot, flowTop + F / 2, (F / 2 - 3) * Math.abs(item.oi_flow) / most, item.oi_flow > 0, item.oi_flow > 0 ? "var(--mk-accent)" : "var(--mk-amber)")}</g> : null)
-        : <text x="4" y={flowTop + F / 2 - 6} className="mk-tick">aucun relevé sur cette période</text>}
-      {side(flowTop + 20, "ouverts", "var(--mk-accent)")}{side(flowTop + F - 10, "fermés", "var(--mk-amber)")}
-      {strip(liqTop, "Sorties de force")}<path d={`M0 ${liqTop + L / 2}H${frame.plot}`} className="mk-axis" opacity=".5" />
-      {bars.map((item: DerivBar, i) => <g key={item.at}>{bar((i + 0.15) * frame.slot, liqTop + L / 2, (L / 2 - 3) * item.short_liq / forced, true, "var(--mk-up)")}{bar((i + 0.15) * frame.slot, liqTop + L / 2, (L / 2 - 3) * item.long_liq / forced, false, "var(--mk-down)")}</g>)}
-      {side(liqTop + 18, "shorts", "var(--mk-up)")}{side(liqTop + L - 8, "longs", "var(--mk-down)")}
-      {T > 0 && <>{strip(totalTop, "Total des paris ouverts")}{known.length > 0 && <><path d={path} fill="none" stroke="var(--mk-accent)" strokeWidth="2.2" strokeLinecap="round" /><text x={width - 3} y={totalTop + 14} textAnchor="end" className="mk-tick">{usd(high)}</text>{high > low && <text x={width - 3} y={totalTop + T - 4} textAnchor="end" className="mk-tick">{usd(low)}</text>}</>}</>}
-    </svg>}</div>{frame && <Axis width={frame.plot} from={bars[0].at} to={doc.end_ms} now={doc.served_ms} />}
-    <Gaps venues={[...new Set(bars.flatMap(item => item.gaps))].filter(venue => venue === doc.reference)} what="Prix" /></>;
-};
 
 const Row: React.FC<{ question: string; answer: React.ReactNode; gauge?: React.ReactNode; detail: React.ReactNode }> = ({ question, answer, gauge, detail }) =>
   <section className="mk-deriv-row" aria-label={question}><h4>{question}</h4><b>{answer}</b>{gauge}<p className="mk-note">{detail}</p></section>;
@@ -133,11 +109,12 @@ export const Derivatives: React.FC<{ symbol: string }> = ({ symbol }) => {
   const [lever, setLever] = useSetting("levier", "0"), [open, setOpen] = useState(false), [saved, setSaved] = useSetting<Partial<Record<Panel, boolean>>>("derives.blocs", {});
   const on = { ...START, ...saved };
   const state = useSteady(useTape("derivatives", { symbol, source: scope.source, interval: scope.interval, ...(on.carte && lever !== "0" ? { leverage: lever } : {}) }), `${symbol}|${scope.source}|${scope.interval}`);
+  const past = useTape("history", { symbol, source: scope.source, interval: scope.interval });
   return <div data-testid="derivatives"><ScopeBar scope={scope} path={derivativesPath} />
     <section className="mk-block fp-one-block" aria-label="Dérivés">
       <button type="button" className="fp-menu" aria-expanded={open} onClick={() => setOpen(!open)}><span><b>Affichage</b><small>{["Résumé", "Graphique", ...PANELS.filter(([key]) => on[key]).map(([, name]) => name)].join(" + ")}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
       {open && <div className="fp-choices"><Chips title="Ajouter ou retirer" items={PANELS} on={on} toggle={key => setSaved({ ...on, [key]: !on[key as Panel] })} /></div>}
-      <Ready state={state}>{doc => <><Summary doc={doc} /><DerivChart doc={doc} total={on.total} />
+      <Ready state={state}>{doc => <><Summary doc={doc} /><DerivChart key={`${doc.symbol}|${doc.source}|${doc.interval}`} doc={doc} past={past} total={on.total} />
         {on.comprendre && <Lesson />}{on.venues && <Venues doc={doc} />}{on.carte && <Estimate doc={doc} lever={lever} setLever={setLever} />}{on.sorties && <Largest doc={doc} />}{on.passe && <Past doc={doc} />}</>}</Ready>
     </section></div>;
 };

@@ -1,15 +1,17 @@
 """EX-MKT-10 : transactions, footprint, profil et dérivés réels, sans réseau."""
 
 import gzip
+import importlib
 import json
 import math
 import threading
 from decimal import Decimal as D
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
-from observability.market_tape import cells, collect, orders, sources, traders, views
+from observability.market_tape import cells, collect, orders, past, sources, traders, views
 from observability.operator_api import app as api_app
 from observability.operator_api import market_tape_reader as reader
 from observability.scanner_radar.compute import SourceInvalid
@@ -434,6 +436,103 @@ def test_derivatives(served):
     assert flows and sum(flows) == pytest.approx(doc["oi"]["window_pct"] / 100 * 6e6, rel=0.05)  # la somme des bougies fait la période
     assert doc["reading"]["oi"] in (0, 1) and doc["usual_pct"]["oi"] > 0
     assert doc["funding"]["level"] == "usual"
+
+
+# ── Passé public ─────────────────────────────────────────────────────────────
+class Archive:
+    """OKX et Gate, jusqu'à ``now`` : une ligne toutes les cinq minutes ou toutes les heures. Gate peut tomber."""
+
+    def __init__(self, now_s):
+        self.now, self.down, self.calls = now_s, False, []
+
+    def __call__(self, url):
+        self.calls.append(url)
+        query = {key: value[0] for key, value in parse_qs(urlsplit(url).query).items()}
+        if "open-interest-history" in url:
+            step, end = {"5m": 300, "1H": 3600}[query["period"]], int(query["end"]) // 1000
+            rows = [at for at in range((end - 1) // step * step, self.now - past.DAY_S * 70, -step)][:100]
+            return {"code": "0", "data": [[str(at * 1000), str(1000 + at // step % 7), "1", "1"] for at in rows]}
+        if "candles" in url and "okx" in url:
+            step, end = {"5m": 300, "1H": 3600}[query["bar"]], int(query["after"]) // 1000
+            rows = [at for at in range((end - 1) // step * step, self.now - past.DAY_S * 70, -step)][: int(query["limit"])]
+            return {"code": "0", "data": [[str(at * 1000), "100", "102", "99", "101", "5", "5", "500", "1"] for at in rows]}
+        if self.down:
+            raise OSError("coupure")
+        step = {"5m": 300, "1h": 3600}[query["interval"]]
+        rows = range(-(-int(query["from"]) // step) * step, self.now, step)[:1000]
+        return [{"time": at, "open_interest": 4000, "long_liq_usd_new": D("7.5"), "short_liq_usd_new": 0} for at in rows]
+
+
+def reading_past(folders, monkeypatch, archive):
+    clock = [archive.now * 1000]
+    monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
+    tape = collect.Tape(*folders, assets=("BTC",), get=archive)
+    tape.paces = {name: collect.Pace(0) for name in collect.VENUES}
+    items = {"OKX": BTC, "GATE": BTC}
+    clients = {name: tape.client(name) for name in past.VENUES}
+
+    def read(now_s=None):
+        archive.now = now_s or archive.now
+        clock[0] = archive.now * 1000
+        done = tape.take_past("BTC", clients, items)
+        return done, past.validate(json.loads((folders[0] / "passe/BTC_USDT.json").read_bytes()), "BTC_USDT")
+
+    return read
+
+
+def test_past_holds_closed_periods_and_fills_a_silent_venue_later(folders, monkeypatch):
+    now = CLOCK // 1000
+    archive = Archive(now)
+    read = reading_past(folders, monkeypatch, archive)
+    archive.down = True
+    done, doc = read()
+    size = float(BTC.size)
+    assert not done and doc["price_venue"] == "OKX"
+    assert len(doc["fine"]) == 5 * 288 and len(doc["coarse"]) == 60 * 24
+    assert all(row[1:5] == [100, 102, 99, 101] and row[6:] == [None] * 3 for row in doc["fine"])  # Gate muet : inconnu, pas zéro
+    assert doc["fine"][-1][0] // 1000 + 300 <= now - past.SETTLE_S
+    archive.down = False
+    done, doc = read()
+    assert done and all(row[6:] == [2000 * size, 7.5, 0] for row in doc["fine"] + doc["coarse"])  # un seul côté compté
+    archive.calls.clear()
+    done, doc = read(now + 3600)
+    assert done and len(archive.calls) <= 8 and len(doc["fine"]) == 5 * 288 + 12  # seulement ce qui manque
+    assert [b[0] - a[0] for a, b in zip(doc["fine"], doc["fine"][1:])] == [300_000] * (len(doc["fine"]) - 1)
+
+
+def test_past_rows_join_without_inventing():
+    rows = [[at, 10, 12 + k, 9 - k, 11, 100 + k, 50, 1.0, 2.0] for k, at in enumerate(range(0, 6 * 300_000, 300_000))]
+    assert past.grouped(rows, 900_000, 300_000)[0] == [0, 10, 14, 7, 11, 102, 50, 3.0, 6.0]
+    hole = past.grouped(rows[:1] + rows[2:], 900_000, 300_000)
+    assert hole[0][7:] == [None, None] and hole[0][5] == 102 and hole[1][7] == 3.0
+    assert len(past.grouped(rows[:5], 900_000, 300_000)) == 1  # la dernière bougie n'est pas finie
+
+
+def forget():
+    """Vide les réponses gardées par le module que l'API utilise : une autre suite a pu le recharger."""
+    importlib.import_module(reader.__name__)._cache.clear()
+
+
+def test_history_joins_public_past_and_own_readings(served, folders, monkeypatch):
+    assert served("history")["bars"] == [] and served("history")["price_venue"] is None  # passé pas encore lu
+    reading_past(folders, monkeypatch, Archive(CLOCK // 1000))()
+    forget()
+    first = CLOCK - 30 * cells.HOUR_MS
+    for interval, least in (("5m", 1400), ("15m", 470), ("1h", 1400), ("4h", 350)):
+        doc = served("history", interval=interval)
+        assert len(doc["bars"]) >= least and doc["price_venue"] == "OKX" and doc["past_sources"] == ["OKX"]  # Gate ne cote pas cette crypto
+        assert all(row[0] > first - 300_000 for row in doc["bars"] if row[9])
+        assert doc["bars"][0][9] is False and doc["bars"][0][7] is None and doc["bars"][1][6] is not None
+        assert all(b[0] - a[0] == doc["step_ms"] for a, b in zip(doc["bars"], doc["bars"][1:]))
+    own, shown = {row[0]: row for row in served("history")["bars"]}, served("derivatives")["bars"]
+    for bar in shown[:-1]:  # la période lue et l'historique disent la même chose
+        assert own[bar["at"]][5:7] == [round(bar["oi_usdt"]), bar["oi_flow"]] and own[bar["at"]][7:9] == [bar["long_liq"], bar["short_liq"]]
+    minute_by_minute = served("history", interval="1m")["bars"]
+    assert len(minute_by_minute) == reader.PAST_MINUTES and minute_by_minute[-1][4] is not None
+    served("history", 400, interval="2h")
+    (folders[0] / "passe/BTC_USDT.json").write_text('{"schema": "autre"}')
+    forget()
+    served("history", 503)
 
 
 def test_reading_is_calm_below_half_of_the_usual_move():

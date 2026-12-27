@@ -15,6 +15,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from observability.market_tape import follow, views
+from observability.market_tape import past as archive
 from observability.market_tape import orders as books
 from observability.market_tape import traders as wallets
 from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
@@ -588,6 +589,69 @@ def derivatives(ask: Request) -> dict:
     }  # fmt: skip
 
 
+PAST_MINUTES = 480  # à une minute, bougies tirées des heures lues : huit heures
+
+
+def _past_rows(ask: Request, step: int) -> tuple[str | None, list[list]]:
+    """Exchange des bougies et périodes closes du passé public, réunies à la durée demandée."""
+    try:
+        doc = _json(ask.disk / "passe" / f"{ask.symbol}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None, []  # pas encore lu : rien n'est affirmé
+        raise
+    archive.validate(doc, ask.symbol)
+    name = "fine" if step < HOUR_MS else "coarse"
+    return doc["price_venue"], archive.grouped(doc[name], step, archive.SERIES[name][0] * 1000)
+
+
+def history(ask: Request) -> dict:
+    """Bougies closes de tout l'historique gardé. ``wide`` : tous les exchanges lus ; sinon OKX et Gate seulement.
+
+    Chaque ligne : ``[début, o, h, l, c, positions, ouvert ou fermé, longs sortis, shorts sortis, wide]``."""
+    interval = ask.choice("interval", INTERVALS, "5m")
+    step = INTERVALS[interval][0] * MINUTE_MS
+    asked = ask.choice("source", ("ALL", *VENUES), "ALL")
+    sources = ask.listed if asked == "ALL" else [asked]
+    if step < SAMPLE_EVERY_MS:
+        window = Window(ask, before=PAST_MINUTES - INTERVALS[interval][1], rows=None)
+        venue = window.reference
+        rows = [[bar["at"], *(bar[key] for key in "ohlc"), None, None, None, None] for bar in window.bars]
+        rows = rows[next((i for i, row in enumerate(rows) if row[1] is not None), len(rows)) :]
+    else:
+        venue, rows = _past_rows(ask, step)
+        rows = [row for row in rows if row[0] + step <= ask.minute]
+    doc = _derivatives(ask)
+    held = _held_series(doc, sources, [at for row in rows for at in (row[0], row[0] + step)])
+    published = [name for name in sources if name in LIQUIDATION_VENUES]
+    since = [doc["liquidations_since"].get(name) for name in published]
+    forced: dict[int, list[float]] = {}
+    for at_ms, name, long, _, usdt in doc["liquidations"]:
+        if name in published:
+            forced.setdefault(at_ms // step * step, [0.0, 0.0])[0 if long else 1] += usdt
+    public = [column - 5 for name, column in archive.POSITIONS.items() if name in sources]
+    out, before = [], None
+    for i, (at, o, h, low, c, *positions, long, short) in enumerate(rows):
+        start, end = held["quantity"][2 * i], held["quantity"][2 * i + 1]
+        wide = start is not None and end is not None
+        if wide:
+            usdt, flow = held["usdt"][2 * i + 1], (end - start) * held["usdt"][2 * i + 1] / end if end else None
+            counted = bool(published) and all(value is not None and value <= at for value in since)
+            long, short = forced.get(at, [0.0, 0.0]) if counted else (None, None)
+        else:
+            usdt = sum(positions[k] for k in public) * c if public and c and all(positions[k] is not None for k in public) else None
+            joined = usdt is not None and before is not None and before[0] == at - step and all(before[1][k] is not None for k in public)
+            flow = sum(positions[k] - before[1][k] for k in public) * c if joined else None
+            if "GATE" not in sources:
+                long = short = None
+        before = (at, positions)
+        numbers = (None if value is None else round(value) for value in (usdt, flow, long, short))
+        out.append([at, o, h, low, c, *numbers, wide])
+    return {"symbol": ask.symbol, "source": asked, "interval": interval, "step_ms": step, "price_venue": venue,
+            "past_sources": [name for name in archive.POSITIONS if name in sources], "bars": out}  # fmt: skip
+
+
+
 def venues(ask: Request) -> dict:
     """Exchanges comparés à la même minute close, et coût d'un écart de financement."""
     capital, fee = ask.number("capital", 10_000, 1, 1e9), ask.number("fee", 4, 0, 1000)
@@ -787,7 +851,7 @@ def traders(ask: Request) -> dict:
 LIVE_VIEWS = {"live": live, "orders": orders, "traders": traders}  # changent plusieurs fois par minute : pas de cache
 VIEWS = {
     **LIVE_VIEWS, "micro": micro, "executions": executions, "footprint": footprint, "profile": profile,
-    "derivatives": derivatives, "venues": venues,
+    "derivatives": derivatives, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days",
           "step", "strength", "side", "event", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip

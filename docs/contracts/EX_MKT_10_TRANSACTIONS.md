@@ -24,6 +24,7 @@ Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
 | --- | --- | --- |
 | `/var/lib/cat-market-tape/heures/<actif>/<heure>.json` | `market-tape-hour/1` : par exchange et par minute, prix, montants acheteurs et vendeurs par niveau de prix, cinq plus grosses exécutions | 8 jours |
 | `/var/lib/cat-market-tape/derives/<actif>.json` | `market-tape-derivatives/1` : relevés et liquidations | 8 jours |
+| `/var/lib/cat-market-tape/passe/<actif>.json` | `market-tape-past/1` : passé public d'OKX et de Gate (bougies, positions, sorties de force de Gate), relu une fois par heure | 8 jours par 5 min, 60 jours par heure |
 | `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions, état de chaque exchange | mémoire |
 | `/run/cat-market-tape/carnet-<actif>.json`, `carnets-<actif>.json` | `market-tape-orders/1` : dernier carnet de chaque exchange ; un relevé par minute | mémoire, une heure |
 | `/var/lib/cat-market-tape/carnets/<actif>/<heure>.jsonl` | un relevé par minute de chaque carnet, compressé une fois l'heure close : voir [EX_MKT_17_CARNETS.md](EX_MKT_17_CARNETS.md) | 60 jours |
@@ -75,6 +76,7 @@ ou 4h. Aucune route n'écrit.
 | `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`) |
 | `profile` | `kind` volume, tpo ou delta ; `range` séances, bougies ou heures fixes |
 | `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
+| `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
 | `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) |
 | `traders` | positions des adresses, prix d'entrée, liquidations par tranches de 5 % ; filtres `side`, `event`, `address`, `min_*`, `max_*` |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
@@ -98,6 +100,7 @@ les vues s'arrêtent à sa dernière écriture.
 | Zone de valeur | 70 % du volume, étendue depuis le prix le plus échangé |
 | Carte de liquidations | **estimation** : chaque bougie ouvre des positions à son prix moyen, à parts fixes de levier (×10 30 %, ×25 35 %, ×50 20 %, ×100 15 %), avec 0,4 % de marge de maintien |
 | Lecture des dérivés (`reading`) | sens du prix et des positions sur la période affichée ; 0 (« calme ») sous la moitié de la variation habituelle |
+| Historique des dérivés (`history`) | `wide` vrai : nos relevés, sur tous les exchanges choisis ; faux : passé public, OKX et Gate seulement, jamais additionné aux relevés. Une période non lue vaut `null`. À 1 min : huit heures, tirées des heures lues |
 | Habituel (`usual_pct`) | médiane, sans le signe, des variations sur la même durée dans tout l'historique gardé ; absent sous 24 h ou trois périodes d'historique, le seuil est alors de 0,1 % |
 | Ouvert ou fermé (`oi_flow`) | variation de quantité pendant la bougie, au prix de sa fin |
 | Coût (`funding.level`) | comparé au taux de base de 0,03 % par jour : moins du tiers, jusqu'à 1,5 fois, moins de 3 fois, au-delà |
