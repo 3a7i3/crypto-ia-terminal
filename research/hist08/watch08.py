@@ -210,7 +210,7 @@ def settle(db, src, t):
                     "CHANGED_SIGNAL"
                     if signals(y) != signals(x["metrics"])
                     else "REVISED"
-                    if row != [x["target"], o, c]
+                    if list(row) != [x["target"], o, c]
                     else "MATCH"
                 )
             db.execute("insert into audit values(?,?,?,?,?)", (a, v, e, state, final))
@@ -235,10 +235,33 @@ def settle(db, src, t):
                 )
 
 
+def reconcile(db):
+    """Log only demonstrable false revisions. Idempotent, preserves source evidence."""
+    with db:
+        db.execute("""create table if not exists corrections(
+            a,v,e,previous,corrected,at,reason,primary key(a,v,e))""")
+        for a, v, e, doc, o, c, final in db.execute("""select a,v,e,doc,o,c,final
+            from obs join audit using(a,v,e) where state='REVISED'""").fetchall():
+            original = json.loads(doc)
+            archived, _, sides = json.loads(final)
+            if archived == [original["target"], o, c] and sides == signals(
+                original["metrics"]
+            ):
+                db.execute(
+                    "insert into corrections values(?,?,?,'REVISED','MATCH',?,'container-type')",
+                    (a, v, e, now()),
+                )
+                db.execute(
+                    "update audit set state='MATCH' where a=? and v=? and e=? and state='REVISED'",
+                    (a, v, e),
+                )
+
+
 def main():
     os.umask(0o077)
     db = sqlite3.connect(ROOT / "hist08.db")
     init(db)
+    reconcile(db)
     src = read(ROOT)
     if not db.execute("select 1 from run").fetchone():
         cut = now() // H * H - H
