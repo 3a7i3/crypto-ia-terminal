@@ -25,7 +25,7 @@ Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
 | `/var/lib/cat-market-tape/heures/<actif>/<heure>.json` | `market-tape-hour/1` : par exchange et par minute, prix, montants acheteurs et vendeurs par niveau de prix, cinq plus grosses exécutions | 8 jours |
 | `/var/lib/cat-market-tape/derives/<actif>.json` | `market-tape-derivatives/1` : relevés et liquidations | 8 jours |
 | `/var/lib/cat-market-tape/passe/<actif>.json` | `market-tape-past/1` : passé public d'OKX et de Gate (bougies, positions, sorties de force de Gate), relu une fois par heure | 8 jours par 5 min, 60 jours par heure |
-| `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions, état de chaque exchange | mémoire |
+| `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions et au moins 60 par exchange, état de chaque exchange | mémoire |
 | `/run/cat-market-tape/carnet-<actif>.json`, `carnets-<actif>.json` | `market-tape-orders/1` : dernier carnet de chaque exchange ; un relevé par minute | mémoire, une heure |
 | `/var/lib/cat-market-tape/carnets/<actif>/<heure>.jsonl` | un relevé par minute de chaque carnet, compressé une fois l'heure close : voir [EX_MKT_17_CARNETS.md](EX_MKT_17_CARNETS.md) | 60 jours |
 | `/run/cat-market-tape/traders.json` | `market-tape-traders/1` : adresses et positions ; copie sur disque à l'arrêt du service | 400 adresses |
@@ -46,6 +46,9 @@ remplissent à partir de là.
 - **Gate** arrondit à zéro les quantités sous un contrat, sauf avec l'en-tête `X-Gate-Size-Decimal`, envoyé ici.
 - **OKX** publie ses liquidations au prix de faillite, pas au prix d'exécution.
 - **Max et min du delta** : pris à la fin de chaque minute, pas à chaque transaction.
+- **HTX** publie ses transactions de la plus ancienne à la plus récente, à l'inverse des cinq autres. Avant le
+  2026-12-27, les prix d'un même ordre étaient donc lus à l'envers dans leur milliseconde : ouverture et clôture d'une
+  minute pouvaient en dépendre ; montants, sens, plus haut et plus bas étaient justes.
 - **HTX** marque `cancel` un échange annulé : il ne compte ni comme achat ni comme vente. Avant le 2026-12-25 au soir, un
   seul de ces échanges faisait refuser toute la page.
 - **Carnet.** Chaque exchange n'en publie qu'une partie, plus ou moins loin du prix (BTC : 0,1 % chez Bitget et Gate, plus

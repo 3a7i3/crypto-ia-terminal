@@ -180,6 +180,21 @@ describe("Footprint", () => {
   });
 });
 
+describe("Un exchange à la fois", () => {
+  const bars = () => (docs.footprint as FootDoc).bars;
+  it("dit qu’un exchange ne publie pas ses liquidations au lieu d’afficher zéro", async () => {
+    docs.footprint.liq_sources = []; bars().forEach(bar => Object.assign(bar, { liq_known: false, long_liq: 0, short_liq: 0 }));
+    await open("footprint/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Liquidations" }));
+    expect(document.querySelector(".fp-tall th")).toHaveTextContent("non publié"); fireEvent.click([...document.querySelectorAll(".fp-panel")].at(-1)!);
+    const detail = screen.getByRole("status", { name: "Détail du petit graphique" }); expect(detail).toHaveTextContent("ne publie pas ses liquidations"); expect(detail).not.toHaveTextContent("≥");
+  });
+  it("garde les milliers jusqu’à quatre chiffres : aucun montant coupé", async () => {
+    const last = bars().at(-1)!; last.levels[0] = [last.levels[0][0], 1_040_000, 30_000];
+    await open("footprint/LINK_USDT"); expect(document.querySelector(".fp-box thead th")).toHaveTextContent("k $"); expect(document.querySelector(".fp-box tbody")).toHaveTextContent("1040"); cleanup();
+    last.levels[0][1] = 12_400_000;
+    await open("footprint/LINK_USDT"); expect(document.querySelector(".fp-box thead th")).toHaveTextContent("M $");
+  });
+});
 describe("Instruments du footprint", () => {
   const block = () => screen.getByRole("region", { name: "Instruments" }), wait = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
   const press = async (name: string) => { fireEvent.click(within(block()).getByRole("button", { name })); await wait(); };

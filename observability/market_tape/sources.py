@@ -302,7 +302,8 @@ class Htx(Reader):
     def rows(self, client, contract, before):
         data = client.data(f"linear-swap-ex/market/history/trade?contract_code={contract}&size=500")
         # ``cancel`` : échange annulé par HTX, qui ne compte ni comme achat ni comme vente.
-        return [row for group in _rows(data) for row in _rows(group.get("data")) if row.get("direction") != "cancel"]
+        found = [row for group in _rows(data) for row in _rows(group.get("data")) if row.get("direction") != "cancel"]
+        return found[::-1]  # seul HTX publie du plus ancien au plus récent
 
     def trade(self, row, item):
         half = number(row["amount"]) / 2

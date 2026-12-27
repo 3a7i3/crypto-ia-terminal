@@ -35,6 +35,7 @@ FUTURE_HOUR_MS = 90 * MINUTE_MS
 REFERENCE_ORDER = ("OKX", "BITGET", "GATE", "MEXC", "KUCOIN", "HTX")
 LIQUIDATION_VENUES = tuple(name for name, reader in READERS.items() if reader.liquidations_published)
 ACTIVITY_BARS = 20
+RECENT = 300  # dernières exécutions, tous exchanges réunis
 SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
 MAP_ROWS = 64
@@ -257,7 +258,8 @@ def live(ask: Request) -> dict:
     """Dernières exécutions et état de chaque source. Relue toutes les quelques secondes."""
     doc = _json(ask.live / f"{ask.symbol}.json")
     asked = ask.choice("source", ("ALL", *VENUES), "ALL")
-    recent = [row for row in doc["recent"] if asked in ("ALL", row[1])]
+    # Au-delà des 300 dernières, le fichier garde la suite des exchanges lents : utile à eux seuls, trouée pour l'ensemble.
+    recent = doc["recent"][-RECENT:] if asked == "ALL" else [row for row in doc["recent"] if row[1] == asked]
     sources = [name for name in VENUES if name in ask.listed]
     first = reference(sources) if asked == "ALL" and sources else asked
     last = next((row for row in reversed(recent) if row[1] == first), None)
@@ -385,7 +387,7 @@ def footprint(ask: Request) -> dict:
     rows = [[y, sell + buy, buy] for y, (sell, buy) in sorted(total.items())]
     area, average = views.value_area([row[:2] for row in rows]), sum(row[1] for row in rows) / len(rows) if rows else 0
     published = _derivatives(ask)
-    _with_liquidations(bars, published, window.sources, window.step)
+    liquidated, _, _ = _with_liquidations(bars, published, window.sources, window.step)
     oi = _held_series(published, window.sources, [bar["at"] + window.step for bar in bars])
     for bar, before, after in zip(bars, [None, *oi["quantity"]], oi["quantity"]):
         # En quantité puis au prix de la bougie : un simple mouvement de prix ne crée pas de position.
@@ -406,7 +408,7 @@ def footprint(ask: Request) -> dict:
         "day": {"from_ms": midnight, "gaps": views.missing(window.spans, midnight, window.end)},
         "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step,
                                 _wall_marks(ask, window.sources, step), _liquidation_marks(ask, step)),
-        "oi_sources": oi["sources"],
+        "oi_sources": oi["sources"], "liq_sources": liquidated,
     }  # fmt: skip
 
 

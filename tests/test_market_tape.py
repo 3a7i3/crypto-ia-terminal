@@ -142,6 +142,22 @@ def test_neighbour_fills_become_one_execution():
     assert collect.executions(rows) == [[at, 101.5, 40, True], [at, 99, 5, False], [at + 1, 99, 5, False]]
 
 
+def test_a_fast_venue_does_not_push_out_the_others():
+    rows = [[n, "HTX", 1.0, 1.0, 1] for n in range(100)] + [[100 + n, "OKX" if n % 100 else "HTX", 1.0, 1.0, 1] for n in range(400)]
+    kept = collect.latest_rows(rows)
+    assert kept[-300:] == rows[-300:] and kept == sorted(kept, key=lambda row: row[0])
+    assert sum(row[1] == "HTX" for row in kept) == 60 and sum(row[1] == "OKX" for row in kept) == 297
+    assert collect.latest_rows(rows[:50]) == rows[:50] and collect.latest_rows(kept) == kept
+
+
+def test_htx_fills_of_one_order_keep_their_sequence():
+    """HTX publie du plus ancien au plus récent : dans une même milliseconde, le dernier prix servi reste le dernier."""
+    fills = [{"id": n + 1, "ts": HOUR + 5, "price": D(100 - n), "amount": D(40), "direction": "sell"} for n in range(3)]
+    data = [{"data": fills}, {"data": [{**fills[0], "id": 9, "ts": HOUR + 9, "price": D(90)}]}]
+    found, _ = collect.catch_up(sources.READERS["HTX"], Answers(linear_swap_ex=data), BTC, set())
+    assert [trade.price for trade in found] == [100.0, 99.0, 98.0, 90.0]
+
+
 def test_hour_document_round_trip_and_refusals():
     at = HOUR + 10 * MIN
     doc = json.loads(json.dumps(taken(([trade(1, at), trade(2, at + 9, 101, 7, False)], False, at + 5_000)).hours[HOUR].document()))
@@ -411,6 +427,7 @@ def test_footprint_fits_the_bars_on_screen(served):
 
 def test_footprint_profile_and_positions(served):
     doc = served("footprint")
+    assert doc["liq_sources"] == ["OKX", "HTX"] and all(bar["liq_known"] for bar in doc["bars"])
     held = [bar for bar in doc["bars"] if bar["levels"]]
     assert sum(buy for _, _, buy in doc["profile"]) == pytest.approx(sum(bar["buy"] for bar in held), abs=99)
     assert doc["profile_delta"] == pytest.approx(sum(bar["delta"] for bar in held), abs=99)
@@ -623,7 +640,7 @@ def test_venues_exclude_an_interrupted_source_from_shares(served):
     assert doc["carry"]["pairs"] == [] and doc["carry"]["cost"] == 24
 
 
-def test_executions_and_live(served):
+def test_executions_and_live(served, monkeypatch):
     start = HOUR + 30 * MIN
     doc = served("executions", **{"from": str(start), "to": str(start + 5 * MIN)})
     assert doc["count"] == 15 and len(doc["largest"]) == 15 and doc["gaps"] == ["HTX"]
@@ -633,6 +650,8 @@ def test_executions_and_live(served):
     assert doc["price"] == {"value": 5001.0, "venue": "OKX", "at_ms": CLOCK - 900}
     assert [row[1] for row in doc["recent"]] == ["HTX", "OKX"]
     assert served("live", source="HTX")["price"]["venue"] == "HTX"
+    monkeypatch.setattr(reader, "RECENT", 1)
+    assert [[row[1] for row in served("live", source=name)["recent"]] for name in ("ALL", "OKX")] == [["HTX"], ["OKX"]]
     assert [row["listed"] for row in doc["venues"]] == [False, True, False, False, False, True]
 
 

@@ -55,6 +55,7 @@ BACK_FOR_MS = 3 * MINUTE_MS  # délai laissé à chaque exchange pour rendre ce 
 LATE_MS = 5 * MINUTE_MS  # délai laissé aux transactions publiées après la fin de leur heure
 PAST_EVERY_S, PAST_AGAIN_S = 3_600.0, 300.0  # passé public d'OKX et de Gate, puis nouvel essai après un échec
 RECENT = 300
+RECENT_EACH = 60  # et au moins autant par exchange : un marché rapide n'efface pas les autres
 SEEN = 6_000
 FASTEST_S, SLOWEST_S = 2.0, 15.0
 CONTRACTS_EVERY_S = 6 * 3_600.0
@@ -199,6 +200,17 @@ def executions(trades: list[Trade]) -> list[list]:
     return out
 
 
+def latest_rows(rows: list[list]) -> list[list]:
+    """Les ``RECENT`` dernières exécutions, plus les ``RECENT_EACH`` dernières de chaque exchange ; ``rows`` par heure."""
+    kept, counts = [], {}
+    for row in reversed(rows[:-RECENT]):
+        counts[row[1]] = counts.get(row[1], 0) + 1
+        kept.append((row, counts[row[1]]))
+    recent = rows[-RECENT:]
+    held = {name: sum(row[1] == name for row in recent) for name in counts}
+    return [row for row, rank in reversed(kept) if held[row[1]] + rank <= RECENT_EACH] + recent
+
+
 class Book:
     """Toutes les heures ouvertes d'un actif, et ses dernières exécutions."""
 
@@ -245,7 +257,7 @@ class Book:
                 self.recent.append([at, feed.venue, price, round(usdt, 2), int(buy)])
             if merged:
                 self.recent.sort(key=lambda row: row[0])
-                del self.recent[:-RECENT]
+                self.recent = latest_rows(self.recent)
             if joined and feed.read_until is not None and len(kept) == len(trades):
                 start = feed.read_until
             else:  # premier appel, ou transactions perdues entre deux appels
