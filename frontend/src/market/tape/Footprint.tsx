@@ -7,11 +7,19 @@ import { TAPE_INTERVAL_LABEL, type OrdersDoc, type FootBar, type FootDoc, type L
 import { CandleTrades } from "./FlowViews";
 import { OrderBook } from "./Orders";
 import { ProfilePanel } from "./Profile";
+import { Icon } from "../icons";
 import { DomTape } from "./Dom";
-import { Amount, Block, Gaps, names, num, px, Ready, ScopeBar, Segments, stamp, SubTabs, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
+import { Amount, Block, Gaps, names, num, px, Ready, ScopeBar, Segments, stamp, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
 
-const DOM = "dom";
-const VIEWS: [string, string][] = [["bid-ask", "Bid × Ask"], [DOM, "DOM + Tape"], ["delta", "Delta"], ["clusters", "Clusters"], ["signaux", "Signaux"]];
+/** Ce que chaque case montre ; au moins un des trois. */
+const CONTENTS = [["bidAsk", "Bid × Ask"], ["delta", "Delta"], ["clusters", "Clusters"]] as const;
+type Content = (typeof CONTENTS)[number][0];
+export type Shown = Record<Content, boolean>;
+const ALL_SHOWN: Shown = { bidAsk: true, delta: true, clusters: true };
+/** Blocs ajoutés sous le DOM + Tape. */
+const PANELS = [["signaux", "Signaux"], ["reperes", "Repères"], ["profil", "Profil détaillé"], ["cumul", "Delta cumulé"], ["carnet", "Carnet d’ordres"]] as const;
+type Panel = (typeof PANELS)[number][0];
+const NO_PANEL: Record<Panel, boolean> = { signaux: false, reperes: false, profil: false, cumul: false, carnet: false };
 const TOOLS = [
   ["profile", "Profil", "Volume des bougies affichées, derrière les prix, avec les limites de la zone de valeur (VAH, VAL) et le prix le plus échangé (POC)."],
   ["zones", "Zones empilées", "Au moins trois déséquilibres de suite, prolongés tant que le prix ne les traverse pas."],
@@ -24,7 +32,6 @@ const TOOLS = [
 ] as const;
 type Tool = (typeof TOOLS)[number][0];
 const START: Record<Tool, boolean> = { profile: true, zones: true, vwap: true, unfinished: false, absorption: true, naked: false, divergence: true, carnet: false };
-const ROW = 26;
 
 interface Mark { sell: boolean; buy: boolean; zone?: "buy" | "sell"; zoneEdge?: boolean; absorbed?: boolean; naked?: boolean; open?: "high" | "low" }
 /** Repères de chaque case, d'après les lectures du serveur. */
@@ -39,12 +46,13 @@ export function marksOf(doc: FootDoc, tools: Record<Tool, boolean>): Map<string,
   return out;
 }
 
-const Cell: React.FC<{ doc: FootDoc; bar: FootBar; y: number; mark: Mark | undefined; mode: string; millions: boolean; vwap: boolean; onPick: () => void }> = ({ doc, bar, y, mark, mode, millions, vwap, onPick }) => {
+const Cell: React.FC<{ doc: FootDoc; bar: FootBar; y: number; mark: Mark | undefined; shown: Shown; millions: boolean; vwap: boolean; onPick: () => void }> = ({ doc, bar, y, mark, shown, millions, vwap, onPick }) => {
   const step = doc.price_step, top = (y + 1) * step;
   const part = (high: number, low: number) => { const h = Math.min(high, top), l = Math.max(low, top - step); return h > l ? { top: `${(top - h) / step * 100}%`, height: `${(h - l) / step * 100}%` } : null; };
   const line = (value: number | null) => value !== null && value <= top && value > top - step ? { top: `${(top - value) / step * 100}%` } : null;
   const level = bar.levels.find(item => item[0] === y);
-  const text = (value: number) => millions ? num(value / 1e6, Math.abs(value) < 1e6 ? 2 : 1) : num(value / 1e3, 0);
+  const text = (value: number) => (millions ? num(value / 1e6, Math.abs(value) < 1e6 ? 2 : 1) : num(value / 1e3, 0)).replace(/\s/g, ""); // la case est étroite
+  const signedText = (value: number) => { const out = text(Math.abs(value)); return /[1-9]/.test(out) ? (value > 0 ? "+" : "\u2212") + out : out; };
   const drawn = bar.o !== null && bar.c !== null && bar.h !== null && bar.l !== null;
   const wick = drawn ? part(bar.h!, bar.l!) : null, body = drawn ? part(Math.max(bar.o!, bar.c!), Math.min(bar.o!, bar.c!)) : null;
   const tone = drawn && bar.c! >= bar.o! ? "up" : "down";
@@ -54,8 +62,9 @@ const Cell: React.FC<{ doc: FootDoc; bar: FootBar; y: number; mark: Mark | undef
     {wick && <i className="fp-wick" data-way={tone} style={wick} />}{body && <i className="fp-body" data-way={tone} style={body} />}
     {lines.map(([style, name], i) => style && <i key={i} className={`fp-${name}`} style={style} />)}
     {mark?.absorbed && <em className="fp-a" title="Absorption">A</em>}{mark?.naked && <em className="fp-p" title="POC non revisité">P</em>}
-    {level && (mode === "bid-ask" ? <><span className="fp-sell" data-imb={mark?.sell || undefined}>{text(level[1])}</span><span className="fp-buy" data-imb={mark?.buy || undefined}>{text(level[2])}</span></>
-      : <span className="fp-one" data-way={mode === "delta" ? delta >= 0 ? "up" : "down" : undefined} data-imb={mark?.sell || mark?.buy || undefined}>{mode === "delta" && delta > 0 ? "+" : ""}{text(mode === "delta" ? delta : level[1] + level[2])}</span>)}
+    {level && shown.bidAsk && <div><span className="fp-sell" data-imb={mark?.sell || undefined}>{text(level[1])}</span><span className="fp-buy" data-imb={mark?.buy || undefined}>{text(level[2])}</span></div>}
+    {level && (shown.delta || shown.clusters) && <div className="fp-sum" data-imb={!shown.bidAsk && (mark?.sell || mark?.buy) || undefined}>
+      {shown.delta && <span className="fp-delta" data-way={delta >= 0 ? "up" : "down"}>{signedText(delta)}</span>}{shown.clusters && <span className="fp-volume">{text(level[1] + level[2])}</span>}</div>}
   </td>;
 };
 
@@ -79,14 +88,15 @@ const BookCell: React.FC<{ row: OrdersDoc["rows"][number] | undefined; most: num
   return <td className="fp-book" title={lost ? "Minimum : des exchanges ne publient pas ce prix" : undefined}>{value > 0 && <><i data-way={side} style={{ width: `${100 * value / most}%` }} /><span data-way={side}>{lost ? "≥" : ""}{value >= 1e6 ? `${num(value / 1e6, 1)}M` : `${num(value / 1e3, 0)}k`}</span></>}</td>;
 };
 
-export const FootTable: React.FC<{ doc: FootDoc; mode: string; tools: Record<Tool, boolean>; onPick: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void; orders?: OrdersDoc | null }> = ({ doc, mode, tools, onPick, onBar, orders = null }) => {
+export const FootTable: React.FC<{ doc: FootDoc; shown: Shown; tools: Record<Tool, boolean>; onPick: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void; orders?: OrdersDoc | null }> = ({ doc, shown, tools, onPick, onBar, orders = null }) => {
   const { ref, width } = useWidth();
   const box = useRef<HTMLDivElement>(null);
   const seen = useRef<{ from: number | null; level: number | null; key: string }>({ from: null, level: null, key: "" });
-  const [zoomed, setZoomed] = useSetting<number | null>(`footprint.${mode}`, null);
+  const [zoomed, setZoomed] = useSetting<number | null>("footprint.bougies", null);
+  const both = shown.bidAsk || shown.delta && shown.clusters, ROW = shown.bidAsk && (shown.delta || shown.clusters) ? 42 : 26;
   const { bars, price_step: step } = doc;
   const priceWidth = width < 700 ? 58 : 74, bookWidth = tools.carnet ? width < 700 ? 56 : 84 : 0, sides = priceWidth + bookWidth;
-  const most = Math.max(1, Math.min(14, Math.floor((width - sides) / (mode === "bid-ask" ? 82 : 46))));
+  const most = Math.max(1, Math.min(14, Math.floor((width - sides) / (both ? 82 : 54))));
   const columns = Math.min(zoomed ?? most, most), cell = Math.floor((width - sides) / columns);
   const book = new Map(tools.carnet && orders && Math.abs(orders.price_step / step - 1) < 1e-6 ? orders.rows.map(row => [row[0], row]) : []);
   const marks = useMemo(() => marksOf(doc, tools), [doc, tools]);
@@ -107,7 +117,7 @@ export const FootTable: React.FC<{ doc: FootDoc; mode: string; tools: Record<Too
     const level = seen.current.level ?? (lastPriced ? Math.floor(lastPriced.c! / step + 1e-9) : high);
     node.scrollLeft = (index + 1) * cell - (node.clientWidth - sides);
     node.scrollTop = (high - level + 0.5) * ROW - (node.clientHeight - 30 - 6 * 22) / 2;
-  }, [key, doc.end_ms, cell, high, sides]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, doc.end_ms, cell, high, sides, ROW]); // eslint-disable-line react-hooks/exhaustive-deps
   const onScroll = () => {
     const node = box.current;
     if (!node || seen.current.key !== key) return;
@@ -130,13 +140,13 @@ export const FootTable: React.FC<{ doc: FootDoc; mode: string; tools: Record<Too
       <small>{millions ? "millions $" : "milliers $"}</small></div>
     {!rows.length ? <p className="mk-state">Aucune transaction lue sur cette période.</p> :
     <div className="fp-box mk-invert" ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label="Footprint : ventes et achats par prix, bougie par bougie">
-      <table data-mode={mode} style={{ width: sides + cell * bars.length }}>
+      <table data-side-candle={!both || undefined} style={{ width: sides + cell * bars.length, "--row": `${ROW}px` } as React.CSSProperties}>
         <colgroup><col style={{ width: priceWidth }} />{bars.map(bar => <col key={bar.at} style={{ width: cell }} />)}{bookWidth > 0 && <col style={{ width: bookWidth }} />}</colgroup>
         <thead><tr><th scope="col">$</th>{bars.map((bar, i) => <th scope="col" key={bar.at}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{stamp(bar.at, doc.served_ms)}
           {divergent.has(i) && <em className="fp-d" title="Divergence">D</em>}{bar.gaps.length > 0 && <em className="fp-gap" title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>)}{bookWidth > 0 && <th scope="col" className="fp-book">Carnet</th>}</tr></thead>
         <tbody>{rows.map(y => { const area = doc.area, tag = tools.profile && area ? y === area.poc ? "poc" : y === area.vah ? "vah" : y === area.val ? "val" : undefined : undefined;
           return <tr key={y}><th scope="row" data-area={tag}>{tools.profile && <i style={{ width: `${88 * (volumes.get(y) ?? 0) / most_volume}%` }} />}<span>{px(y * step, step)}</span></th>
-            {bars.map((bar, i) => <Cell key={bar.at} doc={doc} bar={bar} y={y} mark={marks.get(`${i}|${y}`)} mode={mode} millions={millions} vwap={tools.vwap} onPick={() => onPick(bar, y)} />)}{bookWidth > 0 && <BookCell row={book.get(y)} most={mostOrders} />}</tr>; })}</tbody>
+            {bars.map((bar, i) => <Cell key={bar.at} doc={doc} bar={bar} y={y} mark={marks.get(`${i}|${y}`)} shown={shown} millions={millions} vwap={tools.vwap} onPick={() => onPick(bar, y)} />)}{bookWidth > 0 && <BookCell row={book.get(y)} most={mostOrders} />}</tr>; })}</tbody>
         <tfoot>{foot.map(([name, value], i) => <tr key={name} style={{ "--b": foot.length - 1 - i } as React.CSSProperties}><th scope="row">{name}</th>{bars.map(bar => <td key={bar.at}>{value(bar)}</td>)}{bookWidth > 0 && <td className="fp-book" />}</tr>)}</tfoot>
       </table></div>}
   </div>;
@@ -198,38 +208,51 @@ const Signals: React.FC<{ doc: FootDoc }> = ({ doc }) => {
       <button type="button" className="mk-cta" onClick={() => void copy()}>{copied}</button><details><summary>Voir le format</summary><pre>{json}</pre></details></Block></>;
 };
 
-const Main: React.FC<{ doc: FootDoc; scope: Scope; ratio: number; setRatio: (ratio: number) => void }> = ({ doc, scope, ratio, setRatio }) => {
-  const [saved, setTools] = useSetting<Partial<Record<Tool, boolean>>>("footprint.outils", {});
-  const tools = useMemo(() => ({ ...START, ...saved }), [saved]);
+const Chips: React.FC<{ title: string; items: readonly (readonly [string, string, ...string[]])[]; on: Record<string, boolean>; toggle: (key: string) => void }> = ({ title, items, on, toggle }) =>
+  <div role="group" aria-label={title}><p className="mk-note">{title}</p><div className="mk-chips">{items.map(([key, name]) => <button type="button" className="mk-chip" key={key} aria-pressed={on[key]} onClick={() => toggle(key)}>{name}</button>)}</div></div>;
+
+const LEGEND: Record<Content, string> = { bidAsk: "ventes à gauche, achats à droite", delta: "delta en couleur", clusters: "volume total en gris" };
+const Main: React.FC<{ doc: FootDoc; scope: Scope; tools: Record<Tool, boolean>; shown: Shown }> = ({ doc, scope, tools, shown }) => {
   const [picked, setPicked] = useState<{ at: number; level: number } | null>(null);
   const [trades, setTrades] = useState<number | null>(null);
-  const [help, setHelp] = useState(false);
   const bar = picked && doc.bars.find(item => item.at === picked.at && item.levels.some(level => level[0] === picked.level));
   const orders = useTape("orders", tools.carnet ? { symbol: scope.symbol, source: scope.source, step: doc.group } : null);
   const partial = [...new Set(doc.bars.slice(-12).flatMap(item => item.gaps))];
   return <>
-    <details className="mk-tools"><summary>Outils</summary>
-      <div className="mk-chips">{TOOLS.map(([key, name]) => <button type="button" className="mk-chip" key={key} aria-pressed={tools[key]} onClick={() => setTools({ ...tools, [key]: !tools[key] })}>{name}</button>)}
-        <button type="button" className="mk-chip" aria-expanded={help} onClick={() => setHelp(!help)}>Règles ?</button></div>
-      <Segments label="Déséquilibre minimal" value={String(ratio)} options={[["1.5", "×1,5"], ["2", "×2"], ["3", "×3"], ["4", "×4"]]} onChange={value => setRatio(Number(value))} />
-      {help && <ul className="mk-rules">{TOOLS.map(([key, name, rule]) => <li key={key}><b>{name}</b> : {rule}</li>)}<li>Ces lectures décrivent le passé. Aucune ne prédit le prix.</li></ul>}</details>
-    <FootTable doc={doc} orders={orders.kind === "ready" ? orders.doc : null} mode={scope.view} tools={tools} onPick={(item, level) => { setTrades(null); setPicked({ at: item.at, level }); }} onBar={item => { setPicked(null); setTrades(item.at); }} />
+    <FootTable doc={doc} orders={orders.kind === "ready" ? orders.doc : null} shown={shown} tools={tools} onPick={(item, level) => { setTrades(null); setPicked({ at: item.at, level }); }} onBar={item => { setPicked(null); setTrades(item.at); }} />
     {bar && picked && <Detail doc={doc} bar={bar} y={picked.level} onClose={() => setPicked(null)} onTrades={() => { setTrades(bar.at); setPicked(null); }} />}
     {trades !== null && <CandleTrades scope={scope} from={trades} to={trades + doc.step_ms} onClose={() => setTrades(null)} />}
-    <p className="mk-note mk-pad">{{ "bid-ask": "Ventes à gauche, achats à droite.", delta: "Achats moins ventes, par prix.", clusters: "Volume total, par prix." }[scope.view]} Cadre : déséquilibre. Trait bleu : prix le plus échangé. Bougie de {VENUE_LABEL[doc.reference]}, volumes de {doc.sources.length > 1 ? `${doc.sources.length} exchanges` : names(doc.sources)}. Touche une case ou une heure pour le détail.</p>
+    <p className="mk-note mk-pad">Dans chaque case : {CONTENTS.filter(([key]) => shown[key]).map(([key]) => LEGEND[key]).join(", ")}. Cadre : déséquilibre. Trait bleu : prix le plus échangé. Bougie de {VENUE_LABEL[doc.reference]}, volumes de {doc.sources.length > 1 ? `${doc.sources.length} exchanges` : names(doc.sources)}. Touche une case ou une heure pour le détail.</p>
     <Gaps venues={partial} what="« ! » :" />
-    <Strip doc={doc} />
-    <ProfilePanel scope={scope} />
-    <Cumulative doc={doc} />
-    <OrderBook symbol={scope.symbol} source={scope.source} />
   </>;
 };
 
 export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
-  const scope = useScope(symbol, VIEWS.map(([key]) => key));
-  const [ratio, setRatio] = useSetting("footprint.ratio", 3);
-  const state = useSteady(useTape("footprint", scope.view === DOM ? null : { symbol, source: scope.source, interval: scope.interval, ratio }), `${symbol}|${scope.source}|${scope.interval}`);
-  return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} interval={scope.view !== DOM} />
-    <SubTabs label="Vues du footprint" views={VIEWS} current={scope.view} />
-    {scope.view === DOM ? <DomTape symbol={symbol} source={scope.source} /> : <Ready state={state}>{doc => scope.view === "signaux" ? <Signals doc={doc} /> : <Main doc={doc} scope={scope} ratio={ratio} setRatio={setRatio} />}</Ready>}</div>;
+  const scope = useScope(symbol, ["footprint"]);
+  const [ratio, setRatio] = useSetting("footprint.ratio", 3), [open, setOpen] = useState(false), [help, setHelp] = useState(false);
+  const [savedTools, setTools] = useSetting<Partial<Record<Tool, boolean>>>("footprint.outils", {});
+  const [savedShown, setShown] = useSetting<Partial<Shown>>("footprint.cases", {});
+  const [savedPanels, setPanels] = useSetting<Partial<Record<Panel, boolean>>>("footprint.blocs", {});
+  const tools = useMemo(() => ({ ...START, ...savedTools }), [savedTools]);
+  const shown = { ...ALL_SHOWN, ...savedShown }, panels = { ...NO_PANEL, ...savedPanels };
+  const state = useSteady(useTape("footprint", { symbol, source: scope.source, interval: scope.interval, ratio }), `${symbol}|${scope.source}|${scope.interval}`);
+  const pickContent = (key: string) => { const next = { ...shown, [key]: !shown[key as Content] }; if (next.bidAsk || next.delta || next.clusters) setShown(next); };
+  const doc = state.kind === "ready" ? state.doc : null;
+  return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} />
+    <section className="mk-block fp-one-block" aria-label="Bougies et volumes">
+      <button type="button" className="fp-menu" aria-expanded={open} onClick={() => setOpen(!open)}><span><b>Affichage et outils</b><small>{CONTENTS.filter(([key]) => shown[key]).map(([, name]) => name).join(" + ")}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
+      {open && <div className="fp-choices">
+        <Chips title="Dans chaque case" items={CONTENTS} on={shown} toggle={pickContent} />
+        <Chips title="Sur le graphique" items={TOOLS} on={tools} toggle={key => setTools({ ...tools, [key]: !tools[key as Tool] })} />
+        <Chips title="Blocs en dessous" items={PANELS} on={panels} toggle={key => setPanels({ ...panels, [key]: !panels[key as Panel] })} />
+        <Segments label="Déséquilibre minimal" value={String(ratio)} options={[["1.5", "×1,5"], ["2", "×2"], ["3", "×3"], ["4", "×4"]]} onChange={value => setRatio(Number(value))} />
+        <button type="button" className="mk-link" aria-expanded={help} onClick={() => setHelp(!help)}>Règles des outils</button>
+        {help && <ul className="mk-rules">{TOOLS.map(([key, name, rule]) => <li key={key}><b>{name}</b> : {rule}</li>)}<li>Ces lectures décrivent le passé. Aucune ne prédit le prix.</li></ul>}</div>}
+      <Ready state={state}>{found => <Main key={symbol} doc={found} scope={scope} tools={tools} shown={shown} />}</Ready></section>
+    <DomTape symbol={symbol} source={scope.source} />
+    {doc && panels.signaux && <Signals doc={doc} />}
+    {doc && panels.reperes && <Strip doc={doc} />}
+    {panels.profil && <ProfilePanel scope={scope} />}
+    {doc && panels.cumul && <Cumulative doc={doc} />}
+    {panels.carnet && <OrderBook symbol={symbol} source={scope.source} />}</div>;
 };
