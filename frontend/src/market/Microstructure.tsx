@@ -1,3 +1,4 @@
+import { Quality } from "./Quality";
 import React, { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams, Navigate } from "react-router-dom";
 import { AssetLogo } from "./AssetLogo";
@@ -144,6 +145,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
     </section>}
     {opened && <CandleTrades key={opened.from} scope={scope} from={opened.from} to={opened.from + opened.step} onClose={() => setOpened(null)} />}
     {!studies && (demo ? doc && <Panels doc={doc} demo={demo} /> : (doc || state.kind === "unavailable") && <LivePanels symbol={symbol} tape={tape} scope={scope} read={read} />)}
+    {!demo && <Quality key={symbol} symbol={symbol} />}
     <button type="button" className="mk-cta" disabled aria-describedby="mk-alert-reason"><Icon name="alert" size={22} />Créer une alerte de prix</button>
     <p className="mk-cta-reason" id="mk-alert-reason">Indisponible : l’application est en lecture seule.</p>
   </div>;
