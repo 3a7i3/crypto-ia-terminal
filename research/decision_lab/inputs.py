@@ -104,31 +104,81 @@ def load_candles(path) -> FrozenCandles:
     )
 
 
+_SHA_HEX = frozenset("0123456789abcdef")
+
+
+def _entry_problem(e) -> str | None:
+    """Motif de refus d'une ligne de registre, ou None. Chemin relatif simple sous la racine, jamais ailleurs."""
+    if not isinstance(e, dict):
+        return "LEDGER_LINE_INVALID"
+    b, f, h = e.get("bucket_start_ms"), e.get("file"), e.get("sha256")
+    if not isinstance(b, int) or isinstance(b, bool) or b < 0:
+        return "LEDGER_LINE_INVALID"
+    if not isinstance(h, str) or len(h) != 64 or not set(h) <= _SHA_HEX:
+        return "LEDGER_LINE_INVALID"
+    if not isinstance(f, str) or not f or "\\" in f or "\x00" in f:
+        return "PATH_INVALID"
+    parts = f.split("/")
+    if Path(f).is_absolute() or any(x in ("..", ".", "") for x in parts) or not f.endswith(".json"):
+        return "PATH_INVALID"
+    return None
+
+
 def load_meo_states(root) -> StateLoad:
-    """Lit ledger.jsonl (ou index.json) et ne garde que les états dont l'empreinte correspond au fichier."""
+    """Lit ledger.jsonl (ou index.json) et ne garde que les états dont l'empreinte correspond au fichier.
+
+    Aucune observation invalide n'interrompt le tick (MKT-01B-A2-R2, R-A2-03) : registre illisible, ligne
+    malformée ou mal typée, chemin hors racine, fichier illisible ou JSON invalide sont refusés avec un motif."""
     root = Path(root)
     out = StateLoad()
     ledger, index = root / "ledger.jsonl", root / "index.json"
-    if ledger.exists():
-        entries = [
-            json.loads(line) for line in ledger.read_text().splitlines() if line.strip()
-        ]
-    elif index.exists():
-        entries = json.loads(index.read_text()).get("entries", [])
-    else:
+    raw: list = []
+    try:
+        if ledger.exists():
+            for n, line in enumerate(ledger.read_text(errors="replace").splitlines(), 1):
+                if not line.strip():
+                    continue
+                try:  # ligne tronquée (copie interrompue) : motif visible, jamais d'arrêt du tick
+                    raw.append((f"ledger.jsonl:{n}", json.loads(line)))
+                except ValueError:
+                    out.rejected[f"ledger.jsonl:{n}"] = "LEDGER_LINE_INVALID"
+        elif index.exists():
+            doc = json.loads(index.read_text(errors="replace"))
+            items = doc.get("entries") if isinstance(doc, dict) else None
+            if not isinstance(items, list):
+                out.rejected["index.json"] = "LEDGER_INVALID"
+                return out
+            raw = [(f"index.json:{n}", e) for n, e in enumerate(items, 1)]
+        else:
+            return out
+    except (OSError, ValueError):
+        out.rejected[ledger.name if ledger.exists() else index.name] = "LEDGER_UNREADABLE"
         return out
-    for e in entries:
-        path = root / e["file"]
-        if not path.exists():
-            out.rejected[e["file"]] = "MISSING"
+    for where, e in raw:
+        why = _entry_problem(e)
+        if why:
+            out.rejected[where] = why
             continue
-        data = path.read_bytes()
+        path = root / e["file"]
+        try:
+            if not path.is_file():
+                out.rejected[e["file"]] = "MISSING"
+                continue
+            data = path.read_bytes()
+        except OSError:
+            out.rejected[e["file"]] = "UNREADABLE"
+            continue
         if sha256(data) != e["sha256"]:
             out.rejected[e["file"]] = "SHA_MISMATCH"
             continue
-        doc = json.loads(data)
+        try:
+            doc = json.loads(data)
+        except ValueError:
+            out.rejected[e["file"]] = "STATE_JSON_INVALID"
+            continue
         if (
-            doc.get("schema") != MEO_STATE_SCHEMA
+            not isinstance(doc, dict)
+            or doc.get("schema") != MEO_STATE_SCHEMA
             or doc.get("bucket_start_ms") != e["bucket_start_ms"]
         ):
             out.rejected[e["file"]] = "SCHEMA_OR_BUCKET_MISMATCH"
@@ -136,6 +186,20 @@ def load_meo_states(root) -> StateLoad:
         out.states.append(
             SealedState(e["bucket_start_ms"], e["file"], e["sha256"], doc)
         )
+    # Deux états vérifiés pour une même tranche : aucune version n'est choisie en silence (MKT-01B, épreuve F6).
+    # La tranche entière est refusée avec un motif ; _meo_at se replie sur une tranche antérieure admissible.
+    # Une même ligne (fichier et empreinte) répétée dans le registre n'est pas une seconde version.
+    uniq = {}
+    for s in out.states:
+        uniq.setdefault((s.file, s.sha256), s)
+    out.states = list(uniq.values())
+    seen = {}
+    for s in out.states:
+        seen.setdefault(s.bucket_start_ms, []).append(s)
+    for dup in (v for v in seen.values() if len(v) > 1):
+        for s in dup:
+            out.rejected[s.file] = "DUPLICATE_BUCKET"
+    out.states = [s for s in out.states if len(seen[s.bucket_start_ms]) == 1]
     out.states.sort(key=lambda s: s.bucket_start_ms)
     return out
 
@@ -151,6 +215,11 @@ def _meo_at(states, as_of_ms):
         best is None
         or as_of_ms - (best.bucket_start_ms + MEO_BUCKET_MS) > MEO_MAX_AGE_MS
     ):
+        return None
+    # Causalité (MKT-01B-A2-R1 A03) : l'état est daté par sa réception (received_ms, dans sa tranche), jamais
+    # par la fin théorique de la tranche. Un état reçu après as_of n'est jamais admis.
+    received = best.doc.get("received_ms")
+    if not isinstance(received, int) or received > as_of_ms:
         return None
     return best
 
