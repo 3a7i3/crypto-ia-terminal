@@ -251,6 +251,14 @@ describe("Écran Microstructure réel", () => {
     expect(text()).not.toContain("prix de");
   });
 
+  it("dézoome l'échelle des prix quand le doigt descend, et la rend avec « Dernières »", async () => {
+    await open();
+    const lines = () => [...chart().querySelectorAll("g > title + line")].map(line => Math.abs(Number(line.getAttribute("y1")) - Number(line.getAttribute("y2")))), start = Math.max(...lines());
+    fireEvent.pointerDown(chart(), { pointerId: 1, clientX: 150, clientY: 60, pointerType: "touch" });
+    for (const send of [fireEvent.pointerMove, fireEvent.pointerUp]) send(chart(), { pointerId: 1, clientX: 153, clientY: 200, pointerType: "touch" });
+    expect(Math.max(...lines())).toBeLessThan(start * 0.6);
+    fireEvent.click(screen.getByRole("button", { name: "Dernières" })); expect(Math.max(...lines())).toBeCloseTo(start, 3);
+  });
   it("une vue déplacée ne bouge pas quand une bougie arrive", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await open();

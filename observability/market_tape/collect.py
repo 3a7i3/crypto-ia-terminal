@@ -36,11 +36,12 @@ from observability.scanner_radar.venues import VENUES, Listing
 from . import follow, orders, past
 from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
 from .sources import READERS, Trade
-from .traders import Traders
+from .traders import CHART_SCHEMA, Traders, journal
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "SUI", "ADA", "TAO", "HYPE", "LINK")
 KEEP_DAYS = 8
 BOOK_DAYS = 60  # relevés des carnets, un par minute
+SIGNAL_DAYS = 180  # historique des constats : environ 1 Mo par jour
 WRITE_EVERY_S = 3.0
 DERIVATIVES_EVERY_S = 60.0
 ORDERS_EVERY_S = 15.0
@@ -272,9 +273,9 @@ class Tape:
         self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
         self._get = get
         self.traders = Traders(assets, self.stop)
-        self._traders_ms = 0
+        self._traders_ms = self._flows_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
-        for part in ("heures", "derives", "carnets", "passe"):
+        for part in ("heures", "derives", "carnets", "passe", "adresses", "bougies"):
             (state / part).mkdir(exist_ok=True)
         for book in self.books.values():
             self._restore(book)
@@ -569,6 +570,32 @@ class Tape:
             draft.replace(path.with_suffix(".jsonl.gz"))
             path.unlink()
 
+    def write_moves(self) -> None:
+        """Un fichier par jour, une ligne par mouvement : heure, lecture d'avant, adresse, crypto, genre, quantités, dollars."""
+        days: dict[int, list] = {}
+        for row in self.traders.take_moves():
+            days.setdefault(row[0] // (24 * HOUR_MS) * 24 * HOUR_MS, []).append(row)
+        for day, rows in days.items():
+            path = self.state / "adresses" / f"mouvements-{day}.jsonl"
+            with path.open("a", encoding="utf-8") as stream:
+                stream.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+            path.chmod(0o644)
+
+    def write_charts(self) -> None:
+        for doc in self.traders.take_charts():
+            self.write(self.state / "bougies" / f"{doc['coin'].replace(':', '_')}.json", doc)
+
+    def write_signals(self, doc: dict, at_ms: int) -> None:
+        """Historique des constats, toutes les cinq minutes. Une lecture arrêtée ne laisse pas de ligne : le trou se voit."""
+        if at_ms - doc["read_ms"] > SAMPLE_MS:
+            return
+        path = self.state / "adresses" / f"signaux-{at_ms // (24 * HOUR_MS) * 24 * HOUR_MS}.jsonl"
+        with path.open("a", encoding="utf-8") as stream:
+            for asset in doc["marks"]:
+                row = journal(doc, asset, self.traders.flow_document(asset, at_ms), at_ms)
+                stream.write(json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n")
+        path.chmod(0o644)
+
     def write_derivatives(self, book: Book) -> None:
         with book.lock:
             doc = {"schema": "market-tape-derivatives/1", "symbol": book.symbol, **book.derivatives}
@@ -607,9 +634,18 @@ class Tape:
         if everything or at_ms - self._traders_ms >= TRADERS_EVERY_MS:
             self._traders_ms = at_ms
             if doc := self.traders.document(at_ms):
-                self.write(self.live / "traders.json", doc)
-                if everything:
-                    self.write(self.state / "traders.json", doc)
+                details = self.traders.details(at_ms)
+                for folder in (self.live, self.state) if everything else (self.live,):
+                    self.write(folder / "traders.json", doc)
+                    self.write(folder / "portefeuilles.json", details)
+            self.write_moves()
+            self.write_charts()
+            if everything or at_ms // SAMPLE_MS != self._flows_ms // SAMPLE_MS:
+                self._flows_ms = at_ms
+                for asset in self.traders.assets:
+                    self.write(self.state / "adresses" / f"{asset}_USDT.json", self.traders.flow_document(asset, at_ms))
+                if doc:
+                    self.write_signals(doc, at_ms)
         self.write(self.live / "etat.json", {
             "schema": "market-tape-state/1", "written_ms": at_ms, "started_ms": self.started_ms,
             "symbols": [book.symbol for book in self.books.values()], "venues": self.status,
@@ -639,6 +675,17 @@ class Tape:
         for path in (self.state / "carnets").glob("*/*.jsonl*"):
             hour = path.name.split(".")[0]
             if hour.isdigit() and int(hour) < now_ms() - BOOK_DAYS * 24 * HOUR_MS:
+                path.unlink(missing_ok=True)
+        for path in (self.state / "adresses").glob("mouvements-*.jsonl"):
+            day = path.stem.removeprefix("mouvements-")
+            if day.isdigit() and int(day) < now_ms() - BOOK_DAYS * 24 * HOUR_MS:
+                path.unlink(missing_ok=True)
+        for path in (self.state / "adresses").glob("signaux-*.jsonl"):
+            day = path.stem.removeprefix("signaux-")
+            if day.isdigit() and int(day) < now_ms() - SIGNAL_DAYS * 24 * HOUR_MS:
+                path.unlink(missing_ok=True)
+        for path in (self.state / "bougies").glob("*.json"):
+            if path.stat().st_mtime * 1000 < now_ms() - 10 * 24 * HOUR_MS:  # plus personne ne détient cet actif
                 path.unlink(missing_ok=True)
         for path in [*(self.state / "derives").glob("*.json"), *(self.state / "passe").glob("*.json")]:
             if path.stem.removesuffix("_USDT") not in self.books and path.stat().st_mtime * 1000 < oldest:
@@ -676,9 +723,22 @@ class Tape:
             pass
 
     def _restore_traders(self) -> None:
+        for path in (self.state / "bougies").glob("*.json"):
+            try:
+                held = json.loads(path.read_bytes())
+                if held["schema"] == CHART_SCHEMA:
+                    self.traders.charted[held["coin"]] = int(held["at"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        for asset in self.traders.assets:
+            try:
+                self.traders.restore_flows(asset, json.loads((self.state / "adresses" / f"{asset}_USDT.json").read_bytes()))
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         for folder in (self.live, self.state):
             try:
-                return self.traders.restore(json.loads((folder / "traders.json").read_bytes()))
+                self.traders.restore(json.loads((folder / "traders.json").read_bytes()))
+                return self.traders.restore_details(json.loads((folder / "portefeuilles.json").read_bytes()))
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
 

@@ -1,0 +1,7 @@
+# HIST-08 · Qualification F02
+
+Observation seule sur la VM de recherche. Dépend des fichiers horaires market-tape et de hist.db produit par HIST-01. Installer ces fichiers dans le répertoire privé cat-hist-v1 après contrôle. Tester avec python3 -B -m unittest test_watch08 depuis ce répertoire. Activation par systemctl --user enable --now "$PWD/cat-hist08.service". Arrêt par systemctl --user disable --now cat-hist08.service. Relancer reprend le même essai.
+
+La première minute commence à la frontière suivante après initialisation. Durée 48 h, puis 61 min de prix et jusqu’à 3 h après la fin pour le rapprochement. Une clé (actif, place, clôture), aucune reconstitution des alertes manquées. La référence par place utilise 24 h terminées une heure avant le début de l’heure étudiée, connues dix minutes après la fin de cette référence. Les archives de contrôle sont figées à H+10 min. Les valeurs en USDT et les groupes sont ceux du collecteur. Aucun rapprochement des identifiants natifs. Les amplitudes sont descriptives, sans ordre ni signal de direction. La simultanéité signifie même minute, actif, mesure et côté statistique sur au moins deux places.
+
+python3 -B progress08.py donne les compteurs à minute échue après une minute de grâce. Une lecture non qualifiable ne devient jamais normale. Un silence supérieur à deux minutes rend le statut incertain. REVIEW exige un examen humain, y compris des écarts, lacunes, redémarrages et changements de classement. La base reste disponible après la fin. Aucun verdict automatique.

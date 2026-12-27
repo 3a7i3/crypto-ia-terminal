@@ -18,7 +18,7 @@ Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
 | Prix, positions ouvertes, financement | 1 min, un relevé gardé toutes les 5 min | six |
 | Liquidations réelles | 1 min | OKX, Gate et HTX ; les trois autres n'en publient pas |
 | Carnets d'ordres | 15 s environ, un relevé gardé par minute | six |
-| Positions d'adresses | en continu, 700 unités de poids par minute au plus (limite publiée : 1 200) | Hyperliquid |
+| Positions d'adresses | en continu, 850 unités de poids par minute au plus (limite publiée : 1 200) | Hyperliquid |
 
 | Fichier | Contenu | Durée |
 | --- | --- | --- |
@@ -54,8 +54,19 @@ remplissent à partir de là.
 - **Adresses.** Le serveur découvre une adresse quand elle échange une des dix cryptos (dix derniers échanges par appel),
   puis lit son compte public. Il garde les 400 plus grosses à partir de 25 000 $ de position. C'est un échantillon de
   comptes actifs, jamais tout le marché. Aucun nom n'est cherché. Le prix de liquidation est celui que publie Hyperliquid ;
-  absent, il reste absent.
-- **Évolution d'une position** : différence entre deux lectures. À la première lecture, elle est inconnue.
+  absent, il reste absent. Liste pleine, la plus petite position gardée (`smallest_usd`) dépasse 25 000 $.
+- **Mouvement d'une adresse** : différence entre deux lectures, en quantité, au prix de la dernière. À la première lecture,
+  il est inconnu. Sous 1 000 $, il n'est pas noté. Seules les adresses déjà suivies comptent : une adresse qui entre dans
+  la liste ou la quitte ne crée aucun achat ni vente. Chaque mouvement est écrit dans `adresses/mouvements-<jour>.jsonl`
+  (heure, lecture d'avant, adresse, crypto, genre, quantités, dollars), gardé 60 jours, et additionné par tranches de
+  cinq minutes dans `adresses/<crypto>.json`. Après un arrêt de plus de 15 min, il est écrit mais pas additionné : son
+  heure n'est pas connue.
+- **Portefeuille** : chaque lecture garde toutes les positions du compte, pas seulement les dix cryptos, et la marge publiée.
+  Exécutions : les 2 000 dernières à la première lecture, puis la suite quand une position a bougé, au plus toutes les dix
+  minutes et une adresse à la fois. Le comptant et les marchés tiers sont écartés. Une durée non couverte reste `null`.
+- **Alertes** : un seuil franchi entre deux lectures, dit une fois. Il est réarmé après un éloignement de 20 %. À la première
+  lecture, l'état est connu mais rien n'est « franchi ». Gardées 7 jours. Une adresse au dernier seuil est relue en priorité.
+- **Résultat d'une adresse** : celui que publie Hyperliquid, contrats perpétuels, relu toutes les six heures.
 - **Variation des positions ouvertes** : calculée en quantité de crypto, pour qu'un mouvement de prix ne soit pas pris
   pour une ouverture.
 
@@ -78,7 +89,10 @@ ou 4h. Aucune route n'écrit.
 | `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
 | `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) ; `depth` : cumul en s'éloignant du prix, 1 si un exchange manque sur le chemin ; `spread` de l'exchange de référence ; `balance` : part des achats sur la plus large distance publiée par tous |
-| `traders` | positions des adresses, prix d'entrée, liquidations par tranches de 5 % ; filtres `side`, `event`, `address`, `min_*`, `max_*` |
+| `traders` | positions des adresses, camps, groupes, achats et ventes, prix d'entrée, liquidations par distance ; les filtres `side`, `who`, `event`, `address`, `min_*`, `max_*` ne changent que `rows` |
+| `portfolio` | un portefeuille (`address`) : marge, santé, toutes ses positions, leurs sorties posées (`exits` : TP, SL), les bougies d'une heure de l'actif demandé (`coin`), ordres en attente (`waiting`) et positions du marché XYZ (`third`) avec leur heure de lecture, alertes, exécutions, PnL réalisé |
+| `signals` | la lecture courte pour un agent : les seuls constats de `traders`, ou de `portfolio` si `address` est donné, avec les alertes. Chaque constat a une clé, un état (`long`, `short`, `buy`, `sell`, `split`, `none`, `unknown`, `ok`, `watch`, `danger`), une couleur et une valeur. L'écran affiche les mêmes. `exposure` est pesé en dollars : signalé quand 1 % des montants lus est à 5 % ou moins de sa liquidation. Un constat décrit, il ne conseille ni achat ni vente |
+| `signals-history` | les mêmes constats toutes les cinq minutes, avec les montants et le prix (`days` : 1 à 7) ; gardés 180 jours dans `adresses/signaux-<jour>.jsonl`. Une lecture arrêtée laisse un trou |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
 
 Réponses : 400 demande refusée, 404 actif ou exchange non collecté, 503 pour une panne (`TAPE_NOT_CONFIGURED`,
@@ -103,6 +117,13 @@ les vues s'arrêtent à sa dernière écriture.
 | Historique des dérivés (`history`) | `wide` vrai : nos relevés, sur tous les exchanges choisis ; faux : passé public, OKX et Gate seulement, jamais additionné aux relevés. Une période non lue vaut `null`. À 1 min : huit heures, tirées des heures lues |
 | Habituel (`usual_pct`) | médiane, sans le signe, des variations sur la même durée dans tout l'historique gardé ; absent sous 24 h ou trois périodes d'historique, le seuil est alors de 0,1 % |
 | Ouvert ou fermé (`oi_flow`) | variation de quantité pendant la bougie, au prix de sa fin |
+| Camp des adresses (`lean`) | 1 ou −1 à partir de 60 % du montant d'un côté, sinon 0 ; même règle pour achats contre ventes et pour les liquidations proches |
+| Part lue (`read_pct`) | longs ou shorts des adresses lues, divisés par les positions ouvertes d'Hyperliquid |
+| Rythme (`turnover`, `fast`) | volume d'un mois divisé par les positions du moment ; rapide à partir de 30, soit une fois par jour |
+| Levier réel (`real_leverage`) | toutes les positions du compte divisées par sa valeur ; le levier réglé n'est qu'un plafond |
+| Santé (`health`) | valeur qui garantit les positions croisées divisée par la marge de maintien ; liquidation à 1, alertes à 2 et 1,25 |
+| Distance à la liquidation | écart entre le prix publié par Hyperliquid et le prix de liquidation ; alertes à 10, 5 et 2 % |
+| PnL réalisé (`realized`) | somme des `closedPnl` publiés, avant frais, par jours UTC |
 | Coût (`funding.level`) | comparé au taux de base de 0,03 % par jour : moins du tiers, jusqu'à 1,5 fois, moins de 3 fois, au-delà |
 
 Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.
@@ -116,7 +137,7 @@ recalcule ni volume, ni delta, ni zone. Les graphiques prennent le thème invers
 - Une lecture incomplète est nommée par exchange, et la bougie porte « ! ». Une variation de positions sur une bougie
   plus courte que cinq minutes n'existe pas : elle s'affiche « — ».
 - Un carnet de plus d'une minute n'est pas montré comme actuel. Une source absente affiche sa panne, sans valeur simulée.
-- Les adresses suivies (★) restent dans le navigateur.
+- Les adresses suivies (★) et leurs noms restent dans le navigateur ; l'API ne lit qu'une adresse à la fois et n'écrit rien.
 - La démo n'appelle jamais ces lectures. Les favoris et réglages restent dans le navigateur.
 
 ## Limite mesurée
