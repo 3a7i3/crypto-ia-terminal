@@ -513,3 +513,5 @@
 .mk-trader-split i { background: var(--mk-up); }
 .mk-trader-line { display: block; }
 .mk-frame .mk-trader-read { min-height: 76px; }
+.mk-frame .mk-trader-facts dd { white-space: normal; overflow-wrap: anywhere; }
+.mk-frame .fp-one-block .mk-filters select { width: 112px; }

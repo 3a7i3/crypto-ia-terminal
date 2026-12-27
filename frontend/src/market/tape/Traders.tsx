@@ -44,10 +44,10 @@ const Wallet: React.FC<{ row: TraderRow; doc: TradersDoc; followed: boolean; onF
   const past = (value: number | null | undefined) => <Amount value={value ?? null} unit=" $" />;
   const facts: [string, React.ReactNode][] = [["Position", row.side ? `${usd(row.usd)} $` : "fermée"], ["Quantité", row.side ? `${amountOf(row.quantity)} ${baseOf(doc.symbol)}` : "—"], ["Entrée", `${px(row.entry)} $`], ["Prix actuel", `${px(doc.price)} $`],
     ["Résultat en cours", row.pnl === null ? "—" : <Amount value={row.pnl} unit=" $" />], ["Liquidation", row.liquidation === null ? liquidation(row) : `${px(row.liquidation)} $`], ["Distance", <Away row={row} />], ["Dernier mouvement", <Move row={row} now={doc.served_ms} />],
-    ["Levier réel du compte", lever(row.real_leverage)], ["Levier réglé", `×${row.leverage} ${row.cross ? "croisé" : "isolé"}`], ["Résultat 7 jours", past(row.record?.week)], ["Résultat 30 jours", past(row.record?.month)], ["Depuis le début", past(row.record?.all)], ["Rythme", row.turnover === null ? "—" : `${num(row.turnover, row.turnover < 10 ? 1 : 0)} fois ses positions en un mois`]];
+    ["Levier réel du compte", lever(row.real_leverage)], ["Levier réglé", `×${row.leverage} ${row.cross ? "croisé" : "isolé"}`], ["Résultat 7 jours", past(row.record?.week)], ["Résultat 30 jours", past(row.record?.month)], ["Depuis le début", past(row.record?.all)], ["Échangé en 30 jours", row.turnover === null ? "—" : `${num(row.turnover, row.turnover < 10 ? 1 : 0)} fois ses positions`]];
   return <section className="mk-block mk-linked" aria-label="Fiche de l’adresse" ref={box}><header><h3>{baseOf(doc.symbol)} · <Side side={row.side} /></h3><button type="button" className="mk-tool" onClick={onClose}>Fermer</button></header>
     <p className="mk-address">{row.address}</p>
-    <dl className="mk-measures">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd data-state="READ">{value}</dd></div>)}</dl>
+    <dl className="mk-measures mk-trader-facts">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd data-state="READ">{value}</dd></div>)}</dl>
     {row.side && (row.cross ? <p>Marge <b>croisée</b> : tout le compte{row.equity !== null && `, soit ${usd(row.equity)} $,`} garantit la position.</p>
       : <p>Marge <b>isolée</b> : seule la marge de cette position{row.margin !== null && `, soit ${usd(row.margin)} $,`} la garantit.</p>)}
     {row.side && row.liquidation === null && <p>Hyperliquid ne donne pas de prix de liquidation : le compte couvre la position à tout prix atteignable.</p>}
