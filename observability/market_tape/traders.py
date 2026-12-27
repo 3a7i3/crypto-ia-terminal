@@ -7,6 +7,7 @@ marché. Une adresse qui n'a rien échangé depuis le début de la lecture n'y f
 
 from __future__ import annotations
 
+import bisect
 import http.client
 import json
 import math
@@ -34,7 +35,7 @@ REREADS = 3  # une découverte pour deux relectures : une position à jour vaut 
 SLOT_MS = 5 * 60_000
 FLOW_DAYS = 60
 LONGEST_GAP_MS = 15 * 60_000
-FAST = 30.0  # volume d'un mois divisé par les positions du moment : au-delà, sans doute un programme ou un teneur de marché
+FAST = 10.0  # volume d'un mois divisé par les positions du moment : à partir de là, l'adresse les renouvelle sans cesse
 SMALL_MOVE_USD = 1_000  # en dessous, le mouvement change la position gardée sans être noté
 WEIGHT_PER_MIN = 700  # Hyperliquid accepte 1 200 par minute et par adresse IP
 MAX_RESPONSE = 8_000_000
@@ -129,6 +130,12 @@ def turnover(account: dict) -> float | None:
     return volume / total if volume is not None and total else None
 
 
+def real_leverage(account: dict) -> float | None:
+    """Toutes les positions du compte, divisées par sa valeur. Le levier choisi n'est qu'un plafond."""
+    total, equity = account.get("total_usd"), account["equity"]
+    return total / equity if total is not None and equity and equity > 0 else None
+
+
 def moved(before: dict | None, now: dict | None) -> float:
     """Dollars achetés (positif) ou vendus entre deux lectures, au prix de la dernière position connue."""
     row = now or before
@@ -164,7 +171,8 @@ class Traders:
         self.error: list | None = None
         self.flows_since: int | None = None  # premier relevé des mouvements
         self.moves: list[list] = []  # mouvements pas encore écrits
-        self.flows: dict[str, dict[int, list]] = {asset: {} for asset in self.assets}  # actif → tranche → achats, ventes, mouvements, puis part des adresses rapides
+        # Actif → tranche → achats, ventes, mouvements, puis achats et ventes des seules adresses rapides.
+        self.flows: dict[str, dict[int, list]] = {asset: {} for asset in self.assets}
 
     # ── Lecture ──────────────────────────────────────────────────────────────
     def read_marks(self) -> None:
@@ -211,7 +219,7 @@ class Traders:
             if address in self.accounts:
                 self.accounts[address]["record"] = {**found, "at": at_ms}
 
-    def note(self, address: str, asset: str, kind: str, before: dict | None, now: dict | None, read_ms: int, at_ms: int) -> float:
+    def note(self, address: str, asset: str, kind: str, before: dict | None, now: dict | None, read_ms: int, at_ms: int):
         """Garde un mouvement : une ligne pour l'étude, et la somme de sa tranche de cinq minutes."""
         usd = moved(before, now)
         if abs(usd) >= SMALL_MOVE_USD:
@@ -228,7 +236,7 @@ class Traders:
     def keep(self, address: str, equity: float | None, found: dict[str, dict], at_ms: int, total: float | None = None) -> None:
         held = self.accounts.get(address)
         if held is None:
-            self.checked += 1
+            self.checked += address not in self.small  # une adresse trop petite est relue, pas recomptée
             if not any(row["usd"] >= SMALLEST_USD for row in found.values()):
                 self.small[address] = at_ms
                 return
@@ -239,9 +247,12 @@ class Traders:
             old, now = before.get(asset), found.get(asset)
             # Au premier relevé, ce qui précédait est inconnu : aucune évolution n'est annoncée.
             kind = changed(old, now) if address in self.accounts else None
+            if kind in ("increase", "reduce") and abs(moved(old, now)) < SMALL_MOVE_USD:
+                kind = None
             row = now or {**old, "quantity": 0.0, "usd": 0.0, "pnl": None, "liquidation": None, "margin": None}
             if kind:
-                event = [kind, at_ms, round(self.note(address, asset, kind, old if old and old["quantity"] else None, now, held["read_ms"], at_ms))]
+                known = old if old and old["quantity"] else None
+                event = [kind, at_ms, round(self.note(address, asset, kind, known, now, held["read_ms"], at_ms))]
             else:
                 event = (old or {}).get("event")
             if now is None and at_ms - event[1] > CLOSED_MS:
@@ -312,14 +323,17 @@ class Traders:
 
     def flow_document(self, asset: str, at_ms: int) -> dict:
         with self.lock:
-            slots = self.flows[asset] = {at: row for at, row in self.flows[asset].items() if at >= at_ms - FLOW_DAYS * 86_400_000}
-            return {"schema": FLOW_SCHEMA, "symbol": f"{asset}_USDT", "since_ms": self.flows_since, "slots": [[at, *row] for at, row in sorted(slots.items())]}
+            oldest = at_ms - FLOW_DAYS * 86_400_000
+            slots = self.flows[asset] = {at: row for at, row in self.flows[asset].items() if at >= oldest}
+            rows = [[at, *row] for at, row in sorted(slots.items())]
+        return {"schema": FLOW_SCHEMA, "symbol": f"{asset}_USDT", "since_ms": self.flows_since, "written_ms": at_ms, "slots": rows}
 
     def restore_flows(self, asset: str, doc: dict) -> None:
         if doc["schema"] != FLOW_SCHEMA or doc["symbol"] != f"{asset}_USDT":
             raise ValueError("schéma")
         self.flows[asset] = {int(at): [int(value) for value in row] for at, *row in doc["slots"]}
-        self.flows_since = min(self.flows_since or doc["since_ms"], doc["since_ms"]) if doc["since_ms"] else self.flows_since
+        if doc["since_ms"]:
+            self.flows_since = min(self.flows_since or doc["since_ms"], doc["since_ms"])
 
     def restore(self, doc: dict) -> None:
         if doc["schema"] != SCHEMA:
@@ -332,7 +346,7 @@ class Traders:
 
 
 # ── Lecture pour l'écran ─────────────────────────────────────────────────────
-BAND_PCT, BANDS = 5, 10
+BANDS_PCT = (0, 2, 5, 10, 15, 20, 30, 50)  # distance au prix ; la dernière réunit tout ce qui est plus loin
 
 
 def listed(doc: dict, asset: str) -> list[dict]:
@@ -346,6 +360,8 @@ def listed(doc: dict, asset: str) -> list[dict]:
         out.append({
             "address": address, "read_ms": account["read_ms"], "since_ms": account["since_ms"], "equity": account["equity"],
             "side": "long" if row["quantity"] > 0 else "short" if row["quantity"] < 0 else None, **row,
+            "event": [*row["event"], None][:3] if row["event"] else None, "real_leverage": real_leverage(account),
+            "record": account.get("record"), "turnover": (pace := turnover(account)), "fast": None if pace is None else pace >= FAST,
             "distance_pct": None if liquidation is None else (liquidation / price - 1) * 100,
         })  # fmt: skip
     return sorted(out, key=lambda row: (-row["usd"], row["address"]))
@@ -379,17 +395,75 @@ def zones(found: list[dict], side: str, price: float) -> list[list]:
 
 
 def bands(found: list[dict], price: float) -> list[dict]:
-    """Prix de liquidation par tranches de 5 %, de chaque côté du prix ; la dernière réunit tout ce qui est plus loin."""
+    """Prix de liquidation par tranches de distance, de chaque côté du prix."""
     out = {}
     for row in found:
         if row["distance_pct"] is None:
             continue
-        at = min(BANDS - 1, int(abs(row["distance_pct"]) // BAND_PCT))
+        at = bisect.bisect_right(BANDS_PCT, abs(row["distance_pct"])) - 1
         key = (1 if row["distance_pct"] >= 0 else -1, at)
-        held = out.setdefault(key, {"side": key[0], "from_pct": at * BAND_PCT, "open": at == BANDS - 1, "usd": 0.0, "count": 0})
+        far = BANDS_PCT[at + 1] if at + 1 < len(BANDS_PCT) else None
+        held = out.setdefault(key, {"side": key[0], "from_pct": BANDS_PCT[at], "to_pct": far, "usd": 0.0, "count": 0})
         held["usd"] += row["usd"]
         held["count"] += 1
     for held in out.values():
-        near, far = held["from_pct"], held["from_pct"] + BAND_PCT
-        held["near"], held["far"] = price * (1 + held["side"] * near / 100), price * (1 + held["side"] * far / 100)
+        held["near"] = price * (1 + held["side"] * held["from_pct"] / 100)
+        held["far"] = None if held["to_pct"] is None else price * (1 + held["side"] * held["to_pct"] / 100)
     return sorted(out.values(), key=lambda held: -held["side"] * (held["from_pct"] + 1))
+
+
+def split(found: list[dict]) -> dict:
+    """Deux camps d'un groupe d'adresses : montants, nombres, prix d'entrée moyen et résultat en cours."""
+    out = {}
+    for side in ("long", "short"):
+        rows = [row for row in found if row["side"] == side]
+        usd = sum(row["usd"] for row in rows)
+        size = sum(abs(row["quantity"]) for row in rows)
+        out[side] = {
+            "usd": usd, "count": len(rows), "largest_usd": max((row["usd"] for row in rows), default=0.0),
+            "entry": sum(row["entry"] * abs(row["quantity"]) for row in rows) / size if size else None,
+            "pnl": sum(row["pnl"] or 0.0 for row in rows), "winning": sum((row["pnl"] or 0.0) > 0 for row in rows),
+        }  # fmt: skip
+    total = out["long"]["usd"] + out["short"]["usd"]
+    return {**out, "long_pct": 100 * out["long"]["usd"] / total if total else None}
+
+
+def groups(found: list[dict]) -> dict:
+    """Les mêmes camps chez les gagnantes et les perdantes du mois, puis chez les rapides et les lentes."""
+
+    def month(row: dict) -> float | None:
+        return (row["record"] or {}).get("month")
+
+    return {
+        "winners": split([row for row in found if (month(row) or 0) > 0]),
+        "losers": split([row for row in found if (month(row) or 0) < 0]),
+        "fast": split([row for row in found if row["fast"]]),
+        "slow": split([row for row in found if row["fast"] is False]),
+        "unknown": sum(month(row) is None for row in found),
+    }  # fmt: skip
+
+
+def within(found: list[dict], pct: float) -> dict:
+    """Montant de chaque camp liquidé si le prix bouge de ``pct`` contre lui."""
+    near = [row for row in found if row["distance_pct"] is not None and abs(row["distance_pct"]) <= pct]
+    return {"pct": pct, **{side: sum(row["usd"] for row in near if row["side"] == side) for side in ("long", "short")}}
+
+
+def flows(doc: dict | None, step: int, now: int, hours=(1, 4, 24), most: int = 1_500) -> dict | None:
+    """Achats et ventes des adresses déjà connues, par bougie et sur des durées ; une durée non couverte est ``None``."""
+    if doc is None or doc["since_ms"] is None:
+        return None
+    step, held = max(step, SLOT_MS), {}
+    for at, *row in doc["slots"]:
+        slot = held.setdefault(at // step * step, [0] * 5)
+        for k, value in enumerate(row):
+            slot[k] += value
+    spans = {}
+    for hour in hours:
+        start = (now - hour * 3_600_000) // SLOT_MS * SLOT_MS
+        rows = [row for at, *row in doc["slots"] if at >= start]
+        buy, sell, moves, fast_buy, fast_sell = (sum(row[k] for row in rows) for k in range(5))
+        spans[str(hour)] = None if doc["since_ms"] > start + SLOT_MS else {
+            "buy": buy, "sell": sell, "moves": moves, "slow_buy": buy - fast_buy, "slow_sell": sell - fast_sell,
+        }  # fmt: skip
+    return {"since_ms": doc["since_ms"], "step_ms": step, "spans": spans, "bars": [[at, *row] for at, row in sorted(held.items())][-most:]}

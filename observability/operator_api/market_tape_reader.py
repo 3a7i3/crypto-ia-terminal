@@ -798,8 +798,28 @@ def _traders(ask: Request) -> dict | None:
     return doc
 
 
+def _trader_flows(ask: Request) -> dict | None:
+    """Mouvements additionnés par le collecteur ; ``None`` tant qu'il n'en a pas écrit."""
+    try:
+        doc = _json(ask.disk / "adresses" / f"{ask.symbol}.json")
+    except TapeUnavailable as exc:
+        if exc.code == "TAPE_MISSING":
+            return None
+        raise
+    if doc.get("schema") != wallets.FLOW_SCHEMA or doc.get("symbol") != ask.symbol:
+        raise TapeUnavailable("TAPE_INVALID")
+    return doc
+
+
+def _kept_from(doc: dict) -> float:
+    """Plus petite position qui fait garder une adresse : la limite du collecteur, ou plus quand sa liste est pleine."""
+    largest = [max(row["usd"] for row in account["positions"].values()) for account in doc["accounts"].values() if account["positions"]]
+    return max(doc["smallest_usd"], min(largest)) if len(largest) >= wallets.KEPT else doc["smallest_usd"]
+
+
 def traders(ask: Request) -> dict:
-    """Positions publiques d'adresses Hyperliquid sur un actif, filtrées puis additionnées ici."""
+    """Positions publiques d'adresses Hyperliquid sur un actif. Les filtres ne touchent que ``rows`` : les totaux portent
+    toujours sur toutes les adresses lues."""
     doc, asset = _traders(ask), ask.symbol.removesuffix("_USDT")
     if doc is None:
         raise TapeUnavailable("TAPE_TRADERS_MISSING")
@@ -807,6 +827,7 @@ def traders(ask: Request) -> dict:
         raise TapeUnavailable("TAPE_TRADERS_NOT_READ", 404)
     side = ask.choice("side", ("all", "long", "short"), "all")
     event = ask.choice("event", ("all", "open", "increase", "reduce", "flip", "close"), "all")
+    who = ask.choice("who", ("all", "winners", "losers", "slow", "fast"), "all")
     address = ask.params.get("address", "").lower()
     if any(letter not in "0123456789abcdefx" for letter in address):
         raise _bad()
@@ -815,17 +836,23 @@ def traders(ask: Request) -> dict:
     near = ask.number("max_distance", 1e9, 0, 1e9)
     mark, everyone = doc["marks"][asset], wallets.listed(doc, asset)
 
+    def belongs(row: dict) -> bool:
+        if who in ("slow", "fast"):
+            return row["fast"] is (who == "fast")
+        month = (row["record"] or {}).get("month") or 0
+        return who == "all" or (month > 0 if who == "winners" else month < 0)
+
     def kept(row: dict) -> bool:
         return (
             address in row["address"] and side in ("all", row["side"])
-            and (event == "all" or bool(row["event"]) and row["event"][0] == event)
+            and (event == "all" or bool(row["event"]) and row["event"][0] == event) and belongs(row)
             and row["usd"] >= lowest["usd"] and abs(row["quantity"]) >= lowest["quantity"] and row["leverage"] >= lowest["leverage"]
             and (row["pnl"] is None or pnl[0] <= row["pnl"] <= pnl[1])
             and (near >= 1e9 or row["distance_pct"] is not None and abs(row["distance_pct"]) <= near)
         )  # fmt: skip
 
     found = [row for row in everyone if kept(row)]
-    held = [row for row in found if row["side"]]
+    held = [row for row in everyone if row["side"]]
     window = Window(ask, rows=None)
     prices = [(bar["h"], bar["l"]) for bar in window.bars if bar["h"] is not None]
     chart = None
@@ -834,17 +861,19 @@ def traders(ask: Request) -> dict:
         room = (high - low or high * 0.001) * 0.35
         high, low = high + room, low - room
         chart = {"low": low, "high": high, **wallets.entries(held, low, high, 32)}
-    long = sum(row["usd"] for row in held if row["side"] == "long")
-    total = sum(row["usd"] for row in held)
+    camps, whole = wallets.split(held), mark.get("oi_usd")
     return {
         **window.head(ask), "bars": [_plain(bar, "levels", "poc", "max", "min", "big") for bar in window.bars],
         "price": mark["price"], "max_leverage": mark["max_leverage"], "maintenance_pct": 50 / mark["max_leverage"],
-        "read_ms": doc["read_ms"], "collected_since_ms": doc["since_ms"], "checked": doc["checked"],
-        "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS, "smallest_usd": doc["smallest_usd"],
+        "read_ms": doc["read_ms"], "collected_since_ms": doc["since_ms"],
+        "stale": ask.now - doc["read_ms"] > 5 * LATE_AFTER_MS, "smallest_usd": _kept_from(doc),
+        "oldest_ms": min((row["read_ms"] for row in held), default=None), "read_accounts": len(doc["accounts"]),
         "accounts": len(everyone), "rows": found, "entries": chart,
         "zones": {side: wallets.zones(held, side, mark["price"]) for side in ("long", "short")},
         "bands": wallets.bands(held, mark["price"]), "unliquidated": sum(row["distance_pct"] is None for row in held),
-        "long_usd": long, "short_usd": total - long, "long_pct": 100 * long / total if total else None, "held": len(held),
+        "held": len(held), "camps": camps, "groups": wallets.groups(held), "near": wallets.within(held, 5), "fast_from": wallets.FAST,
+        "open_interest_usd": whole, "read_pct": {side: 100 * camps[side]["usd"] / whole if whole else None for side in ("long", "short")},
+        "flows": wallets.flows(_trader_flows(ask), window.step, ask.now),
     }  # fmt: skip
 
 
@@ -854,7 +883,7 @@ VIEWS = {
     "derivatives": derivatives, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days",
-          "step", "strength", "side", "event", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip
+          "step", "strength", "side", "event", "who", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 
