@@ -1,120 +1,78 @@
-import React, { useEffect, useRef, useState } from "react";
-import { signedPct } from "../format";
+/** EX-MKT-24 · dérivés de tous les exchanges : un graphique (prix, bookmap, leviers), une lecture, une colonne à côté. */
+import React, { useRef, useState } from "react";
+import { baseOf, signedPct } from "../format";
 import { Icon } from "../icons";
 import { derivativesPath } from "../paths";
-import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
-import type { DerivDoc } from "./contract";
-import { DerivChart } from "./DerivChart";
-import { frameOf, PriceFrame } from "./PriceFrame";
-import { Axis, Block, Chips, clock, names, NBSP, num, Pct, px, Ready, ScopeBar, Segments, stamp, Table, usd, useScope, useSetting, useWidth } from "./ui";
+import { TAPE_INTERVAL_LABEL, type DerivDoc } from "./contract";
+import { DerivChart, dollars, LAYERS, type ChartControls, type Layers, type Pane } from "./DerivChart";
+import { useFull } from "./Footprint";
+import { Dom, Tape } from "./Instruments";
+import { NBSP, num, Ready, ScopeBar, Segments, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
+import { isShared, SHARED, VENUE_LABEL } from "./venues";
 
-/** Ce que l'on peut ajouter sous le graphique, dans le même bloc. */
-const PANELS = [["comprendre", "Comprendre"], ["venues", "Par exchange"], ["total", "Total des paris"], ["carte", "Carte estimée"], ["sorties", "Plus grosses sorties"], ["passe", "Coût passé"]] as const;
-type Panel = (typeof PANELS)[number][0];
-const START: Record<Panel, boolean> = { comprendre: true, venues: false, total: false, carte: false, sorties: false, passe: false };
+const START: Layers = { bookmap: true, levers: false, real: false, exits: true, pane: true };
+const SIDE_FROM = 860, SIDE = 316;
 
-type Way = 1 | 0 | -1;
-/** Phrase et explication selon les paris (ouverts, calmes, fermés) puis le prix (monte, calme, baisse). */
-const READINGS: Record<string, [string, string]> = {
-  "1|1": ["De nouveaux paris arrivent et le prix monte", "La hausse attire de l’argent neuf."],
-  "1|0": ["De nouveaux paris arrivent, le prix bouge peu", "Acheteurs et vendeurs se chargent. Le sens n’est pas encore choisi."],
-  "1|-1": ["De nouveaux paris arrivent et le prix baisse", "La baisse attire de l’argent neuf."],
-  "0|1": ["Le prix monte, sans vague de paris", "Le nombre de paris change peu : la hausse ne vient pas d’un afflux de crédit."],
-  "0|0": ["Tout est calme", "Ni le prix ni les paris ne bougent plus que d’habitude."],
-  "0|-1": ["Le prix baisse, sans vague de paris", "Le nombre de paris change peu : la baisse ne vient pas d’un afflux de crédit."],
-  "-1|1": ["Des paris se ferment pendant que le prix monte", "Souvent des vendeurs (shorts) qui abandonnent et rachètent."],
-  "-1|0": ["Des paris se ferment, le prix bouge peu", "Des joueurs sortent, sans pousser le prix."],
-  "-1|-1": ["Des paris se ferment pendant que le prix baisse", "Souvent des acheteurs (longs) qui abandonnent et revendent."],
+/** Lecture selon les paris (ouverts, calmes, fermés) puis le prix (monte, calme, baisse). */
+const READINGS: Record<string, string> = {
+  "1|1": "De nouveaux paris arrivent et le prix monte", "1|0": "De nouveaux paris arrivent, le prix bouge peu", "1|-1": "De nouveaux paris arrivent et le prix baisse",
+  "0|1": "Le prix monte, sans vague de paris", "0|0": "Tout est calme", "0|-1": "Le prix baisse, sans vague de paris",
+  "-1|1": "Des paris se ferment pendant que le prix monte", "-1|0": "Des paris se ferment, le prix bouge peu", "-1|-1": "Des paris se ferment pendant que le prix baisse",
 };
-const WAY: Record<"price" | "oi", Record<Way, string>> = { price: { 1: "monte", 0: "calme", [-1]: "baisse" }, oi: { 1: "s’ouvrent", 0: "calmes", [-1]: "se ferment" } } as Record<"price" | "oi", Record<Way, string>>;
 const LEVEL = { tiny: "presque rien", usual: "habituel", raised: "plus cher que d’habitude", high: "très cher" } as const;
-/** % par jour → dollars par jour pour 10 000 $ de position. */
-const dollars = (rate: number) => rate * 100;
-const signed = (value: number, digits: number) => signedPct(value, digits).replace(/\u00a0%$/, "");
 const lengthOf = (doc: DerivDoc) => { const hours = Math.round((doc.end_ms - doc.bars[0].at) / 3_600_000); return hours % 24 ? `${hours}${NBSP}h` : `${hours / 24}${NBSP}jour${hours > 24 ? "s" : ""}`; };
 
-const Row: React.FC<{ question: string; answer: React.ReactNode; gauge?: React.ReactNode; detail: React.ReactNode }> = ({ question, answer, gauge, detail }) =>
-  <section className="mk-deriv-row" aria-label={question}><h4>{question}</h4><b>{answer}</b>{gauge}<p className="mk-note">{detail}</p></section>;
-
+const Fact: React.FC<{ name: string; value: React.ReactNode; children: React.ReactNode }> = ({ name, value, children }) =>
+  <section aria-label={name}><h4>{name}</h4><b>{value}</b><small>{children}</small></section>;
 const Summary: React.FC<{ doc: DerivDoc }> = ({ doc }) => {
-  const { reading, usual_pct: usual, oi } = doc, rate = doc.funding.per_day_pct, { long, short, known, venues } = doc.liquidations, length = lengthOf(doc), forced = long + short;
-  const said = reading && READINGS[`${reading.oi}|${reading.price}`], cost = rate === null ? 0 : dollars(rate), top = dollars(doc.funding.base_pct) * 3;
-  const share = forced ? 100 * long / forced : 0;
-  return <><div className="mk-deriv-now"><small>Sur {length}</small><h3>{said ? said[0] : "Pas encore assez de relevés pour conclure"}</h3><p>{said ? said[1] : "Ils s’accumulent, un toutes les cinq minutes."}</p>
-      {reading && <ul className="mk-deriv-ways"><li data-way={reading.price}>Prix <b>{WAY.price[reading.price]}</b> <Pct value={doc.price_change_pct!} /></li><li data-way={reading.oi} data-oi>Paris <b>{WAY.oi[reading.oi]}</b> <span>{signedPct(oi.window_pct!)}</span></li></ul>}
-      {reading && <small>{usual.oi === null || usual.price === null ? "Historique encore trop court pour comparer : « calme » veut dire moins de 0,1 %." : `D’habitude, sur ${length} : prix ${num(usual.price, 2)}${NBSP}%, paris ${num(usual.oi, 2)}${NBSP}%, dans un sens ou dans l’autre.`}</small>}</div>
-    <div className="mk-deriv-rows">
-      <Row question="Combien d’argent est en jeu ?" answer={oi.usdt === null ? "Pas encore lu" : `${usd(oi.usdt)}${NBSP}$`}
-        detail={<>Total des paris encore ouverts. Sur 24 h : {oi.changes_pct["24"] === null ? "à venir" : <b>{signedPct(oi.changes_pct["24"])}</b>}.{oi.missing.length > 0 && ` Sans ${names(oi.missing)}, non lu.`}</>} />
-      <Row question="Qui paie pour garder son pari ?" answer={rate === null ? "Pas encore lu" : cost === 0 ? "Personne" : cost > 0 ? "Les longs paient les shorts" : "Les shorts paient les longs"}
-        gauge={rate !== null && <div className="mk-deriv-gauge" aria-hidden="true"><i data-side={cost >= 0 ? "long" : "short"} style={{ width: `${50 * Math.min(1, Math.abs(cost) / top)}%` }} /><small>shorts paient</small><small>longs paient</small></div>}
-        detail={rate === null ? "Aucun exchange choisi ne publie de coût par jour." : <><b>{num(Math.abs(cost), 2)}{NBSP}$ par jour</b> pour un pari de 10 000{NBSP}$ : {LEVEL[doc.funding.level!]}. Le taux de base est de {num(dollars(doc.funding.base_pct), 0)}{NBSP}$.</>} />
-      <Row question="Qui a été sorti de force ?" answer={!venues.length ? "Non publié" : !forced ? "Personne n’a été vu" : share >= 60 ? "Surtout des longs" : share <= 40 ? "Surtout des shorts" : "Des longs et des shorts, presque autant"}
-        gauge={forced > 0 && <div className="mk-deriv-split" aria-hidden="true"><i style={{ width: `${share}%` }} /></div>}
-        detail={venues.length ? <><b className="mk-change" data-dir="down">{usd(long)}{NBSP}$ de longs</b>, <b className="mk-change" data-dir="up">{usd(short)}{NBSP}$ de shorts</b>. {names(venues)} seulement{known ? "" : ", relevé incomplet"}.</> : "Aucun exchange choisi ne publie ses sorties de force. OKX, Gate et HTX les publient."} />
-    </div></>;
+  const { reading, oi, funding } = doc, { long, short, known, venues } = doc.liquidations, all = long + short, rate = funding.per_day_pct, day = oi.changes_pct["24"], least = known ? "" : "≥ ";
+  return <div className="mk-dv-now"><h3>{reading ? READINGS[`${reading.oi}|${reading.price}`] : "Pas encore assez de relevés pour conclure"} <small>sur {lengthOf(doc)}</small></h3>
+    <div><Fact name="Paris ouverts" value={oi.usdt === null ? "Pas encore lu" : `${oi.missing.length ? "≥ " : ""}${usd(oi.usdt)}${NBSP}$`}>{day === null ? "24 h : à venir" : `${signedPct(day)} / 24${NBSP}h`}</Fact>
+      <Fact name="Coût" value={rate === null ? "Pas encore lu" : `${num(Math.abs(dollars(rate)), 2)}${NBSP}$/jour`}>{rate === null ? "non publié" : <>{rate === 0 ? "personne ne paie" : rate > 0 ? "les longs paient" : "les shorts paient"}, {LEVEL[funding.level!]}</>}</Fact>
+      <Fact name="Sorties de force" value={!venues.length ? "Non publié" : `${least}${usd(all)}${NBSP}$`}>{!venues.length ? "par cet exchange" : all ? `à ${Math.round(100 * Math.max(long, short) / all)}${NBSP}% des ${long >= short ? "longs" : "shorts"}` : "aucune vue"}</Fact></div></div>;
 };
 
-const Lesson = () => <Block title="Comprendre en une minute"><ol className="mk-deriv-lesson">
-  <li><b>Un dérivé est un pari à crédit sur le prix.</b> Avec 1 000{NBSP}$ et un levier ×10, tu paries 10 000{NBSP}$. Personne n’achète la crypto elle-même.</li>
-  <li><b>Long ou short.</b> Le long gagne si le prix monte, le short s’il baisse. Avec ce pari, 1{NBSP}% de mouvement fait gagner ou perdre 100{NBSP}$.</li>
-  <li><b>Paris ouverts</b> (open interest). Chaque pari a un long et un short en face. Le total dit combien d’argent est engagé, pas qui a raison.</li>
-  <li><b>Le coût</b> (funding). Quand les longs dominent, ils paient en général les shorts, et inversement. Le paiement tombe le plus souvent toutes les huit heures.</li>
-  <li><b>La sortie de force</b> (liquidation). Avec un levier ×10, un mouvement contraire d’un peu moins de 10{NBSP}% efface presque toute la mise : l’exchange ferme le pari. Beaucoup de sorties d’un coup accélèrent le mouvement.</li></ol></Block>;
+const Venues: React.FC<{ doc: DerivDoc }> = ({ doc }) => <div className="mk-dv-venues" role="region" aria-label="Exchanges lus"><table><thead><tr><th scope="col">Exchange</th><th scope="col">Paris $</th><th scope="col">Coût $/j</th><th scope="col">Sorties</th></tr></thead>
+  <tbody>{doc.venues.map(row => <tr key={row.venue}><th scope="row">{VENUE_LABEL[row.venue]}{row.venue === "COINBASE" && <small>chez Deribit</small>}{isShared(row.venue) && <small>par Coinalyze</small>}</th><td>{usd(row.oi_usdt)}</td><td>{row.per_day_pct === null ? "—" : `${row.per_day_pct < 0 ? "\u2212" : ""}${num(Math.abs(dollars(row.per_day_pct)), 2)}`}</td>
+    <td>{row.liquidations ? "lues" : row.venue === "HYPERLIQUID" ? "leviers" : "non publiées"}</td></tr>)}
+    {doc.source === "ALL" && SHARED.filter(venue => !doc.venues.some(row => row.venue === venue)).map(venue => <tr key={venue} data-off><th scope="row">{VENUE_LABEL[venue]}</th><td colSpan={3}>refuse notre serveur (États-Unis)</td></tr>)}</tbody></table>
+  <p className="mk-note">Coût d’un long pour 10 000{NBSP}$, par jour. Négatif : le long est payé.{doc.venues.some(row => isShared(row.venue)) && <> Binance et Bybit, avec quelques minutes de retard : données de <a href="https://coinalyze.net" target="_blank" rel="noopener">Coinalyze</a>.</>}</p></div>;
 
-const Venues: React.FC<{ doc: DerivDoc }> = ({ doc }) => <Block title="Par exchange" note="Le coût est celui d’un long, par jour, pour 10 000 $. Un montant négatif : le long est payé. HTX ne publie pas la durée de sa période.">
-  <Table label="Par exchange" head={["Exchange", "Paris $", "Part", "24 h", "Coût $/jour", "Prochain paiement UTC"]} rows={doc.venues.map(row => [VENUE_LABEL[row.venue], usd(row.oi_usdt), row.oi_usdt === null || !doc.oi.usdt || doc.oi.missing.length ? "—" : `${num(100 * row.oi_usdt / doc.oi.usdt)}${NBSP}%`,
-    row.oi_day_pct === null ? "à venir" : signedPct(row.oi_day_pct), row.per_day_pct === null ? "—" : signed(dollars(row.per_day_pct), 2), row.next_ms === null ? "—" : stamp(row.next_ms, doc.served_ms)])} /></Block>;
-const Past: React.FC<{ doc: DerivDoc }> = ({ doc }) => <Block title="Coût passé" note="Taux publiés, un relevé toutes les huit heures. Positif : les longs paient.">
-  <Table label="Historique du coût" head={["UTC", ...doc.sources.map(venue => VENUE_LABEL[venue])]} empty="Aucun relevé pour le moment." rows={doc.funding.history.map(([at, rates]) => [stamp(at, doc.served_ms), ...doc.sources.map(venue => { const value = rates[venue]; return value === undefined || value === null ? "—" : signedPct(value, 4); })])} /></Block>;
-const Largest: React.FC<{ doc: DerivDoc }> = ({ doc }) => <Block title="Plus grosses sorties de force" note={`Sur ${lengthOf(doc)}. OKX donne le prix de faillite, pas celui de l’exécution.`}>
-  <Table label="Plus grosses sorties de force" head={["UTC", "Exchange", "Côté", "Montant $", "Prix $"]} empty="Aucune sortie de force lue sur cette période." rows={doc.liquidations.largest.map(row => [clock(row[0]), VENUE_LABEL[row[1]], <b className="mk-change" data-dir={row[2] ? "down" : "up"}>{row[2] ? "Long" : "Short"}</b>, usd(row[4]), px(row[3])])} /></Block>;
+const Lesson = () => <details className="mk-block mk-dv-lesson"><summary>Comprendre</summary><ol className="mk-deriv-lesson">
+  <li><b>Pari ouvert.</b> Un pari à crédit sur le prix. Le long gagne si le prix monte, le short s’il baisse.</li>
+  <li><b>Coût</b> (funding). Ce qu’un camp paie à l’autre pour garder son pari. Compté ici par jour, pour 10 000{NBSP}$.</li>
+  <li><b>Sortie de force</b> (liquidation). La mise est presque perdue : l’exchange ferme le pari.</li>
+  <li><b>Bookmap.</b> Les ordres en attente, à chaque prix, tous exchanges réunis. Plus la couleur tranche avec le fond, plus il y a d’argent. Chaque exchange ne montre qu’une partie de son carnet, près du prix.</li>
+  <li><b>Leviers.</b> Bande pointillée : prix où des paris ×10 à ×100 seraient sortis de force. C’est une estimation, pas une mesure. Barre pleine : prix de liquidation réels des adresses lues sur Hyperliquid.</li>
+  <li><b>CVD.</b> Achats moins ventes, additionnés au fil des bougies.</li></ol></details>;
 
-const SCALE = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
-/** `columns` : une colonne par instant, du prix le plus bas au plus haut. */
-export const Heat: React.FC<{ map: { columns: number[][] }; width: number; height: number }> = ({ map, width, height }) => {
-  const canvas = useRef<HTMLCanvasElement>(null), rows = map.columns[0]?.length ?? 1, biggest = Math.max(1, ...map.columns.flat());
-  useEffect(() => {
-    const context = canvas.current?.getContext?.("2d");
-    if (!context) return;
-    const paint = () => {
-      const dark = document.documentElement.dataset.theme !== "dark", image = context.createImageData(map.columns.length, rows); // le graphique est à l'inverse de la page
-      map.columns.forEach((column, x) => column.forEach((value, q) => {
-        if (!value) return;
-        const raw = Math.sqrt(value / biggest), at = (dark ? raw : 1 - raw) * 4, i = Math.min(3, Math.floor(at)), z = ((rows - 1 - q) * map.columns.length + x) * 4;
-        for (let k = 0; k < 3; k++) image.data[z + k] = SCALE[i][k] + (SCALE[i + 1][k] - SCALE[i][k]) * (at - i);
-        image.data[z + 3] = dark ? 255 : 60 + 195 * raw;
-      }));
-      context.putImageData(image, 0, 0);
-    };
-    paint();
-    const observer = new MutationObserver(paint);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
-  }, [map, rows, biggest]);
-  return <canvas ref={canvas} width={map.columns.length} height={rows} style={{ width, height }} aria-hidden="true" />;
-};
-const Estimate: React.FC<{ doc: DerivDoc; lever: string; setLever: (value: string) => void }> = ({ doc, lever, setLever }) => {
-  const { ref, width } = useWidth(), height = width < 700 ? 340 : 420, { map } = doc, frame = map && frameOf(doc.bars, width, height, 0, map);
-  return <Block title="Où des paris pourraient être sortis de force" note="Au-dessus du prix : des shorts. En dessous : des longs. L’échelle des couleurs est sous la carte.">
-    <Segments label="Levier supposé" value={lever} options={[["0", "Tous"], ["10", "×10"], ["25", "×25"], ["50", "×50"], ["100", "×100"]]} onChange={setLever} />
-    <div ref={ref} className="mk-invert mk-plot">{map && frame ? <div className="mk-heat" style={{ height }}><Heat map={map} width={frame.plot} height={height} /><svg width={width} height={height} role="img" aria-label="Carte estimée des sorties de force"><PriceFrame bars={doc.bars} frame={frame} width={width} height={height} /></svg></div> : <p className="mk-state">Aucune transaction lue sur cette période.</p>}</div>
-    {frame && <Axis width={frame.plot} from={doc.bars[0].at} to={doc.end_ms} now={doc.served_ms} />}<div className="mk-scale"><small>peu</small><i /><small>beaucoup</small></div>
-    <p className="mk-gap">Estimation, pas une mesure. On suppose que chaque bougie ouvre des paris à son prix moyen, à parts fixes de leviers ×10, ×25, ×50 et ×100. Les exchanges ne publient pas les positions de chaque compte.</p></Block>;
+const Side: React.FC<{ scope: Scope; doc: DerivDoc | null }> = ({ scope, doc }) => {
+  const [view, setView] = useSetting("derives.cote", "dom");
+  return <section className="mk-block in-block mk-dv-side" aria-label="À côté du graphique"><Segments label="À côté" value={view} options={[["dom", "Carnet"], ["tape", "Transactions"], ["venues", "Exchanges"]]} onChange={setView} />
+    {view === "dom" ? <Dom scope={scope} /> : view === "tape" ? <Tape scope={scope} /> : doc ? <Venues doc={doc} /> : <p className="mk-state">Lecture…</p>}</section>;
 };
 
 export const Derivatives: React.FC<{ symbol: string }> = ({ symbol }) => {
-  const scope = useScope(symbol, ["ensemble"]);
-  const [lever, setLever] = useSetting("levier", "0"), [open, setOpen] = useState(false), [saved, setSaved] = useSetting<Partial<Record<Panel, boolean>>>("derives.blocs", {});
-  const on = { ...START, ...saved };
-  const state = useSteady(useTape("derivatives", { symbol, source: scope.source, interval: scope.interval, ...(on.carte && lever !== "0" ? { leverage: lever } : {}) }), `${symbol}|${scope.source}|${scope.interval}`);
-  const past = useTape("history", { symbol, source: scope.source, interval: scope.interval });
-  return <div data-testid="derivatives"><ScopeBar scope={scope} path={derivativesPath} />
-    <section className="mk-block fp-one-block" aria-label="Dérivés">
-      <button type="button" className="fp-menu" aria-expanded={open} onClick={() => setOpen(!open)}><span><b>Affichage</b><small>{["Résumé", "Graphique", ...PANELS.filter(([key]) => on[key]).map(([, name]) => name)].join(" + ")}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
-      {open && <div className="fp-choices"><Chips title="Ajouter ou retirer" items={PANELS} on={on} toggle={key => setSaved({ ...on, [key]: !on[key as Panel] })} /></div>}
-      <Ready state={state}>{doc => <><Summary doc={doc} /><DerivChart key={`${doc.symbol}|${doc.source}|${doc.interval}`} doc={doc} past={past} total={on.total} />
-        {on.comprendre && <Lesson />}{on.venues && <Venues doc={doc} />}{on.carte && <Estimate doc={doc} lever={lever} setLever={setLever} />}{on.sorties && <Largest doc={doc} />}{on.passe && <Past doc={doc} />}</>}</Ready>
-    </section></div>;
+  const scope = useScope(symbol, ["ensemble"]), { full, height, toggle, root } = useFull(), page = useWidth(), inside = useWidth(), chart = useRef<ChartControls | null>(null);
+  const [saved, setSaved] = useSetting<Partial<Layers>>("derives.fx", {}), layers = { ...START, ...saved }, flip = (name: keyof Layers) => setSaved({ ...saved, [name]: !layers[name] });
+  const leverOn = layers.levers || layers.real, [pane, setPane] = useSetting<Pane>("derives.panneau", "flow"), [menu, setMenu] = useState(false);
+  const ask = { symbol, source: scope.source, interval: scope.interval }, key = `${symbol}|${scope.source}|${scope.interval}`;
+  const state = useSteady(useTape("derivatives", ask), key), past = useTape("history", ask), book = useSteady(useTape("bookmap", ask), key), doc = state.kind === "ready" ? state.doc : null;
+  const wide = page.width >= SIDE_FROM;
+  return <div data-testid="derivatives" ref={page.ref}><ScopeBar scope={scope} path={derivativesPath} />
+    <div className="mk-dv-page" style={wide ? { gridTemplateColumns: `minmax(0, 1fr) ${SIDE}px` } : undefined}>
+      <section className="mk-block fp-one-block" aria-label="Dérivés" ref={root} data-full={full || undefined}>
+        {!full && doc && <Summary doc={doc} />}
+        <div className="fp-bar"><button type="button" className="fp-fx" aria-expanded={menu} aria-label={`Indicateurs : ${LAYERS.filter(([name]) => layers[name]).length} affichés`} onClick={() => setMenu(!menu)}><i>fx</i><b>{LAYERS.filter(([name]) => layers[name]).length}</b></button>
+          <button type="button" className="mk-dv-switch" aria-pressed={layers.bookmap} onClick={() => flip("bookmap")}>Bookmap</button>
+          <button type="button" className="mk-dv-switch" aria-pressed={leverOn} onClick={() => setSaved({ ...saved, levers: !leverOn, real: !leverOn })}>Leviers</button>
+          {full && inside.width >= 600 && <strong>{baseOf(symbol)} · {TAPE_INTERVAL_LABEL[scope.interval]}</strong>}
+          <span><button type="button" className="fp-key" aria-label="Dézoomer" onClick={() => chart.current?.scale(1.4)}><Icon name="minus" /></button><button type="button" className="fp-key" aria-label="Zoomer" onClick={() => chart.current?.scale(0.7)}><Icon name="plus" /></button>
+            <button type="button" className="fp-key" aria-label={full ? "Réduire" : "Plein écran"} aria-pressed={full} onClick={toggle}><Icon name={full ? "shrink" : "expand"} /></button></span></div>
+        {menu && <><div className="fp-veil" onClick={() => setMenu(false)} /><div className="fp-tools mk-dv-tools" role="group" aria-label="Indicateurs">{LAYERS.map(([name, label]) => <label key={name}><input type="checkbox" checked={layers[name]} onChange={() => flip(name)} />{label}</label>)}</div></>}
+        <div ref={inside.ref}><Ready state={state}>{found => <DerivChart key={key} doc={found} past={past} book={book.kind === "ready" ? book.doc : null} layers={layers} pane={pane} onPane={setPane} width={inside.width} height={full ? height - 48 : null} chart={chart} />}</Ready></div>
+        {book.kind === "unavailable" && layers.bookmap && <p className="mk-gap" role="note">Bookmap indisponible : {book.detail}</p>}</section>
+      <Side scope={scope} doc={doc} /></div>
+    <Lesson /></div>;
 };

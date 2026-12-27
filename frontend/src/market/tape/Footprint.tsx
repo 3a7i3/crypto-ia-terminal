@@ -3,7 +3,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { baseOf, nativeDecimal } from "../format";
 import { Icon } from "../icons";
 import { footprintPath } from "../paths";
-import { VENUE_LABEL } from "../radarContract";
+import { VENUE_LABEL } from "./venues";
 import { useSteady, useTape } from "./client";
 import { TAPE_INTERVAL_LABEL, type BookRow, type FootBar, type FootDoc, type LiveDoc, type OiKind, type OrdersDoc } from "./contract";
 import { CandleTrades } from "./FlowViews";
@@ -220,7 +220,7 @@ const Trades: React.FC<{ live: LiveDoc | null; look: Look }> = ({ live, look }) 
 };
 
 /** Plein écran : la page reste derrière, figée. Retour d'Android, Échap ou le même bouton : tout redevient normal. */
-function useFull(): { full: boolean; height: number; toggle: () => void; root: React.RefObject<HTMLElement> } {
+export function useFull(): { full: boolean; height: number; toggle: () => void; root: React.RefObject<HTMLElement> } {
   const root = useRef<HTMLElement>(null), [full, setFull] = useState(false), [height, setHeight] = useState(() => window.innerHeight);
   useEffect(() => {
     if (!full) return;

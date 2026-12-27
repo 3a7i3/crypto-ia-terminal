@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { baseOf, nativeDecimal } from "../format";
-import { VENUE_LABEL } from "../radarContract";
+import { VENUE_LABEL } from "./venues";
 import { useTape, type TapeState } from "./client";
 import type { Execution, MicroTape } from "./contract";
 import { Amount, Block, clock, Gaps, Pct, px, Ready, Segments, Split, stamp, Table, usd, useSetting, type Scope } from "./ui";

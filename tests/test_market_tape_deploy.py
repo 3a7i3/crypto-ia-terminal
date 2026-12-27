@@ -1,4 +1,4 @@
-"""EX-MKT-10 : le collecteur de transactions est seul, borné, sans clé, et son installation ne touche aucun autre service."""
+"""EX-MKT-10 : le collecteur de transactions est seul, borné, et son installation ne touche aucun autre service."""
 
 import re
 from pathlib import Path
@@ -26,12 +26,21 @@ def test_same_folders_everywhere():
     assert "OPERATOR_MARKET_TAPE_DIR=$TAPE" in SWITCH and "OPERATOR_MARKET_TAPE_LIVE_DIR=$TAPE_LIVE" in SWITCH
 
 
-def test_unit_is_bounded_unprivileged_and_keyless():
-    for line in ("User=cat-market", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "CPUQuota=60%",
+def test_unit_is_bounded_and_unprivileged():
+    for line in ("User=cat-market", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "CPUQuota=80%", "TasksMax=64",
                  "Restart=always", "RuntimeDirectoryPreserve=yes"):  # fmt: skip
         assert f"\n{line}\n" in UNIT
     assert "169.254.0.0/16" in re.search(r"^IPAddressDeny=(.*)$", UNIT, re.MULTILINE).group(1)
     assert "EnvironmentFile" not in UNIT
+
+
+def test_the_only_key_is_optional_and_never_shown():
+    assert "\nLoadCredential=coinalyze:/etc/cat-market-tape/coinalyze.key\nSetCredential=coinalyze:aucune\n" in UNIT
+    script = (KIT / "cle-coinalyze.sh").read_text(encoding="utf-8")
+    assert "read -rsp" in script and "umask 077" in script and "-K -" in script and "set -x" not in script
+    # Écrite deux fois, jamais à l'écran : vers curl par l'entrée standard, puis dans son fichier.
+    used = [line for line in script.splitlines() if re.search(r"\$\{?key\b", line) and not line.startswith(("key=", "[["))]
+    assert len(used) == 2 and "| curl " in used[0] and '>"$FILE.tmp"' in used[1]
 
 
 def test_only_code_from_main_is_installed():
@@ -40,7 +49,7 @@ def test_only_code_from_main_is_installed():
 
 def test_collector_uses_the_standard_library_only():
     for path in Path("observability/market_tape").glob("*.py"):
-        for name in re.findall(r"(?m)^(?:from|import) ([a-z_]+)", path.read_text(encoding="utf-8")):
-            assert name in {"__future__", "argparse", "collections", "decimal", "fcntl", "gzip", "http", "json", "math", "observability",
-                            "os", "pathlib", "re", "signal", "ssl", "statistics", "sys", "tempfile", "threading", "time", "typing",
+        for name in re.findall(r"(?m)^(?:from|import) ([a-z_0-9]+)", path.read_text(encoding="utf-8")):
+            assert name in {"__future__", "argparse", "base64", "calendar", "collections", "decimal", "fcntl", "gzip", "hashlib", "http", "itertools", "json", "math", "observability",
+                            "os", "pathlib", "re", "signal", "socket", "ssl", "statistics", "struct", "sys", "tempfile", "threading", "time", "typing",
                             "urllib"}, name  # fmt: skip

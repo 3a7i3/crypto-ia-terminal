@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Choice } from "../Choice";
 import { baseOf, nativeDecimal, shortAmount, signedAmount, signedPct } from "../format";
 import { INTERVAL_PARAM, VENUE_PARAM, VIEW_PARAM } from "../paths";
-import { isVenue, VENUE_LABEL, type Venue } from "../radarContract";
+import { isVenue, VENUE_LABEL, VENUES, type AnyVenue, type Venue } from "./venues";
 import { useTape, useTapeAssets, type TapeState } from "./client";
 import { TAPE_INTERVAL_LABEL, TAPE_INTERVALS, type Source, type TapeInterval } from "./contract";
 
@@ -24,7 +24,7 @@ export const stamp = (ms: number, now: number) => {
   return iso.slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? iso.slice(11, 16) : stampOf(iso);
 };
 export const span = (ms: number) => ms >= 86_400_000 ? `${num(ms / 86_400_000)}${NBSP}j` : ms >= 3_600_000 ? `${num(ms / 3_600_000).replace(",0", "")}${NBSP}h` : `${Math.round(ms / 60_000)}${NBSP}min`;
-export const names = (venues: Venue[]) => venues.map(venue => VENUE_LABEL[venue]).join(", ");
+export const names = (venues: AnyVenue[]) => venues.map(venue => VENUE_LABEL[venue]).join(", ");
 export const toneOf = (value: number) => value > 0 ? "up" : value < 0 ? "down" : "flat";
 
 export const Amount: React.FC<{ value: number | null; unit?: string }> = ({ value, unit = "" }) =>
@@ -114,7 +114,7 @@ export const NOT_READ = "Une crypto est lue dès qu’elle entre dans les dix pr
 /** Un exchange ou tous : le choix suit d'une vue à l'autre. `listed` : ceux qui cotent la crypto, quand la réponse est connue. */
 export const VenueChoice: React.FC<{ scope: ReturnType<typeof useScope>; listed?: Venue[] }> = ({ scope, listed = [] }) =>
   <Choice name="Exchange" value={scope.source} options={[{ value: "ALL", label: "Tous les exchanges" },
-    ...(["MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX"] as Venue[]).map(venue => ({ value: venue, label: VENUE_LABEL[venue], unavailable: listed.length && !listed.includes(venue) ? "ne cote pas cette crypto" : undefined }))]}
+    ...VENUES.map(venue => ({ value: venue, label: VENUE_LABEL[venue], unavailable: listed.length && !listed.includes(venue) ? "ne cote pas cette crypto" : undefined }))]}
     onChange={venue => scope.set(VENUE_PARAM, venue === "ALL" ? null : venue)} />;
 
 /** Actif, exchange et durée, puis prix en direct et état des sources. */
