@@ -12,7 +12,7 @@ import { TraderChart } from "./TraderChart";
 import { Amount, Axis, Block, Chips, NBSP, num, px, Ready, ScopeBar, Segments, span, stamp, Table, usd, useScope, useSetting, useWidth } from "./ui";
 
 /** Ce que l'on peut montrer, dans le même bloc. */
-const PANELS = [["suivis", "Portefeuilles suivis"], ["bord", "Proches de la liquidation"], ["resume", "Résumé"], ["graphique", "Graphique"], ["adresses", "Adresses"], ["liquidations", "Liquidations"], ["entrees", "Prix d’entrée"], ["comprendre", "Comprendre"]] as const;
+const PANELS = [["suivis", "Portefeuilles suivis"], ["bord", "Proches de la liquidation"], ["adresses", "Adresses"], ["resume", "Résumé"], ["graphique", "Graphique"], ["liquidations", "Liquidations"], ["entrees", "Prix d’entrée"], ["comprendre", "Comprendre"]] as const;
 type Panel = (typeof PANELS)[number][0];
 const START: Record<Panel, boolean> = { suivis: true, bord: true, resume: true, graphique: false, adresses: true, liquidations: false, entrees: false, comprendre: true };
 const EVENTS: Record<TraderEvent, string> = { open: "Ouverture", increase: "Augmentation", reduce: "Réduction", flip: "Inversion", close: "Fermeture" };
@@ -135,9 +135,10 @@ export const Traders: React.FC = () => {
       {menu && <div className="fp-choices"><Chips title="Ajouter ou retirer" items={PANELS} on={on} toggle={key => setSaved({ ...on, [key]: !on[key as Panel] })} /></div>}
       {on.suivis && <FollowedBlock {...{ symbol, followed, open }} />}
       <Ready state={state}>{doc => <>{doc.stale && <p className="mk-gap" role="status">La lecture d’Hyperliquid est arrêtée. Dernière lecture : {stamp(doc.read_ms, doc.served_ms)} UTC.</p>}
-        {on.bord && <FragileBlock {...{ doc, followed, open }} />}{on.resume && <Block title={`Toutes les adresses sur ${baseOf(doc.symbol)}`}><Summary doc={doc} /></Block>}
-        {on.graphique && <TraderChart key={`${doc.symbol}|${doc.interval}`} doc={doc} past={past} />}
+        {on.bord && <FragileBlock {...{ doc, followed, open }} />}
         {on.adresses && <Addresses {...{ doc, followed, open, filters, setFilters, own, setOwn }} />}
+        {on.resume && <Block title={`Toutes les adresses sur ${baseOf(doc.symbol)}`}><Summary doc={doc} /></Block>}
+        {on.graphique && <TraderChart key={`${doc.symbol}|${doc.interval}`} doc={doc} past={past} />}
         {on.liquidations && <Bands doc={doc} />}{on.entrees && <Entries doc={doc} />}{on.comprendre && <Lesson doc={doc} />}
         <p className="mk-note mk-pad">Source : Hyperliquid, données publiques, contrats perpétuels. {people(doc.read_accounts)} suivies sur les dix cryptos{doc.oldest_ms !== null && `, relues au plus tard il y a ${span(Math.max(60_000, doc.served_ms - doc.oldest_ms))}`}.</p></>}</Ready>
     </section>}</div>;

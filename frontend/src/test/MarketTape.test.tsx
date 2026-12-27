@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MarketView } from "../views/MarketView";
 import { marksOf } from "../market/tape/Footprint";
 import type { FootDoc, OrdersDoc } from "../market/tape/contract";
-import { px, usd } from "../market/tape/ui";
+import { usd } from "../market/tape/ui";
 import { bubblesOf } from "../market/Microstructure";
 import raw from "./fixtures/marketTape.json";
 
