@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { baseOf } from "../format";
 import { useTape, type TapeState } from "./client";
 import { TAPE_ASSETS, type Fill, type HistoryDoc, type PortfolioDoc, type PortfolioPosition, type TraderAlert, type TraderEvent, type TraderRow, type WaitingCoin } from "./contract";
@@ -47,12 +47,12 @@ const KIND = { limit: "Ordre", stop: "Stop", take: "Objectif" };
 const Waiting: React.FC<{ row: WaitingCoin }> = ({ row }) => <small>En attente :{row.buy > 0 && <> achats <b className="mk-change" data-dir="up">{usd(row.buy)}{NBSP}$</b></>}{row.sell > 0 && <> ventes <b className="mk-change" data-dir="down">{usd(row.sell)}{NBSP}$</b></>}
   {row.rows.filter(item => item[0] !== "limit").slice(0, 2).map(([kind, , price], i) => <React.Fragment key={i}> {KIND[kind]} à <b>{px(price)}</b></React.Fragment>)}</small>;
 /** Une position sur une ligne : sens, taille, résultat, dernier mouvement et liquidation. Commune à la liste et à la fiche. */
-export const PositionLine: React.FC<{ label: string; name: React.ReactNode; lead?: React.ReactNode; row: TraderRow | PortfolioPosition; now?: number; current?: boolean; waiting?: WaitingCoin }> = ({ label, name, lead, row, now, current, waiting }) =>
+export const PositionLine: React.FC<{ label: string; name: React.ReactNode; lead?: React.ReactNode; row: TraderRow | PortfolioPosition; now?: number; current?: boolean; waiting?: WaitingCoin; /** Sans la liquidation, sauf si elle est proche. */ brief?: boolean }> = ({ label, name, lead, row, now, current, waiting, brief }) =>
   <li aria-label={label} aria-current={current || undefined}>{lead}<div className="mk-line-name">{name}<Side side={row.side} /></div>
     <div className="mk-line-size"><b>{usd(row.usd)}{NBSP}$</b><Amount value={row.pnl} unit={`${NBSP}$`} /></div>
-    {now !== undefined && <div className="mk-line-move"><small>{row.event ? <>{EVENTS[row.event[0]]}{row.event[2] !== null && <> <Amount value={row.event[2]} unit={`${NBSP}$`} /></>} · {stamp(row.event[1], now)}</> : "Aucun mouvement relevé"}</small><small>Entrée {px(row.entry)}</small></div>}
+    {now !== undefined && <div className="mk-line-move"><small>{row.event ? <>{EVENTS[row.event[0]]}{row.event[2] !== null && <> <Amount value={row.event[2]} unit={`${NBSP}$`} /></>} · {stamp(row.event[1], now)}</> : ""}</small><small>Entrée {px(row.entry)}</small></div>}
     {waiting && <div className="mk-line-wait"><Waiting row={waiting} /></div>}
-    <div className="mk-line-risk" data-tone={row.tone ?? undefined}><small><span>Liquidation{now !== undefined && row.liquidation !== null && ` ${px(row.liquidation)}`}</span><b>{away(row.distance_pct)}</b></small><RiskGauge pct={closeness(row.distance_pct)} tone={row.tone} label={`Liquidation ${away(row.distance_pct)}`} /></div></li>;
+    {(!brief || row.tone === "amber" || row.tone === "red") && <div className="mk-line-risk" data-tone={row.tone ?? undefined}><small><span>Liquidation{now !== undefined && row.liquidation !== null && ` ${px(row.liquidation)}`}</span><b>{away(row.distance_pct)}</b></small>{row.distance_pct !== null && <RiskGauge pct={closeness(row.distance_pct)} tone={row.tone} label={`Liquidation ${away(row.distance_pct)}`} />}</div>}</li>;
 
 /** Chemin parcouru vers la liquidation : par la marge du compte, puis par la position la plus proche. */
 const Danger: React.FC<{ doc: PortfolioDoc }> = ({ doc }) => { const margin = signalOf(doc.signals, "margin"), near = signalOf(doc.signals, "liquidation");
@@ -72,17 +72,23 @@ export const FollowedCard: React.FC<{ address: string; symbol: string; followed:
 const WAYS: Record<string, string> = { "Open Long": "Ouvre long", "Close Long": "Ferme long", "Open Short": "Ouvre short", "Close Short": "Ferme short", "Long > Short": "Passe short", "Short > Long": "Passe long" };
 const money = (value: number | null | undefined) => <Amount value={value ?? null} unit={`${NBSP}$`} />;
 const Head: React.FC<{ doc: PortfolioDoc; followed: Followed; open: (address: string | null) => void }> = ({ doc, followed, open }) => { const { address } = doc, on = followed.watched.includes(address);
-  const facts: [string, React.ReactNode][] = [["Marge libre", dollars(doc.margin?.free)], ["Levier réel", lever(doc.real_leverage)], ["PnL latent", money(doc.camps.long.pnl + doc.camps.short.pnl)], ["Réalisé 30 jours", money(doc.realized?.month)]];
+  const facts: [string, React.ReactNode][] = [["Longs", <b className="mk-change" data-dir="up">{dollars(doc.camps.long.usd)}</b>], ["Shorts", <b className="mk-change" data-dir="down">{dollars(doc.camps.short.usd)}</b>], ["Marge libre", dollars(doc.margin?.free)], ["Levier réel", lever(doc.real_leverage)], ["PnL latent", money(doc.camps.long.pnl + doc.camps.short.pnl)], ["Réalisé 30 jours", money(doc.realized?.month)]];
   return <Block title="Portefeuille"><button type="button" className="mk-link" onClick={() => open(null)}>‹ Traders</button>
     {doc.stale && <p className="mk-gap" role="status">La lecture d’Hyperliquid est arrêtée. Valeurs de {stamp(doc.read_ms, doc.served_ms)} UTC.</p>}
     <div className="mk-wallet-head"><Star address={address} followed={followed} />{on ? <input key={address} maxLength={30} aria-label="Nom, visible par toi seul" defaultValue={followed.named(address)} placeholder={short(address)} onBlur={event => followed.rename(address, event.target.value)} /> : <b>{short(address)}</b>}<Bias doc={doc} /></div>
-    <div className="mk-wallet-sum"><div><strong>{dollars(doc.equity)}</strong><small>{plural(doc.positions.length, "position")}, relu à {stamp(doc.read_ms, doc.served_ms)} UTC</small></div><Spark curve={doc.curve} /></div>
+    <div className="mk-wallet-sum"><div><strong>{dollars(doc.equity)}</strong><small>{plural(doc.positions.length, "position")} crypto{!!doc.third?.length && `, ${doc.third.length} sur XYZ`}, relu à {stamp(doc.read_ms, doc.served_ms)} UTC</small></div><Spark curve={doc.curve} /></div>
     <Danger doc={doc} /><dl className="mk-facts">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
     {doc.alerts.length > 0 && <Alerts rows={doc.alerts.slice(0, 3)} now={doc.served_ms} />}</Block>; };
 
 const Executions: React.FC<{ rows: Fill[]; now: number }> = ({ rows, now }) => <Block title="Dernières exécutions"><Table label="Dernières exécutions" head={["UTC", "Action", "PnL $", "Prix $"]} empty="Aucune exécution lue pour le moment."
   rows={rows.slice(0, 6).map(([at, coin, way, , price, pnl, , forced]) => [stamp(at, now), forced ? <b className="mk-change" data-dir="down">Liquidé {coin}</b> : `${WAYS[way] ?? way} ${coin}`, pnl ? <Amount value={pnl} /> : "—", px(price)])} /></Block>;
 
+/** Une longue liste montre d’abord les plus grosses lignes. */
+function Few<T>({ rows, first, label, children }: { rows: T[]; first: number; label: string; children: (row: T) => React.ReactNode }) {
+  const [all, setAll] = useState(false);
+  return <><ul className="mk-lines mk-lines-full" aria-label={label}>{(all ? rows : rows.slice(0, first)).map(children)}</ul>
+    {rows.length > first && <button type="button" className="mk-link" onClick={() => setAll(!all)}>{all ? `Voir les ${first} plus grosses` : `Voir les ${rows.length}`}</button>}</>;
+}
 const pairOf = (coin: string) => `${coin}_USDT`;
 export const Portfolio: React.FC<{ address: string; symbol: string; followed: Followed; open: (address: string | null) => void; pick: (symbol: string) => void; past: TapeState<HistoryDoc> }> = ({ address, symbol, followed, open, pick, past }) => {
   const state = useTape("portfolio", { symbol, address }), placed = useRef(false), positions = state.kind === "ready" ? state.doc.positions : null;
@@ -93,9 +99,9 @@ export const Portfolio: React.FC<{ address: string; symbol: string; followed: Fo
     return <><Head {...{ doc, followed, open }} />
       <Block title={`Où sa position ${coin} a été ouverte`}><EntryChart key={past.kind === "ready" ? `${symbol}|${past.doc.interval}` : symbol} past={past} row={row} fills={doc.fills} coin={coin} waiting={waitingOf(coin) ?? null} /></Block>
       <Block title={`Ses ${plural(doc.positions.length, "position")} : taille, mouvement, liquidation`}>{!doc.positions.length && <p className="mk-state">Aucune position ouverte.</p>}
-        <ul className="mk-lines mk-lines-full" aria-label="Positions">{doc.positions.map(item => <PositionLine key={item.coin} label={`Position ${item.coin}`} row={item} now={doc.served_ms} current={item.coin === coin} waiting={waitingOf(item.coin)} name={TAPE_ASSETS.includes(pairOf(item.coin)) ? <button type="button" className="mk-link" onClick={() => pick(pairOf(item.coin))}>{item.coin}</button> : <b>{item.coin}</b>} />)}</ul>
+        <Few rows={doc.positions} first={20} label="Positions">{item => <PositionLine key={item.coin} label={`Position ${item.coin}`} row={item} now={doc.served_ms} current={item.coin === coin} waiting={waitingOf(item.coin)} name={TAPE_ASSETS.includes(pairOf(item.coin)) ? <button type="button" className="mk-link" onClick={() => pick(pairOf(item.coin))}>{item.coin}</button> : <b>{item.coin}</b>} />}</Few>
         <p className="mk-note">{doc.waiting ? `${plural(doc.waiting.count, "ordre")} en attente, lus à ${stamp(doc.waiting.at, doc.served_ms)} UTC.` : "Ses ordres en attente ne sont pas encore lus."}</p>
-        {others.length > 0 && <><h4>Ordres sans position ouverte</h4><ul className="mk-lines mk-lines-full">{others.map(item => <li key={item.coin}><b>{item.coin}</b><Waiting row={item} /></li>)}</ul></>}
-        {doc.third && doc.third.length > 0 && <><h4>Actions et matières premières, marché XYZ</h4><ul className="mk-lines mk-lines-full" aria-label="Positions XYZ">{doc.third.map(item => <PositionLine key={item.coin} label={`Position XYZ ${item.coin}`} row={item} name={<b>{item.coin}</b>} />)}</ul></>}</Block>
+        {others.length > 0 && <><h4>Ordres sans position ouverte</h4><Few rows={others} first={5} label="Ordres sans position">{item => <li key={item.coin}><b>{item.coin}</b><Waiting row={item} /></li>}</Few></>}
+        {doc.third && doc.third.length > 0 && <><h4>Actions et matières premières, marché XYZ</h4><Few rows={doc.third} first={8} label="Positions XYZ">{item => <PositionLine key={item.coin} label={`Position XYZ ${item.coin}`} row={item} brief name={<b>{item.coin}</b>} />}</Few></>}</Block>
       <Executions rows={doc.fills} now={doc.served_ms} /></>; }}</Ready>;
 };

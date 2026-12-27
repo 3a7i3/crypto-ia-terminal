@@ -375,7 +375,7 @@ describe("Traders", () => {
     const chart = screen.getByRole("region", { name: "Où sa position LINK a été ouverte" });
     expect(within(chart).getByRole("img", { name: /prix d’ouverture/ })).toBeInTheDocument(); expect(within(chart).getAllByTestId("ouverture")).toHaveLength(1); expect(chart).toHaveTextContent("les plus anciennes manquent");
     const [first, second] = lines("Positions");
-    expect(first).toHaveTextContent(/LINK.*Short.*900 k \$.*Aucun mouvement relevé.*Entrée.*Liquidation 50 900.*à 2,8 %/); expect(first).toHaveAttribute("aria-current"); expect(second).toHaveTextContent(/kPEPE.*Long.*aucune/);
+    expect(first).toHaveTextContent(/LINK.*Short.*900 k \$.*Entrée.*Liquidation 50 900.*à 2,8 %/); expect(first).toHaveAttribute("aria-current"); expect(second).toHaveTextContent(/kPEPE.*Long.*aucune/);
     expect(first).toHaveTextContent(/En attente : achats 50 k \$ Stop à/); expect(within(chart).getAllByTestId("ordre")).toHaveLength(2);
     expect(text()).toContain("3 ordres en attente, lus à"); expect(text()).toContain("Ordres sans position ouverteSOL"); expect(screen.getByRole("listitem", { name: "Position XYZ GOLD" })).toBeInTheDocument();
     expect(screen.getAllByRole("table")).toHaveLength(1); clean();
