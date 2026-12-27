@@ -727,11 +727,11 @@ def account(quantity, usd=100_000.0, liquidation="120.5", coin="BTC", kind="cros
 
 
 def test_positions_keep_an_unpublished_liquidation_unknown():
-    equity, found = traders.positions(account(-2, liquidation=None), ("BTC",))
+    equity, found = traders.positions(account(-2, liquidation=None))
     assert equity == 5000.5 and found["BTC"]["quantity"] == -2 and found["BTC"]["liquidation"] is None
-    assert traders.positions(account(1, coin="DYDX"), ("BTC",))[1] == {}
+    assert list(traders.positions(account(1, coin="DYDX"))[1]) == ["DYDX"]
     with pytest.raises(ValueError):
-        traders.positions(account("nan"), ("BTC",))
+        traders.positions(account("nan"))
 
 
 def test_events_come_from_two_readings():
@@ -746,6 +746,108 @@ def follow(answers):
     return book
 
 
+def test_moves_are_kept_with_their_amount():
+    answers = {"clearinghouseState": account(2)}
+    book = follow(answers)
+    book.read(ONE, HOUR)
+    for minute, quantity in ((3, 3), (6, -1), (9, -1)):
+        answers["clearinghouseState"] = account(quantity)
+        book.read(ONE, HOUR + minute * MIN)
+    price = 100_000 / 3
+    assert [row[3:7] for row in book.moves] == [["BTC", "increase", 2, 3], ["BTC", "flip", 3, -1]]
+    assert [row[7] for row in book.moves] == [round(price), round(-4 * 100_000)]
+    answers["clearinghouseState"] = account(2)
+    book.read(ONE, HOUR + 9 * MIN + traders.LONGEST_GAP_MS + 1)  # après un arrêt : noté, mais sans heure sûre
+    assert len(book.take_moves()) == 3 and book.take_moves() == []
+    doc = book.flow_document("BTC", HOUR + cells.HOUR_MS)
+    assert [row[1:4] for row in doc["slots"]] == [[round(price), 0, 1], [0, 400_000, 1]]
+    again = follow(answers)
+    again.restore_flows("BTC", json.loads(json.dumps(doc)))
+    assert again.flows == book.flows and again.flows_since == HOUR
+
+
+def test_a_small_adjustment_is_not_an_event():
+    answers = {"clearinghouseState": account(2)}
+    book = follow(answers)
+    book.read(ONE, HOUR)
+    answers["clearinghouseState"] = account(2.001)
+    book.read(ONE, HOUR + MIN)
+    assert book.accounts[ONE]["positions"]["BTC"]["event"] is None and book.moves == []
+
+
+def test_a_record_is_read_once_and_survives_a_strange_answer():
+    def period(pnl):
+        return {"accountValueHistory": [], "pnlHistory": [[0, "0"], [1, pnl]], "vlm": "300"}
+
+    answers = {"clearinghouseState": account(2), "portfolio": [["perpWeek", period("-5")], ["perpMonth", period("7.5")], ["perpAllTime", period("9")]]}
+    book = follow(answers)
+    book.read(ONE, HOUR)
+    book.read_record(HOUR)
+    assert book.accounts[ONE]["record"] == {"week": -5, "month": 7.5, "all": 9, "volume_month": 300, "at": HOUR}
+    assert book.accounts[ONE]["curve"] == [[0, 0], [1, 8]]
+    answers["portfolio"] = [["day", {}]]
+    book.read_record(HOUR + MIN)
+    assert book.accounts[ONE]["record"]["at"] == HOUR
+    book.read_record(HOUR + traders.RECORD_AGAIN_MS)
+    assert book.accounts[ONE]["record"] == {"at": HOUR + traders.RECORD_AGAIN_MS}
+
+
+def fill(at, size, pnl, way="Close Long", coin="BTC", **more):
+    return {"coin": coin, "px": "100", "sz": str(size), "time": at, "dir": way, "closedPnl": str(pnl)} | more
+
+
+def test_executions_are_grouped_and_realized_pnl_says_what_it_covers(monkeypatch):
+    now = DAY + 12 * cells.HOUR_MS
+    answers = {"clearinghouseState": account(2), "userFills": [
+        fill(now - 1_000, 1, 5), fill(now - 2_000, 3, -1, px="200", liquidation={"liquidatedUser": ONE.upper().replace("X", "x")}),
+        fill(now - cells.HOUR_MS * 24, 1, 40), fill(now, 1, 999, coin="@107"), fill(now, 1, 999, coin="xyz:TSLA"),
+    ]}  # fmt: skip
+    book = follow(answers)
+    book.read(ONE, now)
+    assert book.read_fills(now) == 5 and book.read_fills(now + MIN) == 0  # rien n'a bougé depuis
+    held = book.accounts[ONE]["fills"]
+    assert held["rows"][0] == [now - 1_000, "BTC", "Close Long", 4, 175, 4, 2, True] and len(held["rows"]) == 2
+    done = traders.realized(json.loads(json.dumps(held)), now)
+    assert (done["day"], done["week"], done["month"], done["covered"]) == (4, 44, 44, 44) and len(done["bars"]) == 30
+    short = traders.realized({**held, "from_ms": now - cells.HOUR_MS * 24}, now)
+    assert (short["day"], short["week"], short["month"], short["covered"]) == (4, None, None, 44) and len(short["bars"]) == 2
+    answers["clearinghouseState"], answers["userFillsByTime"] = account(3), [fill(now + 11 * MIN, 1, 6)]
+    book.read(ONE, now + 11 * MIN)
+    assert book.read_fills(now + 12 * MIN) == 1
+    assert traders.realized(book.accounts[ONE]["fills"], now + 12 * MIN)["day"] == 10 and len(book.accounts[ONE]["fills"]["rows"]) == 3
+
+
+def test_a_crossed_threshold_is_said_once():
+    answers = {"clearinghouseState": account(2, liquidation="92")}
+    book = follow(answers)
+    book.prices = {"BTC": 100.0}
+    book.read(ONE, HOUR)
+    row = book.accounts[ONE]
+    assert row["levels"] == {"BTC": 1} and row.get("alerts") is None  # état connu à la première lecture, pas un franchissement
+    for minute, price in enumerate((96, 97.5, 96, 105, 96, 93.5)):  # 4,2 % ; 5,6 % puis 4,2 % : encore le même franchissement ; 12 % : réarmé
+        book.prices["BTC"] = price
+        book.watch(ONE, HOUR + minute)
+    assert [(alert[1], alert[2], alert[3]) for alert in row["alerts"]] == [("liquidation", "BTC", 2.0), ("liquidation", "BTC", 5.0), ("liquidation", "BTC", 5.0)]
+    row["margin"] = {"free": 0, "used": 1, "maintenance": 10.0, "cross": 30.0}
+    book.watch(ONE, HOUR + 9)
+    row["margin"]["cross"] = 12.0
+    book.watch(ONE, HOUR + 10)
+    assert row["alerts"][0][:5] == [HOUR + 10, "margin", None, 1.25, 1.2]
+
+
+def test_other_coins_are_kept_without_inventing_an_opening():
+    both = account(2)
+    both["assetPositions"] += account(-5, coin="DYDX")["assetPositions"]
+    book = follow({"clearinghouseState": both})
+    book.accounts[ONE] = {"since_ms": 0, "read_ms": HOUR - MIN, "equity": 1.0, "positions": {"BTC": traders.positions(account(2))[1]["BTC"] | {"event": None}}}
+    book.read(ONE, HOUR)  # relevé d'une version qui ne gardait que les actifs suivis
+    assert set(book.accounts[ONE]["positions"]) == {"BTC", "DYDX"} and book.moves == []
+    book.info.ask = lambda weight, **body: account(2)
+    book.read(ONE, HOUR + MIN)
+    assert [row[3:5] for row in book.moves] == [["DYDX", "close"]] and all(not slots for slots in book.flows.values())
+    assert book.accounts[ONE]["alerts"][0][:3] == [HOUR + MIN, "close", "DYDX"]
+
+
 def test_small_accounts_are_dropped_and_closed_positions_fade():
     answers = {"clearinghouseState": account(2, usd=100)}
     book = follow(answers)
@@ -757,9 +859,9 @@ def test_small_accounts_are_dropped_and_closed_positions_fade():
     answers["clearinghouseState"] = {"marginSummary": {"accountValue": "1"}, "assetPositions": []}
     book.read(TWO, HOUR + MIN)
     closed = book.accounts[TWO]["positions"]["BTC"]
-    assert closed["event"] == ["close", HOUR + MIN] and closed["usd"] == 0 and closed["liquidation"] is None
+    assert closed["event"] == ["close", HOUR + MIN, -100_000] and closed["usd"] == 0 and closed["liquidation"] is None
     book.read(TWO, HOUR + 2 * MIN)
-    assert book.accounts[TWO]["positions"]["BTC"]["event"] == ["close", HOUR + MIN]
+    assert book.accounts[TWO]["positions"]["BTC"]["event"] == ["close", HOUR + MIN, -100_000]
     book.read(TWO, HOUR + MIN + traders.CLOSED_MS + 1)
     assert TWO not in book.accounts
 
@@ -785,15 +887,15 @@ def test_only_the_largest_accounts_stay(monkeypatch):
 
 
 def test_restored_accounts_keep_their_history():
-    answers = {"clearinghouseState": account(2), "metaAndAssetCtxs": [{"universe": [{"name": "BTC", "maxLeverage": 40}]}, [{"markPx": "100"}]]}
+    answers = {"clearinghouseState": account(2), "metaAndAssetCtxs": [{"universe": [{"name": "BTC", "maxLeverage": 40}]}, [{"markPx": "100", "openInterest": "5"}]]}
     book = follow(answers)
     assert book.document(HOUR) is None
-    book.read_marks()
+    book.read_marks(HOUR)
     book.read(ONE, HOUR)
     again = follow({"clearinghouseState": account(3)})
     again.restore(json.loads(json.dumps(book.document(HOUR))))
     again.read(ONE, HOUR + MIN)
-    assert again.accounts[ONE]["positions"]["BTC"]["event"] == ["increase", HOUR + MIN] and again.accounts[ONE]["since_ms"] == HOUR
+    assert again.accounts[ONE]["positions"]["BTC"]["event"] == ["increase", HOUR + MIN, 33_333] and again.accounts[ONE]["since_ms"] == HOUR
 
 
 @pytest.fixture
@@ -810,13 +912,19 @@ def lit(served):
             for row in tape.orders["BTC"]["venues"].values():
                 row["at"] = CLOCK - (5 - n) * MIN - 5_000
     book = tape.traders
-    book.marks, book.since_ms, book.read_ms = {"BTC": {"price": 5_000.0, "max_leverage": 40}}, CLOCK - MIN, CLOCK - 1_000
+    book.marks, book.since_ms, book.read_ms = {"BTC": {"price": 5_000.0, "max_leverage": 40, "oi_usd": 1_000_000.0}}, CLOCK - MIN, CLOCK - 1_000
     held = [(ONE, 10.0, 4_900.0, 4_950.0), (TWO, -20.0, 5_005.0, 6_500.0), ("0x" + "3" * 40, 5.0, 5_004.0, None)]
     for address, quantity, entry, liquidation in held:
         row = {"quantity": quantity, "entry": entry, "usd": abs(quantity) * 5_000, "pnl": quantity * (5_000 - entry), "leverage": 10,
                "cross": True, "liquidation": liquidation, "margin": 1.0, "event": None}  # fmt: skip
         book.accounts[address] = {"since_ms": CLOCK, "read_ms": CLOCK, "equity": 9.0, "positions": {"BTC": row}}
+    book.accounts[ONE].update(total_usd=50_000.0, equity=10_000.0, record={"at": CLOCK, "month": 7.0, "week": None, "all": 1.0, "volume_month": 100_000.0})
+    book.accounts[TWO].update(total_usd=100_000.0, equity=0.0, record={"at": CLOCK, "month": -7.0, "week": 1.0, "all": 1.0, "volume_month": 3_000_000.0})
     tape.write(served.live / "traders.json", book.document(CLOCK))
+    book.flows_since = CLOCK - 5 * cells.HOUR_MS
+    slot = CLOCK // traders.SLOT_MS * traders.SLOT_MS
+    book.flows["BTC"] = {slot - 3 * cells.HOUR_MS: [5, 0, 1, 5, 0], slot: [100, 40, 3, 60, 0]}
+    tape.write(served.state / "adresses" / "BTC_USDT.json", book.flow_document("BTC", CLOCK))
     return served
 
 
@@ -855,18 +963,125 @@ def test_footprint_landmarks_use_walls_and_liquidations(lit):
     assert near["below"]["why"] == ["liquidation", "wall"] and near["above"]["why"] == ["wall"]
 
 
+def test_a_portfolio_shows_every_position(lit):
+    doc = lit("portfolio", address=TWO)
+    row = doc["positions"][0]
+    assert doc["address"] == TWO and (row["coin"], row["side"], row["share_pct"]) == ("BTC", "short", 100) and doc["camps"]["lean"] == -1
+    assert doc["realized"] is None and doc["fills"] == [] and doc["health"] is None  # rien n'est inventé
+    (lit.live / "portefeuilles.json").write_text(json.dumps({"schema": traders.DETAIL_SCHEMA, "written_ms": CLOCK, "accounts": {TWO: {
+        "alerts": [[CLOCK, "margin", None, 2.0, 1.9, 5.0]], "curve": [[0, 1]],
+        "fills": {"at": CLOCK, "from_ms": None, "until_ms": CLOCK, "behind": False, "rows": [], "days": {}}}}}))  # fmt: skip
+    doc = lit("portfolio", address=TWO)
+    assert doc["alerts"][0][1] == "margin" and doc["realized"]["month"] == 0 and doc["curve"] == [[0, 1]]
+    assert lit("portfolio", 400, address="0x12")["error_code"] == "TAPE_BAD_REQUEST"
+    assert lit("portfolio", 404, address="0x" + "9" * 40)["error_code"] == "TAPE_ADDRESS_NOT_READ"
+    assert [found["address"] for found in lit("traders")["fragile"]] == [ONE]
+
+
+def test_waiting_orders_and_third_market_are_read_apart():
+    order = {"coin": "BTC", "side": "B", "limitPx": "90", "sz": "2", "isTrigger": False, "triggerPx": "0.0", "reduceOnly": False, "orderType": "Limit"}
+    stop = {**order, "side": "A", "sz": "0.0", "isTrigger": True, "triggerPx": "80", "reduceOnly": True, "orderType": "Stop Market"}
+    answer = [order, stop, {**order, "coin": "@107"}, {**order, "coin": "SOL", "side": "A", "limitPx": "10"}]
+    asked = []
+
+    def post(body):
+        asked.append(body)
+        return ([] if body.get("dex") else answer) if body["type"] == "frontendOpenOrders" else account(3, coin="xyz:GOLD") if body.get("dex") else account(2)
+
+    book = traders.Traders(("BTC",), threading.Event(), post=post)
+    book.info.ask = lambda weight, **body: post(body)
+    book.read(ONE, 1_000)
+    book.read_side(2_000)
+    side = book.accounts[ONE]["side"]
+    assert side["count"] == 3 and side["orders"]["BTC"] == {"count": 2, "buy": 180, "sell": 0, "stops": 1, "rows": [["stop", False, 80, None, True], ["limit", True, 90, 180, False]]}
+    assert list(book.accounts[ONE]["positions"]) == ["BTC"] and list(side["third"]) == ["xyz:GOLD"]  # jamais mêlés
+    doc = {"accounts": {ONE: book.accounts[ONE]}, "marks": {"BTC": {"price": 100.0}}, "prices": {}}
+    found = traders.portfolio(doc, ONE, {"side": side}, 3_000)
+    assert found["waiting"]["at"] == 2_000 and [row["coin"] for row in found["waiting"]["coins"]] == ["BTC", "SOL"] and found["third"][0]["coin"] == "xyz:GOLD"
+    assert found["positions"][0]["exits"] == [["sl", 80, None]]  # l'achat en attente n'est pas une sortie
+    assert traders.portfolio(doc, ONE, {}, 3_000)["waiting"] is None
+
+
+def test_exits_are_take_profit_and_stop_only():
+    rows = [["stop", False, 80, None, True], ["take", False, 130, 50, True], ["limit", False, 120, 60, True], ["limit", False, 110, 60, False], ["limit", True, 90, 60, True]]
+    assert traders.exits({"rows": rows}, "long") == [["sl", 80, None], ["tp", 130, 50], ["tp", 120, 60]]
+    assert traders.exits({"rows": rows}, "short") == [["tp", 90, 60]] and traders.exits({}, "long") == [] and traders.exits(None, "long") is None
+
+
+def test_charts_cover_every_held_coin_in_turn(served):
+    bar = {"t": 0, "o": "1", "h": "3", "l": "0.5", "c": "2"}
+    book = follow({"candleSnapshot": [bar]})
+    coin = lambda usd: {"quantity": 1.0, "usd": usd}  # noqa: E731
+    book.accounts[ONE] = {"positions": {"BTC": coin(5.0), "ETH": {"quantity": 0.0, "usd": 9.0}}, "side": {"third": {"xyz:GOLD": coin(8.0)}}}
+    for at in (CLOCK, CLOCK + 1, CLOCK + 2):  # le troisième tour attend un quart d'heure
+        book.read_chart(at)
+    tape = collect.Tape(served.state, served.live, assets=("BTC",))
+    tape.traders.charts = book.charts
+    assert [doc["coin"] for doc in book.charts] == ["xyz:GOLD", "BTC"]
+    tape.write_charts()
+    assert json.loads((served.state / "bougies" / "xyz_GOLD.json").read_bytes())["rows"] == [[0, 1, 3, 0.5, 2]]
+    again = collect.Tape(served.state, served.live, assets=("BTC",))
+    assert again.traders.charted == {"xyz:GOLD": CLOCK, "BTC": CLOCK + 1}
+
+
+def test_a_portfolio_carries_the_chart_asked_for(lit):
+    assert lit("portfolio", address=TWO, coin="BTC")["chart"] is None and "chart" not in lit("portfolio", address=TWO)
+    (lit.state / "bougies").mkdir(exist_ok=True)
+    (lit.state / "bougies" / "BTC.json").write_text(json.dumps({"schema": traders.CHART_SCHEMA, "coin": "BTC", "at": 7, "rows": [[0, 1, 3, 0.5, 2]]}))
+    assert lit("portfolio", address=TWO, coin="BTC")["chart"] == {"coin": "BTC", "at": 7, "step_ms": cells.HOUR_MS, "bars": [[0, 1, 3, 0.5, 2]]}
+    assert lit("portfolio", 400, address=TWO, coin="../traders")["error_code"] == "TAPE_BAD_REQUEST"
+
+
+def test_signals_are_kept_with_the_price(lit):
+    tape = collect.Tape(lit.state, lit.live, assets=("BTC",))
+    doc = json.loads((lit.live / "traders.json").read_bytes())
+    tape.write_signals(doc, CLOCK)
+    tape.write_signals(doc, CLOCK + collect.SAMPLE_MS + 60_000)  # lecture arrêtée : pas de ligne
+    (row,) = lit("signals-history")["rows"]
+    assert (row["asset"], row["price"], row["long"][:2], row["short"][:2]) == ("BTC", 5_000, [75_000, 2], [100_000, 1])
+    assert row["signals"]["bias"][0] == lit("signals")["signals"][0]["state"]
+
+
+def test_signals_are_short_and_say_unknown(lit):
+    doc, full = lit("signals"), lit("traders")
+    assert doc["signals"] == full["signals"] and "rows" not in doc and [row["address"] for row in doc["alerts"]] == [ONE]
+    bias, flow, winners, near = doc["signals"]
+    assert (bias["state"], winners["state"], flow["state"], flow["hours"], flow["net_usd"]) == ("split", "long", "buy", 4, 65)
+    assert (near["key"], near["state"], near["tone"], near["count"]) == ("exposure", "danger", "red", 1) and near["value"] == pytest.approx(100 * 50 / 175)
+    few = [{"usd": 995.0, "distance_pct": 40.0}, {"usd": 5.0, "distance_pct": 0.4}]
+    assert traders._exposed(few)["state"] == "ok" and traders._exposed([*few, {"usd": 20.0, "distance_pct": -4.0}])["state"] == "watch"  # pesé en dollars
+    assert [row["state"] for row in lit("signals", address=TWO)["signals"]] == ["short", "none", "ok"]  # marge jamais lue : pas de couleur
+    (lit.state / "adresses" / "BTC_USDT.json").unlink()
+    assert lit("signals")["signals"][1]["state"] == "unknown"  # pas de relevé n'est pas « aucun mouvement »
+    assert [row["state"] for row in traders.signals([], None)] == ["none", "unknown", "none", "none"]
+    assert [traders.tone(value, (5, 2)) for value in (None, 2, 5, 5.1)] == [None, "red", "amber", "green"]
+
+
 def test_traders_filter_then_add(lit):
     doc = lit("traders")
     assert [row["side"] for row in doc["rows"]] == ["short", "long", "long"] and doc["held"] == 3
-    assert (doc["long_usd"], doc["short_usd"], doc["unliquidated"], doc["maintenance_pct"]) == (75_000, 100_000, 1, 1.25)
+    camps = doc["camps"]
+    assert (camps["long"]["usd"], camps["short"]["usd"], doc["unliquidated"], doc["maintenance_pct"]) == (75_000, 100_000, 1, 1.25)
+    assert camps["long"]["entry"] == pytest.approx((10 * 4_900 + 5 * 5_004) / 15) and camps["long"]["winning"] == 1
     assert [(band["side"], band["from_pct"], band["usd"]) for band in doc["bands"]] == [(1, 30, 100_000), (-1, 0, 50_000)]
     assert doc["rows"][1]["distance_pct"] == pytest.approx(-1) and doc["rows"][2]["distance_pct"] is None
     chart = doc["entries"]
     assert sum(chart["long"]) + sum(chart["short"]) + chart["above"] + chart["below"] == 175_000
     long = lit("traders", side="long", max_distance=2)
-    assert [row["address"] for row in long["rows"]] == [ONE] and long["long_pct"] == 100 and long["accounts"] == 3
-    assert lit("traders", address="0x22")["held"] == 1 and lit("traders", event="open")["rows"] == []
-    for wrong in ({"side": "up"}, {"address": "<script>"}, {"min_usd": "nan"}, {"event": "x"}):
+    assert [row["address"] for row in long["rows"]] == [ONE]
+    assert all(long[key] == doc[key] for key in ("camps", "bands", "zones", "groups", "held"))  # un filtre ne change aucun total
+    assert len(lit("traders", address="0x22")["rows"]) == 1 and lit("traders", event="open")["rows"] == []
+    for wrong in ({"side": "up"}, {"address": "<script>"}, {"min_usd": "nan"}, {"event": "x"}, {"who": "x"}):
         assert lit("traders", 400, **wrong)["error_code"] == "TAPE_BAD_REQUEST"
+    assert [[row["address"] for row in lit("traders", who=who)["rows"]] for who in ("winners", "losers", "slow", "fast")] == [[ONE], [TWO], [ONE], [TWO]]
+    assert doc["groups"]["winners"]["long_pct"] == 100 and doc["groups"]["losers"]["long_pct"] == 0 and doc["groups"]["unknown"] == 1
+    assert [row["real_leverage"] for row in doc["rows"]] == [None, 5, None] and doc["near"] == {"pct": 5, "long": 50_000, "short": 0, "lean": 1}
+    assert (camps["lean"], camps["count"], round(camps["largest_pct"])) == (0, 3, 57)
+    assert doc["read_pct"] == {"long": 7.5, "short": 10}
+    flow = doc["flows"]
+    assert flow["spans"]["1"] == {"buy": 100, "sell": 40, "moves": 3, "lean": 1, "net": 60, "slow_net": 0}
+    assert flow["spans"]["4"]["buy"] == 105 and flow["spans"]["24"] is None and flow["bars"][-1][1:] == [100, 40, 3, 60, 0]
+    (lit.state / "adresses" / "BTC_USDT.json").unlink()
+    assert lit("traders")["flows"] is None
     (lit.live / "traders.json").unlink()
     assert lit("traders", 503)["error_code"] == "TAPE_TRADERS_MISSING"
