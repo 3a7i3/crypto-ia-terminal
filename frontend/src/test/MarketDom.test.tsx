@@ -36,6 +36,7 @@ describe("DOM + Tape", () => {
     expect(text()).not.toMatch(/undefined|NaN|\bnull\b|Infinity|\[object/);
   });
   it("range les six exchanges par distance, et un seul exchange par vrai prix", async () => {
+    localStorage.setItem("cat.market.footprint.blocs", '{"murs":true,"agent":true}');
     await open();
     expect(book().getByText("Distance $")).toBeInTheDocument();
     expect(book().getByRole("rowheader", { name: "+1" })).toBeInTheDocument();
@@ -72,7 +73,8 @@ describe("DOM + Tape", () => {
     expect(asked.filter(url => url.includes("/dom?")).at(-1)).toContain("step=5");
     fireEvent.click(within(screen.getByRole("group", { name: "Taille minimale" })).getAllByRole("button")[2]); await wait();
     expect(asked.filter(url => url.includes("/dom?")).at(-1)).toContain("size=huge");
-    fireEvent.click(screen.getByRole("button", { name: "Tape" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Affichage et outils/ }));
+    fireEvent.click(screen.getByRole("button", { name: "DOM" }));
     expect(screen.queryByRole("table", { name: "Ordres en attente" })).toBeNull();
   });
   it("explique une crypto qui n'est pas lue en continu", async () => {

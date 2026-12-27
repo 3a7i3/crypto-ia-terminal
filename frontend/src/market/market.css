@@ -295,6 +295,8 @@
 .mk-frame .fp-choices { display: grid; gap: 10px; padding: 4px 8px 12px; }
 .mk-frame .fp-choices .mk-chips { margin-top: 5px; }
 .mk-dom-block { margin-top: 10px; }
+.mk-frame .fp-one-block :is(.mk-block, .mk-strip) { margin-top: 10px; padding: 12px 8px 4px; border-radius: 0; border-top: 1px solid var(--mk-line); }
+.mk-frame .fp-one-block .mk-strip .mk-block { margin: 0; padding: 0; border: 0; }
 .mk-frame .fp-box [data-imb] { outline: 2px solid var(--mk-amber); outline-offset: -2px; }
 .mk-frame :is(.fp-wick, .fp-body) { position: absolute; left: 50%; translate: -50% 0; width: 1.5px; background: var(--mk-up); }
 .mk-frame .fp-body { width: 6px; }

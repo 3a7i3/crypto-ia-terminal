@@ -76,14 +76,22 @@ py=$(systemctl show "$API" -p ExecStart --value | sed -n 's/^{ path=\([^ ;]*\).*
 [[ -x $py ]] || fail "Python de l'API introuvable."
 runuser -u "$ACCOUNT" -- env -C "$api_dir" "$py" -B -c 'import observability.operator_api.app' \
   || fail "La nouvelle API ne se charge pas avec le Python installé."
+# Un fichier relié à /run (relevé en direct, comme f01/quality.json) change sans cesse : le lien est gardé tel quel,
+# jamais écrasé, et exclu du contrôle des empreintes.
+mapfile -t linked < <(cd "$prev_dist" && find . -type l -lname '/run/*' -printf '%P\n' | sort)
+sums=$work/sums; cp -- "$here/DIST_SHA256SUMS" "$sums"; cp -r -- "$here/dist" "$work/dist"
+for f in "${linked[@]}"; do
+  rm -f -- "$work/dist/$f"
+  awk -v f="$f" '{ n = substr($0, 67); sub(/^\.\//, "", n); if (n != f) print }' "$sums" > "$sums.tmp"; mv -- "$sums.tmp" "$sums"
+done
 if [[ ! -d $web_rel ]]; then
   # Les anciens fichiers restent servis aux téléphones qui ont encore l'ancienne page.
   rm -rf "$web_rel.tmp"; install -d -m 0755 "$web_rel.tmp/server"
-  cp -a -- "$prev_dist" "$web_rel.tmp/dist"; cp -r --no-preserve=ownership,mode -- "$here/dist/." "$web_rel.tmp/dist/"
+  cp -a -- "$prev_dist" "$web_rel.tmp/dist"; cp -r --no-preserve=ownership,mode -- "$work/dist/." "$web_rel.tmp/dist/"
   cp -- "$api_dir/frontend/scripts/web01_local_frontend_server.mjs" "$web_rel.tmp/server/"
   chown -R root:root "$web_rel.tmp"; chmod -R a+rX,go-w "$web_rel.tmp"; mv "$web_rel.tmp" "$web_rel"
 fi
-( cd "$web_rel/dist" && sha256sum --quiet --check "$here/DIST_SHA256SUMS" ) || fail "Copie de l'interface incomplète."
+( cd "$web_rel/dist" && sha256sum --quiet --check "$sums" ) || fail "Copie de l'interface incomplète."
 
 # Toute route sans paramètre qui répond aujourd'hui doit encore répondre après.
 # Seule exception : la profondeur, refusée tant que son collecteur n'est pas mis à jour.
@@ -133,10 +141,10 @@ done
 step="lecture seule"; [[ $(code /api/operator/v1/market/scanner-radar POST) == 405 ]]
 
 step="démarrage de l'interface"; systemctl restart "$WEB"; wait_ok serves "$(sha_of "$here/dist/index.html")"
-while read -r h f; do step="fichier $f"; f=${f#\*}; f=${f#./}; [[ $f == index.html || $(web_sha "/$f") == "$h" ]]; done < "$here/DIST_SHA256SUMS"
+while read -r h f; do step="fichier $f"; f=${f#\*}; f=${f#./}; [[ $f == index.html || $(web_sha "/$f") == "$h" ]]; done < "$sums"
 step="Scanner à travers l'interface"; web /api/operator/v1/market/scanner-radar > /dev/null
 trap - ERR INT TERM
 
 [[ $(paper) == "$paper_before" ]] && echo "session PAPER : identique" || echo "session PAPER : fichier renouvelé, à regarder"
 echo "profondeur du carnet : HTTP $(code '/api/operator/v1/meo/perp-depth?contract=3') (503 attendu tant que son collecteur est l'ancien)"
-echo "MARCHE-BASCULE-OK commit $s12, ${#alive[@]} routes vérifiées. Retour arrière : sudo bash $here/bascule.sh --rollback"
+echo "MARCHE-BASCULE-OK commit $s12, ${#alive[@]} routes vérifiées, ${#linked[@]} fichier(s) en direct gardé(s). Retour arrière : sudo bash $here/bascule.sh --rollback"

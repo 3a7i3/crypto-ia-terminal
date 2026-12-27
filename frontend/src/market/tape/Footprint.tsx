@@ -16,10 +16,14 @@ const CONTENTS = [["bidAsk", "Bid × Ask"], ["delta", "Delta"], ["clusters", "Cl
 type Content = (typeof CONTENTS)[number][0];
 export type Shown = Record<Content, boolean>;
 const ALL_SHOWN: Shown = { bidAsk: true, delta: true, clusters: true };
-/** Blocs ajoutés sous le DOM + Tape. */
-const PANELS = [["signaux", "Signaux"], ["reperes", "Repères"], ["profil", "Profil détaillé"], ["cumul", "Delta cumulé"], ["carnet", "Carnet d’ordres"]] as const;
+/** Lignes ajoutées sous le DOM + Tape, dans le même bloc. */
+const PANELS = [["murs", "Murs disparus"], ["agent", "Lecture d’un agent"], ["signaux", "Signaux"], ["reperes", "Repères"], ["profil", "Profil détaillé"], ["cumul", "Delta cumulé"], ["carnet", "Carnet d’ordres"]] as const;
 type Panel = (typeof PANELS)[number][0];
-const NO_PANEL: Record<Panel, boolean> = { signaux: false, reperes: false, profil: false, cumul: false, carnet: false };
+const NO_PANEL: Record<Panel, boolean> = { murs: false, agent: false, signaux: false, reperes: false, profil: false, cumul: false, carnet: false };
+/** Carnet et transactions en direct, juste sous le graphique. */
+const LIVE = [["dom", "DOM"], ["tape", "Tape"]] as const;
+export type Live = Record<(typeof LIVE)[number][0], boolean>;
+const ALL_LIVE: Live = { dom: true, tape: true };
 const TOOLS = [
   ["profile", "Profil", "Volume des bougies affichées, derrière les prix, avec les limites de la zone de valeur (VAH, VAL) et le prix le plus échangé (POC)."],
   ["zones", "Zones empilées", "Au moins trois déséquilibres de suite, prolongés tant que le prix ne les traverse pas."],
@@ -233,26 +237,28 @@ export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
   const [savedTools, setTools] = useSetting<Partial<Record<Tool, boolean>>>("footprint.outils", {});
   const [savedShown, setShown] = useSetting<Partial<Shown>>("footprint.cases", {});
   const [savedPanels, setPanels] = useSetting<Partial<Record<Panel, boolean>>>("footprint.blocs", {});
+  const [savedLive, setLive] = useSetting<Partial<Live>>("footprint.direct", {});
   const tools = useMemo(() => ({ ...START, ...savedTools }), [savedTools]);
-  const shown = { ...ALL_SHOWN, ...savedShown }, panels = { ...NO_PANEL, ...savedPanels };
+  const shown = { ...ALL_SHOWN, ...savedShown }, panels = { ...NO_PANEL, ...savedPanels }, live = { ...ALL_LIVE, ...savedLive };
   const state = useSteady(useTape("footprint", { symbol, source: scope.source, interval: scope.interval, ratio }), `${symbol}|${scope.source}|${scope.interval}`);
   const pickContent = (key: string) => { const next = { ...shown, [key]: !shown[key as Content] }; if (next.bidAsk || next.delta || next.clusters) setShown(next); };
   const doc = state.kind === "ready" ? state.doc : null;
   return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} />
-    <section className="mk-block fp-one-block" aria-label="Bougies et volumes">
-      <button type="button" className="fp-menu" aria-expanded={open} onClick={() => setOpen(!open)}><span><b>Affichage et outils</b><small>{CONTENTS.filter(([key]) => shown[key]).map(([, name]) => name).join(" + ")}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
+    <section className="mk-block fp-one-block" aria-label="Bougies, DOM et Tape">
+      <button type="button" className="fp-menu" aria-expanded={open} onClick={() => setOpen(!open)}><span><b>Affichage et outils</b><small>{[...CONTENTS.filter(([key]) => shown[key]), ...LIVE.filter(([key]) => live[key])].map(([, name]) => name).join(" + ")}</small></span><Icon name="down" size={16} stroke={2.4} /></button>
       {open && <div className="fp-choices">
         <Chips title="Dans chaque case" items={CONTENTS} on={shown} toggle={pickContent} />
         <Chips title="Sur le graphique" items={TOOLS} on={tools} toggle={key => setTools({ ...tools, [key]: !tools[key as Tool] })} />
-        <Chips title="Blocs en dessous" items={PANELS} on={panels} toggle={key => setPanels({ ...panels, [key]: !panels[key as Panel] })} />
+        <Chips title="Sous le graphique, en direct" items={LIVE} on={live} toggle={key => setLive({ ...live, [key]: !live[key as keyof Live] })} />
+        <Chips title="Ajouter en dessous" items={PANELS} on={panels} toggle={key => setPanels({ ...panels, [key]: !panels[key as Panel] })} />
         <Segments label="Déséquilibre minimal" value={String(ratio)} options={[["1.5", "×1,5"], ["2", "×2"], ["3", "×3"], ["4", "×4"]]} onChange={value => setRatio(Number(value))} />
         <button type="button" className="mk-link" aria-expanded={help} onClick={() => setHelp(!help)}>Règles des outils</button>
         {help && <ul className="mk-rules">{TOOLS.map(([key, name, rule]) => <li key={key}><b>{name}</b> : {rule}</li>)}<li>Ces lectures décrivent le passé. Aucune ne prédit le prix.</li></ul>}</div>}
-      <Ready state={state}>{found => <Main key={symbol} doc={found} scope={scope} tools={tools} shown={shown} />}</Ready></section>
-    <DomTape symbol={symbol} source={scope.source} />
-    {doc && panels.signaux && <Signals doc={doc} />}
-    {doc && panels.reperes && <Strip doc={doc} />}
-    {panels.profil && <ProfilePanel scope={scope} />}
-    {doc && panels.cumul && <Cumulative doc={doc} />}
-    {panels.carnet && <OrderBook symbol={symbol} source={scope.source} />}</div>;
+      <Ready state={state}>{found => <Main key={symbol} doc={found} scope={scope} tools={tools} shown={shown} />}</Ready>
+      {(live.dom || live.tape || panels.murs || panels.agent) && <DomTape symbol={symbol} source={scope.source} show={{ ...live, walls: panels.murs, agent: panels.agent }} />}
+      {doc && panels.signaux && <Signals doc={doc} />}
+      {doc && panels.reperes && <Strip doc={doc} />}
+      {panels.profil && <ProfilePanel scope={scope} />}
+      {doc && panels.cumul && <Cumulative doc={doc} />}
+      {panels.carnet && <OrderBook symbol={symbol} source={scope.source} />}</section></div>;
 };
