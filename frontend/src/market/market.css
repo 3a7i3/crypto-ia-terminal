@@ -278,7 +278,7 @@
 .mk-frame .fp-box tfoot tr > th:first-child { z-index: 4; background: var(--mk-soft-bg); }
 .mk-frame :is(.fp-box, .fp-exact, .fp-trades) [data-way="up"]:not(i) { color: var(--mk-up); }
 .mk-frame :is(.fp-box, .fp-exact, .fp-trades) [data-way="down"]:not(i) { color: var(--mk-down); }
-.mk-frame .fp-box td > div { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.mk-frame .fp-box td > div { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 4px; padding: 0 2px; }
 .mk-frame .fp-box td span { flex: 1; padding: 3px 0; border-radius: 3px; }
 .mk-frame .fp-box [data-imb] { color: var(--mk-on); font-weight: 700; background: var(--mk-up); }
 .mk-frame .fp-box .fp-sell[data-imb] { background: var(--mk-down); }
