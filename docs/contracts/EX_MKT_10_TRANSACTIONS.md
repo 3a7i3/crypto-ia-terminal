@@ -70,14 +70,14 @@ ou 4h. Aucune route n'écrit.
 | Vue | Contenu |
 | --- | --- |
 | `assets` | cryptos lues en ce moment, fixes puis suivies ; seule vue sans `symbol` |
-| `live` | dernières exécutions, prix, état de chaque exchange |
+| `live` | dernières exécutions, prix, état de chaque exchange ; `per_second` : transactions par seconde sur la dernière minute lue |
 | `micro` | bougies, flux sur 1, 5, 15 et 60 min, zones de fort volume, plus grosses exécutions de l'heure |
 | `executions` | plus grosses exécutions d'une bougie (`from`, `to`) |
-| `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`). `fit` (bougies affichées, 1 à 48) et `rows` (6 à 40) : prix regroupés pour que ces bougies tiennent ensemble en `rows` prix ; sans `fit`, regroupement habituel |
+| `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`). `fit` (bougies affichées, 1 à 48) et `rows` (6 à 120) : prix regroupés pour que ces bougies tiennent ensemble en `rows` prix ; sans `fit`, regroupement habituel. `profile` : rang, volume, achats ; `nodes` : rangs au moins 1,5 fois et au plus 0,5 fois la moyenne ; `profile_delta`. Par bougie : liquidations publiées, `oi_kind` (positions et prix en hausse : nouveaux longs ; positions en hausse, prix en baisse : nouveaux shorts ; positions en baisse : shorts rachetés si le prix monte, longs sortis s'il baisse), `net_longs` et `net_shorts` cumulés depuis la première bougie. C'est une convention de lecture, pas un fait publié ; une variation inconnue reste `null` et n'entre pas dans le cumul |
 | `profile` | `kind` volume, tpo ou delta ; `range` séances, bougies ou heures fixes |
 | `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
-| `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) |
+| `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) ; `depth` : cumul en s'éloignant du prix, 1 si un exchange manque sur le chemin ; `spread` de l'exchange de référence ; `balance` : part des achats sur la plus large distance publiée par tous |
 | `traders` | positions des adresses, prix d'entrée, liquidations par tranches de 5 % ; filtres `side`, `event`, `address`, `min_*`, `max_*` |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
 

@@ -262,7 +262,7 @@ def live(ask: Request) -> dict:
     return {
         "symbol": ask.symbol, "source": asked, "late": ask.late, "reference": first, "written_ms": doc["written_ms"],
         "price": None if last is None else {"value": last[2], "venue": last[1], "at_ms": last[0]},
-        "recent": recent[::-1],
+        "recent": recent[::-1], "per_second": _pace(recent),
         "venues": [
             {
                 "venue": name, "listed": name in ask.listed, "contract": ask.state["venues"][name]["contracts"].get(ask.symbol),
@@ -273,6 +273,13 @@ def live(ask: Request) -> dict:
             for name in VENUES
         ],
     }  # fmt: skip
+
+
+def _pace(recent: list[list]) -> float | None:
+    """Transactions par seconde sur la dernière minute lue ; moins si les 300 gardées ne la couvrent pas."""
+    kept = [row[0] for row in recent if row[0] > recent[-1][0] - MINUTE_MS]
+    seconds = MINUTE_MS / 1000 if len(kept) < len(recent) else (kept[-1] - kept[0]) / 1000 if kept else 0
+    return round(len(kept) / seconds, 2) if seconds >= 1 else None
 
 
 def _largest(found: list[views.Minute], count: int) -> list[list]:
@@ -319,29 +326,69 @@ def _activity(bars: list[dict]) -> dict | None:
     return {"relative_volume": round(last / usual, 3), "bars": ACTIVITY_BARS} if usual > 0 else None
 
 
+def _with_liquidations(bars: list[dict], doc: dict, sources, step: int) -> tuple[list[str], dict, list]:
+    """Ajoute longs et shorts sortis de force pendant chaque bougie ; rend qui publie, depuis quand, et les sorties."""
+    published = [name for name in sources if name in LIQUIDATION_VENUES]
+    since = {name: doc["liquidations_since"].get(name) for name in published}
+    forced = [row for row in doc["liquidations"] if row[1] in published and bars[0]["at"] <= row[0] < bars[-1]["at"] + step]
+    for bar in bars:
+        inside = [row for row in forced if bar["at"] <= row[0] < bar["at"] + step]
+        bar["long_liq"] = round(sum(row[4] for row in inside if row[2]))
+        bar["short_liq"] = round(sum(row[4] for row in inside if not row[2]))
+        bar["liq_known"] = bool(published) and all(at is not None and at <= bar["at"] for at in since.values())
+    return published, since, forced
+
+
+def _with_positions(bars: list[dict]) -> None:
+    """Lecture usuelle des positions ouvertes, déduite du sens de la bougie : une convention, pas un fait publié.
+
+    Positions en hausse : nouveaux longs si le prix monte, nouveaux shorts s'il baisse. En baisse : shorts rachetés si
+    le prix monte, longs sortis s'il baisse. ``net_longs`` et ``net_shorts`` cumulent depuis la première bougie ; une
+    variation inconnue ou un prix immobile n'y entre pas.
+    """
+    longs = shorts = 0
+    for bar in bars:
+        change, bar["oi_kind"], bar["net_longs"], bar["net_shorts"] = bar["oi_delta"], None, None, None
+        if change is None:
+            continue
+        if change and bar["c"] != bar["o"]:
+            up = bar["c"] > bar["o"]
+            bar["oi_kind"] = ("new_longs" if up else "new_shorts") if change > 0 else ("short_cover" if up else "long_exit")
+            if bar["oi_kind"] in ("new_longs", "long_exit"):
+                longs += change
+            else:
+                shorts += change
+        bar["net_longs"], bar["net_shorts"] = longs, shorts
+
+
 def footprint(ask: Request) -> dict:
     ratio = ask.number("ratio", 3, 1.5, 4)
     if ratio not in RATIOS:
         raise _bad()
     # ``fit`` : l'écran dit combien de bougies il montre ; elles tiennent alors ensemble en ``rows`` prix.
     fit = int(ask.number("fit", 0, 0, 48))
-    window = Window(ask, day=True, rows=int(ask.number("rows", 12, 6, 40)) if fit else 8, fit=fit)
+    window = Window(ask, day=True, rows=int(ask.number("rows", 12, 6, 120)) if fit else 8, fit=fit)
     bars, step = window.bars, window.price_step
     views.with_cumulative(window.all, bars, window.step)
     views.with_vwap(window.all, bars, window.step, window.tick)
     marks = views.readings(bars, step, ratio)
     held = [bar for bar in bars if bar["levels"]]
-    total: dict[int, float] = {}
+    total: dict[int, list[float]] = {}
     for bar in held:
         for y, sell, buy in bar["levels"]:
-            total[y] = total.get(y, 0.0) + sell + buy
-    area = views.value_area(sorted(total.items()))
-    oi = _held_series(_derivatives(ask), window.sources, [bar["at"] + window.step for bar in bars])
+            row = total.setdefault(y, [0.0, 0.0])
+            row[0], row[1] = row[0] + sell, row[1] + buy
+    rows = [[y, sell + buy, buy] for y, (sell, buy) in sorted(total.items())]
+    area, average = views.value_area([row[:2] for row in rows]), sum(row[1] for row in rows) / len(rows) if rows else 0
+    published = _derivatives(ask)
+    _with_liquidations(bars, published, window.sources, window.step)
+    oi = _held_series(published, window.sources, [bar["at"] + window.step for bar in bars])
     for bar, before, after in zip(bars, [None, *oi["quantity"]], oi["quantity"]):
         # En quantité puis au prix de la bougie : un simple mouvement de prix ne crée pas de position.
         # Une bougie plus courte que l'écart entre deux relevés n'a pas de variation à elle.
         known = window.step >= SAMPLE_EVERY_MS and before is not None and after is not None and bar["c"] is not None
         bar["oi_delta"] = round((after - before) * bar["c"]) if known else None
+    _with_positions(bars)
     midnight = max(window.end - 1, 0) // DAY_MS * DAY_MS
     out = []
     for bar in bars:
@@ -349,7 +396,9 @@ def footprint(ask: Request) -> dict:
     return {
         **window.head(ask), "price_step": step, "group": window.group, "ratio": ratio, "bars": out, "readings": marks,
         "activity": _activity(bars),
-        "profile": [[y, round(volume)] for y, volume in sorted(total.items())], "area": area,
+        "profile": [[y, round(volume), round(buy)] for y, volume, buy in rows], "area": area,
+        "profile_delta": round(sum(2 * buy - volume for _, volume, buy in rows)) if rows else None,
+        "nodes": {"high": [row[0] for row in rows if row[1] >= 1.5 * average], "low": [row[0] for row in rows if row[1] <= 0.5 * average]},
         "day": {"from_ms": midnight, "gaps": views.missing(window.spans, midnight, window.end)},
         "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step,
                                 _wall_marks(ask, window.sources, step), _liquidation_marks(ask, step)),
@@ -550,14 +599,7 @@ def derivatives(ask: Request) -> dict:
             "liquidations": name in LIQUIDATION_VENUES,
         })  # fmt: skip
     totals = [row["oi_usdt"] for row in venues]
-    published = [name for name in window.sources if name in LIQUIDATION_VENUES]
-    since = {name: doc["liquidations_since"].get(name) for name in published}
-    forced = [row for row in doc["liquidations"] if row[1] in published and bars[0]["at"] <= row[0] < window.end]
-    for bar in bars:
-        inside = [row for row in forced if bar["at"] <= row[0] < bar["at"] + window.step]
-        bar["long_liq"] = round(sum(row[4] for row in inside if row[2]))
-        bar["short_liq"] = round(sum(row[4] for row in inside if not row[2]))
-        bar["liq_known"] = bool(published) and all(at is not None and at <= bar["at"] for at in since.values())
+    published, since, forced = _with_liquidations(bars, doc, window.sources, window.step)
     priced = [bar for bar in bars if bar["o"] is not None]
     chart = None
     if priced:
@@ -784,13 +826,22 @@ def orders(ask: Request) -> dict:
     for at, past, price in minutes:
         kept = {name: past[name] for name in sources if name in past}
         history.append([at, price if kept else None, [row[:3] for row in books.rows(kept, group)]])
+    first = found.get(reference(sources))
+    full = [band for band in bands if len(band["venues"]) == len(found) and band["buy_pct"] is not None]
+    rows = books.rows(found, group)
     return {
         "symbol": ask.symbol, "symbols": ask.symbols, "source": asked, "sources": sources, "listed": ask.listed,
+        "spread": None if first is None else {
+            "venue": reference(sources), "price": first["ask"] - first["bid"],
+            "bps": (first["ask"] - first["bid"]) / (first["ask"] + first["bid"]) * 2e4,
+        },
+        "balance": {"pct": full[-1]["pct"], "buy_pct": full[-1]["buy_pct"]} if full else None,
+        "depth": books.depth(rows),
         "reference": reference(sources), "until_ms": ask.until, "price_step": unit * group, "unit": unit, "middle": middle,
         "read": [{"venue": name, "at_ms": row["at"], "bid": row["bid"], "ask": row["ask"],
                   "low": row["first"] * unit, "high": (row["first"] + len(row["buy"])) * unit} for name, row in found.items()],
         "missing": [name for name in sources if name not in found],
-        "rows": books.rows(found, group), "bands": bands, "minutes": history, "strength": strength,
+        "rows": rows, "bands": bands, "minutes": history, "strength": strength,
         "walls": books.walls(found, minutes, strength, unit)[:24],
     }  # fmt: skip
 

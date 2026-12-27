@@ -21,7 +21,7 @@ export type Execution = [number, Venue, number, number, 0 | 1];
 
 export interface LiveDoc {
   symbol: string; source: Source; late: boolean; reference: Venue; written_ms: number; served_ms: number;
-  price: { value: number; venue: Venue; at_ms: number } | null; recent: Execution[];
+  price: { value: number; venue: Venue; at_ms: number } | null; recent: Execution[]; per_second: number | null;
   venues: { venue: Venue; listed: boolean; contract: string | null; trades_ms: number | null; read_ms: number | null; derivatives_ms: number | null }[];
 }
 export interface FlowWindow { minutes: number; buy: number; sell: number; count: number; price_pct: number | null; rate: number | null; gaps: Venue[] }
@@ -35,9 +35,11 @@ export interface ExecutionsDoc extends Head { start_ms: number; end_ms: number; 
 
 /** rang de prix, ventes, achats : le bas du niveau vaut rang × price_step */
 export type Level = [number, number, number];
+export type OiKind = "new_longs" | "new_shorts" | "short_cover" | "long_exit";
 export interface FootBar extends Ohlc {
   buy: number | null; sell: number | null; delta: number | null; max: number | null; min: number | null; count: number | null; cvd: number | null; vwap: number | null; sigma: number | null;
-  poc: number | null; oi_delta: number | null; levels: Level[]; /** rang, côté vente, côté achat */ imbalance: Level[];
+  poc: number | null; oi_delta: number | null; /** lecture usuelle : sens des positions et de la bougie */ oi_kind: OiKind | null; /** cumul depuis la première bougie */ net_longs: number | null; net_shorts: number | null;
+  long_liq: number; short_liq: number; liq_known: boolean; levels: Level[]; /** rang, côté vente, côté achat */ imbalance: Level[];
 }
 export interface Readings {
   zones: { bar: number; side: "buy" | "sell"; low: number; high: number; until: number | null }[];
@@ -49,7 +51,8 @@ export interface Readings {
 export interface Area { poc: number; vah: number; val: number }
 export interface Landmark { level: number; why: string[]; distance_pct: number }
 export interface FootDoc extends Head, Bars {
-  /** price_step en pas du carnet */ group: number; price_step: number; ratio: number; bars: FootBar[]; readings: Readings; profile: [number, number][]; area: Area | null;
+  /** price_step en pas du carnet */ group: number; price_step: number; ratio: number; bars: FootBar[]; readings: Readings; /** rang, volume, achats */ profile: [number, number, number][]; area: Area | null;
+  profile_delta: number | null; /** rangs très échangés, peu échangés */ nodes: { high: number[]; low: number[] };
   day: { from_ms: number; gaps: Venue[] }; landmarks: { above: Landmark | null; below: Landmark | null }; oi_sources: Venue[];
   /** Volume de la dernière bougie contre la médiane des précédentes ; null si une lecture manque. */ activity: { relative_volume: number; bars: number } | null;
 }
@@ -93,6 +96,7 @@ export interface OrdersDoc {
   symbol: string; symbols: string[]; source: Source; sources: Venue[]; listed: Venue[]; reference: Venue; until_ms: number; late: boolean; served_ms: number;
   price_step: number; unit: number; middle: number | null; missing: Venue[]; strength: number;
   read: { venue: Venue; at_ms: number; bid: number; ask: number; low: number; high: number }[];
+  /** rang, achats et ventes cumulés depuis le prix, 1 si minimum */ depth: BookRow[]; spread: { venue: Venue; price: number; bps: number } | null; /** part des achats jusqu'à `pct` % du prix */ balance: { pct: number; buy_pct: number } | null;
   rows: BookRow[]; bands: { pct: number; buy: number; sell: number; buy_pct: number | null; venues: Venue[] }[];
   /** minute, prix du milieu, tranches [rang, achats, ventes] */ minutes: [number, number | null, [number, number, number][]][];
   walls: { venue: Venue; side: "buy" | "sell"; price: number; usdt: number; minutes: number; distance_pct: number }[];

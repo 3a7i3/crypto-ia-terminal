@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MarketView } from "../views/MarketView";
-import { amountOf, lookOf, ROWS, rowsOf, START } from "../market/tape/Footprint";
+import { amountOf, AUTO, holdZoom, lookOf, ROWS, rowOf, rowsOf, startOf } from "../market/tape/Footprint";
 import type { FootBar, FootDoc, OrdersDoc } from "../market/tape/contract";
 import { px } from "../market/tape/ui";
 import { bubblesOf } from "../market/Microstructure";
@@ -52,8 +52,8 @@ describe("Footprint", () => {
   });
   it("demande au serveur des prix groupés pour les bougies affichées, et garde une hauteur fixe", async () => {
     await open("footprint/LINK_USDT");
-    expect([last("footprint").get("fit"), last("footprint").get("rows")]).toEqual([String(lookOf(360, START).columns), String(ROWS)]);
-    expect(table().querySelectorAll("tfoot tr")).toHaveLength(2);
+    expect([last("footprint").get("fit"), last("footprint").get("rows")]).toEqual([String(lookOf(360, startOf(360)).columns), String(ROWS)]);
+    expect(table().querySelectorAll("tfoot tr")).toHaveLength(3);
     const bar = (at: number, ...ranks: number[]) => ({ at, levels: ranks.map(rank => [rank, 1, 1]) }) as unknown as FootBar;
     expect(rowsOf([bar(0, 900), bar(1, 10, 11), bar(2, 12)], 1, 2, 1)).toEqual([16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5]); // la vieille bougie n'étire pas le tableau
     expect(rowsOf([bar(0, 1), bar(1, 30)], 0, 2, 1)).toHaveLength(30); // rien n'est coupé : le tableau défile
@@ -65,13 +65,13 @@ describe("Footprint", () => {
     const root = screen.getByTestId("footprint-reel"), fx = () => screen.getByRole("button", { name: /^Indicateurs/ });
     expect(root.children).toHaveLength(2); // le choix de la crypto, puis le graphique
     expect(root.querySelectorAll("table")).toHaveLength(1);
-    expect(fx()).toHaveTextContent("5"); expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(fx()).toHaveTextContent("6"); expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(fx());
     for (const box of within(screen.getByRole("group", { name: "Indicateurs" })).getAllByRole("checkbox")) if (!(box as HTMLInputElement).checked) fireEvent.click(box);
     await act(async () => { await new Promise(done => setTimeout(done, 20)); });
-    expect(fx()).toHaveTextContent("8"); expect(root.querySelectorAll("table")).toHaveLength(1);
+    expect(fx()).toHaveTextContent("11"); expect(root.querySelectorAll("table")).toHaveLength(1);
     expect(screen.getByRole("list", { name: "Dernières transactions" }).children.length).toBeGreaterThan(10);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Delta et volume" })); fireEvent.click(screen.getByRole("checkbox", { name: "Carnet d’ordres" }));
+    for (const name of ["Delta et volume", "Max / min et CVD", "Longs et shorts (dès 5 min)", "Liquidations"]) fireEvent.click(screen.getByRole("checkbox", { name })); fireEvent.click(screen.getByRole("checkbox", { name: "Carnet d’ordres" }));
     expect(table().querySelector("tfoot")).toBeNull(); expect(table().querySelector(".fp-book")).toBeNull();
     clean(); cleanup();
     await open("footprint/LINK_USDT"); expect(fx()).toHaveTextContent("6"); // choix gardé
@@ -94,9 +94,53 @@ describe("Footprint", () => {
     for (let i = 0; i < 5; i++) fireEvent.click(screen.getByRole("button", { name: "Zoomer" }));
     await waitFor(() => expect(Number(last("footprint").get("fit"))).toBeLessThan(before));
     expect(table().querySelector(".fp-sell")).not.toBeNull();
-    for (const width of [300, 360, 716, 980]) for (const height of [null, 300, 1800]) for (let zoom = -3; zoom <= 4; zoom++) { const look = lookOf(width, START, zoom, height);
-      expect(look.columns).toBeGreaterThanOrEqual(1); expect(look.columns).toBeLessThanOrEqual(48); expect(look.rows).toBeGreaterThanOrEqual(6); expect(look.rows).toBeLessThanOrEqual(40);
-      expect(look.price + look.cell * look.columns + look.book + look.trades).toBe(width); }
+    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    await waitFor(() => expect(Number(last("footprint").get("fit"))).toBe(before)); expect(screen.queryByRole("button", { name: "Auto" })).toBeNull();
+  });
+  it("garde une taille lisible et bornée pour chaque écran et chaque zoom", () => {
+    for (const width of [300, 360, 716, 980]) for (const height of [null, 300, 700, 1800]) for (const x of [0.01, 0.5, 1, 3, 99]) for (const y of [0.01, 1, 3, 99]) {
+      const every = Object.fromEntries(Object.keys(startOf(0)).map(key => [key, true])) as unknown as ReturnType<typeof startOf>;
+      for (const tools of [startOf(width), every]) {
+        const zoom = holdZoom({ x, y }, lookOf(width, tools, AUTO, height)), look = lookOf(width, tools, zoom, height);
+        expect(look.columns).toBeGreaterThanOrEqual(1); expect(look.columns).toBeLessThanOrEqual(48); expect(look.rows).toBeGreaterThanOrEqual(6); expect(look.rows).toBeLessThanOrEqual(120);
+        expect(look.price + look.profile + look.cell * look.columns + look.book + look.trades).toBe(Math.max(width, look.price + look.profile + look.plot + look.book + look.trades - (look.price - (look.wide ? 88 : 66))));
+        if (height) { expect(look.height).toBe(height); expect(look.room).toBeLessThan(height); }
+        expect(rowOf(look, zoom, 10)).toBeGreaterThanOrEqual(4); expect(rowOf(look, AUTO, 10) * 10).toBeLessThanOrEqual(look.room);
+      }
+    }
+  });
+  it("zoome avec deux doigts : la largeur et la hauteur chacune dans son sens", async () => {
+    await open("footprint/LINK_USDT");
+    const fit = Number(last("footprint").get("fit")), saved = () => JSON.parse(localStorage.getItem("cat.market.footprint.vue") ?? "null");
+    const pinch = async (from: [number, number], to: [number, number]) => {
+      const box = table(), touches = ([x, y]: [number, number]) => ({ touches: [{ clientX: 150 - x, clientY: 150 - y }, { clientX: 150 + x, clientY: 150 + y }] });
+      expect(fireEvent.touchStart(box, touches(from))).toBe(false); // la page elle-même ne zoome pas
+      const count = asked.length; fireEvent.touchMove(box, touches(to)); expect(asked).toHaveLength(count); // rien n'est relu pendant le geste
+      fireEvent.touchEnd(box, { touches: [] }); await act(async () => { await new Promise(done => setTimeout(done, 20)); });
+    };
+    await pinch([80, 2], [40, 2]); expect(saved()).toEqual({ x: 0.5, y: 1 }); expect(Number(last("footprint").get("fit"))).toBe(fit * 2);
+    const prices = Number(last("footprint").get("rows"));
+    await pinch([2, 30], [2, 60]); expect(saved()).toEqual({ x: 0.5, y: 2 }); expect(last("footprint").get("rows")).toBe(String(2 * prices));
+    await pinch([30, 30], [60, 15]); expect(saved()).toEqual({ x: 1, y: 1 });
+    fireEvent.touchStart(table(), { touches: [{ clientX: 1, clientY: 1 }] }); fireEvent.touchMove(table(), { touches: [{ clientX: 90, clientY: 90 }] }); expect(saved()).toEqual({ x: 1, y: 1 }); // un doigt défile
+  });
+  it("montre positions, profil, cumul et filtre sur un écran large, tels que publiés", async () => {
+    vi.stubGlobal("ResizeObserver", class { constructor(readonly call: () => void) {} observe(node: Element) { Object.defineProperty(node, "clientWidth", { value: 960, configurable: true }); this.call(); } disconnect() {} });
+    const doc = docs.footprint as FootDoc, book = docs.orders as OrdersDoc, bar = doc.bars.at(-1)!, y = bar.levels[0][0];
+    Object.assign(bar, { oi_delta: 5_000, oi_kind: "new_shorts", net_longs: -1_000, net_shorts: 7_000 }); Object.assign(doc.bars.at(-2)!, { oi_delta: null, oi_kind: null, net_longs: null, net_shorts: null });
+    book.price_step = doc.price_step; book.rows = [[y, 9_000, 0, 0]]; book.depth = [[y, 81_000, 0, 1]]; book.balance = { pct: 0.5, buy_pct: 53.2 }; book.spread = { venue: "OKX", price: 0.001, bps: 2.04 };
+    docs.live.recent = [[1, "OKX", 8, 60_000, 1], [2, "OKX", 8, 22, 0]]; docs.live.per_second = 1.5;
+    await open("footprint/LINK_USDT"); await act(async () => { await new Promise(done => setTimeout(done, 20)); });
+    const cells = [...table().querySelectorAll("tfoot .fp-panel")];
+    expect(cells.at(-1)).toHaveAttribute("data-kind", "new_shorts"); expect(cells.at(-2)).toHaveTextContent("—"); // inconnu, pas zéro
+    fireEvent.click(cells.at(-1)!); expect(screen.getByRole("status", { name: "Détail des positions" }).textContent!.replace(/\s/g, " ")).toContain("Nouveaux shorts +5 000 $Longs nets \u22121 000 $Shorts nets +7 000 $");
+    const zones = [...table().querySelectorAll("tbody tr")].map(row => [row.querySelector("th")!.textContent, row.querySelector(".fp-prof")!.textContent]).filter(row => row[1]);
+    expect(zones.length).toBeGreaterThan(0); for (const [price, name] of zones) expect(price).toBe(px(doc.area![name!.toLowerCase() as "poc" | "vah" | "val"] * doc.price_step, doc.price_step));
+    expect([...table().querySelectorAll("tbody .fp-book")].map(cell => cell.textContent).filter(value => value !== "—")).toEqual(["9k≥81k"]);
+    expect(table().querySelector("tfoot")!.textContent!.replace(/\s/g, " ")).toMatch(/Achats 53 %.*Ventes 47 %.*Écart 2,0 pb/);
+    const list = () => screen.getByRole("list", { name: "Dernières transactions" }).children;
+    expect(list()).toHaveLength(2); fireEvent.click(screen.getByRole("button", { name: /^Montant minimum/ })); expect(list()).toHaveLength(1);
+    clean();
   });
   it("passe en plein écran et revient avec le même bouton, ou Échap", async () => {
     await open("footprint/LINK_USDT");
@@ -127,11 +171,11 @@ describe("Footprint", () => {
   });
   it("signale une bougie incomplète, et des tirets à la place d'une valeur inconnue", async () => {
     for (const other of docs.footprint.bars) other.gaps = [];
-    Object.assign(docs.footprint.bars.at(-1), { buy: null, sell: null, delta: null, levels: [], gaps: ["MEXC"] });
+    Object.assign(docs.footprint.bars.at(-1), { buy: null, sell: null, delta: null, levels: [], gaps: ["MEXC"], oi_delta: null, oi_kind: null, net_longs: null, net_shorts: null });
     await open("footprint/LINK_USDT");
     expect(screen.getByTitle("Lecture incomplète : MEXC")).toBeInTheDocument();
     expect(text()).toContain("MEXC incomplet : montants minimums");
-    expect([...table().querySelectorAll("tfoot tr")].map(row => [...row.querySelectorAll("td:not(.fp-book)")].at(-1)!.textContent)).toEqual(["—", "—"]);
+    expect([...table().querySelectorAll("tfoot tr")].map(row => [...row.querySelectorAll("td:not(.fp-book)")].at(-1)!.textContent)).toEqual(["—", "—", "—"]);
     clean();
   });
 });

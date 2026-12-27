@@ -393,7 +393,7 @@ def test_footprint_adds_up(served):
     assert doc["bars"][0]["o"] is None and "OKX" in doc["bars"][0]["gaps"]  # 4 h : la collecte n'existait pas encore
     doc = served("footprint")
     assert doc["reference"] == "OKX" and doc["bars"][-1]["gaps"] == ["HTX"] and doc["bars"][0]["gaps"] == []
-    assert sum(volume for _, volume in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"] if b["buy"] is not None), abs=99)
+    assert sum(volume for _, volume, _ in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"] if b["buy"] is not None), abs=99)
     assert served("footprint", source="OKX")["bars"][-1]["gaps"] == []
 
 
@@ -405,8 +405,29 @@ def test_footprint_fits_the_bars_on_screen(served):
         assert shown and max(shown) - min(shown) < rows
         for a, b in zip(doc["bars"], free["bars"]):  # seul le regroupement change, pas les totaux
             assert all(a[key] == b[key] for key in ("at", "o", "h", "l", "c", "buy", "sell", "delta", "cvd", "gaps"))
-    for bad in ({"fit": 49}, {"fit": -1}, {"fit": 4, "rows": 5}, {"fit": 4, "rows": 41}):
+    for bad in ({"fit": 49}, {"fit": -1}, {"fit": 4, "rows": 5}, {"fit": 4, "rows": 121}):
         assert served("footprint", 400, **bad)["error_code"] == "TAPE_BAD_REQUEST"
+
+
+def test_footprint_profile_and_positions(served):
+    doc = served("footprint")
+    held = [bar for bar in doc["bars"] if bar["levels"]]
+    assert sum(buy for _, _, buy in doc["profile"]) == pytest.approx(sum(bar["buy"] for bar in held), abs=99)
+    assert doc["profile_delta"] == pytest.approx(sum(bar["delta"] for bar in held), abs=99)
+    average = sum(row[1] for row in doc["profile"]) / len(doc["profile"])
+    assert doc["area"]["poc"] in doc["nodes"]["high"] and all(
+        dict((row[0], row[1]) for row in doc["profile"])[y] <= 0.5 * average + 1 for y in doc["nodes"]["low"]
+    )
+    bars = [{"o": 10, "c": c, "oi_delta": change} for c, change in ((11, 5), (9, 7), (11, -2), (9, -3), (10, 4), (11, None), (11, 1))]
+    reader._with_positions(bars)
+    assert [bar["oi_kind"] for bar in bars] == ["new_longs", "new_shorts", "short_cover", "long_exit", None, None, "new_longs"]
+    assert [(bar["net_longs"], bar["net_shorts"]) for bar in bars] == [(5, 0), (5, 7), (5, 5), (2, 5), (2, 5), (None, None), (3, 5)]
+    for a, b in zip(doc["bars"], served("derivatives")["bars"]):
+        assert all(a[key] == b[key] for key in ("at", "long_liq", "short_liq", "liq_known"))
+    live = served("live")
+    assert live["per_second"] is None or live["per_second"] > 0
+    assert reader._pace([[0], [30_000], [70_000], [90_000]]) == 0.03 and reader._pace([[0], [10_000]]) == 0.2
+    assert reader._pace([]) is None and reader._pace([[5]]) is None
 
 
 def test_activity_compares_with_the_twenty_bars_before(served):
@@ -842,6 +863,12 @@ def test_orders_add_up_and_name_what_is_missing(lit):
     assert lit("orders", source="OKX")["sources"] == ["OKX"]
     grouped = {row[0]: row for row in lit("orders", step=10)["rows"]}
     assert grouped[499][1] == 1_000 + 100 and lit("orders", step=10)["price_step"] == 10
+    assert doc["spread"] == {"venue": "OKX", "price": 10, "bps": pytest.approx(20)}
+    assert doc["balance"] == {"pct": 0.5, "buy_pct": next(band["buy_pct"] for band in doc["bands"] if band["pct"] == 0.5)}
+    depth = {row[0]: row for row in doc["depth"]}
+    assert depth[4_990][1:3] == [held[4_990][1] + held[4_995][1], 0] and depth[4_995][2] == 0
+    assert depth[min(depth)][1] == sum(row[1] for row in doc["rows"]) and depth[max(depth)][2] == sum(row[2] for row in doc["rows"])
+    assert (depth[4_990][3], depth[4_950][3], depth[max(depth)][3]) == (0, 1, 1)
     assert len(doc["minutes"]) == 7 and doc["minutes"][-1][1] == 5_000
 
 
@@ -851,6 +878,7 @@ def test_an_old_book_is_not_shown_as_current(lit, monkeypatch):
     path.write_text(json.dumps({**old, "written_ms": CLOCK - 61_000}))
     doc = lit("orders")
     assert doc["middle"] is None and doc["rows"] == [] and doc["walls"] == [] and doc["missing"] == ["OKX", "HTX"]
+    assert doc["spread"] is None and doc["balance"] is None and doc["depth"] == []
     assert all(band["buy_pct"] is None for band in doc["bands"])
     path.write_text("{}")
     assert lit("orders", 503)["error_code"] == "TAPE_INVALID"

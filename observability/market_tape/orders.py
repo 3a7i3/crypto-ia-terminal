@@ -100,6 +100,19 @@ def rows(books: dict[str, dict], group: int) -> list[list]:
     return out
 
 
+def depth(levels: list[list]) -> list[list]:
+    """``[rang, achats, ventes, minimum]`` cumulés en s'éloignant du prix : achats vers le bas, ventes vers le haut."""
+    sells, buys, total, partial = {}, {}, 0, False
+    for y, _, sell, lost in levels:
+        total, partial = total + sell, partial or bool(lost and total + sell)
+        sells[y] = (total, partial)
+    total, partial = 0, False
+    for y, buy, _, lost in reversed(levels):
+        total, partial = total + buy, partial or bool(lost and total + buy)
+        buys[y] = (total, partial)
+    return [[y, buys[y][0], sells[y][0], int(buys[y][1] or sells[y][1])] for y, *_ in levels]
+
+
 def _median(values: list[int]) -> float:
     values = sorted(values)
     return values[len(values) // 2] if values else 0
