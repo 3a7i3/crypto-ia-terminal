@@ -101,3 +101,33 @@ class Check(unittest.TestCase):
             )
         self.db.commit()
         self.assertEqual(status(self.db, 2 * w.M)["shared"], 1)
+
+    def test_cache_equivalence_and_repair(self):
+        x = w.minutes(self.d, "BTC", 0, "OKX")[0][0]
+        ref = {k: list(range(1, 1441)) for k in w.FIELDS}
+        doc = w.pack(dict(target=x, metrics=w.score(x, ref)[1]))
+        for v in ("OKX", "MEXC", "HTX"):
+            self.db.execute(
+                "insert into obs values('BTC',?,60000,60100,60200,'NORMAL',?,10,10)",
+                (v, doc),
+            )
+        rows = {
+            "OKX": {"0": (x, 10, 10)},
+            "MEXC": {"0": [x, 10, 10]},
+            "HTX": {"0": (x, 10, 11)},
+        }
+        with (
+            patch.object(w, "archive", return_value=rows),
+            patch.object(w, "baseline", return_value={v: ref for v in rows}),
+        ):
+            w.settle(self.db, None, 2 * w.H)
+        expected = {"OKX": "MATCH", "MEXC": "MATCH", "HTX": "REVISED"}
+        self.assertEqual(dict(self.db.execute("select v,state from audit")), expected)
+        self.db.execute("update audit set state='REVISED' where v='OKX'")
+        w.reconcile(self.db)
+        w.reconcile(self.db)
+        self.assertEqual(dict(self.db.execute("select v,state from audit")), expected)
+        self.assertEqual(
+            list(self.db.execute("select v,previous,corrected from corrections")),
+            [("OKX", "REVISED", "MATCH")],
+        )
