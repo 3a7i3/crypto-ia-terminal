@@ -252,19 +252,21 @@
 .mk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .mk-frame .mk-chips button { min-height: 40px; padding: 0 12px; border: 1px solid var(--mk-line); border-radius: 20px; background: var(--mk-card); font-size: 13.5px; }
 .mk-frame .mk-chips button[aria-pressed="true"] { border-color: var(--mk-accent); background: var(--mk-accent-bg); color: var(--mk-accent); font-weight: 640; }
-/* EX-MKT-23 · footprint court : douze prix de haut, quelle que soit la crypto */
+/* EX-MKT-23 · footprint condensé : vingt-quatre prix de haut, quelle que soit la crypto */
 .mk-frame .fp-box { flex: 1; min-width: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: contain auto; scrollbar-width: none; touch-action: pan-x pan-y; }
 .mk-frame .fp-box table { table-layout: fixed; border-collapse: separate; border-spacing: 0; margin: 0; }
 .mk-frame .fp-box :is(th, td) { position: relative; box-sizing: border-box; height: var(--row); padding: 0; border: 0; background: none; color: var(--mk-text); font-size: var(--size); font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; text-align: center; overflow: hidden; text-transform: none; letter-spacing: normal; }
 .mk-frame .fp-box tbody td { border-left: 1px solid var(--mk-card); border-bottom: 1px solid var(--mk-card); }
 .mk-frame .fp-box tbody td[data-side] { cursor: pointer; background: var(--mk-soft-bg); }
+.mk-frame .fp-box tbody td:not(.fp-book, .fp-prof) { overflow: visible; }
 .mk-frame .fp-box tbody td[data-side="buy"] { background: color-mix(in srgb, var(--mk-up) var(--force), var(--mk-card)); }
 .mk-frame .fp-box tbody td[data-side="sell"] { background: color-mix(in srgb, var(--mk-down) var(--force), var(--mk-card)); }
 .mk-frame .fp-box tbody td[data-poc] { box-shadow: inset 0 0 0 1.5px var(--mk-accent); }
-.mk-frame .fp-box :is(thead, tfoot) :is(th, td) { height: var(--line); font-size: calc(var(--line) * .5); }
+.mk-frame .fp-box :is(thead, tfoot) :is(th, td) { height: var(--line); font-size: calc(var(--line) * .54); }
 .mk-frame .fp-box thead th { position: sticky; top: 0; z-index: 3; background: var(--mk-card); color: var(--mk-soft); }
-.mk-frame .fp-box thead button { width: 100%; height: 100%; min-height: 0; padding: 0; text-align: center; font-size: inherit; color: var(--mk-soft); white-space: nowrap; }
-.mk-frame .fp-box tr > th:first-child { position: sticky; left: 0; z-index: 2; padding-right: 6px; background: var(--mk-card); color: var(--mk-soft); text-align: right; font-size: calc(var(--line) * .5); }
+.mk-frame .fp-box thead button { display: flex; justify-content: center; align-items: center; width: 100%; height: 100%; min-height: 0; padding: 0; text-align: center; font-size: inherit; color: var(--mk-soft); white-space: nowrap; }
+.mk-frame .fp-box tr > th:first-child { position: sticky; left: 0; z-index: 2; padding-right: 6px; background: var(--mk-card); color: var(--mk-soft); text-align: right; font-size: calc(var(--line) * .54); }
+.mk-frame .fp-box tbody tr > th:first-child { cursor: ns-resize; touch-action: none; user-select: none; }
 .mk-frame .fp-box thead tr > th:first-child { z-index: 5; }
 .mk-frame .fp-box th span { position: relative; }
 .mk-frame .fp-box th i { position: absolute; right: 0; top: 1px; bottom: 1px; background: var(--mk-accent); opacity: .22; }
@@ -275,29 +277,31 @@
 .mk-frame .fp-box tfoot tr > th:first-child { z-index: 4; background: var(--mk-soft-bg); }
 .mk-frame :is(.fp-box, .fp-exact, .fp-trades) [data-way="up"]:not(i) { color: var(--mk-up); }
 .mk-frame :is(.fp-box, .fp-exact, .fp-trades) [data-way="down"]:not(i) { color: var(--mk-down); }
-.mk-frame .fp-box td > div { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 4px; padding: 0 2px; }
-.mk-frame .fp-box td span { flex: 1; padding: 3px 0; border-radius: 3px; }
+.mk-frame .fp-box td > div { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 11px; padding: 0 1px; }
+.mk-frame .fp-box td span { flex: 1; padding: 2px 0; border-radius: 2px; }
 .mk-frame .fp-box [data-imb] { color: var(--mk-on); font-weight: 700; background: var(--mk-up); }
 .mk-frame .fp-box .fp-sell[data-imb] { background: var(--mk-down); }
-.mk-frame :is(.fp-wick, .fp-body) { position: absolute; left: 50%; translate: -50% 0; width: 1.5px; background: var(--mk-text); opacity: .75; }
-.mk-frame .fp-body { width: 5px; background: var(--mk-up); opacity: 1; }
+.mk-frame :is(.fp-wick, .fp-body) { position: absolute; left: 50%; translate: -50% 0; width: 1.5px; background: var(--mk-text); }
+.mk-frame .fp-body { width: 7px; background: var(--mk-up); box-shadow: 1px 0 var(--mk-card), -1px 0 var(--mk-card); }
 .mk-frame .fp-body[data-way="down"] { background: var(--mk-down); }
 .mk-frame .fp-vwap { position: absolute; left: 0; width: 100%; border-top: 2px solid var(--mk-amber); }
 .mk-frame .fp-box td em { position: absolute; top: 1px; right: 1px; z-index: 2; background: var(--mk-accent); }
 .mk-frame .fp-box[data-fine] tbody td { border-width: 0 0 0 1px; }
 .mk-frame .fp-box[data-fine] .fp-wick { width: 1px; }
-.mk-frame .fp-box[data-fine] .fp-body { width: min(6px, 60%); }
+.mk-frame .fp-box[data-fine] .fp-body { width: min(12px, 70%); box-shadow: none; }
+.mk-frame .fp-box[data-fine] tbody td[data-side="buy"] { background: color-mix(in srgb, var(--mk-up) calc(var(--force) * .4), var(--mk-card)); }
+.mk-frame .fp-box[data-fine] tbody td[data-side="sell"] { background: color-mix(in srgb, var(--mk-down) calc(var(--force) * .4), var(--mk-card)); }
 .mk-frame .fp-box[data-fine] tbody td[data-poc] { box-shadow: none; }
-.mk-frame .fp-box tr > .fp-book { position: sticky; right: 0; z-index: 2; border-left: 1px solid var(--mk-line); background: var(--mk-card); color: var(--mk-text); font-size: calc(var(--line) * .48); }
+.mk-frame .fp-box tr > .fp-book { position: sticky; right: 0; z-index: 2; border-left: 1px solid var(--mk-line); background: var(--mk-card); color: var(--mk-text); font-size: calc(var(--line) * .5); }
 .mk-frame .fp-box :is(thead, tfoot) tr > .fp-book { z-index: 5; color: var(--mk-soft); }
 .mk-frame .fp-box tfoot tr > .fp-book { background: var(--mk-soft-bg); }
 .mk-frame .fp-box thead th[data-label] { z-index: 4; overflow: visible; }
-.mk-frame .fp-box .fp-book div { position: relative; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 0 4px; text-align: right; }
+.mk-frame .fp-box .fp-book div { position: relative; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 0 3px; text-align: right; }
 .mk-frame .fp-box .fp-book div span:only-child { grid-column: 1 / -1; text-align: center; }
 .mk-frame .fp-box .fp-book :is(span, small) { padding: 0; color: inherit; font-size: inherit; line-height: inherit; }
 .mk-frame .fp-box .fp-book small { color: var(--mk-soft); }
-.mk-frame .fp-box tr > .fp-prof { position: sticky; left: var(--price); z-index: 2; border-right: 1px solid var(--mk-line); background: var(--mk-card); color: var(--mk-soft); font-size: calc(var(--line) * .42); }
-.mk-frame .fp-box :is(thead, tfoot) tr > .fp-prof { z-index: 5; font-size: calc(var(--line) * .48); }
+.mk-frame .fp-box tr > .fp-prof { position: sticky; left: var(--price); z-index: 2; border-right: 1px solid var(--mk-line); background: var(--mk-card); color: var(--mk-soft); font-size: calc(var(--line) * .46); }
+.mk-frame .fp-box :is(thead, tfoot) tr > .fp-prof { z-index: 5; font-size: calc(var(--line) * .52); }
 .mk-frame .fp-box tfoot tr > .fp-prof { background: var(--mk-soft-bg); }
 .mk-frame .fp-prof i { position: absolute; top: 1px; bottom: 1px; left: 0; background: var(--mk-soft); opacity: .3; }
 .mk-frame .fp-prof i + i { opacity: .18; }
