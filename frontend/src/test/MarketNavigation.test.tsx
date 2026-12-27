@@ -81,7 +81,7 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
       expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set([DEPTH_API.split("?")[0], TAPE + "assets", TAPE + "live"]));
     }
     else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "assets", TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT", "/f01/quality.json"].sort()); // le classement sert à la liste des paires
-    else if (view === "traders") expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set(["live", "traders"].map(name => `/api/operator/v1/market/tape/${name}`)));
+    else if (view === "traders") expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set(["history", "live", "traders"].map(name => `/api/operator/v1/market/tape/${name}`)));
     else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual(TAPE_VIEWS[view].map(name => TAPE + name))
     else expect([...new Set(urls())]).toEqual([CONTEXT_API]);
   });

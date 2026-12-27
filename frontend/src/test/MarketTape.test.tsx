@@ -352,10 +352,26 @@ describe("Traders", () => {
     const [first, ...rest] = docs.traders.rows;
     docs.traders.rows = [...rest, { ...first, side: null, usd: 0, quantity: 0, pnl: null, liquidation: null, distance_pct: null }];
     await open(at + "&vue=adresses");
-    expect(within(screen.getByRole("navigation", { name: "Vues des traders" })).getAllByRole("link").map(link => link.textContent)).toEqual(["Positions", "Prix d’entrée", "Liquidations", "Suivi"]);
+    expect(screen.queryByRole("navigation", { name: "Vues des traders" })).toBeNull();
     expect(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("row")).toHaveLength(rest.length + 1);
     expect(screen.getByText("Fermées depuis moins d’un jour (1)").closest("details")).not.toHaveAttribute("open");
     clean();
+  });
+  it("dit la part lue, le camp et les mouvements tels que le serveur les donne", async () => {
+    const { camps, flows } = docs.traders;
+    Object.assign(camps, { lean: -1, long_pct: 22 });
+    flows.spans = { "1": { buy: 5e5, sell: 1e5, moves: 4, lean: 1, net: 4e5, slow_net: 1e5 }, "4": null, "24": null };
+    flows.bars = [[docs.traders.bars.at(-1).at, 5e5, 1e5, 4, 3e5, 0]];
+    await open(at);
+    expect(text()).toContain("surtout short : elles gagnent si le prix baisse"); expect(text()).toContain("Depuis 1 h, elles achètent plus qu’elles ne vendent.");
+    const doing = screen.getByRole("region", { name: "Que font-elles en ce moment ?" });
+    expect(doing).toHaveTextContent(/1 h : \+400 k \$ net, dont \+100 k \$ sans les plus rapides/); expect(doing).toHaveTextContent("24 h : à venir");
+    expect(screen.getAllByTestId("mouvement")).toHaveLength(1); expect(screen.getByTestId("bougie-traders")).toHaveTextContent(/Achats 500 k \$/); clean();
+  });
+  it("ne prend pas une absence de relevé pour une absence de mouvement", async () => {
+    docs.traders.flows = null;
+    await open(at);
+    expect(text()).toContain("relevé des mouvements pas encore commencé"); expect(screen.getByTestId("bougie-traders")).toHaveTextContent("pas encore relevés"); clean();
   });
   it("filtre sur le serveur, jamais à l'écran", async () => {
     await open(at);
@@ -368,16 +384,18 @@ describe("Traders", () => {
     await open(at);
     expect(asked.some(url => url.includes("follow"))).toBe(false);
     fireEvent.click(screen.getAllByRole("button", { name: /^Suivre / })[1]);
-    await act(async () => { tab("Suivi"); await new Promise(done => setTimeout(done, 20)); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Suivies" })); await new Promise(done => setTimeout(done, 20)); });
     expect(within(screen.getByRole("region", { name: "Positions par adresse" })).getAllByRole("row")).toHaveLength(2);
     expect(JSON.parse(localStorage.getItem("cat.market.suivis")!)).toEqual([docs.traders.rows[1].address]);
   });
   it("montre entrées et liquidations, et dit une lecture arrêtée", async () => {
     docs.traders.stale = true;
-    await open(at + "&vue=entrees");
+    localStorage.setItem("cat.market.traders.blocs", '{"entrees":true}');
+    await open(at);
     expect(screen.getByRole("img", { name: /prix d’entrée des positions/ })).toBeInTheDocument(); expect(text()).toContain("La lecture d’Hyperliquid est arrêtée.");
-    tab("Liquidations"); await act(async () => { await new Promise(done => setTimeout(done, 20)); });
-    expect(text()).toContain("Où se trouvent les liquidations"); clean();
+    expect(text()).toContain("Où elles seraient liquidées");
+    fireEvent.click(screen.getByRole("button", { name: /^Affichage/ })); fireEvent.click(screen.getByRole("button", { name: "Liquidations" }));
+    expect(text()).not.toContain("Où elles seraient liquidées"); clean();
   });
   it("dit que rien n'est publié plutôt que d'afficher un tableau vide", async () => {
     status.traders = [503, "TAPE_TRADERS_MISSING"];

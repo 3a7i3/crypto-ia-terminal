@@ -35,7 +35,7 @@ REREADS = 3  # une découverte pour deux relectures : une position à jour vaut 
 SLOT_MS = 5 * 60_000
 FLOW_DAYS = 60
 LONGEST_GAP_MS = 15 * 60_000
-FAST = 10.0  # volume d'un mois divisé par les positions du moment : à partir de là, l'adresse les renouvelle sans cesse
+FAST = 30.0  # volume d'un mois divisé par les positions du moment : l'adresse échange chaque jour autant qu'elle détient
 SMALL_MOVE_USD = 1_000  # en dessous, le mouvement change la position gardée sans être noté
 WEIGHT_PER_MIN = 700  # Hyperliquid accepte 1 200 par minute et par adresse IP
 MAX_RESPONSE = 8_000_000
@@ -412,6 +412,12 @@ def bands(found: list[dict], price: float) -> list[dict]:
     return sorted(out.values(), key=lambda held: -held["side"] * (held["from_pct"] + 1))
 
 
+def lean(first: float, second: float) -> int | None:
+    """1 : le premier montant fait 60 % du total ou plus ; -1 : le second ; 0 : partagés ; ``None`` : rien."""
+    total = first + second
+    return None if not total else 1 if first / total >= 0.6 else -1 if second / total >= 0.6 else 0
+
+
 def split(found: list[dict]) -> dict:
     """Deux camps d'un groupe d'adresses : montants, nombres, prix d'entrée moyen et résultat en cours."""
     out = {}
@@ -424,8 +430,13 @@ def split(found: list[dict]) -> dict:
             "entry": sum(row["entry"] * abs(row["quantity"]) for row in rows) / size if size else None,
             "pnl": sum(row["pnl"] or 0.0 for row in rows), "winning": sum((row["pnl"] or 0.0) > 0 for row in rows),
         }  # fmt: skip
-    total = out["long"]["usd"] + out["short"]["usd"]
-    return {**out, "long_pct": 100 * out["long"]["usd"] / total if total else None}
+    long, short = out["long"], out["short"]
+    total, count = long["usd"] + short["usd"], long["count"] + short["count"]
+    return {
+        **out, "count": count, "lean": lean(long["usd"], short["usd"]), "long_pct": 100 * long["usd"] / total if total else None,
+        "long_count_pct": 100 * long["count"] / count if count else None,
+        "largest_pct": 100 * max(long["largest_usd"], short["largest_usd"]) / total if total else None,
+    }  # fmt: skip
 
 
 def groups(found: list[dict]) -> dict:
@@ -446,7 +457,8 @@ def groups(found: list[dict]) -> dict:
 def within(found: list[dict], pct: float) -> dict:
     """Montant de chaque camp liquidé si le prix bouge de ``pct`` contre lui."""
     near = [row for row in found if row["distance_pct"] is not None and abs(row["distance_pct"]) <= pct]
-    return {"pct": pct, **{side: sum(row["usd"] for row in near if row["side"] == side) for side in ("long", "short")}}
+    long, short = (sum(row["usd"] for row in near if row["side"] == side) for side in ("long", "short"))
+    return {"pct": pct, "long": long, "short": short, "lean": lean(long, short)}
 
 
 def flows(doc: dict | None, step: int, now: int, hours=(1, 4, 24), most: int = 1_500) -> dict | None:
@@ -464,6 +476,7 @@ def flows(doc: dict | None, step: int, now: int, hours=(1, 4, 24), most: int = 1
         rows = [row for at, *row in doc["slots"] if at >= start]
         buy, sell, moves, fast_buy, fast_sell = (sum(row[k] for row in rows) for k in range(5))
         spans[str(hour)] = None if doc["since_ms"] > start + SLOT_MS else {
-            "buy": buy, "sell": sell, "moves": moves, "slow_buy": buy - fast_buy, "slow_sell": sell - fast_sell,
+            "buy": buy, "sell": sell, "moves": moves, "lean": lean(buy, sell), "net": buy - sell,
+            "slow_net": (buy - fast_buy) - (sell - fast_sell),
         }  # fmt: skip
     return {"since_ms": doc["since_ms"], "step_ms": step, "spans": spans, "bars": [[at, *row] for at, row in sorted(held.items())][-most:]}

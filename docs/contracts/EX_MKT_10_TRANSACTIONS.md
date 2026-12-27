@@ -54,8 +54,14 @@ remplissent à partir de là.
 - **Adresses.** Le serveur découvre une adresse quand elle échange une des dix cryptos (dix derniers échanges par appel),
   puis lit son compte public. Il garde les 400 plus grosses à partir de 25 000 $ de position. C'est un échantillon de
   comptes actifs, jamais tout le marché. Aucun nom n'est cherché. Le prix de liquidation est celui que publie Hyperliquid ;
-  absent, il reste absent.
-- **Évolution d'une position** : différence entre deux lectures. À la première lecture, elle est inconnue.
+  absent, il reste absent. Liste pleine, la plus petite position gardée (`smallest_usd`) dépasse 25 000 $.
+- **Mouvement d'une adresse** : différence entre deux lectures, en quantité, au prix de la dernière. À la première lecture,
+  il est inconnu. Sous 1 000 $, il n'est pas noté. Seules les adresses déjà suivies comptent : une adresse qui entre dans
+  la liste ou la quitte ne crée aucun achat ni vente. Chaque mouvement est écrit dans `adresses/mouvements-<jour>.jsonl`
+  (heure, lecture d'avant, adresse, crypto, genre, quantités, dollars), gardé 60 jours, et additionné par tranches de
+  cinq minutes dans `adresses/<crypto>.json`. Après un arrêt de plus de 15 min, il est écrit mais pas additionné : son
+  heure n'est pas connue.
+- **Résultat d'une adresse** : celui que publie Hyperliquid, contrats perpétuels, relu toutes les six heures.
 - **Variation des positions ouvertes** : calculée en quantité de crypto, pour qu'un mouvement de prix ne soit pas pris
   pour une ouverture.
 
@@ -78,7 +84,7 @@ ou 4h. Aucune route n'écrit.
 | `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
 | `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) |
-| `traders` | positions des adresses, prix d'entrée, liquidations par tranches de 5 % ; filtres `side`, `event`, `address`, `min_*`, `max_*` |
+| `traders` | positions des adresses, camps, groupes, achats et ventes, prix d'entrée, liquidations par distance ; les filtres `side`, `who`, `event`, `address`, `min_*`, `max_*` ne changent que `rows` |
 | `venues` | prix à la même minute, volumes, positions, financement, écart de financement net de coûts |
 
 Réponses : 400 demande refusée, 404 actif ou exchange non collecté, 503 pour une panne (`TAPE_NOT_CONFIGURED`,
@@ -103,6 +109,10 @@ les vues s'arrêtent à sa dernière écriture.
 | Historique des dérivés (`history`) | `wide` vrai : nos relevés, sur tous les exchanges choisis ; faux : passé public, OKX et Gate seulement, jamais additionné aux relevés. Une période non lue vaut `null`. À 1 min : huit heures, tirées des heures lues |
 | Habituel (`usual_pct`) | médiane, sans le signe, des variations sur la même durée dans tout l'historique gardé ; absent sous 24 h ou trois périodes d'historique, le seuil est alors de 0,1 % |
 | Ouvert ou fermé (`oi_flow`) | variation de quantité pendant la bougie, au prix de sa fin |
+| Camp des adresses (`lean`) | 1 ou −1 à partir de 60 % du montant d'un côté, sinon 0 ; même règle pour achats contre ventes et pour les liquidations proches |
+| Part lue (`read_pct`) | longs ou shorts des adresses lues, divisés par les positions ouvertes d'Hyperliquid |
+| Rythme (`turnover`, `fast`) | volume d'un mois divisé par les positions du moment ; rapide à partir de 30, soit une fois par jour |
+| Levier réel (`real_leverage`) | toutes les positions du compte divisées par sa valeur ; le levier réglé n'est qu'un plafond |
 | Coût (`funding.level`) | comparé au taux de base de 0,03 % par jour : moins du tiers, jusqu'à 1,5 fois, moins de 3 fois, au-delà |
 
 Ces lectures décrivent le passé. Aucune n'a d'autorité de décision.

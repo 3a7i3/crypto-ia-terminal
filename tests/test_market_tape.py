@@ -862,7 +862,7 @@ def lit(served):
                "cross": True, "liquidation": liquidation, "margin": 1.0, "event": None}  # fmt: skip
         book.accounts[address] = {"since_ms": CLOCK, "read_ms": CLOCK, "equity": 9.0, "positions": {"BTC": row}}
     book.accounts[ONE].update(total_usd=50_000.0, equity=10_000.0, record={"at": CLOCK, "month": 7.0, "week": None, "all": 1.0, "volume_month": 100_000.0})
-    book.accounts[TWO].update(total_usd=100_000.0, equity=0.0, record={"at": CLOCK, "month": -7.0, "week": 1.0, "all": 1.0, "volume_month": 2_000_000.0})
+    book.accounts[TWO].update(total_usd=100_000.0, equity=0.0, record={"at": CLOCK, "month": -7.0, "week": 1.0, "all": 1.0, "volume_month": 3_000_000.0})
     tape.write(served.live / "traders.json", book.document(CLOCK))
     book.flows_since = CLOCK - 5 * cells.HOUR_MS
     slot = CLOCK // traders.SLOT_MS * traders.SLOT_MS
@@ -924,10 +924,11 @@ def test_traders_filter_then_add(lit):
         assert lit("traders", 400, **wrong)["error_code"] == "TAPE_BAD_REQUEST"
     assert [[row["address"] for row in lit("traders", who=who)["rows"]] for who in ("winners", "losers", "slow", "fast")] == [[ONE], [TWO], [ONE], [TWO]]
     assert doc["groups"]["winners"]["long_pct"] == 100 and doc["groups"]["losers"]["long_pct"] == 0 and doc["groups"]["unknown"] == 1
-    assert [row["real_leverage"] for row in doc["rows"]] == [None, 5, None] and doc["near"] == {"pct": 5, "long": 50_000, "short": 0}
+    assert [row["real_leverage"] for row in doc["rows"]] == [None, 5, None] and doc["near"] == {"pct": 5, "long": 50_000, "short": 0, "lean": 1}
+    assert (camps["lean"], camps["count"], round(camps["largest_pct"])) == (0, 3, 57)
     assert doc["read_pct"] == {"long": 7.5, "short": 10}
     flow = doc["flows"]
-    assert flow["spans"]["1"] == {"buy": 100, "sell": 40, "moves": 3, "slow_buy": 40, "slow_sell": 40}
+    assert flow["spans"]["1"] == {"buy": 100, "sell": 40, "moves": 3, "lean": 1, "net": 60, "slow_net": 0}
     assert flow["spans"]["4"]["buy"] == 105 and flow["spans"]["24"] is None and flow["bars"][-1][1:] == [100, 40, 3, 60, 0]
     (lit.state / "adresses" / "BTC_USDT.json").unlink()
     assert lit("traders")["flows"] is None

@@ -101,14 +101,26 @@ export type TraderEvent = "open" | "increase" | "reduce" | "flip" | "close";
 export interface TraderRow {
   address: string; read_ms: number; since_ms: number; equity: number | null; /** null : position fermée */ side: "long" | "short" | null;
   quantity: number; entry: number; usd: number; pnl: number | null; leverage: number; cross: boolean; margin: number | null;
-  liquidation: number | null; distance_pct: number | null; event: [TraderEvent, number] | null;
+  liquidation: number | null; distance_pct: number | null; /** heure de la lecture, dollars achetés (+) ou vendus (−) */ event: [TraderEvent, number, number | null] | null;
+  /** toutes les positions du compte divisées par sa valeur */ real_leverage: number | null;
+  /** résultat publié sur les contrats perpétuels ; montants absents : réponse illisible */ record: { at: number; week?: number | null; month?: number | null; all?: number | null } | null;
+  /** volume d'un mois divisé par les positions du moment */ turnover: number | null; fast: boolean | null;
 }
-export interface TraderBand { side: 1 | -1; from_pct: number; open: boolean; usd: number; count: number; near: number; far: number }
+export interface TraderBand { side: 1 | -1; from_pct: number; to_pct: number | null; usd: number; count: number; near: number; far: number | null }
+export interface TraderCamp { usd: number; count: number; largest_usd: number; entry: number | null; pnl: number; winning: number }
+/** 1 : 60 % ou plus d’un côté (longs, achats) ; −1 : de l’autre ; 0 : partagé. */
+export type Lean = 1 | 0 | -1 | null;
+export interface TraderCamps { long: TraderCamp; short: TraderCamp; long_pct: number | null; count: number; lean: Lean; long_count_pct: number | null; largest_pct: number | null }
+/** `slow_net` : sans les adresses qui renouvellent sans cesse leurs positions. */
+export interface TraderSpan { buy: number; sell: number; moves: number; lean: Lean; net: number; slow_net: number }
 export interface TradersDoc extends Head, Bars {
-  bars: Ohlc[]; price: number; max_leverage: number; maintenance_pct: number; read_ms: number; collected_since_ms: number | null; checked: number; stale: boolean;
+  bars: Ohlc[]; price: number; max_leverage: number; maintenance_pct: number; read_ms: number; collected_since_ms: number | null; stale: boolean; oldest_ms: number | null; read_accounts: number;
   smallest_usd: number; accounts: number; held: number; rows: TraderRow[]; bands: TraderBand[]; unliquidated: number;
   entries: { low: number; high: number; long: number[]; short: number[]; above: number; below: number; outside: number } | null;
-  /** prix moyen, montant, adresses */ zones: Record<"long" | "short", [number, number, number][]>; long_usd: number; short_usd: number; long_pct: number | null;
+  /** prix moyen, montant, adresses */ zones: Record<"long" | "short", [number, number, number][]>; camps: TraderCamps;
+  groups: Record<"winners" | "losers" | "fast" | "slow", TraderCamps> & { unknown: number }; fast_from: number;
+  /** montants liquidés à moins de `pct` % du prix */ near: { pct: number; long: number; short: number; lean: Lean }; open_interest_usd: number | null; read_pct: Record<"long" | "short", number | null>;
+  /** début, achats, ventes, mouvements, achats et ventes des adresses rapides */ flows: { since_ms: number; step_ms: number; spans: Record<"1" | "4" | "24", TraderSpan | null>; bars: [number, number, number, number, number, number][] } | null;
 }
 /** `since_ms` : entrée dans la lecture ; `seen_ms` : fin du dernier quart d'heure en tête du Radar, au rang `rank`. */
 export interface Followed { symbol: string; since_ms: number; seen_ms: number; rank: number }
