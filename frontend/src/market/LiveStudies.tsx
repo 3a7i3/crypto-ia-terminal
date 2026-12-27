@@ -52,7 +52,7 @@ export function studyInput({ interval, candles, flow, source, symbol, interrupte
     const a = valid ? row.buy : null,
       b = valid ? row.sell : null;
     // Lecture trouée : ce qui a été lu est montré comme tel, sans entrer dans les indicateurs calculés.
-    const read = !!row && !pending && gaps.length > 0 && row.count > 0 && row.buy != null && row.sell != null;
+    const read = !!row && !pending && gaps.length > 0 && !!row.count && row.buy != null && row.sell != null;
     const big =
       valid && row.big && row.big[0] >= t && row.big[0] < t + ms ? [row.big[1], row.big[2], row.big[3]] : null;
     bars.push({
