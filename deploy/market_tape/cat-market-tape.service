@@ -44,6 +44,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryMax=512M
 TasksMax=64
+# Mesure du 2026-12-27 : a 40 %, le service etait freine sur 64 % des periodes ; OKX complet demande environ 42 %, trois exchanges s'ajoutent.
 CPUQuota=80%
 Nice=10
 StandardOutput=journal

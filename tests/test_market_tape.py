@@ -823,6 +823,8 @@ def test_a_thin_book_is_shown_with_a_wider_step():
     sides = lambda gap: ([(1000.0 - gap * n, 5.0) for n in range(1, 40)], [(1000.0 + gap * n, 5.0) for n in range(1, 40)])  # noqa: E731
     steps = [orders.readable({"HTX": orders.summary(*sides(gap), 1.0, HOUR)}, 1000.0, 1.0, 7) for gap in (1, 3, 12)]
     assert steps == [1, 2, 10]
+    almost_empty = {"KUCOIN": orders.summary([(990.0, 5.0), (930.0, 5.0), (800.0, 5.0)], [(1012.0, 5.0), (1085.0, 5.0), (1200.0, 5.0)], 1.0, HOUR)}
+    assert orders.readable(almost_empty, 1000.0, 1.0, 7) == 20  # aucun pas ne suffit : celui qui en montre le plus
     assert orders.readable({}, 1000.0, 1.0, 7) == 1
 
 

@@ -195,7 +195,7 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
       {look.pane && <><tr className="fp-tabs"><td colSpan={bars.length + 1 + Number(look.profile > 0) + Number(look.book > 0)}><div style={{ width: look.width - look.trades }} role="group" aria-label="Petit graphique">
         {PANES.map(([name, label]) => <button type="button" className="fp-key" key={name} aria-pressed={pane === name} onClick={() => onPane(name)}>{label}</button>)}
         {look.cumulative && <span>{LEGEND[pane].map(([way, label]) => <small key={way}><i data-way={way} />{label}</small>)}</span>}</div></td></tr>
-        <tr className="fp-tall"><th scope="row">{pane === "positions" && short ? "dès 5 min" : pane === "liquidations" && !doc.liq_sources.length ? "non publié" : most > 0 && <><small>+{tight(most)}</small><small>{"\u2212"}{tight(most)}</small></>}</th>{look.profile > 0 && <td className="fp-prof" />}
+        <tr className="fp-tall"><th scope="row">{pane === "positions" && short ? <small>dès 5 min</small> : pane === "liquidations" && !doc.liq_sources.length ? <small>non publié</small> : most > 0 && <><small>+{tight(most)}</small><small>{"\u2212"}{tight(most)}</small></>}</th>{look.profile > 0 && <td className="fp-prof" />}
           {bars.map((bar, i) => <PaneCell key={bar.at} bars={bars} i={i} pane={pane} most={most || 1} widest={widest || 1} onPick={() => onPanel(bar)} />)}{look.book > 0 && <td className="fp-book" />}</tr></>}</tfoot>;
   }, [doc, orders, look, unit, pane, short, first]); // eslint-disable-line react-hooks/exhaustive-deps
 
