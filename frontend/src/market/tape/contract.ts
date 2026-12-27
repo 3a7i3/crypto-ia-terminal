@@ -53,7 +53,7 @@ export interface Landmark { level: number; why: string[]; distance_pct: number }
 export interface FootDoc extends Head, Bars {
   /** price_step en pas du carnet */ group: number; price_step: number; ratio: number; bars: FootBar[]; readings: Readings; /** rang, volume, achats */ profile: [number, number, number][]; area: Area | null;
   profile_delta: number | null; /** rangs très échangés, peu échangés */ nodes: { high: number[]; low: number[] };
-  day: { from_ms: number; gaps: Venue[] }; landmarks: { above: Landmark | null; below: Landmark | null }; oi_sources: Venue[];
+  day: { from_ms: number; gaps: Venue[] }; landmarks: { above: Landmark | null; below: Landmark | null }; oi_sources: Venue[]; /** exchanges choisis qui publient leurs liquidations */ liq_sources: Venue[];
   /** Volume de la dernière bougie contre la médiane des précédentes ; null si une lecture manque. */ activity: { relative_volume: number; bars: number } | null;
 }
 export interface ProfileColumn {

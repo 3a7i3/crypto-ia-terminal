@@ -37,6 +37,7 @@ FUTURE_HOUR_MS = 90 * MINUTE_MS
 REFERENCE_ORDER = ("OKX", "BITGET", "GATE", "MEXC", "KUCOIN", "HTX", "COINBASE", "KRAKEN", "HYPERLIQUID")
 LIQUIDATION_VENUES = tuple(name for name, reader in READERS.items() if reader.liquidations_published)
 ACTIVITY_BARS = 20
+RECENT = 300  # dernières exécutions, tous exchanges réunis
 SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
 ZONE_SHARE = 0.0015  # hauteur d'une zone de levier, en part du prix
@@ -269,7 +270,8 @@ def live(ask: Request) -> dict:
     """Dernières exécutions et état de chaque source. Relue toutes les quelques secondes."""
     doc = _json(ask.live / f"{ask.symbol}.json")
     asked = ask.choice("source", ("ALL", *VENUES), "ALL")
-    recent = [row for row in doc["recent"] if asked in ("ALL", row[1])]
+    # Au-delà des 300 dernières, le fichier garde la suite des exchanges lents : utile à eux seuls, trouée pour l'ensemble.
+    recent = doc["recent"][-RECENT:] if asked == "ALL" else [row for row in doc["recent"] if row[1] == asked]
     sources = [name for name in VENUES if name in ask.listed]
     first = reference(sources) if asked == "ALL" and sources else asked
     last = next((row for row in reversed(recent) if row[1] == first), None)
@@ -399,7 +401,7 @@ def footprint(ask: Request) -> dict:
     rows = [[y, sell + buy, buy] for y, (sell, buy) in sorted(total.items())]
     area, average = views.value_area([row[:2] for row in rows]), sum(row[1] for row in rows) / len(rows) if rows else 0
     published = _derivatives(ask)
-    _with_liquidations(bars, published, window.sources, window.step)
+    liquidated, _, _ = _with_liquidations(bars, published, window.sources, window.step)
     oi = _held_series(published, window.sources, [bar["at"] + window.step for bar in bars])
     for bar, before, after in zip(bars, [None, *oi["quantity"]], oi["quantity"]):
         # En quantité puis au prix de la bougie : un simple mouvement de prix ne crée pas de position.
@@ -420,7 +422,7 @@ def footprint(ask: Request) -> dict:
         "day": {"from_ms": midnight, "gaps": views.missing(window.spans, midnight, window.end)},
         "landmarks": _landmarks(marks, held[-1]["c"] if held else None, step,
                                 _wall_marks(ask, window.sources, step), _liquidation_marks(ask, step)),
-        "oi_sources": oi["sources"],
+        "oi_sources": oi["sources"], "liq_sources": liquidated,
     }  # fmt: skip
 
 
@@ -966,6 +968,7 @@ def _liquidation_marks(ask: Request, step: float) -> dict[int, str]:
 def orders(ask: Request) -> dict:
     """Carnet actuel par niveau de prix, une heure de relevés à la minute, et murs."""
     group, strength = int(ask.number("step", 1, 1, 100_000)), ask.number("strength", 5, 2, 50)
+    count = int(ask.number("levels", 0, 0, 40))  # prix montrés de chaque côté : le regroupement s'y adapte
     doc, found = _current_books(ask)
     if doc is None:
         raise TapeUnavailable("TAPE_ORDERS_MISSING")
@@ -977,6 +980,8 @@ def orders(ask: Request) -> dict:
     unit, held = doc["unit"], _orders(ask, "carnets") or {"minutes": [], "unit": doc["unit"]}
     minutes = held["minutes"] if held["unit"] == unit else []
     middle = views.middle([(row["bid"] + row["ask"]) / 2 for row in found.values()])
+    if count and middle is not None:
+        group = books.readable(found, middle, unit, count)
     bands = []
     for i, share in enumerate(books.BANDS_PCT):
         counted = [name for name, row in found.items() if row["bands"][i]]
@@ -1180,7 +1185,7 @@ VIEWS = {
     "derivatives": derivatives, "bookmap": bookmap, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "capital", "fee", "slip", "days",
-          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows")  # fmt: skip
+          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows", "levels")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 

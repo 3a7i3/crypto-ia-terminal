@@ -1,5 +1,5 @@
 /** EX-MKT-23 · sous le graphique, un instrument à la fois : DOM + Tape, profil de volume ou profil TPO. */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { VENUE_LABEL } from "./venues";
 import { useSteady, useTape } from "./client";
 import type { Execution, FootDoc, OrdersDoc, ProfileColumn, ProfileDoc } from "./contract";
@@ -9,11 +9,12 @@ const HOUR = 3_600_000, WIDE = 640;
 const VIEWS: [string, string][] = [["dom", "DOM + Tape"], ["volume", "Profil volume"], ["tpo", "Profil TPO"]];
 
 /* ── DOM + Tape ─────────────────────────────────────────────────────────── */
-const LEVELS = 7, STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+const LEVELS = 7, STEPS = [1, 2, 5, 10, 20, 50, 100];
 /** Baleine : au moins ce montant en une transaction. */
 export const WHALE = 50_000;
 const FLOORS: [string, string][] = [["0", "Tout"], ["10000", "10 k$ +"], ["50000", "50 k$ +"]];
 
+const stepOf = (doc: OrdersDoc) => Math.round(doc.price_step / doc.unit);
 const Ladder: React.FC<{ doc: OrdersDoc; onStep: (way: 1 | -1) => void; ends: [boolean, boolean] }> = ({ doc, onStep, ends }) => {
   const step = doc.price_step, rows = new Map(doc.rows.map(row => [row[0], row])), depth = new Map(doc.depth.map(row => [row[0], row]));
   if (doc.middle === null) return <p className="mk-state">Aucun carnet récent.</p>;
@@ -38,9 +39,12 @@ export function whales(recent: Execution[], hour: Execution[], floor: number): E
 }
 
 export const Dom: React.FC<{ scope: Scope }> = ({ scope }) => {
-  const [level, setLevel] = useSetting("dom.pas", 0);
-  const orders = useSteady(useTape("orders", { symbol: scope.symbol, source: scope.source, step: STEPS[level] ?? 1 }), `${scope.symbol}|${scope.source}`);
-  return <div className="in-dom mk-invert" role="region" aria-label="Carnet DOM"><Ready state={orders}>{found => <Ladder doc={found} ends={[level <= 0, level >= STEPS.length - 1]} onStep={way => setLevel(Math.max(0, Math.min(STEPS.length - 1, level + way)))} />}</Ready></div>;
+  const [chosen, setChosen] = useState<{ key: string; step: number } | null>(null), key = `${scope.symbol}|${scope.source}`, step = chosen?.key === key ? chosen.step : null;
+  // Premier affichage : le serveur choisit un pas où le carnet n'est pas vide, puis il ne bouge plus tout seul.
+  const orders = useSteady(useTape("orders", { symbol: scope.symbol, source: scope.source, ...(step ? { step } : { levels: LEVELS }) }), key);
+  const first = !step && orders.kind === "ready" && orders.doc.source === scope.source && orders.doc.symbol === scope.symbol && orders.doc.middle !== null ? stepOf(orders.doc) : null;
+  useEffect(() => { if (first) setChosen({ key, step: first }); }, [first, key]);
+  return <div className="in-dom mk-invert" role="region" aria-label="Carnet DOM"><Ready state={orders}>{found => <Ladder doc={found} ends={[stepOf(found) <= STEPS[0], stepOf(found) >= STEPS[STEPS.length - 1]]} onStep={way => setChosen({ key, step: STEPS[STEPS.indexOf(stepOf(found)) + way] ?? stepOf(found) })} />}</Ready></div>;
 };
 
 export const Tape: React.FC<{ scope: Scope }> = ({ scope }) => {

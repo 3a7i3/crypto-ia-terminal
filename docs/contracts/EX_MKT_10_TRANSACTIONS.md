@@ -26,7 +26,7 @@ Les adresses Hyperliquid restent limitées aux dix cryptos fixes.
 | `/var/lib/cat-market-tape/heures/<actif>/<heure>.json` | `market-tape-hour/1` : par exchange et par minute, prix, montants acheteurs et vendeurs par niveau de prix, cinq plus grosses exécutions | 8 jours |
 | `/var/lib/cat-market-tape/derives/<actif>.json` | `market-tape-derivatives/1` : relevés et liquidations | 8 jours |
 | `/var/lib/cat-market-tape/passe/<actif>.json` | `market-tape-past/1` : passé public d'OKX et de Gate (bougies, positions, sorties de force de Gate), relu une fois par heure | 8 jours par 5 min, 60 jours par heure |
-| `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions, état de chaque exchange | mémoire |
+| `/run/cat-market-tape/` | heure en cours, 300 dernières exécutions et au moins 60 par exchange, état de chaque exchange | mémoire |
 | `/run/cat-market-tape/carnet-<actif>.json`, `carnets-<actif>.json` | `market-tape-orders/1` : dernier carnet de chaque exchange ; un relevé par minute | mémoire, une heure |
 | `/var/lib/cat-market-tape/carnets/<actif>/<heure>.jsonl` | un relevé par minute de chaque carnet, compressé une fois l'heure close : voir [EX_MKT_17_CARNETS.md](EX_MKT_17_CARNETS.md) | 60 jours |
 | `/run/cat-market-tape/traders.json` | `market-tape-traders/1` : adresses et positions ; copie sur disque à l'arrêt du service | 400 adresses |
@@ -47,6 +47,9 @@ remplissent à partir de là.
 - **Gate** arrondit à zéro les quantités sous un contrat, sauf avec l'en-tête `X-Gate-Size-Decimal`, envoyé ici.
 - **OKX** publie ses liquidations au prix de faillite, pas au prix d'exécution.
 - **Max et min du delta** : pris à la fin de chaque minute, pas à chaque transaction.
+- **HTX** publie ses transactions de la plus ancienne à la plus récente, à l'inverse des cinq autres. Avant le
+  2026-12-27, les prix d'un même ordre étaient donc lus à l'envers dans leur milliseconde : ouverture et clôture d'une
+  minute pouvaient en dépendre ; montants, sens, plus haut et plus bas étaient justes.
 - **HTX** marque `cancel` un échange annulé : il ne compte ni comme achat ni comme vente. Avant le 2026-12-25 au soir, un
   seul de ces échanges faisait refuser toute la page.
 - **Carnet.** Chaque exchange n'en publie qu'une partie, plus ou moins loin du prix (BTC : 0,1 % chez Bitget et Gate, plus
@@ -90,7 +93,7 @@ ou 4h. Aucune route n'écrit.
 | `derivatives` | positions ouvertes, financement, liquidations publiées, delta et CVD par bougie, zones de levier et liquidations réelles (`levers`) |
 | `bookmap` | ordres en attente de tous les exchanges réunis, par bougie et par prix ; coût par bougie, sorties de force : [EX_MKT_24_DERIVES.md](EX_MKT_24_DERIVES.md) |
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |
-| `orders` | carnet par niveau de prix (`step` en pas), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) ; `depth` : cumul en s'éloignant du prix, sans les ordres d'un exchange décalé restés de l'autre côté, 1 si un exchange manque sur le chemin ; `spread` de l'exchange de référence ; `balance` : part des achats sur la plus large distance publiée par tous |
+| `orders` | carnet par niveau de prix (`step` en pas, ou `levels` : plus petit pas où chaque côté montre des ordres sur la majorité de ces prix), distances de 0,05 à 1 %, une heure de relevés, murs (`strength`) ; `depth` : cumul en s'éloignant du prix, sans les ordres d'un exchange décalé restés de l'autre côté, 1 si un exchange manque sur le chemin ; `spread` de l'exchange de référence ; `balance` : part des achats sur la plus large distance publiée par tous |
 | `traders` | positions des adresses, camps, groupes, achats et ventes, prix d'entrée, liquidations par distance ; les filtres `side`, `who`, `event`, `address`, `min_*`, `max_*` ne changent que `rows` |
 | `portfolio` | un portefeuille (`address`) : marge, santé, toutes ses positions, leurs sorties posées (`exits` : TP, SL), les bougies d'une heure de l'actif demandé (`coin`), ordres en attente (`waiting`) et positions du marché XYZ (`third`) avec leur heure de lecture, alertes, exécutions, PnL réalisé |
 | `signals` | la lecture courte pour un agent : les seuls constats de `traders`, ou de `portfolio` si `address` est donné, avec les alertes. Chaque constat a une clé, un état (`long`, `short`, `buy`, `sell`, `split`, `none`, `unknown`, `ok`, `watch`, `danger`), une couleur et une valeur. L'écran affiche les mêmes. `exposure` est pesé en dollars : signalé quand 1 % des montants lus est à 5 % ou moins de sa liquidation. Un constat décrit, il ne conseille ni achat ni vente |

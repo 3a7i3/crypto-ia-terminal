@@ -42,7 +42,7 @@ export function lookOf(width: number, tools: Tools, zoom: Zoom = AUTO, height: n
   const plot = Math.max(60, width - side - profile - book - trades), base = between(1, Math.floor(plot / (wide ? 80 : 60)), 12), most = Math.min(48, Math.floor(plot / 9));
   const columns = between(1, Math.round(base / zoom.x), most), cell = Math.floor(plot / columns);
   // Lignes et panneaux du bas : les moins utiles s'effacent quand la place manque.
-  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, pane: tools.pane }, panel = Math.round(line * 2.8), tabs = 36;
+  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, pane: tools.pane }, panel = Math.round(line * 2.8), tabs = 45; // bouton de 44 px et son filet
   const fixed = () => line * (1 + (on.totals ? 2 : 0) + (on.flow ? 2 : 0)) + (on.pane ? panel + tabs : 0);
   if (height !== null) for (const name of ["flow", "pane", "totals"] as const) if (height - fixed() < 6 * line) on[name] = false;
   const all = height ?? line * (1 + ROWS + (tools.totals ? 2 : 0) + (tools.flow ? 2 : 0)) + (tools.pane ? panel + tabs : 0), room = Math.max(6 * 12, all - fixed());
@@ -50,8 +50,11 @@ export function lookOf(width: number, tools: Tools, zoom: Zoom = AUTO, height: n
 }
 /** Hauteur d'une ligne : les prix des dernières bougies remplissent la place, multipliés par le zoom. */
 export const rowOf = (look: Look, zoom: Zoom, prices: number) => Math.floor(between(4, look.room * zoom.y / Math.max(1, prices), Math.min(look.room / 2, look.line * 2.4 * Math.max(1, zoom.y))));
-/** Quatre signes au plus dans une case ; la valeur exacte se lit en la touchant. */
-export const amountOf = (value: number, millions: boolean): string => millions ? value < 5e3 ? "0" : num(value / 1e6, value < 9.95e5 ? 2 : value < 9.95e7 ? 1 : 0).replace(/\s/g, "") : num(value / 1e3, 0).replace(/\s/g, "");
+/** Unité des cases : la plus petite qui garde quatre signes au plus ; la valeur exacte se lit en touchant la case. */
+export type Unit = 1 | 1e3 | 1e6;
+export const unitOf = (most: number): Unit => most < 9_999.5 ? 1 : most < 9.9995e6 ? 1e3 : 1e6;
+const UNIT: Record<Unit, [string, string]> = { 1: ["$", "dollars"], 1e3: ["k $", "milliers de dollars"], 1e6: ["M $", "millions de dollars"] };
+export const amountOf = (value: number, unit: Unit): string => (unit === 1e6 ? value < 5e3 ? "0" : num(value / 1e6, value < 9.95e5 ? 2 : value < 9.95e7 ? 1 : 0) : num(value / unit, 0)).replace(/\s/g, "");
 /** Prix montrés, du plus haut au plus bas : ceux des bougies visibles, complétés jusqu'à `count`. */
 export function rowsOf(bars: FootBar[], first: number, columns: number, step: number, count = ROWS): number[] {
   let ranks = bars.slice(first, first + columns).flatMap(bar => bar.levels.map(level => level[0]));
@@ -158,8 +161,8 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     return () => { window.clearTimeout(wheel); node.removeEventListener("touchstart", down); node.removeEventListener("touchmove", move); node.removeEventListener("touchend", up); node.removeEventListener("touchcancel", up); node.removeEventListener("wheel", turn); };
   }, [rows.length === 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const seen = bars.slice(first, first + columns).flatMap(bar => bar.levels), millions = Math.max(0, ...seen.flatMap(level => [level[1], level[2]])) >= 1e6;
-  const text = (value: number) => amountOf(value, millions), signs = Math.max(2, text(Math.max(0, ...seen.flatMap(level => [level[1], level[2]]))).length);
+  const seen = bars.slice(first, first + columns).flatMap(bar => bar.levels), sizes = seen.flatMap(level => [level[1], level[2]]), unit = unitOf(Math.max(0, ...sizes));
+  const text = (value: number) => amountOf(value, unit), signs = Math.max(2, ...sizes.map(value => text(value).length));
   const total = (value: number | null, sign = false) => value === null ? "—" : `${!/[1-9]/.test(text(Math.abs(value))) ? "" : value < 0 ? "\u2212" : sign ? "+" : ""}${text(Math.abs(value))}`;
   const way = (value: number | null) => value === null ? undefined : value >= 0 ? "up" : "down";
   // Bougies ou lignes serrées : une étiquette sur plusieurs, jamais l'une sur l'autre.
@@ -184,22 +187,22 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     // Résumé du profil et du carnet, sous leur colonne.
     const nodes: React.ReactNode[] = [<b data-way={way(doc.profile_delta)}>{total(doc.profile_delta, true)}</b>, `HVN ${doc.nodes.high.length}`, `LVN ${doc.nodes.low.length}`];
     const balance = orders?.balance, gap = orders?.spread, buying = balance ? Math.round(balance.buy_pct) : null, note = balance ? `Ordres jusqu’à ${num(balance.pct, 2)} % du prix` : undefined;
-    const share: React.ReactNode[] = [buying === null ? "—" : <b data-way="up" title={note}>{look.cumulative && "Achats "}{buying} %</b>, buying === null ? "—" : <b data-way="down" title={note}>{look.cumulative && "Ventes "}{100 - buying} %</b>], spread = gap ? <span title={`Écart ${VENUE_LABEL[gap.venue]}`}>{look.cumulative && "Écart "}{num(gap.bps, gap.bps < 9.95 ? 1 : 0)} pb</span> : "—";
+    const share: React.ReactNode[] = [buying === null ? "—" : <b data-way="up" title={note}>{look.cumulative && "Achats "}{buying} %</b>, buying === null ? "—" : <b data-way="down" title={note}>{look.cumulative && "Ventes "}{100 - buying} %</b>], spread = gap ? <span title={`Écart ${VENUE_LABEL[gap.venue]}`}>{look.cumulative && "Écart "}{num(gap.bps, gap.bps < 0.095 ? 2 : gap.bps < 9.95 ? 1 : 0)} pb</span> : "—";
     const books = amounts.length > 2 ? [...share, spread] : [share[0], spread];
     return <tfoot>{amounts.map(([name, show, tone], k) => <tr key={name}><th scope="row">{name}</th>{look.profile > 0 && <td className="fp-prof">{nodes[k]}</td>}{bars.map(bar => <td key={bar.at} data-way={tone && way(tone(bar))}>{show(bar)}</td>)}{look.book > 0 && <td className="fp-book">{books[k]}</td>}</tr>)}
       {look.pane && <><tr className="fp-tabs"><td colSpan={bars.length + 1 + Number(look.profile > 0) + Number(look.book > 0)}><div style={{ width: look.width - look.trades }} role="group" aria-label="Petit graphique">
         {PANES.map(([name, label]) => <button type="button" className="fp-key" key={name} aria-pressed={pane === name} onClick={() => onPane(name)}>{label}</button>)}
         {look.cumulative && <span>{LEGEND[pane].map(([way, label]) => <small key={way}><i data-way={way} />{label}</small>)}</span>}</div></td></tr>
-        <tr className="fp-tall"><th scope="row">{pane === "positions" && short ? "dès 5 min" : most > 0 && <><small>+{tight(most)}</small><small>{"\u2212"}{tight(most)}</small></>}</th>{look.profile > 0 && <td className="fp-prof" />}
+        <tr className="fp-tall"><th scope="row">{pane === "positions" && short ? "dès 5 min" : pane === "liquidations" && !doc.liq_sources.length ? "non publié" : most > 0 && <><small>+{tight(most)}</small><small>{"\u2212"}{tight(most)}</small></>}</th>{look.profile > 0 && <td className="fp-prof" />}
           {bars.map((bar, i) => <PaneCell key={bar.at} bars={bars} i={i} pane={pane} most={most || 1} widest={widest || 1} onPick={() => onPanel(bar)} />)}{look.book > 0 && <td className="fp-book" />}</tr></>}</tfoot>;
-  }, [doc, orders, look, millions, pane, short, first]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [doc, orders, look, unit, pane, short, first]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rows.length) return <p className="mk-state">Aucune transaction lue sur cette période.</p>;
-  return <div className="fp-box" ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label={`Footprint, en ${millions ? "millions" : "milliers"} de dollars : ventes à gauche, achats à droite`} data-fine={!numbers || undefined}
-    style={{ "--row": `${row}px`, "--line": `${line}px`, "--panel": `${look.panel}px`, "--tabs": `${look.tabs}px`, "--price": `${price}px`, "--size": `${between(8, line * 0.53 * Math.min(1.35, row / line), Math.min(22, (cell - 10) / 2 / signs / 0.62))}px`, height: look.height } as React.CSSProperties}>
+  return <div className="fp-box" ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label={`Footprint, en ${UNIT[unit][1]} : ventes à gauche, achats à droite`} data-fine={!numbers || undefined}
+    style={{ "--row": `${row}px`, "--line": `${line}px`, "--panel": `${look.panel}px`, "--tabs": `${look.tabs}px`, "--price": `${price}px`, "--size": `${between(8, line * 0.53 * Math.min(1.35, row / line), Math.min(22, (cell - 16) / 2 / signs / 0.62))}px`, height: look.height } as React.CSSProperties}>
     <table style={{ width: left + cell * bars.length + look.book }}>
       <colgroup><col style={{ width: price }} />{look.profile > 0 && <col style={{ width: look.profile }} />}{bars.map(bar => <col key={bar.at} style={{ width: cell }} />)}{look.book > 0 && <col style={{ width: look.book }} />}</colgroup>
-      <thead><tr><th scope="col">{millions ? "M $" : "k $"}</th>{look.profile > 0 && <th scope="col" className="fp-prof">Profil</th>}{bars.map((bar, i) => { const label = (bars.length - 1 - i) % every === 0; return <th scope="col" key={bar.at} data-label={label || undefined}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{label && stamp(bar.at, bar.at)}{bar.gaps.length > 0 && cell >= 60 && <em title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>; })}{look.book > 0 && <th scope="col" className="fp-book">{look.cumulative ? <div><span>Carnet</span><small>Cumul</small></div> : "Carnet"}</th>}</tr></thead>
+      <thead><tr><th scope="col">{UNIT[unit][0]}</th>{look.profile > 0 && <th scope="col" className="fp-prof">Profil</th>}{bars.map((bar, i) => { const label = (bars.length - 1 - i) % every === 0; return <th scope="col" key={bar.at} data-label={label || undefined}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{label && stamp(bar.at, bar.at)}{bar.gaps.length > 0 && cell >= 60 && <em title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>; })}{look.book > 0 && <th scope="col" className="fp-book">{look.cumulative ? <div><span>Carnet</span><small>Cumul</small></div> : "Carnet"}</th>}</tr></thead>
       {body}{foot}
     </table></div>;
 };
@@ -264,7 +267,7 @@ export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
           {bar && level && <p className="fp-sheet fp-exact" role="status" aria-label="Détail du prix"><b>{stamp(bar.at, bar.at)} · {px(level[0] * doc.price_step, doc.price_step)}</b><span data-way="down">Ventes {exact(level[1])}</span><span data-way="up">Achats {exact(level[2])}</span><button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
           {bar && open?.panel && <p className="fp-sheet fp-exact" role="status" aria-label="Détail du petit graphique"><b>{stamp(bar.at, bar.at)}</b>
             {pane === "positions" ? <><span className="fp-kind" data-kind={bar.oi_kind ?? undefined}>{bar.oi_kind ? KIND[bar.oi_kind] : "Positions"} {signed(bar.oi_delta)}</span><span data-way="up">Longs nets {signed(bar.net_longs)}</span><span data-way="down">Shorts nets {signed(bar.net_shorts)}</span></>
-              : pane === "cvd" ? <><span>Delta {signed(bar.delta)}</span><span>CVD {signed(bar.cvd)}</span></> : <><span data-way="up">Shorts liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.short_liq)}</span><span data-way="down">Longs liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.long_liq)}</span></>}<button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
+              : pane === "cvd" ? <><span>Delta {signed(bar.delta)}</span><span>CVD {signed(bar.cvd)}</span></> : !doc.liq_sources.length ? <span>Cet exchange ne publie pas ses liquidations</span> : <><span data-way="up">Shorts liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.short_liq)}</span><span data-way="down">Longs liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.long_liq)}</span><small>{names(doc.liq_sources)}</small></>}<button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
           {open && open.price === null && !open.panel && <div className="fp-sheet"><CandleTrades scope={scope} from={open.at} to={open.at + doc.step_ms} count={5} onClose={() => setPicked(null)} /></div>}
           {missing.length > 0 && <p className="fp-partial" role="note"><em>!</em> {names(missing)} incomplet : montants minimums</p>}</>;
       }}</Ready></div></section>
