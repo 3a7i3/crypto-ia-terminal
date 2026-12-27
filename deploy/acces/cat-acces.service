@@ -1,0 +1,36 @@
+# Accès distant de Claude à cette machine, par un compte sans droits d'administrateur.
+[Unit]
+Description=CAT Acces - Desktop Commander sous un compte sans droits
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=cat-acces
+Group=cat-acces
+SupplementaryGroups=systemd-journal
+StateDirectory=cat-acces
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/cat-acces
+Environment=HOME=/var/lib/cat-acces
+Environment=PATH=/opt/cat-acces/node/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/cat-acces/node/bin/node /opt/cat-acces/desktop-commander/node_modules/@wonderwhy-er/desktop-commander/dist/index.js remote
+Restart=always
+RestartSec=15
+UMask=0077
+# sudo, su et tout programme qui donnerait d'autres droits sont sans effet ici.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectSystem=strict
+ReadWritePaths=/tmp /var/tmp
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# Serveur interne de Google : il pourrait remettre des droits du projet a un programme.
+IPAddressDeny=169.254.0.0/16
+
+[Install]
+WantedBy=multi-user.target
