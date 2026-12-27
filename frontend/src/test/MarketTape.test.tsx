@@ -207,6 +207,15 @@ describe("Dérivés et exchanges", () => {
     fireEvent.wheel(box, { ctrlKey: true, deltaY: 60, clientX: 100 });
     expect(box.querySelectorAll("rect").length).toBeGreaterThan(wide);
   });
+  it("dézoome le prix quand le doigt descend, le zoome quand il remonte, sans bouger le temps", async () => {
+    await open("derives/LINK_USDT");
+    const before = read(), box = chart(), height = () => { const line = box.querySelector("svg svg path")!.getAttribute("d")!.match(/ ([\d.]+)V([\d.]+)/)!; return Math.abs(Number(line[2]) - Number(line[1])); };
+    const slide = (from: number, to: number) => { fireEvent.pointerDown(box, { pointerId: 1, button: 0, clientX: 150, clientY: from, pointerType: "touch" }); for (const send of [fireEvent.pointerMove, fireEvent.pointerUp]) send(box, { pointerId: 1, clientX: 155, clientY: to, pointerType: "touch" }); };
+    const start = height(); slide(60, 160); const small = height();
+    expect(small).toBeLessThan(start * 0.6); expect(read()).toBe(before);
+    slide(160, 20); expect(height()).toBeGreaterThan(small);
+    fireEvent.click(screen.getByRole("button", { name: "Dernières" })); expect(height()).toBeCloseTo(start, 3); expect(screen.getByRole("button", { name: "Dernières" })).toBeDisabled(); clean();
+  });
   it("croise le prix pointé et l'heure de la bougie", async () => {
     await open("derives/LINK_USDT");
     const box = chart(), touch = (clientY: number) => { for (const send of [fireEvent.pointerDown, fireEvent.pointerUp]) send(box, { pointerId: 1, button: 0, clientX: 280, clientY, pointerType: "touch" }); };

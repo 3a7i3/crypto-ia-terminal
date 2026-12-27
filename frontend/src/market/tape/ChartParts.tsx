@@ -28,4 +28,4 @@ export const Reticle: React.FC<{ bar: Ohlc; x: number; frame: Frame | null; leve
 export const ChartTools: React.FC<{ chart: Chart; length: number }> = ({ chart, length }) =>
   <div className="mk-chart-tools"><button type="button" className="mk-tool" aria-label="Voir plus de bougies" disabled={chart.seen.count >= Math.min(240, length)} onClick={() => chart.scale(1.5)}>−</button>
     <button type="button" className="mk-tool" aria-label="Agrandir les bougies" disabled={chart.seen.count <= 15} onClick={() => chart.scale(1 / 1.5)}>+</button>
-    <button type="button" className="mk-tool" disabled={chart.following} onClick={chart.latest}>Dernières</button></div>;
+    <button type="button" className="mk-tool" disabled={chart.following && chart.auto} onClick={chart.latest}>Dernières</button></div>;

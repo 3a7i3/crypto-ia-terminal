@@ -15,8 +15,8 @@ export const TraderChart: React.FC<{ doc: TradersDoc; past: TapeState<HistoryDoc
   for (const bar of doc.bars) if (bar.o !== null || !held.has(bar.at)) held.set(bar.at, bar);
   const oldest = Math.min(...held.keys()), all = Array.from({ length: (doc.end_ms - oldest) / step }, (_, i) => held.get(oldest + i * step) ?? blank(oldest + i * step)), first = oldest / step;
   const chart = useChartView(ref, { first, end: first + all.length }, doc.bars.length, true), { seen, cursor } = chart;
-  const bars = all.slice(seen.start - first, seen.end - first), frame = frameOf(bars, width, P), plot = frame?.plot ?? width - 54, slot = plot / bars.length, x = (n: number) => (n - seen.start + 0.5) * slot;
-  const { down, move, up } = chart.bind({ left: 0, right: plot, slot, lead: 0.5 });
+  const bars = all.slice(seen.start - first, seen.end - first), frame = frameOf(bars, width, P, 0.08, undefined, chart.fit), plot = frame?.plot ?? width - 54, slot = plot / bars.length, x = (n: number) => (n - seen.start + 0.5) * slot;
+  const { down, move, up } = chart.bind({ left: 0, right: plot, slot, lead: 0.5, top: 0, bottom: P });
   const flowTop = P + G, bottom = flowTop + F, height = bottom + 20, middle = flowTop + F / 2, from = bars[0].at, to = bars[bars.length - 1].at + step;
   // À 1 min, un relevé de mouvements couvre cinq bougies.
   const { flows } = doc, shown = flows?.bars.filter(([at]) => at + flows.step_ms > from && at < to) ?? [], most = Math.max(1, ...shown.map(row => Math.max(row[1], row[2])));
@@ -26,7 +26,7 @@ export const TraderChart: React.FC<{ doc: TradersDoc; past: TapeState<HistoryDoc
       <p><b>{day(read.at)} {time(read.at)} à {time(read.at + step)} UTC</b></p>
       <p><span>Prix <b>{px(read.c)}</b> {read.o !== null && read.c !== null && <Pct value={(read.c / read.o - 1) * 100} />}</span></p>
       <p>{!known ? <span>Mouvements des adresses : <b>pas encore relevés</b></span> : !row ? <span>Mouvements des adresses : <b>aucun</b></span> : <><span>Achats <b className="mk-change" data-dir="up">{usd(row[1])}{NBSP}$</b></span><span>Ventes <b className="mk-change" data-dir="down">{usd(row[2])}{NBSP}$</b></span></>}</p></div>
-    <div ref={ref} className="mk-chart mk-invert" role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Début et Fin pour la première et la dernière"
+    <div ref={ref} className="mk-chart mk-invert" role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Majuscule et flèches haut ou bas pour l’échelle des prix, Début et Fin pour la première et la dernière"
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={chart.leave} onKeyDown={chart.key}>
       <svg width={width} height={height} role="img" aria-label="Prix, achats et ventes des adresses lues">
         <Ticks bars={bars} slot={slot} plot={plot} bottom={bottom} height={height} />

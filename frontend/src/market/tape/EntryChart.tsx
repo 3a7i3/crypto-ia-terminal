@@ -17,8 +17,8 @@ export const EntryChart: React.FC<{ past: TapeState<HistoryDoc>; row: PortfolioP
   // L’entrée moyenne reste visible tant qu’elle n’écrase pas les bougies.
   let high = Math.max(...drawn.map(bar => bar.h!)), low = Math.min(...drawn.map(bar => bar.l!)); const reach = 1.5 * (high - low || high * 0.001);
   if (row && row.entry < high + reach && row.entry > low - reach) { high = Math.max(high, row.entry); low = Math.min(low, row.entry); }
-  const room = (high - low || high * 0.001) * 0.08, frame = drawn.length ? frameOf(bars, width - H, P, 0, { high: high + room, low: low - room }) : null, plot = frame?.plot ?? width - H - 54, slot = plot / bars.length;
-  const { down, move, up } = chart.bind({ left: 0, right: plot, slot, lead: 0.5 }), from = bars[0].at, tone = row?.side === "short" ? "var(--mk-down)" : "var(--mk-up)", height = P + 20;
+  const room = (high - low || high * 0.001) * 0.08, frame = drawn.length ? frameOf(bars, width - H, P, 0, { high: high + room, low: low - room }, chart.fit) : null, plot = frame?.plot ?? width - H - 54, slot = plot / bars.length;
+  const { down, move, up } = chart.bind({ left: 0, right: plot, slot, lead: 0.5, top: 0, bottom: P }), from = bars[0].at, tone = row?.side === "short" ? "var(--mk-down)" : "var(--mk-up)", height = P + 20;
   const bands = Array<number>(BANDS).fill(0), size = P / BANDS; let above = 0, below = 0;
   if (frame) for (const [, price, dollars] of opened) { const at = Math.floor((price - frame.low) / (frame.high - frame.low) * BANDS); if (at >= BANDS) above += dollars; else if (at < 0) below += dollars; else bands[at] += dollars; }
   // Un triangle par bougie et par sens, au prix moyen pesé par la quantité.
@@ -26,7 +26,7 @@ export const EntryChart: React.FC<{ past: TapeState<HistoryDoc>; row: PortfolioP
   for (const [at, traded, way, amount, price] of fills) if (traded === coin && at >= from && at < from + bars.length * step) { const buy = way === "Open Long" || way === "Close Short" || way === "Short > Long", bar = Math.floor((at - from) / step), key = `${bar}${buy}`, held = marks.get(key) ?? { at: bar, buy, size: 0, paid: 0 }; marks.set(key, { ...held, size: held.size + amount, paid: held.paid + amount * price }); }
   const most = Math.max(1, ...bands);
   const level = (price: number, name: string, color: string) => { const y = frame!.y(price); return y >= 0 && y <= P && <g><path d={`M0 ${y}H${plot}`} stroke={color} strokeWidth="1.5" strokeDasharray="6 4" /><text x="4" y={y < 16 ? y + 14 : y - 5} className="mk-tick" style={{ fill: color, fontWeight: 700 }}>{name} {px(price)}</text></g>; };
-  return <><div ref={ref} className="mk-chart mk-invert" role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Début et Fin pour la première et la dernière"
+  return <><div ref={ref} className="mk-chart mk-invert" role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Majuscule et flèches haut ou bas pour l’échelle des prix, Début et Fin pour la première et la dernière"
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={chart.leave} onKeyDown={chart.key}>
       <svg width={width} height={height} role="img" aria-label={`Bougies ${coin} et prix d’ouverture de la position`}>
         <Ticks bars={bars} slot={slot} plot={plot} bottom={P} height={height} />

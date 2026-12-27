@@ -36,10 +36,10 @@ export const DerivChart: React.FC<{ doc: DerivDoc; past: TapeState<HistoryDoc>; 
   const { ref, width } = useWidth(), P = width < 700 ? 220 : 290, F = 84, L = 76, T = total ? 76 : 0, G = 22, FOOT = 20;
   const history = past.kind === "ready" ? past.doc : null, all = joined(doc, history), step = doc.step_ms, first = all[0].at / step;
   const chart = useChartView(ref, { first, end: first + all.length }, doc.bars.length, true), { seen, cursor, following } = chart;
-  const bars = all.slice(seen.start - first, seen.end - first), frame = frameOf(bars, width, P);
+  const bars = all.slice(seen.start - first, seen.end - first), frame = frameOf(bars, width, P, 0.08, undefined, chart.fit);
   const flowTop = P + G, liqTop = flowTop + F + G, totalTop = liqTop + L + G, bottom = liqTop + L + (T ? G + T : 0), height = bottom + FOOT;
   const plot = frame?.plot ?? width - 54, slot = plot / bars.length, x = (n: number) => (n - seen.start + 0.5) * slot;
-  const { down, move, up } = chart.bind({ left: 0, right: plot, slot, lead: 0.5 });
+  const { down, move, up } = chart.bind({ left: 0, right: plot, slot, lead: 0.5, top: 0, bottom: P });
   const most = Math.max(1, ...bars.map(bar => Math.abs(bar.oi_flow ?? 0))), pushed = Math.max(1, ...bars.flatMap(bar => [bar.long_liq ?? 0, bar.short_liq ?? 0]));
   const known = bars.map(bar => bar.oi_usdt).filter((value): value is number => value !== null), low = Math.min(...known), high = Math.max(...known);
   const stick = (i: number, base: number, size: number, above: boolean, fill: string) => <rect x={(i + 0.15) * slot} width={slot * 0.7} y={above ? base - size : base} height={size} fill={fill} />;
@@ -51,7 +51,7 @@ export const DerivChart: React.FC<{ doc: DerivDoc; past: TapeState<HistoryDoc>; 
   const narrow = all.reduce((found, bar, i) => bar.wide ? found : i, -1), since = narrow >= 0 && narrow + 1 < all.length ? all[narrow + 1].at : null, edge = since === null ? null : since / step;
   const oldest = all.find(bar => bar.o !== null), venues = names(history?.past_sources ?? []).replace(", ", " et ");
   return <><Readout bar={all[(cursor ?? seen.end - 1) - first]} step={step} venues={venues} />
-    <div ref={ref} className="mk-chart mk-invert" role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Début et Fin pour la première et la dernière"
+    <div ref={ref} className="mk-chart mk-invert" role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Majuscule et flèches haut ou bas pour l’échelle des prix, Début et Fin pour la première et la dernière"
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={chart.leave} onKeyDown={chart.key}>
       <svg width={width} height={height} role="img" aria-label="Prix, paris ouverts et fermés, sorties de force">
         <Ticks bars={bars} slot={slot} plot={plot} bottom={bottom} height={height} />
@@ -68,6 +68,6 @@ export const DerivChart: React.FC<{ doc: DerivDoc; past: TapeState<HistoryDoc>; 
         {cursor !== null && <Reticle bar={all[cursor - first]} x={x(cursor)} frame={frame} level={chart.level} width={width} plot={plot} price={P} bottom={bottom} />}
       </svg></div>
     <ChartTools chart={chart} length={all.length} />
-    <p className="mk-note">Glisse pour remonter le temps, écarte deux doigts pour zoomer, touche une bougie pour la lire. {past.kind === "loading" ? "Lecture de l’historique…" : !oldest || !history?.bars.length ? "L’historique de cette crypto n’est pas encore lu." : <>Historique depuis le <b>{stamp(oldest.at, oldest.at + 2 * DAY)} UTC</b>{doc.interval === "1m" ? ". Pour remonter plus loin, choisis 5 min ou plus." : "."}{since !== null && venues && <> Avant le {stamp(since, since + 2 * DAY)}, au trait pointillé : {venues} seulement{history.past_sources.includes("GATE") ? ", et les sorties de force de Gate." : "."}</>}</>}</p>
+    <p className="mk-note">Glisse de côté pour remonter le temps, de haut en bas pour dézoomer le prix, écarte deux doigts pour zoomer, touche une bougie pour la lire. {past.kind === "loading" ? "Lecture de l’historique…" : !oldest || !history?.bars.length ? "L’historique de cette crypto n’est pas encore lu." : <>Historique depuis le <b>{stamp(oldest.at, oldest.at + 2 * DAY)} UTC</b>{doc.interval === "1m" ? ". Pour remonter plus loin, choisis 5 min ou plus." : "."}{since !== null && venues && <> Avant le {stamp(since, since + 2 * DAY)}, au trait pointillé : {venues} seulement{history.past_sources.includes("GATE") ? ", et les sorties de force de Gate." : "."}</>}</>}</p>
     <Gaps venues={[...new Set(bars.flatMap(item => item.gaps))].filter(venue => venue === doc.reference)} what="Prix" /></>;
 };
