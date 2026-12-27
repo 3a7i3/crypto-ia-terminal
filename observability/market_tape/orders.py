@@ -149,3 +149,39 @@ def walls(books: dict[str, dict], minutes: list, strength: float, unit: float) -
                     "distance_pct": (price / middle - 1) * 100,
                 })  # fmt: skip
     return sorted(out, key=lambda row: -row["usdt"])
+
+
+def average(lines: list[dict], sources) -> dict | None:
+    """Carnet moyen de plusieurs minutes, tous exchanges réunis, au pas du carnet : une colonne de la carte.
+
+    Chaque exchange compte pour la moyenne des minutes où il publiait ce prix. ``count`` : exchanges qui le publiaient."""
+    held: dict[str, dict[int, list]] = {}
+    for line in lines:
+        for name, book in line["venues"].items():
+            if name not in sources:
+                continue
+            rows, first = held.setdefault(name, {}), book["first"]
+            for i, (buy, sell) in enumerate(zip(book["buy"], book["sell"])):
+                row = rows.setdefault(first + i, [0, 0, 0])
+                row[0], row[1], row[2] = row[0] + buy, row[1] + sell, row[2] + 1
+    ranks = [rank for rows in held.values() for rank in rows]
+    if not ranks:
+        return None
+    low, size = min(ranks), max(ranks) - min(ranks) + 1
+    out = {"first": low, "buy": [0.0] * size, "sell": [0.0] * size, "count": [0] * size, "venues": sorted(held)}
+    for rows in held.values():
+        for rank, (buy, sell, seen) in rows.items():
+            at = rank - low
+            out["buy"][at] += buy / seen
+            out["sell"][at] += sell / seen
+            out["count"][at] += 1
+    return out
+
+
+def column(book: dict, group: int) -> list:
+    """``[premier rang, achats, ventes, exchanges]`` au pas de l'écran ; une tranche entamée n'est pas rendue."""
+    first = -(-book["first"] // group)
+    size = max(0, (book["first"] + len(book["buy"])) // group - first)
+    cuts = [slice(k, k + group) for k in range(first * group - book["first"], (first + size) * group - book["first"], group)]
+    return [first, [round(sum(book["buy"][cut])) for cut in cuts], [round(sum(book["sell"][cut])) for cut in cuts],
+            [min(book["count"][cut]) for cut in cuts]]  # fmt: skip

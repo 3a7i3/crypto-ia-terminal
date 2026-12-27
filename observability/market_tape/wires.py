@@ -114,7 +114,7 @@ class Socket:
             if found is None:
                 try:
                     piece = self._link.recv(65_536)
-                except (socket.timeout, ssl.SSLWantReadError):
+                except (TimeoutError, ssl.SSLWantReadError):
                     return None
                 if not piece:
                     raise Closed("connexion fermée")

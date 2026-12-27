@@ -11,7 +11,15 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from observability.market_tape import cells, collect, orders, past, sources, traders, views
+from observability.market_tape import (
+    cells,
+    collect,
+    orders,
+    past,
+    sources,
+    traders,
+    views,
+)
 from observability.operator_api import app as api_app
 from observability.operator_api import market_tape_reader as reader
 from observability.scanner_radar.compute import SourceInvalid
@@ -324,13 +332,15 @@ def test_a_gap_hides_the_rate_not_the_amounts():
     assert holed[0]["gaps"] == [] and holed[0]["rate"] is None and holed[3]["gaps"] == ["OKX"] and holed[3]["buy"] == 60
 
 
-def test_liquidation_map_erases_touched_levels():
-    bar = {"o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "buy": 100.0, "sell": 50.0}
-    chart = views.liquidation_map([bar], 0, 80, 120, 40, 10)
-    assert chart["longs"][math.floor(100 * (1 - 0.096) - 80)] == pytest.approx(30)
-    assert chart["shorts"][math.floor(100 * (1 + 0.096) - 80)] == pytest.approx(15)
-    chart = views.liquidation_map([bar, {**bar, "l": 90.0, "buy": 0.0, "sell": 0.0}], 0, 80, 120, 40, 10)
-    assert sum(chart["longs"]) == 0 and sum(chart["shorts"]) == pytest.approx(15)
+def test_lever_zones_disappear_once_touched():
+    bar = {"at": 0, "o": 100.0, "h": 100.0, "l": 100.0, "c": 100.0, "buy": 100.0, "sell": 50.0}
+    zones = views.lever_zones([bar], 0.5)
+    assert {(side, lever) for side, lever, *_ in zones} == {(side, lever) for side in ("long", "short") for lever in views.LEVERAGE}
+    ten = next(row for row in zones if row[:2] == ["long", 10])
+    assert ten[2] <= 100 * (1 - 0.1 + views.MAINTENANCE) < ten[3] and ten[4] == 0
+    assert max(row[5] for row in zones) == 1  # une force relative, jamais un montant
+    later = views.lever_zones([bar, {**bar, "l": 95.0, "buy": 0.0, "sell": 0.0}], 0.5)
+    assert {lever for side, lever, *_ in later if side == "long"} == {10} and len(later) == 5
 
 
 # ── API ──────────────────────────────────────────────────────────────────────
@@ -489,8 +499,8 @@ def test_derivatives(served):
     okx, htx = doc["venues"]
     assert okx["per_day_pct"] == pytest.approx(0.03) and htx["per_day_pct"] is None  # période non publiée : aucun coût par jour
     assert doc["funding"]["per_day_pct"] == pytest.approx(0.03)
-    assert len(doc["map"]["columns"]) == len(doc["bars"]) and len(doc["map"]["longs"]) == reader.MAP_ROWS
-    served("derivatives", 400, leverage="33")
+    assert doc["levers"]["zones"] and doc["levers"]["real"] == [] and doc["levers"]["real_read_ms"] is None  # adresses pas lues
+    assert doc["bars"][0]["delta"] is not None and doc["bars"][-1]["cvd"] is not None
     flows = [bar["oi_flow"] for bar in doc["bars"] if bar["oi_flow"] is not None]
     assert flows and sum(flows) == pytest.approx(doc["oi"]["window_pct"] / 100 * 6e6, rel=0.05)  # la somme des bougies fait la période
     assert doc["reading"]["oi"] in (0, 1) and doc["usual_pct"]["oi"] > 0
@@ -633,7 +643,7 @@ def test_executions_and_live(served):
     assert doc["price"] == {"value": 5001.0, "venue": "OKX", "at_ms": CLOCK - 900}
     assert [row[1] for row in doc["recent"]] == ["HTX", "OKX"]
     assert served("live", source="HTX")["price"]["venue"] == "HTX"
-    assert [row["listed"] for row in doc["venues"]] == [False, True, False, False, False, True]
+    assert [row["listed"] for row in doc["venues"]] == [False, True, False, False, False, True, False, False, False]
 
 
 def test_refusals(served, monkeypatch):
@@ -814,7 +824,7 @@ def test_moves_are_kept_with_their_amount():
         book.read(ONE, HOUR + minute * MIN)
     price = 100_000 / 3
     assert [row[3:7] for row in book.moves] == [["BTC", "increase", 2, 3], ["BTC", "flip", 3, -1]]
-    assert [row[7] for row in book.moves] == [round(price), round(-4 * 100_000)]
+    assert [row[7] for row in book.moves] == [round(price), (-4 * 100_000)]
     answers["clearinghouseState"] = account(2)
     book.read(ONE, HOUR + 9 * MIN + traders.LONGEST_GAP_MS + 1)  # après un arrêt : noté, mais sans heure sûre
     assert len(book.take_moves()) == 3 and book.take_moves() == []
@@ -1077,7 +1087,7 @@ def test_exits_are_take_profit_and_stop_only():
 def test_charts_cover_every_held_coin_in_turn(served):
     bar = {"t": 0, "o": "1", "h": "3", "l": "0.5", "c": "2"}
     book = follow({"candleSnapshot": [bar]})
-    coin = lambda usd: {"quantity": 1.0, "usd": usd}  # noqa: E731
+    coin = lambda usd: {"quantity": 1.0, "usd": usd}
     book.accounts[ONE] = {"positions": {"BTC": coin(5.0), "ETH": {"quantity": 0.0, "usd": 9.0}}, "side": {"third": {"xyz:GOLD": coin(8.0)}}}
     for at in (CLOCK, CLOCK + 1, CLOCK + 2):  # le troisième tour attend un quart d'heure
         book.read_chart(at)

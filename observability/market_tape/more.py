@@ -21,7 +21,18 @@ from observability.scanner_radar.venues import VENUES as RADAR
 from observability.scanner_radar.venues import Listing, Venue, number
 
 from .sources import READERS as BASE_READERS
-from .sources import Liquidation, Reader, Snapshot, _held, _int, _pct, _price, _rows, _side, _trade
+from .sources import (
+    Liquidation,
+    Reader,
+    Snapshot,
+    _held,
+    _int,
+    _pct,
+    _price,
+    _rows,
+    _side,
+    _trade,
+)
 
 AGREE = 0.03  # écart de prix au-delà duquel ce n'est pas la même crypto
 HOUR_MS = 3_600_000

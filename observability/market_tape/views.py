@@ -15,10 +15,10 @@ from __future__ import annotations
 import math
 from statistics import median
 
-from .cells import HOUR_MS, MINUTE_MS
+from .cells import HOUR_MS, MINUTE_MS, nice_tick
 
 DAY_MS = 24 * HOUR_MS
-VENUES = ("MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX")
+VENUES = ("MEXC", "OKX", "BITGET", "GATE", "KUCOIN", "HTX", "HYPERLIQUID", "COINBASE", "KRAKEN")
 INTERVALS = {"1m": (1, 60), "5m": (5, 48), "15m": (15, 32), "1h": (60, 24), "4h": (240, 18)}  # minutes, bougies
 RATIOS = (1.5, 2.0, 3.0, 4.0)
 LEVERAGE = {10: 0.3, 25: 0.35, 50: 0.2, 100: 0.15}
@@ -287,34 +287,42 @@ def strong_zones(found: list[Minute], tick: float, count: int = 2) -> dict:
     return {"step": tick * group, "rows": out}
 
 
-def liquidation_map(series: list[dict], skip: int, low: float, high: float, count: int, leverage: int | None) -> dict:
-    """Carte estimée : chaque bougie est supposée ouvrir des positions à son prix moyen, à parts fixes de levier.
+def nice_step(size: float) -> float:
+    """Pas rond (1, 2 ou 5 × 10^k) juste sous une hauteur."""
+    return nice_tick(size / 2e-4)
 
-    Un niveau s'efface quand le prix le touche. Ce sont des hypothèses, pas des positions observées.
+
+def lever_zones(series: list[dict], step: float, kept: int = 2) -> list[list]:
+    """Prix où des positions seraient sorties de force : ``[côté, levier, bas, haut, depuis, force]``.
+
+    Estimation, pas une mesure : chaque bougie est supposée ouvrir des positions à son prix moyen, à parts fixes de
+    levier. Un niveau disparaît quand le prix le touche. ``force`` compare une zone à la plus forte (1) ; aucun montant
+    n'est rendu, car le volume échangé n'est pas le montant des positions.
     """
-    height = (high - low) / count
-    longs, shorts, columns = [0.0] * count, [0.0] * count, []
-    for i, bar in enumerate(series):
-        if bar["o"] is not None:
-            for q in range(count):
-                floor = low + q * height
-                if bar["l"] <= floor + height:
-                    longs[q] = 0.0
-                if bar["h"] >= floor:
-                    shorts[q] = 0.0
-            price = (bar["h"] + bar["l"] + bar["c"]) / 3
-            for lever, share in LEVERAGE.items():
-                if leverage and lever != leverage:
-                    continue
-                away = 1 / lever - MAINTENANCE
-                down, up = math.floor((price * (1 - away) - low) / height), math.floor((price * (1 + away) - low) / height)
-                if 0 <= down < count and low + (down + 1) * height < bar["l"]:
-                    longs[down] += bar["buy"] * share
-                if 0 <= up < count and low + up * height > bar["h"]:
-                    shorts[up] += bar["sell"] * share
-        if i >= skip:
-            columns.append([a + b for a, b in zip(longs, shorts)])
-    return {"low": low, "high": high, "columns": columns, "longs": longs, "shorts": shorts}
+    held: dict[tuple[str, int], dict[int, list]] = {(side, lever): {} for side in ("long", "short") for lever in LEVERAGE}
+    for bar in series:
+        if bar["o"] is None:
+            continue
+        price = (bar["h"] + bar["l"] + bar["c"]) / 3
+        for (side, lever), levels in held.items():
+            long = side == "long"
+            for y in [y for y in levels if (bar["l"] <= (y + 1) * step if long else bar["h"] >= y * step)]:
+                del levels[y]
+            away = 1 / lever - MAINTENANCE
+            y = math.floor(price * (1 - away if long else 1 + away) / step)
+            if bar["l"] <= (y + 1) * step if long else bar["h"] >= y * step:
+                continue  # déjà atteint pendant la bougie
+            row = levels.setdefault(y, [0.0, bar["at"]])
+            row[0] += (bar["buy"] if long else bar["sell"]) * LEVERAGE[lever]
+    out = []
+    for (side, lever), levels in held.items():
+        chosen: list[int] = []
+        for y in sorted(levels, key=lambda y: -levels[y][0]):
+            if levels[y][0] > 0 and len(chosen) < kept and all(abs(y - other) > 1 for other in chosen):
+                chosen.append(y)
+        out += [[side, lever, y * step, (y + 1) * step, levels[y][1], levels[y][0]] for y in chosen]
+    most = max((row[5] for row in out), default=0.0)
+    return [[*row[:5], round(row[5] / most, 3)] for row in out]
 
 
 def per_day(rate_pct, hours) -> float | None:
