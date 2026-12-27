@@ -59,7 +59,7 @@ export function useChartView(ref: React.RefObject<HTMLDivElement>, extent: Exten
     const up = (event: React.PointerEvent) => {
       if (!pointers.current.delete(event.pointerId)) return;
       const tap = event.type === "pointerup" && gesture.current?.moved === false;
-      if (tap && event.pointerType !== "mouse") { const at = slotAt(event.clientX); 
+      if (tap && event.pointerType !== "mouse") { const at = slotAt(event.clientX);
         const near = !aim || Math.abs(event.clientY - (ref.current?.getBoundingClientRect().top ?? 0) - (level ?? 0)) <= 2 * TAP_PX;
         point(event, at === picked && near ? null : at);
       }
