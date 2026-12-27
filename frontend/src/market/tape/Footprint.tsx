@@ -16,7 +16,7 @@ const TOOLS = [["imbalance", "Déséquilibres ×3"], ["candle", "Bougies"], ["pr
 type Tool = (typeof TOOLS)[number][0];
 export type Tools = Record<Tool, boolean>;
 const RATIO = 3, WIDE = 700, LARGE = 900, BAR = 48;
-export const ROWS = 12;
+export const ROWS = 24;
 /** Au départ, un écran étroit garde la place pour les bougies. */
 export const startOf = (width: number): Tools => ({ imbalance: true, candle: true, profile: true, totals: true, flow: width >= WIDE - 40, pane: true, book: true, trades: width >= WIDE - 40, vwap: false, absorption: false });
 const exact = (value: number) => `${nativeDecimal(value.toFixed(0))} $`;
@@ -30,26 +30,26 @@ export type Pane = (typeof PANES)[number][0];
 export interface Zoom { x: number; y: number }
 export const AUTO: Zoom = { x: 1, y: 1 };
 export interface Look {
-  columns: number; cell: number; base: number; plot: number; price: number; profile: number; book: number; cumulative: boolean; trades: number; line: number;
+  columns: number; cell: number; base: number; plot: number; price: number; profile: number; book: number; cumulative: boolean; trades: number; line: number; /** hauteur visée d’un prix */ pitch: number;
   /** hauteur des prix, du bas (lignes et panneaux) et de l'ensemble */ room: number; panel: number; tabs: number; height: number; rows: number; width: number; wide: boolean;
   totals: boolean; flow: boolean; pane: boolean;
 }
 const between = (low: number, value: number, high: number) => Math.max(low, Math.min(high, value));
-export const holdZoom = (zoom: Zoom, look: Look): Zoom => ({ x: between(look.base / Math.min(48, look.plot / 9), zoom.x, look.base), y: between(0.4, zoom.y, 8) });
+export const holdZoom = (zoom: Zoom, look: Look): Zoom => ({ x: between(look.base / Math.min(48, look.plot / 9), zoom.x, look.base), y: between(0.25, zoom.y, 8) });
 export function lookOf(width: number, tools: Tools, zoom: Zoom = AUTO, height: number | null = null): Look {
-  const wide = width >= WIDE - 40 && (height === null || height > 500), large = wide && width >= LARGE, line = large ? 40 : wide ? 37 : 26, side = wide ? 100 : 70;
-  const profile = tools.profile && wide ? large ? 110 : 72 : 0, book = tools.book ? large ? 184 : wide ? 90 : 60 : 0, trades = tools.trades ? large ? 210 : wide ? 88 : 72 : 0;
-  const plot = Math.max(60, width - side - profile - book - trades), base = between(1, Math.floor(plot / (wide ? 88 : 64)), 12), most = Math.min(48, Math.floor(plot / 9));
+  const wide = width >= WIDE - 40 && (height === null || height > 500), large = wide && width >= LARGE, line = wide ? 23 : 20, pitch = wide ? 20 : 17, side = wide ? 74 : 62;
+  const profile = tools.profile && wide ? large ? 90 : 60 : 0, book = tools.book ? large ? 116 : wide ? 56 : 46 : 0, trades = tools.trades ? large ? 190 : wide ? 68 : 62 : 0;
+  const plot = Math.max(60, width - side - profile - book - trades), base = between(1, Math.floor(plot / (wide ? 58 : 52)), 16), most = Math.min(48, Math.floor(plot / 9));
   const columns = between(1, Math.round(base / zoom.x), most), cell = Math.floor(plot / columns);
   // Lignes et panneaux du bas : les moins utiles s'effacent quand la place manque.
-  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, pane: tools.pane }, panel = Math.round(line * 3.6), tabs = 45; // bouton de 44 px et son filet
+  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, pane: tools.pane }, panel = wide ? 96 : 76, tabs = 45; // bouton de 44 px et son filet
   const fixed = () => line * (1 + (on.totals ? 2 : 0) + (on.flow ? 2 : 0)) + (on.pane ? panel + tabs : 0);
-  if (height !== null) for (const name of ["flow", "pane", "totals"] as const) if (height - fixed() < 6 * line) on[name] = false;
-  const all = height ?? line * (1 + ROWS + (tools.totals ? 2 : 0) + (tools.flow ? 2 : 0)) + (tools.pane ? panel + tabs : 0), room = Math.max(6 * 12, all - fixed());
-  return { columns, cell, base, plot, price: side + plot - cell * columns, profile, book, cumulative: large, trades, line, room, panel, tabs, height: all, rows: between(6, Math.round(Math.floor(room / line) * zoom.y), 120), width, wide, ...on };
+  if (height !== null) for (const name of ["flow", "pane", "totals"] as const) if (height - fixed() < 6 * pitch) on[name] = false;
+  const all = height ?? ROWS * pitch + line * (1 + (tools.totals ? 2 : 0) + (tools.flow ? 2 : 0)) + (tools.pane ? panel + tabs : 0), room = Math.max(6 * 12, all - fixed());
+  return { columns, cell, base, plot, price: side + plot - cell * columns, profile, book, cumulative: large, trades, line, pitch, room, panel, tabs, height: all, rows: between(6, Math.round(Math.floor(room / pitch) * zoom.y), 120), width, wide, ...on };
 }
 /** Hauteur d'une ligne : les prix des dernières bougies remplissent la place, multipliés par le zoom. */
-export const rowOf = (look: Look, zoom: Zoom, prices: number) => Math.floor(between(4, look.room * zoom.y / Math.max(1, prices), Math.min(look.room / 2, look.line * 2.4 * Math.max(1, zoom.y))));
+export const rowOf = (look: Look, zoom: Zoom, prices: number) => Math.floor(between(4, look.room * zoom.y / Math.max(1, prices), Math.min(look.room / 2, look.pitch * 1.25 * Math.max(1, zoom.y))));
 /** Unité des cases : la plus petite qui garde quatre signes au plus ; la valeur exacte se lit en touchant la case. */
 export type Unit = 1 | 1e3 | 1e6;
 export const unitOf = (most: number): Unit => most < 9_999.5 ? 1 : most < 9.9995e6 ? 1e3 : 1e6;
@@ -66,11 +66,11 @@ export function rowsOf(bars: FootBar[], first: number, columns: number, step: nu
 
 const Cell: React.FC<{ bar: FootBar; y: number; step: number; most: number; tools: Tools; absorbed: boolean; text: ((value: number) => string) | null; onPick: () => void }> = ({ bar, y, step, most, tools, absorbed, text, onPick }) => {
   const level = bar.levels.find(item => item[0] === y), mark = tools.imbalance ? bar.imbalance.find(item => item[0] === y) : undefined, top = (y + 1) * step;
-  const part = (a: number | null, b: number | null) => { if (a === null || b === null) return null; const h = Math.min(Math.max(a, b), top), l = Math.max(Math.min(a, b), top - step); return h > l ? { top: `${(top - h) / step * 100}%`, height: `${(h - l) / step * 100}%` } : null; };
+  const part = (a: number | null, b: number | null) => { if (a === null || b === null) return null; const h = Math.min(Math.max(a, b), top), l = Math.max(Math.min(a, b), top - step); return h > l ? { top: `${(top - h) / step * 100}%`, height: `calc(${(h - l) / step * 100}% + ${l <= top - step ? 1 : 0}px)` } : null; }; // 1 px de plus : la bougie traverse le filet entre deux prix
   const wick = tools.candle ? part(bar.h, bar.l) : null, body = tools.candle ? part(bar.o, bar.c) : null, way = bar.o !== null && bar.c !== null && bar.c >= bar.o ? "up" : "down";
   const delta = level ? level[2] - level[1] : 0, vwap = tools.vwap && bar.vwap !== null && bar.vwap <= top && bar.vwap > top - step;
   return <td data-side={level ? delta > 0 ? "buy" : delta < 0 ? "sell" : "even" : undefined} data-poc={level && bar.poc === y || undefined} onClick={level ? onPick : undefined}
-    style={level && { "--force": `${Math.round(10 + 50 * Math.min(1, Math.abs(delta) / most))}%` } as React.CSSProperties}>
+    style={level && { "--force": `${Math.round(6 + 34 * Math.min(1, Math.abs(delta) / most))}%` } as React.CSSProperties}>
     {wick && <i className="fp-wick" data-way={way} style={wick} />}{body && <i className="fp-body" data-way={way} style={body} />}
     {vwap && <i className="fp-vwap" style={{ top: `${(top - bar.vwap!) / step * 100}%` }} />}{absorbed && <em title="Absorption">A</em>}
     {level && text && <div><span className="fp-sell" data-imb={mark?.[1] === 1 || undefined}>{text(level[1])}</span><span className="fp-buy" data-imb={mark?.[2] === 1 || undefined}>{text(level[2])}</span></div>}</td>;
@@ -136,6 +136,8 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     if (Math.abs(node.scrollLeft - placed.current.x) >= 2) { placed.current.x = -9; const at = Math.round(node.scrollLeft / cell); setFrom(at >= end ? null : bars[Math.max(0, at)].at); }
   };
 
+  // Colonne des prix, tirée d'un doigt ou à la souris : vers le bas condense les prix, vers le haut les agrandit.
+  const pull = useRef<{ y: number; from: Zoom; value: Zoom } | null>(null);
   // Deux doigts, ou Ctrl et la molette : largeur et hauteur séparément.
   const grip = (x: number, y: number) => { const node = box.current!, area = node.getBoundingClientRect(), at = x - area.left; under.current = { index: (node.scrollLeft + at - left) / cell, x: at }; hold.current = { price: priceAt(y - area.top), y: y - area.top }; };
   const tie = useRef({ grip, scale, look, onZoom }); tie.current = { grip, scale, look, onZoom };
@@ -144,7 +146,7 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     let start: { dx: number; dy: number; zoom: Zoom } | null = null, wheel = 0, value: Zoom = AUTO;
     const send = (next: Zoom, done: boolean) => { value = holdZoom(next, tie.current.look); tie.current.onZoom(value, done); };
     const spread = (event: TouchEvent) => { const [a, b] = [event.touches[0], event.touches[1]]; return { dx: Math.abs(a.clientX - b.clientX), dy: Math.abs(a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; };
-    const down = (event: TouchEvent) => { if (event.touches.length !== 2) return; if (event.cancelable) event.preventDefault(); const { dx, dy, x, y } = spread(event); tie.current.grip(x, y); start = { dx, dy, zoom: tie.current.scale }; send(start.zoom, false); };
+    const down = (event: TouchEvent) => { if (event.touches.length !== 2) return; pull.current = null; if (event.cancelable) event.preventDefault(); const { dx, dy, x, y } = spread(event); tie.current.grip(x, y); start = { dx, dy, zoom: tie.current.scale }; send(start.zoom, false); };
     const move = (event: TouchEvent) => {
       if (!start || event.touches.length < 2) return; if (event.cancelable) event.preventDefault();
       const { dx, dy, x, y } = spread(event), area = node.getBoundingClientRect(), far = Math.max(start.dx, start.dy) * 0.4;
@@ -161,12 +163,23 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     return () => { window.clearTimeout(wheel); node.removeEventListener("touchstart", down); node.removeEventListener("touchmove", move); node.removeEventListener("touchend", up); node.removeEventListener("touchcancel", up); node.removeEventListener("wheel", turn); };
   }, [rows.length === 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const onAxis = (event: React.PointerEvent) => (event.target as Element).closest("tbody th") !== null;
+  const drag = {
+    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!event.isPrimary || event.button > 0 || !onAxis(event)) return;
+      const area = event.currentTarget.getBoundingClientRect(); grip(area.left + left, event.clientY); under.current = null; pull.current = { y: event.clientY, from: scale, value: scale }; event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    onPointerMove: (event: React.PointerEvent) => { const held = pull.current; if (!held || !event.isPrimary) return; held.value = holdZoom({ x: held.from.x, y: held.from.y * Math.exp((held.y - event.clientY) / 160) }, look); onZoom(held.value, false); },
+    onPointerUp: () => { const held = pull.current; if (held) { pull.current = null; onZoom(held.value, true); } },
+    onPointerCancel: () => { const held = pull.current; if (held) { pull.current = null; onZoom(held.value, true); } },
+  };
+
   const seen = bars.slice(first, first + columns).flatMap(bar => bar.levels), sizes = seen.flatMap(level => [level[1], level[2]]), unit = unitOf(Math.max(0, ...sizes));
   const text = (value: number) => amountOf(value, unit), signs = Math.max(2, ...sizes.map(value => text(value).length));
   const total = (value: number | null, sign = false) => value === null ? "—" : `${!/[1-9]/.test(text(Math.abs(value))) ? "" : value < 0 ? "\u2212" : sign ? "+" : ""}${text(Math.abs(value))}`;
   const way = (value: number | null) => value === null ? undefined : value >= 0 ? "up" : "down";
   // Bougies ou lignes serrées : une étiquette sur plusieurs, jamais l'une sur l'autre.
-  const numbers = cell >= (look.wide ? 64 : 46) && row >= 15, every = Math.max(1, Math.ceil(44 / cell)), each = Math.max(1, Math.ceil(13 / row));
+  const numbers = cell >= 46 && row >= 14, every = Math.max(1, Math.ceil(44 / cell)), each = Math.max(1, Math.ceil(13 / row));
   const body = useMemo(() => {
     const most = Math.max(1, ...seen.map(level => Math.abs(level[2] - level[1]))), volumes = new Map(doc.profile.map(item => [item[0], item])), widest = Math.max(1, ...rows.map(y => volumes.get(y)?.[1] ?? 0));
     const absorbed = new Set(tools.absorption ? doc.readings.absorption.map(item => `${item.bar}|${item.level}`) : []);
@@ -200,11 +213,11 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
   }, [doc, orders, look, unit, pane, short, first]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rows.length) return <p className="mk-state">Aucune transaction lue sur cette période.</p>;
-  return <div className="fp-box" ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label={`Footprint, en ${UNIT[unit][1]} : ventes à gauche, achats à droite`} data-fine={!numbers || undefined}
-    style={{ "--row": `${row}px`, "--line": `${line}px`, "--panel": `${look.panel}px`, "--tabs": `${look.tabs}px`, "--price": `${price}px`, "--size": `${between(8, line * 0.53 * Math.min(1.35, row / line), Math.min(22, (cell - 16) / 2 / signs / 0.62))}px`, height: look.height } as React.CSSProperties}>
+  return <div className="fp-box" ref={box} onScroll={onScroll} {...drag} tabIndex={0} role="region" aria-label={`Footprint, en ${UNIT[unit][1]} : ventes à gauche, achats à droite`} data-fine={!numbers || undefined}
+    style={{ "--row": `${row}px`, "--line": `${line}px`, "--panel": `${look.panel}px`, "--tabs": `${look.tabs}px`, "--price": `${price}px`, "--size": `${between(7.5, row * 0.62, Math.min(14, (cell - 14) / 2 / signs / 0.62))}px`, height: look.height } as React.CSSProperties}>
     <table style={{ width: left + cell * bars.length + look.book }}>
       <colgroup><col style={{ width: price }} />{look.profile > 0 && <col style={{ width: look.profile }} />}{bars.map(bar => <col key={bar.at} style={{ width: cell }} />)}{look.book > 0 && <col style={{ width: look.book }} />}</colgroup>
-      <thead><tr><th scope="col">{UNIT[unit][0]}</th>{look.profile > 0 && <th scope="col" className="fp-prof">Profil</th>}{bars.map((bar, i) => { const label = (bars.length - 1 - i) % every === 0; return <th scope="col" key={bar.at} data-label={label || undefined}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{label && stamp(bar.at, bar.at)}{bar.gaps.length > 0 && cell >= 60 && <em title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>; })}{look.book > 0 && <th scope="col" className="fp-book">{look.cumulative ? <div><span>Carnet</span><small>Cumul</small></div> : "Carnet"}</th>}</tr></thead>
+      <thead><tr><th scope="col">{UNIT[unit][0]}</th>{look.profile > 0 && <th scope="col" className="fp-prof">Profil</th>}{bars.map((bar, i) => { const label = (bars.length - 1 - i) % every === Math.floor(every / 2); return <th scope="col" key={bar.at} data-label={label || undefined}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{label && stamp(bar.at, bar.at)}{bar.gaps.length > 0 && cell >= 60 && <em title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>; })}{look.book > 0 && <th scope="col" className="fp-book">{look.cumulative ? <div><span>Carnet</span><small>Cumul</small></div> : "Carnet"}</th>}</tr></thead>
       {body}{foot}
     </table></div>;
 };

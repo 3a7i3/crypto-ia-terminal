@@ -55,7 +55,7 @@ describe("Footprint", () => {
     expect([last("footprint").get("fit"), last("footprint").get("rows")]).toEqual([String(lookOf(360, startOf(360)).columns), String(ROWS)]);
     expect(table().querySelectorAll("tfoot tr")).toHaveLength(4);
     const bar = (at: number, ...ranks: number[]) => ({ at, levels: ranks.map(rank => [rank, 1, 1]) }) as unknown as FootBar;
-    expect(rowsOf([bar(0, 900), bar(1, 10, 11), bar(2, 12)], 1, 2, 1)).toEqual([16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5]); // la vieille bougie n'étire pas le tableau
+    expect(rowsOf([bar(0, 900), bar(1, 10, 11), bar(2, 12)], 1, 2, 1)).toEqual(Array.from({ length: ROWS }, (_, i) => 22 - i)); // la vieille bougie n'étire pas le tableau
     expect(rowsOf([bar(0, 1), bar(1, 30)], 0, 2, 1)).toHaveLength(30); // rien n'est coupé : le tableau défile
     expect(rowsOf([bar(0)], 0, 1, 1)).toEqual([]);
     expect([0, 4_999, 5_000, 994_000, 995_000, 2_548_000, 99_400_000, 145_000_000].map(value => amountOf(value, 1e6))).toEqual(["0", "0", "0,01", "0,99", "1,0", "2,5", "99,4", "145"]);
@@ -103,7 +103,7 @@ describe("Footprint", () => {
       for (const tools of [startOf(width), every]) {
         const zoom = holdZoom({ x, y }, lookOf(width, tools, AUTO, height)), look = lookOf(width, tools, zoom, height);
         expect(look.columns).toBeGreaterThanOrEqual(1); expect(look.columns).toBeLessThanOrEqual(48); expect(look.rows).toBeGreaterThanOrEqual(6); expect(look.rows).toBeLessThanOrEqual(120);
-        expect(look.price + look.profile + look.cell * look.columns + look.book + look.trades).toBe(Math.max(width, look.price + look.profile + look.plot + look.book + look.trades - (look.price - (look.wide ? 88 : 66))));
+        expect(look.price + look.profile + look.cell * look.columns + look.book + look.trades).toBe(Math.max(width, look.price + look.profile + look.plot + look.book + look.trades - (look.price - (look.wide ? 74 : 62))));
         if (height) { expect(look.height).toBe(height); expect(look.room).toBeLessThan(height); }
         expect(rowOf(look, zoom, 10)).toBeGreaterThanOrEqual(4); expect(rowOf(look, AUTO, 10) * 10).toBeLessThanOrEqual(look.room);
       }
@@ -123,6 +123,14 @@ describe("Footprint", () => {
     await pinch([2, 30], [2, 60]); expect(saved()).toEqual({ x: 0.5, y: 2 }); expect(last("footprint").get("rows")).toBe(String(2 * prices));
     await pinch([30, 30], [60, 15]); expect(saved()).toEqual({ x: 1, y: 1 });
     fireEvent.touchStart(table(), { touches: [{ clientX: 1, clientY: 1 }] }); fireEvent.touchMove(table(), { touches: [{ clientX: 90, clientY: 90 }] }); expect(saved()).toEqual({ x: 1, y: 1 }); // un doigt défile
+  });
+  it("condense les prix en tirant leur colonne vers le bas, sans toucher à la largeur", async () => {
+    await open("footprint/LINK_USDT");
+    const rows = Number(last("footprint").get("rows")), fit = last("footprint").get("fit"), saved = () => JSON.parse(localStorage.getItem("cat.market.footprint.vue") ?? "null");
+    const drag = async (target: Element, by: number) => { const count = asked.length, at = (clientY: number) => ({ clientY, isPrimary: true, button: 0 }); fireEvent.pointerDown(target, at(100)); fireEvent.pointerMove(target, at(100 + by)); expect(asked).toHaveLength(count); fireEvent.pointerUp(target, at(100 + by)); await act(async () => { await new Promise(done => setTimeout(done, 20)); }); };
+    await drag(table().querySelector("tbody td")!, 111); expect(saved()).toBeNull(); // une case se touche, elle ne se tire pas
+    await drag(table().querySelector("tbody th")!, 111); expect(saved().x).toBe(1); expect(saved().y).toBeCloseTo(0.5, 2);
+    expect(Number(last("footprint").get("rows"))).toBe(rows / 2); expect(last("footprint").get("fit")).toBe(fit);
   });
   it("montre positions, profil, cumul et filtre sur un écran large, tels que publiés", async () => {
     vi.stubGlobal("ResizeObserver", class { constructor(readonly call: () => void) {} observe(node: Element) { Object.defineProperty(node, "clientWidth", { value: 960, configurable: true }); this.call(); } disconnect() {} });
