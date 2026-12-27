@@ -73,7 +73,7 @@ ou 4h. Aucune route n'écrit.
 | `live` | dernières exécutions, prix, état de chaque exchange |
 | `micro` | bougies, flux sur 1, 5, 15 et 60 min, zones de fort volume, plus grosses exécutions de l'heure |
 | `executions` | plus grosses exécutions d'une bougie (`from`, `to`) |
-| `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`) |
+| `footprint` | ventes et achats par prix, delta, CVD depuis minuit UTC, VWAP, zone de valeur, lectures (`ratio`). `fit` (bougies affichées, 1 à 48) et `rows` (6 à 40) : prix regroupés pour que ces bougies tiennent ensemble en `rows` prix ; sans `fit`, regroupement habituel |
 | `profile` | `kind` volume, tpo ou delta ; `range` séances, bougies ou heures fixes |
 | `derivatives` | positions ouvertes, financement, liquidations publiées, carte estimée (`leverage`) |
 | `history` | bougies closes de tout l'historique des dérivés : prix, positions, variation, sorties de force |

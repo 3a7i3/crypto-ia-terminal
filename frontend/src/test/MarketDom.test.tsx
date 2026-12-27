@@ -1,6 +1,6 @@
 // EX-MKT-18 : DOM + Tape. La fixture vient du relevé public réel du 2026-12-26 (BTC, six exchanges), passé dans le lecteur du serveur ;
 // elle sert de forme et de valeurs connues, jamais de preuve de l'état du serveur.
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MarketView } from "../views/MarketView";
@@ -36,15 +36,11 @@ describe("DOM + Tape", () => {
     expect(text()).not.toMatch(/undefined|NaN|\bnull\b|Infinity|\[object/);
   });
   it("range les six exchanges par distance, et un seul exchange par vrai prix", async () => {
-    localStorage.setItem("cat.market.footprint.blocs", '{"murs":true,"agent":true}');
     await open();
-    expect(book().getByText("Distance $")).toBeInTheDocument();
-    expect(book().getByRole("rowheader", { name: "+1" })).toBeInTheDocument();
-    expect(text()).toContain("Choisis un seul exchange pour suivre ses murs.");
+    expect(book().getAllByRole("rowheader").map(row => row.textContent![0])).toEqual([..."+++++", ..."−−−−−"]);
     cleanup();
     await open("&exchange=OKX");
-    expect(book().getByText("Prix $")).toBeInTheDocument();
-    expect(document.querySelector(".mk-scroll[aria-label=\"Murs disparus\"]")!.querySelectorAll("tbody tr")).toHaveLength(docs.okx.walls_gone.length);
+    expect(book().getAllByRole("rowheader").at(-1)!.textContent!.replace(/\s/g, "")).toBe(String(docs.okx.bids[4].price));
   });
   it("écrit « non lu » pour une tranche inconnue et « ≥ » pour un minimum", async () => {
     Object.assign(docs.all.asks[2], { usdt: null, partial: true });
@@ -52,34 +48,25 @@ describe("DOM + Tape", () => {
     await open();
     const row = (name: string) => book().getByRole("rowheader", { name }).closest("tr")!;
     expect(row("+3")).toHaveTextContent("non lu");
-    expect(row("+4").textContent).toMatch(/≥\s12\sk≥/);
+    expect(row("+4").textContent).toMatch(/≥\s12\sk$/);
   });
   it("dit les carnets absents et les transactions coupées", async () => {
     docs.all.missing = ["HTX"]; docs.all.trades_partial = ["GATE"];
     await open();
-    expect(text()).toContain("Pas de carnet actuel : HTX.");
-    expect(text()).toContain("Transactions incomplètes depuis une minute : Gate.");
+    expect(text()).toContain("Carnet non lu : HTX");
+    expect(text()).toContain("Gate : transactions incomplètes");
   });
   it("ne montre aucun carnet comme actuel quand rien n'est lu", async () => {
     Object.assign(docs.all, { asks: [], bids: [], late: true, balance: { buy_pct: null, reach: null } });
     Object.assign(docs.all.measures, { spread_bp: null, micro_bp: null, pressure_10s: null });
     await open();
-    expect(text()).toContain("Aucun carnet lu en ce moment.");
+    expect(text()).toContain("Aucun carnet récent.");
     expect(text()).toContain("La lecture du marché est arrêtée sur le serveur");
   });
-  it("demande le pas et la taille choisis", async () => {
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: /^5\s\$$/ })); await wait();
-    expect(asked.filter(url => url.includes("/dom?")).at(-1)).toContain("step=5");
-    fireEvent.click(within(screen.getByRole("group", { name: "Taille minimale" })).getAllByRole("button")[2]); await wait();
-    expect(asked.filter(url => url.includes("/dom?")).at(-1)).toContain("size=huge");
-    fireEvent.click(screen.getByRole("button", { name: /^Affichage et outils/ }));
-    fireEvent.click(screen.getByRole("button", { name: "DOM" }));
-    expect(screen.queryByRole("table", { name: "Ordres en attente" })).toBeNull();
-  });
-  it("explique une crypto qui n'est pas lue en continu", async () => {
+  it("passe au relevé ordinaire quand la crypto n'est pas lue en continu, sans redemander le DOM", async () => {
     refusal = [404, "TAPE_DOM_NOT_READ"];
-    await open();
-    expect(text()).toContain("Le DOM en direct est lu pour BTC, ETH et SOL.");
+    await open(); await wait();
+    expect(asked.some(url => url.includes("/tape/orders?"))).toBe(true);
+    expect(text()).not.toContain("Le DOM en direct est lu");
   });
 });

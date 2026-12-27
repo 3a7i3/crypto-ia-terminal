@@ -20,7 +20,7 @@ const DETAIL: Record<string, string> = {
   TAPE_ORDERS_MISSING: "Le serveur n’a pas encore publié de carnet d’ordres.",
   TAPE_TRADERS_MISSING: "Le serveur n’a pas encore publié de positions d’adresses.",
   TAPE_DOM_NOT_INSTALLED: "La lecture en continu des carnets n’est pas encore installée sur le serveur.",
-  TAPE_DOM_NOT_READ: "Le DOM en direct est lu pour BTC, ETH et SOL. Pour cette crypto, ajoute « Carnet d’ordres » avec le bouton Affichage et outils.",
+  TAPE_DOM_NOT_READ: "Le DOM en direct est lu pour BTC, ETH et SOL. Les autres cryptos ont un relevé toutes les 15 secondes environ.",
   TAPE_DOM_EMPTY: "La lecture en continu des carnets n’a encore rien écrit.",
   TAPE_MISSING: "Le serveur n’a encore rien publié.",
   TAPE_EMPTY: "Aucune transaction lue sur cette période.",

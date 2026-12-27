@@ -184,7 +184,7 @@ def reference(sources) -> str:
 class Window:
     """Bougies closes d'un actif et tout ce qui a servi à les calculer."""
 
-    def __init__(self, ask: Request, before: int = 0, day: bool = False, rows: int | None = 8):
+    def __init__(self, ask: Request, before: int = 0, day: bool = False, rows: int | None = 8, fit: int = 0):
         self.interval = ask.choice("interval", INTERVALS, "5m")
         length, self.count = INTERVALS[self.interval]
         self.step = length * MINUTE_MS
@@ -204,7 +204,9 @@ class Window:
         self.found = [minute for minute in self.all if minute.at >= self.start]
         self.last_hour = views.minutes(self.docs, self.sources, hour, ask.minute)
         self.group = 1
-        if rows:
+        if fit:
+            self.group = views.grouping(self._reach(fit) or self.tick * rows, self.tick, rows - 1)  # une tranche entamée à chaque bout
+        elif rows:
             spread = [(m.h - m.l) for m in self._outline() if m.h > m.l]
             self.group = views.grouping(views.middle(spread) or self.tick * rows, self.tick, rows)
         self.price_step = self.tick * self.group
@@ -219,6 +221,11 @@ class Window:
             held = spans.setdefault((minute.at - self.start) // self.step, views.Minute(0, "", [0, 0, math.inf, 0, 0, (), ()]))
             held.h, held.l = max(held.h, minute.h), min(held.l, minute.l)
         return spans.values()
+
+    def _reach(self, fit: int) -> float:
+        """Du plus bas au plus haut échangés sur les ``fit`` dernières bougies, tous exchanges retenus."""
+        ranks = [cell[0] for minute in self.found if minute.at >= self.end - fit * self.step for cell in minute.cells]
+        return (max(ranks) - min(ranks) + 1) * self.tick if ranks else 0.0
 
     def head(self, ask: Request) -> dict:
         return {**ask.head(self.docs, self.asked, self.sources), "interval": self.interval, "step_ms": self.step,
@@ -316,7 +323,9 @@ def footprint(ask: Request) -> dict:
     ratio = ask.number("ratio", 3, 1.5, 4)
     if ratio not in RATIOS:
         raise _bad()
-    window = Window(ask, day=True)
+    # ``fit`` : l'écran dit combien de bougies il montre ; elles tiennent alors ensemble en ``rows`` prix.
+    fit = int(ask.number("fit", 0, 0, 48))
+    window = Window(ask, day=True, rows=int(ask.number("rows", 12, 6, 40)) if fit else 8, fit=fit)
     bars, step = window.bars, window.price_step
     views.with_cumulative(window.all, bars, window.step)
     views.with_vwap(window.all, bars, window.step, window.tick)
@@ -854,7 +863,7 @@ VIEWS = {
     "derivatives": derivatives, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "leverage", "capital", "fee", "slip", "days",
-          "step", "strength", "side", "event", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance")  # fmt: skip
+          "step", "strength", "side", "event", "address", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 

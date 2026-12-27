@@ -397,6 +397,18 @@ def test_footprint_adds_up(served):
     assert served("footprint", source="OKX")["bars"][-1]["gaps"] == []
 
 
+def test_footprint_fits_the_bars_on_screen(served):
+    free = served("footprint")
+    for fit, rows in ((4, 8), (4, 12), (9, 12)):
+        doc = served("footprint", fit=fit, rows=rows)
+        shown = [row[0] for bar in doc["bars"][-fit:] for row in bar["levels"]]
+        assert shown and max(shown) - min(shown) < rows
+        for a, b in zip(doc["bars"], free["bars"]):  # seul le regroupement change, pas les totaux
+            assert all(a[key] == b[key] for key in ("at", "o", "h", "l", "c", "buy", "sell", "delta", "cvd", "gaps"))
+    for bad in ({"fit": 49}, {"fit": -1}, {"fit": 4, "rows": 5}, {"fit": 4, "rows": 41}):
+        assert served("footprint", 400, **bad)["error_code"] == "TAPE_BAD_REQUEST"
+
+
 def test_activity_compares_with_the_twenty_bars_before(served):
     doc = served("footprint", source="OKX")
     *before, last = [bar["buy"] + bar["sell"] for bar in doc["bars"][-21:]]
