@@ -91,11 +91,12 @@ describe("Footprint", () => {
     expect(cell().querySelector(".fp-delta")).not.toBeNull(); // le dernier contenu reste
     clean();
   });
-  it("met le DOM + Tape juste sous le footprint, même quand le footprint est en panne", async () => {
+  it("met le DOM + Tape dans le même bloc que le footprint, même quand le footprint est en panne", async () => {
     status.footprint = [503, "TAPE_EMPTY"]; status.dom = [404, "TAPE_DOM_NOT_READ"];
     await open("footprint/LINK_USDT?vue=dom");
-    const block = screen.getByRole("region", { name: "Bougies et volumes" });
-    expect(block.nextElementSibling).toBe(screen.getByTestId("dom-tape"));
+    expect(document.querySelectorAll("[data-testid=footprint-reel] > .fp-one-block")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-testid=footprint-reel] > *")).toHaveLength(2); // le choix de la crypto, puis le bloc
+    expect(screen.getByRole("region", { name: "Bougies, DOM et Tape" })).toContainElement(screen.getByTestId("dom-tape"));
     expect(text()).toContain("Le DOM en direct est lu pour BTC, ETH et SOL.");
   });
   it("garde les outils, change le seuil et ajoute les blocs choisis", async () => {

@@ -5,7 +5,6 @@ import { useSteady, useTape } from "./client";
 import type { DomDoc, DomRow, DomSize, Source } from "./contract";
 import { Amount, Block, clock, NBSP, names, num, px, Ready, Segments, Table, toneOf, usd, useSetting, useWidth } from "./ui";
 
-const VIEWS: [string, string][] = [["both", "DOM + Tape"], ["dom", "DOM"], ["tape", "Tape"]];
 const FATE = { executed: "exécuté", withdrawn: "retiré", mixed: "mêlé" } as const;
 const WIDE = 760;
 const lasted = (ms: number) => ms < 60_000 ? `${Math.round(ms / 1000)}${NBSP}s` : `${Math.floor(ms / 60_000)}${NBSP}min${NBSP}${String(Math.floor(ms % 60_000 / 1000)).padStart(2, "0")}`;
@@ -60,22 +59,23 @@ const Facts: React.FC<{ doc: DomDoc }> = ({ doc }) => {
       missing: doc.missing, trades_partial: doc.trades_partial, balance: doc.balance, measures: m, asks: doc.asks.slice(0, 5).map(row), bids: doc.bids.slice(0, 5).map(row) }, null, 1)}</pre></details></Block>;
 };
 
-export const DomTape: React.FC<{ symbol: string; source: Source }> = ({ symbol, source }) => {
-  const [view, setView] = useSetting("dom.vue", "both"), [group, setGroup] = useSetting("dom.pas", "1"), [size, setSize] = useSetting<DomSize>("dom.taille", "all");
+export interface DomShow { dom: boolean; tape: boolean; walls: boolean; agent: boolean }
+export const DomTape: React.FC<{ symbol: string; source: Source; show: DomShow }> = ({ symbol, source, show }) => {
+  const [group, setGroup] = useSetting("dom.pas", "1"), [size, setSize] = useSetting<DomSize>("dom.taille", "all");
   const { ref, width } = useWidth(), wide = width >= WIDE;
   const state = useSteady(useTape("dom", { symbol, source, step: group, size }), `${symbol}|${source}`);
-  return <section ref={ref} className="mk-dom-block" data-testid="dom-tape" aria-label="DOM + Tape"><Segments label="Vue" value={view} options={VIEWS} onChange={setView} />
+  return <section ref={ref} className="mk-dom-block" data-testid="dom-tape" aria-label="DOM + Tape">
     <Ready state={state}>{doc => <>
-      <div className="mk-dom-columns" data-wide={wide && view === "both" || undefined}>
-        {view !== "tape" && <Ladder doc={doc} count={view === "dom" ? 14 : wide ? 12 : 8} group={group} setGroup={setGroup} />}
-        {view !== "dom" && <Tape doc={doc} count={view === "tape" ? 40 : wide ? 26 : 12} size={size} setSize={value => setSize(value as DomSize)} />}</div>
+      {(show.dom || show.tape) && <div className="mk-dom-columns" data-wide={wide && show.dom && show.tape || undefined}>
+        {show.dom && <Ladder doc={doc} count={!show.tape ? 14 : wide ? 12 : 8} group={group} setGroup={setGroup} />}
+        {show.tape && <Tape doc={doc} count={!show.dom ? 40 : wide ? 26 : 12} size={size} setSize={value => setSize(value as DomSize)} />}</div>}
       {doc.missing.length > 0 && <p className="mk-gap" role="note">Pas de carnet actuel : {names(doc.missing)}.</p>}
       {doc.trades_partial.length > 0 && <p className="mk-gap" role="note">Transactions incomplètes depuis une minute : {names(doc.trades_partial)}. Les montants exécutés sont des minimums.</p>}
-      <div className="mk-panels">
-        <Block title="Murs disparus" note={doc.aligned ? "Choisis un seul exchange pour suivre ses murs." : `Sur les ${num(doc.window_ms / 60_000, 0)} dernières minutes. « Exécuté » ou « retiré » est une estimation, faite sur un relevé par seconde.`}>
+      {(show.walls || show.agent) && <div className="mk-panels">
+        {show.walls && <Block title="Murs disparus" note={doc.aligned ? "Choisis un seul exchange pour suivre ses murs." : `Sur les ${num(doc.window_ms / 60_000, 0)} dernières minutes. « Exécuté » ou « retiré » est une estimation, faite sur un relevé par seconde.`}>
           {!doc.aligned && <Table label="Murs disparus" head={["Prix $", "Taille $", "Sort", "Durée"]} empty="Aucun mur disparu." rows={doc.walls_gone.map(wall => [<b className="mk-change" data-dir={wall.side === "buy" ? "up" : "down"}>{px(wall.price, doc.price_step)}</b>, usd(wall.usdt),
-            wall.fate === "mixed" ? `mêlé, ${num(wall.executed_pct, 0)} % exécuté` : FATE[wall.fate], `${least(wall.least)}${lasted(wall.lasted_ms)}`])} />}</Block>
-        <Facts doc={doc} /></div>
+            wall.fate === "mixed" ? `mêlé, ${num(wall.executed_pct, 0)} % exécuté` : FATE[wall.fate], `${least(wall.least)}${lasted(wall.lasted_ms)}`])} />}</Block>}
+        {show.agent && <Facts doc={doc} />}</div>}
       <details className="mk-tools"><summary>Comment lire</summary><ul className="mk-rules">
         <li><b>Tous les exchanges</b> : les ordres sont rangés selon leur distance au milieu de chaque carnet. KuCoin peut coter plus haut que les autres, et additionner les prix bruts mélangerait achats et ventes.</li>
         <li><b>Mur</b> : une ligne au moins {doc.wall_times} fois plus grosse que la ligne médiane de son côté. Aucun montant fixe.</li>
