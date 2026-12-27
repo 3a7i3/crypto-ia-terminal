@@ -63,6 +63,7 @@ class Reader:
     limit = 100  # transactions par appel
     pages = 1  # appels au plus pour rejoindre la dernière transaction connue
     liquidations_published = False
+    numbered = False  # numéros de transaction qui se suivent : une transaction absente se voit
 
     def page(self, client, item: Listing, before: str | None) -> list[Trade]:
         """Du plus récent au plus ancien. ``before`` : clé de la plus ancienne transaction déjà lue."""
@@ -142,7 +143,7 @@ class Mexc(Reader):
 
 
 class Okx(Reader):
-    limit, pages, liquidations_published = 500, 60, True
+    limit, pages, liquidations_published, numbered = 500, 60, True, True
 
     def orders(self, client, item, unit):
         return _rows(client.data(f"market/books-full?instId={item.contract}&sz=2000"))[0]

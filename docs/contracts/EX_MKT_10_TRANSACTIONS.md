@@ -46,6 +46,9 @@ remplissent à partir de là.
 - **Gate** arrondit à zéro les quantités sous un contrat, sauf avec l'en-tête `X-Gate-Size-Decimal`, envoyé ici.
 - **OKX** publie ses liquidations au prix de faillite, pas au prix d'exécution.
 - **Max et min du delta** : pris à la fin de chaque minute, pas à chaque transaction.
+- **OKX** numérote ses transactions sans saut. En forte activité, sa page récente en omet pendant quelques secondes que
+  son historique donne déjà : les numéros absents y sont relus, et un numéro introuvable ouvre un trou déclaré. Avant le
+  2026-12-27, ces minutes pouvaient manquer jusqu'à 6 % du volume tout en étant dites complètes.
 - **HTX** publie ses transactions de la plus ancienne à la plus récente, à l'inverse des cinq autres. Avant le
   2026-12-27, les prix d'un même ordre étaient donc lus à l'envers dans leur milliseconde : ouverture et clôture d'une
   minute pouvaient en dépendre ; montants, sens, plus haut et plus bas étaient justes.

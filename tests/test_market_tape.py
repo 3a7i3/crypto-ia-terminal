@@ -89,7 +89,7 @@ def test_an_absent_measure_is_none_never_zero():
 
 # ── Continuité ───────────────────────────────────────────────────────────────
 class Feedable:
-    limit, pages = 3, 4
+    limit, pages, numbered = 3, 4, False
 
     def __init__(self, trades):
         self.trades = trades
@@ -106,6 +106,31 @@ def test_catch_up_pages_back_to_the_last_known_trade():
     source.pages = 2  # 5 à 10 seulement : la 4 est perdue, et cela se sait
     fresh, joined = collect.catch_up(source, None, BTC, {"1", "2", "3"})
     assert ([t.key for t in fresh], joined) == ([str(n) for n in range(5, 11)], False)
+
+
+def test_a_recent_page_with_holes_is_filled_from_the_history():
+    """OKX, en forte activité : la page récente saute des numéros que l'historique donne."""
+    trades = [trade(n, HOUR + n) for n in range(1, 41)]
+
+    class Okx:
+        limit, pages, numbered = 40, 4, True
+        lost, asked = set(), 0
+
+        def page(self, client, item, before):
+            self.asked += 1
+            hidden = {20, 21, 30} | self.lost if before is None else self.lost
+            rows = [t for t in reversed(trades) if int(t.key) not in hidden and (before is None or int(t.key) < int(before))]
+            return rows[: 35 if before is None else 5]
+
+    source, seen = Okx(), {str(n) for n in range(1, 11)}
+    fresh, joined = collect.catch_up(source, None, BTC, seen)
+    assert ([int(t.key) for t in fresh], joined, source.asked) == (list(range(11, 41)), True, 3)
+    source.lost = {8, 9, 11}  # la reprise elle-même manque : la page touche du déjà lu, sans rejoindre la dernière
+    fresh, joined = collect.catch_up(source, None, BTC, seen)
+    assert ([int(t.key) for t in fresh], joined) == (list(range(12, 41)), False)
+    source.lost = {25}  # introuvable partout : la suite sans trou, et un trou déclaré
+    fresh, joined = collect.catch_up(source, None, BTC, set())
+    assert ([int(t.key) for t in fresh], joined) == (list(range(26, 41)), False)
 
 
 def taken(*steps):
