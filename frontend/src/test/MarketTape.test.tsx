@@ -207,6 +207,16 @@ describe("Dérivés et exchanges", () => {
     fireEvent.wheel(box, { ctrlKey: true, deltaY: 60, clientX: 100 });
     expect(box.querySelectorAll("rect").length).toBeGreaterThan(wide);
   });
+  it("croise le prix pointé et l'heure de la bougie", async () => {
+    await open("derives/LINK_USDT");
+    const box = chart(), touch = (clientY: number) => { for (const send of [fireEvent.pointerDown, fireEvent.pointerUp]) send(box, { pointerId: 1, button: 0, clientX: 280, clientY, pointerType: "touch" }); };
+    const labels = () => [...screen.getByTestId("reticule").querySelectorAll("text")].map(item => item.textContent!);
+    touch(60); const high = labels(); touch(120); const low = labels();
+    expect(high).toHaveLength(2); expect(Number(high[0].replace(",", "."))).toBeGreaterThan(Number(low[0].replace(",", ".")));
+    expect(high[1]).toMatch(/^\d\d\/\d\d \d\d:\d\d$/); expect(read()).toContain(high[1]);
+    expect(screen.getByTestId("reticule").querySelectorAll("line")).toHaveLength(2);
+    fireEvent.keyDown(box, { key: "Escape" }); expect(screen.queryByTestId("reticule")).toBeNull();
+  });
   it("garde le graphique de la période quand l'historique manque", async () => {
     await open("derives/LINK_USDT");
     expect(text()).toContain("L’historique de cette crypto n’est pas encore lu."); expect(chart()).toBeInTheDocument(); clean();
