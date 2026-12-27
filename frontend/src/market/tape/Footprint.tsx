@@ -7,27 +7,32 @@ import { VENUE_LABEL } from "../radarContract";
 import { useSteady, useTape } from "./client";
 import { TAPE_INTERVAL_LABEL, type BookRow, type FootBar, type FootDoc, type LiveDoc, type OiKind, type OrdersDoc } from "./contract";
 import { CandleTrades } from "./FlowViews";
+import { Instruments } from "./Instruments";
 import { clock, names, num, px, Ready, ScopeBar, stamp, usd, useScope, useSetting, useWidth } from "./ui";
 
 /** Indicateurs posés sur le graphique : aucun n'ajoute de tableau en dessous. */
-const TOOLS = [["imbalance", "Déséquilibres ×3"], ["candle", "Bougies"], ["profile", "Profil de volume"], ["totals", "Delta et volume"], ["flow", "Max / min et CVD"], ["positions", "Longs et shorts (dès 5 min)"], ["liquidations", "Liquidations"],
+const TOOLS = [["imbalance", "Déséquilibres ×3"], ["candle", "Bougies"], ["profile", "Profil de volume"], ["totals", "Delta et volume"], ["flow", "Max / min et CVD"], ["pane", "Longs / shorts, CVD, liquidations"],
   ["book", "Carnet d’ordres"], ["trades", "Transactions"], ["vwap", "VWAP"], ["absorption", "Absorption"]] as const;
 type Tool = (typeof TOOLS)[number][0];
 export type Tools = Record<Tool, boolean>;
 const RATIO = 3, WIDE = 700, LARGE = 900, BAR = 48;
 export const ROWS = 12;
 /** Au départ, un écran étroit garde la place pour les bougies. */
-export const startOf = (width: number): Tools => ({ imbalance: true, candle: true, profile: true, totals: true, flow: width >= WIDE - 40, positions: true, liquidations: false, book: true, trades: width >= WIDE - 40, vwap: false, absorption: false });
+export const startOf = (width: number): Tools => ({ imbalance: true, candle: true, profile: true, totals: true, flow: width >= WIDE - 40, pane: true, book: true, trades: width >= WIDE - 40, vwap: false, absorption: false });
 const exact = (value: number) => `${nativeDecimal(value.toFixed(0))} $`;
 const signed = (value: number | null) => value === null ? "—" : `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${exact(Math.abs(value))}`;
+
+/** Petit graphique sous les bougies : un seul à la fois. */
+const PANES = [["positions", "Longs / shorts"], ["cvd", "CVD et delta"], ["liquidations", "Liquidations"]] as const;
+export type Pane = (typeof PANES)[number][0];
 
 /** 1 : cadrage automatique. `x` agrandit les bougies ; `y` montre moins de prix, plus finement. */
 export interface Zoom { x: number; y: number }
 export const AUTO: Zoom = { x: 1, y: 1 };
 export interface Look {
   columns: number; cell: number; base: number; plot: number; price: number; profile: number; book: number; cumulative: boolean; trades: number; line: number;
-  /** hauteur des prix, du bas (lignes et panneaux) et de l'ensemble */ room: number; panel: number; height: number; rows: number; width: number; wide: boolean;
-  totals: boolean; flow: boolean; positions: boolean; liquidations: boolean;
+  /** hauteur des prix, du bas (lignes et panneaux) et de l'ensemble */ room: number; panel: number; tabs: number; height: number; rows: number; width: number; wide: boolean;
+  totals: boolean; flow: boolean; pane: boolean;
 }
 const between = (low: number, value: number, high: number) => Math.max(low, Math.min(high, value));
 export const holdZoom = (zoom: Zoom, look: Look): Zoom => ({ x: between(look.base / Math.min(48, look.plot / 9), zoom.x, look.base), y: between(0.4, zoom.y, 8) });
@@ -37,11 +42,11 @@ export function lookOf(width: number, tools: Tools, zoom: Zoom = AUTO, height: n
   const plot = Math.max(60, width - side - profile - book - trades), base = between(1, Math.floor(plot / (wide ? 80 : 60)), 12), most = Math.min(48, Math.floor(plot / 9));
   const columns = between(1, Math.round(base / zoom.x), most), cell = Math.floor(plot / columns);
   // Lignes et panneaux du bas : les moins utiles s'effacent quand la place manque.
-  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, positions: tools.positions, liquidations: tools.liquidations }, panel = Math.round(line * 1.8);
-  const fixed = () => line * (1 + (on.totals ? 2 : 0) + (on.flow ? 2 : 0)) + panel * (Number(on.positions) + Number(on.liquidations));
-  if (height !== null) for (const name of ["flow", "liquidations", "positions", "totals"] as const) if (height - fixed() < 6 * line) on[name] = false;
-  const all = height ?? line * (1 + ROWS + (tools.totals ? 2 : 0) + (tools.flow ? 2 : 0)) + panel * (Number(tools.positions) + Number(tools.liquidations)), room = Math.max(6 * 12, all - fixed());
-  return { columns, cell, base, plot, price: side + plot - cell * columns, profile, book, cumulative: large, trades, line, room, panel, height: all, rows: between(6, Math.round(Math.floor(room / line) * zoom.y), 120), width, wide, ...on };
+  const on = { totals: tools.totals && cell >= 36, flow: tools.flow && cell >= 46, pane: tools.pane }, panel = Math.round(line * 2.8), tabs = 36;
+  const fixed = () => line * (1 + (on.totals ? 2 : 0) + (on.flow ? 2 : 0)) + (on.pane ? panel + tabs : 0);
+  if (height !== null) for (const name of ["flow", "pane", "totals"] as const) if (height - fixed() < 6 * line) on[name] = false;
+  const all = height ?? line * (1 + ROWS + (tools.totals ? 2 : 0) + (tools.flow ? 2 : 0)) + (tools.pane ? panel + tabs : 0), room = Math.max(6 * 12, all - fixed());
+  return { columns, cell, base, plot, price: side + plot - cell * columns, profile, book, cumulative: large, trades, line, room, panel, tabs, height: all, rows: between(6, Math.round(Math.floor(room / line) * zoom.y), 120), width, wide, ...on };
 }
 /** Hauteur d'une ligne : les prix des dernières bougies remplissent la place, multipliés par le zoom. */
 export const rowOf = (look: Look, zoom: Zoom, prices: number) => Math.floor(between(4, look.room * zoom.y / Math.max(1, prices), Math.min(look.room / 2, look.line * 2.4 * Math.max(1, zoom.y))));
@@ -85,22 +90,20 @@ const ProfileCell: React.FC<{ doc: FootDoc; y: number; row: FootDoc["profile"][n
 const zoneOf = (doc: FootDoc, y: number) => !doc.area ? undefined : y === doc.area.poc ? "poc" : y >= doc.area.val && y <= doc.area.vah ? "in" : "out";
 
 export const KIND: Record<OiKind, string> = { new_longs: "Nouveaux longs", new_shorts: "Nouveaux shorts", short_cover: "Shorts rachetés", long_exit: "Longs sortis" };
-/** Barre : positions ouvertes (haut) ou fermées (bas) pendant la bougie. Lignes : cumul des longs et des shorts. */
-const PositionCell: React.FC<{ bars: FootBar[]; i: number; most: number; widest: number; onPick: () => void }> = ({ bars, i, most, widest, onPick }) => {
-  const { oi_delta: change, oi_kind: kind } = bars[i];
-  const line = (key: "net_longs" | "net_shorts") => [i - 1, i, i + 1].flatMap((k, n) => { const value = bars[k]?.[key]; return value === null || value === undefined ? [] : [`${n * 100 - 50},${50 - 44 * value / widest}`]; }).join(" ");
-  if (change === null) return <td className="fp-panel" onClick={onPick}>—</td>;
-  const size = 44 * Math.abs(change) / most;
-  return <td className="fp-panel" data-kind={kind ?? undefined} onClick={onPick}><i style={{ height: `${size}%`, top: `${change > 0 ? 50 - size : 50}%` }} />
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline data-way="up" points={line("net_longs")} /><polyline data-way="down" points={line("net_shorts")} /></svg></td>;
+/** Une bougie du petit graphique : barres depuis la ligne du milieu, et courbes qui se suivent d'une bougie à l'autre. */
+const PaneCell: React.FC<{ bars: FootBar[]; i: number; pane: Pane; most: number; widest: number; onPick: () => void }> = ({ bars, i, pane, most, widest, onPick }) => {
+  const bar = bars[i], line = (key: "net_longs" | "net_shorts" | "cvd", way: string) => <polyline data-way={way} points={[i - 1, i, i + 1].flatMap((k, n) => { const value = bars[k]?.[key]; return value === null || value === undefined ? [] : [`${n * 100 - 50},${50 - 44 * value / widest}`]; }).join(" ")} />;
+  const block = (value: number, way: string) => { const size = 44 * Math.abs(value) / most; return <i data-way={way} style={{ height: `${size}%`, top: `${value > 0 ? 50 - size : 50}%` }} />; };
+  const known = pane === "positions" ? bar.oi_delta !== null : pane === "cvd" ? bar.delta !== null : bar.liq_known || bar.long_liq > 0 || bar.short_liq > 0;
+  if (!known) return <td className="fp-panel" onClick={onPick}>—</td>;
+  return <td className="fp-panel" onClick={onPick}>{pane === "positions" ? block(bar.oi_delta!, bar.oi_kind ?? "flat") : pane === "cvd" ? block(bar.delta!, bar.delta! >= 0 ? "up" : "down") : <>{block(bar.short_liq, "up")}{block(-bar.long_liq, "down")}</>}
+    {pane !== "liquidations" && <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{pane === "cvd" ? line("cvd", "cvd") : <>{line("net_longs", "up")}{line("net_shorts", "down")}</>}</svg>}</td>;
 };
-/** Shorts sortis de force vers le haut (achats), longs vers le bas (ventes). */
-const LiquidationCell: React.FC<{ bar: FootBar; most: number; onPick: () => void }> = ({ bar, most, onPick }) => <td className="fp-panel" onClick={onPick}>{!bar.liq_known && !bar.long_liq && !bar.short_liq ? "—" :
-  <><i data-way="up" style={{ height: `${46 * bar.short_liq / most}%`, bottom: "50%" }} /><i data-way="down" style={{ height: `${46 * bar.long_liq / most}%`, top: "50%" }} /></>}</td>;
+const LEGEND: Record<Pane, [string, string][]> = { positions: [["new_longs", "Nouveaux longs"], ["new_shorts", "Nouveaux shorts"], ["short_cover", "Shorts rachetés"], ["long_exit", "Longs sortis"]], cvd: [["up", "Achats"], ["down", "Ventes"], ["cvd", "CVD"]], liquidations: [["up", "Shorts"], ["down", "Longs"]] };
 
 type Hold = { price: number; y: number };
-interface TableProps { doc: FootDoc; orders: OrdersDoc | null; look: Look; tools: Tools; zoom: Zoom; /** réglage en cours, doigts posés */ moving: Zoom | null; onZoom: (zoom: Zoom, done: boolean) => void; onCell: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void; onPanel: (bar: FootBar) => void }
-const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, zoom, moving, onZoom, onCell, onBar, onPanel }) => {
+interface TableProps { doc: FootDoc; orders: OrdersDoc | null; look: Look; tools: Tools; pane: Pane; onPane: (pane: Pane) => void; short: boolean; zoom: Zoom; /** réglage en cours, doigts posés */ moving: Zoom | null; onZoom: (zoom: Zoom, done: boolean) => void; onCell: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void; onPanel: (bar: FootBar) => void }
+const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPane, short, zoom, moving, onZoom, onCell, onBar, onPanel }) => {
   const { bars, price_step: step } = doc, { columns, price, line } = look, end = Math.max(0, bars.length - columns), left = price + look.profile;
   const box = useRef<HTMLDivElement>(null), scale = moving ?? zoom, cell = moving ? Math.round(between(9, look.plot * moving.x / look.base, look.plot)) : look.cell;
   /** Première bougie visible ; `null` suit la dernière bougie close. */
@@ -175,23 +178,25 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, zoom, movin
     const amounts: [string, (bar: FootBar) => React.ReactNode, ((bar: FootBar) => number | null)?][] = [
       ...(look.totals ? [["Delta", (bar: FootBar) => total(bar.delta, true), (bar: FootBar) => bar.delta], ["Volume", (bar: FootBar) => total(bar.buy === null || bar.sell === null ? null : bar.buy + bar.sell)]] as typeof amounts : []),
       ...(look.flow ? [["Max / min", (bar: FootBar) => bar.max === null || bar.min === null ? "—" : <><b data-way="up">{total(bar.max)}</b>/<b data-way="down">{total(bar.min)}</b></>], ["CVD", (bar: FootBar) => total(bar.cvd, true), (bar: FootBar) => bar.cvd]] as typeof amounts : [])];
-    if (!amounts.length && !look.positions && !look.liquidations) return null;
-    const max = (pick: (bar: FootBar) => (number | null)[]) => Math.max(1, ...bars.flatMap(pick).map(value => Math.abs(value ?? 0)));
-    const change = max(bar => [bar.oi_delta]), net = max(bar => [bar.net_longs, bar.net_shorts]), forced = max(bar => [bar.long_liq, bar.short_liq]);
+    if (!amounts.length && !look.pane) return null;
+    const max = (pick: (bar: FootBar) => (number | null)[]) => Math.max(1, ...bars.slice(first, first + columns).flatMap(pick).map(value => Math.abs(value ?? 0)));
+    const most = max(bar => pane === "positions" ? [bar.oi_delta] : pane === "cvd" ? [bar.delta] : [bar.long_liq, bar.short_liq]), widest = max(bar => pane === "cvd" ? [bar.cvd] : [bar.net_longs, bar.net_shorts]);
     // Résumé du profil et du carnet, sous leur colonne.
     const nodes: React.ReactNode[] = [<b data-way={way(doc.profile_delta)}>{total(doc.profile_delta, true)}</b>, `HVN ${doc.nodes.high.length}`, `LVN ${doc.nodes.low.length}`];
     const balance = orders?.balance, gap = orders?.spread, buying = balance ? Math.round(balance.buy_pct) : null, note = balance ? `Ordres jusqu’à ${num(balance.pct, 2)} % du prix` : undefined;
     const share: React.ReactNode[] = [buying === null ? "—" : <b data-way="up" title={note}>{look.cumulative && "Achats "}{buying} %</b>, buying === null ? "—" : <b data-way="down" title={note}>{look.cumulative && "Ventes "}{100 - buying} %</b>], spread = gap ? <span title={`Écart ${VENUE_LABEL[gap.venue]}`}>{look.cumulative && "Écart "}{num(gap.bps, gap.bps < 9.95 ? 1 : 0)} pb</span> : "—";
     const books = amounts.length > 2 ? [...share, spread] : [share[0], spread];
-    const panel = (name: string, cells: React.ReactNode[]) => <tr className="fp-tall"><th scope="row">{name}</th>{look.profile > 0 && <td className="fp-prof" />}{cells}{look.book > 0 && <td className="fp-book" />}</tr>;
     return <tfoot>{amounts.map(([name, show, tone], k) => <tr key={name}><th scope="row">{name}</th>{look.profile > 0 && <td className="fp-prof">{nodes[k]}</td>}{bars.map(bar => <td key={bar.at} data-way={tone && way(tone(bar))}>{show(bar)}</td>)}{look.book > 0 && <td className="fp-book">{books[k]}</td>}</tr>)}
-      {look.positions && panel("Positions", bars.map((bar, i) => <PositionCell key={bar.at} bars={bars} i={i} most={change} widest={net} onPick={() => onPanel(bar)} />))}
-      {look.liquidations && panel("Liquid.", bars.map(bar => <LiquidationCell key={bar.at} bar={bar} most={forced} onPick={() => onPanel(bar)} />))}</tfoot>;
-  }, [doc, orders, look, millions]); // eslint-disable-line react-hooks/exhaustive-deps
+      {look.pane && <><tr className="fp-tabs"><td colSpan={bars.length + 1 + Number(look.profile > 0) + Number(look.book > 0)}><div style={{ width: look.width - look.trades }} role="group" aria-label="Petit graphique">
+        {PANES.map(([name, label]) => <button type="button" className="fp-key" key={name} aria-pressed={pane === name} onClick={() => onPane(name)}>{label}</button>)}
+        {look.cumulative && <span>{LEGEND[pane].map(([way, label]) => <small key={way}><i data-way={way} />{label}</small>)}</span>}</div></td></tr>
+        <tr className="fp-tall"><th scope="row">{pane === "positions" && short ? "dès 5 min" : <><small>+{tight(most)}</small><small>{"\u2212"}{tight(most)}</small></>}</th>{look.profile > 0 && <td className="fp-prof" />}
+          {bars.map((bar, i) => <PaneCell key={bar.at} bars={bars} i={i} pane={pane} most={most} widest={widest} onPick={() => onPanel(bar)} />)}{look.book > 0 && <td className="fp-book" />}</tr></>}</tfoot>;
+  }, [doc, orders, look, millions, pane, short, first]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rows.length) return <p className="mk-state">Aucune transaction lue sur cette période.</p>;
   return <div className="fp-box" ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label={`Footprint, en ${millions ? "millions" : "milliers"} de dollars : ventes à gauche, achats à droite`} data-fine={!numbers || undefined}
-    style={{ "--row": `${row}px`, "--line": `${line}px`, "--panel": `${look.panel}px`, "--price": `${price}px`, "--size": `${between(8, line * 0.53 * Math.min(1.35, row / line), Math.min(22, (cell - 10) / 2 / signs / 0.62))}px`, height: look.height } as React.CSSProperties}>
+    style={{ "--row": `${row}px`, "--line": `${line}px`, "--panel": `${look.panel}px`, "--tabs": `${look.tabs}px`, "--price": `${price}px`, "--size": `${between(8, line * 0.53 * Math.min(1.35, row / line), Math.min(22, (cell - 10) / 2 / signs / 0.62))}px`, height: look.height } as React.CSSProperties}>
     <table style={{ width: left + cell * bars.length + look.book }}>
       <colgroup><col style={{ width: price }} />{look.profile > 0 && <col style={{ width: look.profile }} />}{bars.map(bar => <col key={bar.at} style={{ width: cell }} />)}{look.book > 0 && <col style={{ width: look.book }} />}</colgroup>
       <thead><tr><th scope="col">{millions ? "M $" : "k $"}</th>{look.profile > 0 && <th scope="col" className="fp-prof">Profil</th>}{bars.map((bar, i) => { const label = (bars.length - 1 - i) % every === 0; return <th scope="col" key={bar.at} data-label={label || undefined}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{label && stamp(bar.at, bar.at)}{bar.gaps.length > 0 && cell >= 60 && <em title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>; })}{look.book > 0 && <th scope="col" className="fp-book">{look.cumulative ? <div><span>Carnet</span><small>Cumul</small></div> : "Carnet"}</th>}</tr></thead>
@@ -233,10 +238,10 @@ function useFull(): { full: boolean; height: number; toggle: () => void; root: R
 
 export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
   const scope = useScope(symbol, ["footprint"]), { ref, width } = useWidth(), { full, height, toggle, root } = useFull();
+  const [pane, setPane] = useSetting<Pane>("footprint.panneau", "positions");
   const [saved, setSaved] = useSetting<Partial<Tools>>("footprint.fx", {}), [zoom, setZoom] = useSetting<Zoom>("footprint.vue", AUTO), [moving, setMoving] = useState<Zoom | null>(null), [centered, setCentered] = useState(0), [menu, setMenu] = useState(false);
   const tools = useMemo(() => ({ ...startOf(width), ...saved }), [saved, width]), active = TOOLS.filter(([key]) => tools[key]).length;
-  // Les positions sont relevées toutes les cinq minutes : une bougie plus courte n'a pas de variation à elle.
-  const look = useMemo(() => lookOf(width, { ...tools, positions: tools.positions && scope.interval !== "1m" }, zoom, full ? height - BAR - 28 : null), [width, tools, zoom, full, height, scope.interval]);
+  const look = useMemo(() => lookOf(width, tools, zoom, full ? height - BAR - 28 : null), [width, tools, zoom, full, height]);
   const auto = zoom.x === 1 && zoom.y === 1, by = (factor: number) => setZoom(holdZoom({ ...zoom, x: zoom.x * factor }, look));
   const key = `${symbol}|${scope.source}|${scope.interval}`;
   const state = useSteady(useTape("footprint", { symbol, source: scope.source, interval: scope.interval, ratio: RATIO, fit: look.columns, rows: look.rows }), key);
@@ -254,12 +259,14 @@ export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
         const missing = [...new Set(doc.bars.slice(-look.columns).flatMap(bar => bar.gaps))];
         const bar = open && doc.bars.find(item => item.at === open.at), y = open?.price == null ? null : Math.floor(open.price / doc.price_step), level = bar?.levels.find(item => item[0] === y);
         return <><div className="fp-frame mk-invert">
-          <FootTable key={`${key}|${centered}`} doc={doc} orders={orders.kind === "ready" ? orders.doc : null} look={look} tools={tools} zoom={zoom} moving={moving} onZoom={(next, done) => { if (done) setZoom(next); setMoving(done ? null : next); }} onPanel={item => setPicked({ key, at: item.at, price: null, panel: true })} onCell={(item, rank) => setPicked({ key, at: item.at, price: (rank + 0.5) * doc.price_step })} onBar={item => setPicked({ key, at: item.at, price: null })} />
+          <FootTable key={`${key}|${centered}`} doc={doc} orders={orders.kind === "ready" ? orders.doc : null} look={look} tools={tools} pane={pane} onPane={setPane} short={scope.interval === "1m"} zoom={zoom} moving={moving} onZoom={(next, done) => { if (done) setZoom(next); setMoving(done ? null : next); }} onPanel={item => setPicked({ key, at: item.at, price: null, panel: true })} onCell={(item, rank) => setPicked({ key, at: item.at, price: (rank + 0.5) * doc.price_step })} onBar={item => setPicked({ key, at: item.at, price: null })} />
           {tools.trades && <Trades live={live.kind === "ready" ? live.doc : null} look={look} />}</div>
           {bar && level && <p className="fp-sheet fp-exact" role="status" aria-label="Détail du prix"><b>{stamp(bar.at, bar.at)} · {px(level[0] * doc.price_step, doc.price_step)}</b><span data-way="down">Ventes {exact(level[1])}</span><span data-way="up">Achats {exact(level[2])}</span><button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
-          {bar && open?.panel && <p className="fp-sheet fp-exact" role="status" aria-label="Détail des positions"><b>{stamp(bar.at, bar.at)}</b>{tools.positions && <><span className="fp-kind" data-kind={bar.oi_kind ?? undefined}>{bar.oi_kind ? KIND[bar.oi_kind] : "Positions"} {signed(bar.oi_delta)}</span><span data-way="up">Longs nets {signed(bar.net_longs)}</span><span data-way="down">Shorts nets {signed(bar.net_shorts)}</span></>}
-            {tools.liquidations && <span>Liquidés : longs {bar.liq_known ? "" : "≥ "}{exact(bar.long_liq)}, shorts {bar.liq_known ? "" : "≥ "}{exact(bar.short_liq)}</span>}<button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
+          {bar && open?.panel && <p className="fp-sheet fp-exact" role="status" aria-label="Détail du petit graphique"><b>{stamp(bar.at, bar.at)}</b>
+            {pane === "positions" ? <><span className="fp-kind" data-kind={bar.oi_kind ?? undefined}>{bar.oi_kind ? KIND[bar.oi_kind] : "Positions"} {signed(bar.oi_delta)}</span><span data-way="up">Longs nets {signed(bar.net_longs)}</span><span data-way="down">Shorts nets {signed(bar.net_shorts)}</span></>
+              : pane === "cvd" ? <><span>Delta {signed(bar.delta)}</span><span>CVD {signed(bar.cvd)}</span></> : <><span data-way="up">Shorts liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.short_liq)}</span><span data-way="down">Longs liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.long_liq)}</span></>}<button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
           {open && open.price === null && !open.panel && <div className="fp-sheet"><CandleTrades scope={scope} from={open.at} to={open.at + doc.step_ms} count={5} onClose={() => setPicked(null)} /></div>}
           {missing.length > 0 && <p className="fp-partial" role="note"><em>!</em> {names(missing)} incomplet : montants minimums</p>}</>;
-      }}</Ready></div></section></div>;
+      }}</Ready></div></section>
+    <Instruments scope={scope} doc={state.kind === "ready" ? state.doc : null} /></div>;
 };

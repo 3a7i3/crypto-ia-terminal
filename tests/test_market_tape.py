@@ -454,6 +454,32 @@ def test_profile_ranges(served):
     fixed = served("profile", range="fixed", **{"from": "9", "to": "11"})["columns"][0]
     assert fixed["start_ms"] == DAY + 9 * cells.HOUR_MS - views.DAY_MS
     served("profile", 400, range="fixed", **{"from": "9", "to": "9"})
+    few = served("profile", range="bars", rows="12")["columns"][0]["rows"]
+    assert few[-1][0] - few[0][0] <= 12 and tpo[-1]["poc_open"] is None and all(c["shape"] in ("P", "D", "b", None) for c in tpo)
+
+
+def test_profile_shape_and_open_poc():
+    rows = [[y, 0, 0, 1] for y in range(10)]
+    assert [reader._shape({"poc": poc}, rows) for poc in (0, 5, 9)] == ["b", "D", "P"] and reader._shape(None, []) is None
+    columns = [{"area": {"poc": poc}, "rows": [[y, 0, 0, 1] for y in held], "gaps": gaps} for poc, held, gaps in
+               ((1, (1, 2), []), (5, (4, 5), []), (3, (2, 3), []))]  # fmt: skip
+    reader._with_open_poc(columns)
+    assert [column["poc_open"] for column in columns] == [True, True, None]
+    columns[2]["gaps"] = ["OKX"]
+    reader._with_open_poc(columns)
+    assert columns[0]["poc_open"] is None  # une lecture à trou ne prouve pas l'absence de retour
+    columns[2]["rows"].append([1, 0, 0, 1])
+    reader._with_open_poc(columns)
+    assert columns[0]["poc_open"] is False
+
+
+def test_whale_tape_is_latest_first(served):
+    span = {"from": str(CLOCK // cells.HOUR_MS * cells.HOUR_MS - cells.HOUR_MS), "to": str(CLOCK // cells.HOUR_MS * cells.HOUR_MS)}
+    doc = served("executions", **span)
+    assert doc["latest"] == [] and doc["largest"]
+    floor = doc["largest"][len(doc["largest"]) // 2][3]
+    latest = served("executions", **span, min_usd=str(floor))["latest"]
+    assert latest and all(row[3] >= floor for row in latest) and [row[0] for row in latest] == sorted((row[0] for row in latest), reverse=True)
 
 
 def test_derivatives(served):
@@ -1125,3 +1151,8 @@ def test_traders_filter_then_add(lit):
     assert lit("traders")["flows"] is None
     (lit.live / "traders.json").unlink()
     assert lit("traders", 503)["error_code"] == "TAPE_TRADERS_MISSING"
+
+
+def test_depth_starts_at_the_price():
+    levels = [[1, 10, 0, 0], [2, 20, 5, 0], [3, 4, 30, 0], [4, 0, 40, 1]]  # le rang 3 garde un achat d'un exchange décalé
+    assert orders.depth(levels, 2) == [[1, 30, 0, 0], [2, 20, 5, 0], [3, 0, 35, 0], [4, 0, 75, 1]]

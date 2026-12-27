@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MarketView } from "../views/MarketView";
 import { amountOf, AUTO, holdZoom, lookOf, ROWS, rowOf, rowsOf, startOf } from "../market/tape/Footprint";
 import type { FootBar, FootDoc, OrdersDoc } from "../market/tape/contract";
-import { px } from "../market/tape/ui";
+import { px, usd } from "../market/tape/ui";
 import { bubblesOf } from "../market/Microstructure";
 import raw from "./fixtures/marketTape.json";
 
@@ -53,7 +53,7 @@ describe("Footprint", () => {
   it("demande au serveur des prix groupés pour les bougies affichées, et garde une hauteur fixe", async () => {
     await open("footprint/LINK_USDT");
     expect([last("footprint").get("fit"), last("footprint").get("rows")]).toEqual([String(lookOf(360, startOf(360)).columns), String(ROWS)]);
-    expect(table().querySelectorAll("tfoot tr")).toHaveLength(3);
+    expect(table().querySelectorAll("tfoot tr")).toHaveLength(4);
     const bar = (at: number, ...ranks: number[]) => ({ at, levels: ranks.map(rank => [rank, 1, 1]) }) as unknown as FootBar;
     expect(rowsOf([bar(0, 900), bar(1, 10, 11), bar(2, 12)], 1, 2, 1)).toEqual([16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5]); // la vieille bougie n'étire pas le tableau
     expect(rowsOf([bar(0, 1), bar(1, 30)], 0, 2, 1)).toHaveLength(30); // rien n'est coupé : le tableau défile
@@ -62,16 +62,16 @@ describe("Footprint", () => {
   });
   it("reste un seul graphique : les indicateurs s'ajoutent dedans, jamais en dessous", async () => {
     await open("footprint/LINK_USDT");
-    const root = screen.getByTestId("footprint-reel"), fx = () => screen.getByRole("button", { name: /^Indicateurs/ });
-    expect(root.children).toHaveLength(2); // le choix de la crypto, puis le graphique
-    expect(root.querySelectorAll("table")).toHaveLength(1);
+    const root = screen.getByTestId("footprint-reel"), chart = () => screen.getByRole("region", { name: "Footprint" }), fx = () => screen.getByRole("button", { name: /^Indicateurs/ });
+    expect(root.children).toHaveLength(3); // le choix de la crypto, le graphique, puis un instrument à la fois
+    expect(chart().querySelectorAll("table")).toHaveLength(1);
     expect(fx()).toHaveTextContent("6"); expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(fx());
     for (const box of within(screen.getByRole("group", { name: "Indicateurs" })).getAllByRole("checkbox")) if (!(box as HTMLInputElement).checked) fireEvent.click(box);
     await act(async () => { await new Promise(done => setTimeout(done, 20)); });
-    expect(fx()).toHaveTextContent("11"); expect(root.querySelectorAll("table")).toHaveLength(1);
+    expect(fx()).toHaveTextContent("10"); expect(chart().querySelectorAll("table")).toHaveLength(1);
     expect(screen.getByRole("list", { name: "Dernières transactions" }).children.length).toBeGreaterThan(10);
-    for (const name of ["Delta et volume", "Max / min et CVD", "Longs et shorts (dès 5 min)", "Liquidations"]) fireEvent.click(screen.getByRole("checkbox", { name })); fireEvent.click(screen.getByRole("checkbox", { name: "Carnet d’ordres" }));
+    for (const name of ["Delta et volume", "Max / min et CVD", "Longs / shorts, CVD, liquidations"]) fireEvent.click(screen.getByRole("checkbox", { name })); fireEvent.click(screen.getByRole("checkbox", { name: "Carnet d’ordres" }));
     expect(table().querySelector("tfoot")).toBeNull(); expect(table().querySelector(".fp-book")).toBeNull();
     clean(); cleanup();
     await open("footprint/LINK_USDT"); expect(fx()).toHaveTextContent("6"); // choix gardé
@@ -132,8 +132,8 @@ describe("Footprint", () => {
     docs.live.recent = [[1, "OKX", 8, 60_000, 1], [2, "OKX", 8, 22, 0]]; docs.live.per_second = 1.5;
     await open("footprint/LINK_USDT"); await act(async () => { await new Promise(done => setTimeout(done, 20)); });
     const cells = [...table().querySelectorAll("tfoot .fp-panel")];
-    expect(cells.at(-1)).toHaveAttribute("data-kind", "new_shorts"); expect(cells.at(-2)).toHaveTextContent("—"); // inconnu, pas zéro
-    fireEvent.click(cells.at(-1)!); expect(screen.getByRole("status", { name: "Détail des positions" }).textContent!.replace(/\s/g, " ")).toContain("Nouveaux shorts +5 000 $Longs nets \u22121 000 $Shorts nets +7 000 $");
+    expect(cells.at(-1)!.querySelector("i")).toHaveAttribute("data-way", "new_shorts"); expect(cells.at(-2)).toHaveTextContent("—"); // inconnu, pas zéro
+    fireEvent.click(cells.at(-1)!); expect(screen.getByRole("status", { name: "Détail du petit graphique" }).textContent!.replace(/\s/g, " ")).toContain("Nouveaux shorts +5 000 $Longs nets \u22121 000 $Shorts nets +7 000 $");
     const zones = [...table().querySelectorAll("tbody tr")].map(row => [row.querySelector("th")!.textContent, row.querySelector(".fp-prof")!.textContent]).filter(row => row[1]);
     expect(zones.length).toBeGreaterThan(0); for (const [price, name] of zones) expect(price).toBe(px(doc.area![name!.toLowerCase() as "poc" | "vah" | "val"] * doc.price_step, doc.price_step));
     expect([...table().querySelectorAll("tbody .fp-book")].map(cell => cell.textContent).filter(value => value !== "—")).toEqual(["9k≥81k"]);
@@ -175,11 +175,51 @@ describe("Footprint", () => {
     await open("footprint/LINK_USDT");
     expect(screen.getByTitle("Lecture incomplète : MEXC")).toBeInTheDocument();
     expect(text()).toContain("MEXC incomplet : montants minimums");
-    expect([...table().querySelectorAll("tfoot tr")].map(row => [...row.querySelectorAll("td:not(.fp-book)")].at(-1)!.textContent)).toEqual(["—", "—", "—"]);
+    expect([...table().querySelectorAll("tfoot tr:not(.fp-tabs)")].map(row => [...row.querySelectorAll("td:not(.fp-book)")].at(-1)!.textContent)).toEqual(["—", "—", "—"]);
     clean();
   });
 });
 
+describe("Instruments du footprint", () => {
+  const block = () => screen.getByRole("region", { name: "Instruments" }), wait = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
+  const press = async (name: string) => { fireEvent.click(within(block()).getByRole("button", { name })); await wait(); };
+  it("change le petit graphique sans en ajouter un autre", async () => {
+    await open("footprint/LINK_USDT");
+    const doc = docs.footprint as FootDoc, panel = () => [...document.querySelectorAll(".fp-panel")], ways = () => panel().at(-2)!.querySelectorAll("i");
+    expect(panel()).toHaveLength(doc.bars.length);
+    fireEvent.click(screen.getByRole("button", { name: "CVD et delta" }));
+    expect(panel()).toHaveLength(doc.bars.length); expect(ways()[0]).toHaveAttribute("data-way", doc.bars.at(-2)!.delta! >= 0 ? "up" : "down"); expect(panel().at(-2)!.querySelector("polyline")).toHaveAttribute("data-way", "cvd");
+    Object.assign(doc.bars.at(-1)!, { liq_known: false, long_liq: 0, short_liq: 0 }); clean(); cleanup();
+    await open("footprint/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Liquidations" }));
+    expect(panel().at(-1)).toHaveTextContent("—"); // aucune lecture : inconnu, pas zéro
+  });
+  it("montre le DOM autour du prix, avec le cumul publié et les murs", async () => {
+    const book = docs.orders as OrdersDoc, middle = Math.floor(book.middle! / book.price_step + 1e-9);
+    book.walls = [{ venue: "OKX", side: "buy", price: middle * book.price_step, usdt: 9e6, minutes: 3, distance_pct: 0 }]; book.rows = book.rows.filter(row => row[0] !== middle - 1);
+    await open("footprint/LINK_USDT");
+    const rows = [...within(block()).getByRole("table", { name: "Carnet DOM" }).querySelectorAll("tbody[data-side] tr")]; expect(rows).toHaveLength(14);
+    rows.forEach((line, i) => { const y = i < 7 ? middle + 7 - i : middle + 7 - i, sell = i < 7, row = book.rows.find(item => item[0] === y), sum = book.depth.find(item => item[0] === y)!, cells = line.querySelectorAll("td");
+      expect(line.querySelector("th")!.textContent).toBe(px(y * book.price_step, book.price_step)); expect(cells[0].textContent).toBe(row ? usd(row[sell ? 2 : 1]) : "—"); expect(cells[1].textContent!.replace("≥ ", "")).toBe(usd(sum[sell ? 2 : 1])); });
+    expect(rows.filter(row => row.hasAttribute("data-wall"))).toEqual([rows[7]]);
+    await press("Prix plus groupés"); expect(asked.some(url => url.includes("orders?") && /step=2(&|$)/.test(url))).toBe(true); clean();
+  });
+  it("garde les baleines de la dernière heure, sans doublon et de la plus récente à la plus ancienne", async () => {
+    docs.live.recent = [[docs.live.written_ms, "OKX", 8, 60_000.4, 1], [docs.live.written_ms - 5, "OKX", 8, 12, 0]];
+    docs.executions.latest = [[docs.live.written_ms, "OKX", 8, 60_000, 1], [docs.live.written_ms - 90_000, "GATE", 8, 75_000, 0]];
+    await open("footprint/LINK_USDT"); await press("50 k$ +");
+    expect(last("executions").get("min_usd")).toBe("50000"); expect(Number(last("executions").get("to")) - Number(last("executions").get("from"))).toBe(3_600_000);
+    const rows = within(within(block()).getByRole("region", { name: "Transactions" })).getAllByRole("row");
+    expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining("OKX"), expect.stringContaining("Gate")]); expect(rows.every(row => row.hasAttribute("data-whale"))).toBe(true); clean();
+  });
+  it("affiche le profil de volume puis le TPO, un seul à la fois", async () => {
+    await open("footprint/LINK_USDT"); await press("Profil volume");
+    expect([last("profile").get("kind"), last("profile").get("range")]).toEqual(["volume", "bars"]); expect(within(block()).queryByRole("table", { name: "Carnet DOM" })).toBeNull();
+    await press("Séances"); expect(last("profile").get("range")).toBe("sessions"); await press("Delta"); expect(last("profile").get("kind")).toBe("delta");
+    const [column] = docs.profile.columns.filter((item: { area: unknown }) => item.area); Object.assign(docs.profile, { kind: "tpo", columns: [{ ...column, name: "", shape: "P", poc_open: true }, { ...column, name: "", shape: "D", poc_open: null }] });
+    await press("Profil TPO"); expect(last("profile").get("kind")).toBe("tpo");
+    expect(text()).toContain("POC jamais revus1"); expect(text()).toContain("FormeD : équilibre"); expect(within(block()).getAllByRole("table")).toHaveLength(1); clean();
+  });
+});
 describe("Dérivés et exchanges", () => {
   const show = () => fireEvent.click(screen.getByRole("button", { name: /^Affichage/ }));
   it("tient en un bloc, et chaque ajout reste dedans", async () => {

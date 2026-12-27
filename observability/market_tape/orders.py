@@ -100,15 +100,20 @@ def rows(books: dict[str, dict], group: int) -> list[list]:
     return out
 
 
-def depth(levels: list[list]) -> list[list]:
-    """``[rang, achats, ventes, minimum]`` cumulés en s'éloignant du prix : achats vers le bas, ventes vers le haut."""
+def depth(levels: list[list], middle: int) -> list[list]:
+    """``[rang, achats, ventes, minimum]`` cumulés en s'éloignant du prix : achats vers le bas, ventes vers le haut.
+
+    ``middle`` : rang du prix. Un ordre de l'autre côté du prix (exchange décalé) n'entre pas dans le cumul.
+    """
     sells, buys, total, partial = {}, {}, 0, False
     for y, _, sell, lost in levels:
-        total, partial = total + sell, partial or bool(lost and total + sell)
+        total += sell if y >= middle else 0
+        partial = partial or bool(lost and total)
         sells[y] = (total, partial)
     total, partial = 0, False
     for y, buy, _, lost in reversed(levels):
-        total, partial = total + buy, partial or bool(lost and total + buy)
+        total += buy if y <= middle else 0
+        partial = partial or bool(lost and total)
         buys[y] = (total, partial)
     return [[y, buys[y][0], sells[y][0], int(buys[y][1] or sells[y][1])] for y, *_ in levels]
 

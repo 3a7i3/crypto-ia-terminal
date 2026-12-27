@@ -303,7 +303,7 @@ def micro(ask: Request) -> dict:
 
 def executions(ask: Request) -> dict:
     """Plus grosses exécutions gardées d'une bougie : cinq par minute et par exchange, pas toutes les transactions."""
-    start, end = ask.number("from", 0, 0, 1e14), ask.number("to", 0, 0, 1e14)
+    start, end, floor = ask.number("from", 0, 0, 1e14), ask.number("to", 0, 0, 1e14), ask.number("min_usd", 0, 0, 1e9)
     if start % MINUTE_MS or end % MINUTE_MS or not 0 < end - start <= 4 * HOUR_MS or end > ask.now:
         raise _bad()
     docs = ask.hours(int(start), int(end))
@@ -315,6 +315,8 @@ def executions(ask: Request) -> dict:
         "buy": round(sum(cell[1] for m in found for cell in m.cells)), "sell": round(sum(cell[2] for m in found for cell in m.cells)),
         "count": sum(minute.count for minute in found), "gaps": views.missing(spans, int(start), int(end)),
         "largest": _largest(found, 60),
+        # Grosses exécutions, de la plus récente à la plus ancienne : même limite de cinq par minute et par exchange.
+        "latest": sorted((row for row in _largest(found, len(found) * 5) if row[3] >= floor), key=lambda row: -row[0])[:60] if floor else [],
     }  # fmt: skip
 
 
@@ -434,6 +436,22 @@ def _landmarks(marks: dict, price, step: float, *others: dict[int, str]) -> dict
     return {"above": best(1), "below": best(-1)}
 
 
+def _shape(area: dict | None, rows: list) -> str | None:
+    """Forme usuelle : prix le plus fréquenté dans le tiers haut (« P »), le tiers bas (« b ») ou au milieu (« D »)."""
+    if area is None or len(rows) < 3:
+        return None
+    place = (area["poc"] - rows[0][0]) / (rows[-1][0] - rows[0][0])
+    return "P" if place > 2 / 3 else "b" if place < 1 / 3 else "D"
+
+
+def _with_open_poc(columns: list[dict]) -> None:
+    """``poc_open`` : aucun bloc suivant n'est repassé par ce prix. Inconnu pour le dernier, et si un bloc suivant a un trou."""
+    for i, column in enumerate(columns):
+        later = columns[i + 1 :]
+        seen = column["area"] and any(row[0] == column["area"]["poc"] for other in later for row in other["rows"])
+        column["poc_open"] = None if not column["area"] or not later else False if seen else None if any(c["gaps"] for c in later) else True
+
+
 def profile(ask: Request) -> dict:
     """Une colonne par plage : séances du jour, bougies d'un intervalle, ou heures choisies (UTC)."""
     kind = ask.choice("kind", ("volume", "tpo", "delta"), "volume")
@@ -471,7 +489,7 @@ def profile(ask: Request) -> dict:
     prices = [(m.l, m.h) for found in sets for m in found]
     if not prices:
         raise TapeUnavailable("TAPE_EMPTY")
-    group = views.grouping(max(h for _, h in prices) - min(low for low, _ in prices), tick, 44)
+    group = views.grouping(max(h for _, h in prices) - min(low for low, _ in prices), tick, int(ask.number("rows", 44, 6, 120)))
     step, out = tick * group, []
     for (name, start, stop), found in zip(columns, sets):
         first_hour = None
@@ -496,11 +514,14 @@ def profile(ask: Request) -> dict:
             "name": name, "start_ms": start, "end_ms": stop,
             "running": scope == "sessions" and kind != "tpo" and stop == end or kind == "tpo" and stop == end,
             "rows": [[y, round(sell), round(buy), round(amount)] for y, sell, buy, amount in rows],
-            "area": views.value_area([[row[0], row[3]] for row in rows]), "total": round(total),
+            "area": (area := views.value_area([[row[0], row[3]] for row in rows])), "total": round(total),
+            "shape": _shape(area, rows) if kind == "tpo" else None,
             "delta": round(sum(row[2] - row[1] for row in rows)), "first_hour": first_hour,
             "high_nodes": sum(row[3] >= 1.5 * average for row in rows), "low_nodes": sum(row[3] <= 0.5 * average for row in rows),
             "gaps": views.missing({first: spans[first]} if kind == "tpo" else spans, start, stop),
         })  # fmt: skip
+    if kind == "tpo":
+        _with_open_poc(out)
     return {**ask.head(docs, asked, sources), "kind": kind, "range": scope, "price_step": step, "columns": out}
 
 
@@ -838,7 +859,7 @@ def orders(ask: Request) -> dict:
             "bps": (first["ask"] - first["bid"]) / (first["ask"] + first["bid"]) * 2e4,
         },
         "balance": {"pct": full[-1]["pct"], "buy_pct": full[-1]["buy_pct"]} if full else None,
-        "depth": books.depth(rows),
+        "depth": [] if middle is None else books.depth(rows, math.floor(middle / (unit * group) + 1e-9)),
         "reference": reference(sources), "until_ms": ask.until, "price_step": unit * group, "unit": unit, "middle": middle,
         "read": [{"venue": name, "at_ms": row["at"], "bid": row["bid"], "ask": row["ask"],
                   "low": row["first"] * unit, "high": (row["first"] + len(row["buy"])) * unit} for name, row in found.items()],

@@ -31,7 +31,7 @@ export interface MicroTape extends Head, Bars {
   bars: MicroBar[]; flow: FlowWindow[]; largest: Execution[];
   zones: { step: number; gaps: Venue[]; rows: { level: number; sell: number; buy: number; share_pct: number }[] };
 }
-export interface ExecutionsDoc extends Head { start_ms: number; end_ms: number; buy: number; sell: number; count: number; gaps: Venue[]; largest: Execution[] }
+export interface ExecutionsDoc extends Head { start_ms: number; end_ms: number; buy: number; sell: number; count: number; gaps: Venue[]; largest: Execution[]; /** au moins `min_usd`, de la plus récente à la plus ancienne */ latest: Execution[] }
 
 /** rang de prix, ventes, achats : le bas du niveau vaut rang × price_step */
 export type Level = [number, number, number];
@@ -59,6 +59,7 @@ export interface FootDoc extends Head, Bars {
 export interface ProfileColumn {
   name: string; start_ms: number; end_ms: number; running: boolean; /** rang, ventes, achats, longueur */ rows: [number, number, number, number][];
   area: Area | null; total: number; delta: number; first_hour: [number, number] | null; high_nodes: number; low_nodes: number; gaps: Venue[];
+  /** TPO seulement : forme usuelle, et prix le plus fréquenté jamais revu depuis (null : on ne sait pas) */ shape: "P" | "D" | "b" | null; poc_open?: boolean | null;
 }
 export interface ProfileDoc extends Head { kind: "volume" | "tpo" | "delta"; range: string; price_step: number; columns: ProfileColumn[] }
 export interface DerivBar extends Ohlc { oi_usdt: number | null; /** ouvert ou fermé pendant la bougie, en dollars */ oi_flow: number | null; long_liq: number; short_liq: number; liq_known: boolean }
