@@ -135,28 +135,40 @@ describe("Footprint", () => {
 });
 
 describe("Dérivés et exchanges", () => {
-  it("passe par les quatre vues sans inventer de variation", async () => {
-    docs.derivatives.oi.window_pct = null; docs.derivatives.oi.changes_pct = { "1": null, "4": null, "24": null };
-    await open("derives/LINK_USDT");
-    expect(text()).toContain("Variation pas encore connue");
-    clean(); tab("Positions ouvertes");
-    expect(screen.getAllByText("à venir").length).toBeGreaterThanOrEqual(3);
-    expect(document.querySelector(".mk-cases [data-on]")).toBeNull();
-    clean(); tab("Financement"); clean();
-    tab("Liquidations"); await act(async () => {}); clean();
-    expect(text()).toContain("Ce n’est pas une prévision.");
+  const show = () => fireEvent.click(screen.getByRole("button", { name: /^Affichage/ }));
+  it("tient en un bloc, et chaque ajout reste dedans", async () => {
+    await open("derives/LINK_USDT?vue=liquidations"); // ancienne adresse
+    expect(document.querySelectorAll("[data-testid=derivatives] > *")).toHaveLength(2); // le choix de la crypto, puis le bloc
+    expect(screen.queryByRole("navigation", { name: "Vues des dérivés" })).toBeNull();
+    expect(text()).toContain("Un dérivé est un pari à crédit"); clean(); show();
+    for (const name of ["Comprendre", "Par exchange", "Total des paris", "Carte estimée", "Plus grosses sorties", "Coût passé"]) { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); clean(); }
+    expect(document.querySelectorAll("[data-testid=derivatives] > *")).toHaveLength(2);
+    expect(text()).not.toContain("Un dérivé est un pari à crédit");
+    expect(text()).toContain("Estimation, pas une mesure.");
     fireEvent.click(screen.getByRole("button", { name: "×25" }));
     await waitFor(() => expect(last("derivatives").get("leverage")).toBe("25"));
   });
-  it("entoure le cas du moment d'après le prix et les positions", async () => {
-    docs.derivatives.oi.window_pct = -0.4; docs.derivatives.price_change_pct = 0.9;
-    await open("derives/LINK_USDT?vue=positions");
-    expect(document.querySelector(".mk-cases [data-on] b")!.textContent).toBe("Hausse par fermetures");
+  it("ne conclut rien sans relevé, et n'affiche pas zéro à la place", async () => {
+    Object.assign(docs.derivatives, { reading: null }); docs.derivatives.oi.window_pct = null; docs.derivatives.oi.changes_pct["24"] = null; docs.derivatives.oi.usdt = null;
+    await open("derives/LINK_USDT");
+    expect(text()).toContain("Pas encore assez de relevés pour conclure");
+    expect(screen.getByRole("region", { name: "Combien d’argent est en jeu ?" })).toHaveTextContent("Pas encore lu");
+    expect(document.querySelector(".mk-deriv-ways")).toBeNull(); clean();
   });
-  it("traduit le financement en dollars par jour, dans le bon sens", async () => {
-    docs.derivatives.funding.per_day_pct = -0.03;
-    await open("derives/LINK_USDT?vue=financement");
-    expect(text()).toContain(`un long reçoit environ 3,00 $ par jour, et un short paie la même somme`);
+  it.each([[-1, 1, "Des paris se ferment pendant que le prix monte"], [0, 0, "Tout est calme"], [1, -1, "De nouveaux paris arrivent et le prix baisse"]])("dit la lecture du serveur : paris %i, prix %i", async (oi, price, said) => {
+    docs.derivatives.reading = { oi, price }; docs.derivatives.oi.window_pct = oi || 0.01; docs.derivatives.price_change_pct = price || 0.01;
+    await open("derives/LINK_USDT");
+    expect(screen.getByRole("heading", { name: said })).toBeInTheDocument();
+  });
+  it("traduit le coût en dollars par jour, dans le bon sens", async () => {
+    Object.assign(docs.derivatives.funding, { per_day_pct: -0.03, level: "usual" });
+    await open("derives/LINK_USDT");
+    expect(screen.getByRole("region", { name: "Qui paie pour garder son pari ?" })).toHaveTextContent(/Les shorts paient les longs.*3,00 \$ par jour pour un pari de 10 000 \$ : habituel/);
+  });
+  it("dit qui ne publie pas ses sorties de force", async () => {
+    Object.assign(docs.derivatives.liquidations, { venues: [], long: 0, short: 0, largest: [] });
+    await open("derives/LINK_USDT");
+    expect(screen.getByRole("region", { name: "Qui a été sorti de force ?" })).toHaveTextContent("Non publié"); clean();
   });
   it("dit qu'un volume incomplet est un minimum, et recalcule l'arbitrage côté serveur", async () => {
     docs.venues.rows[0].complete = false; docs.venues.rows[0].share_pct = null;

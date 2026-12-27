@@ -55,6 +55,10 @@ export const Split: React.FC<{ buy: number; sell: number; left?: string; right?:
     <ul className="mk-legend"><li data-side="buy">{left} {usd(buy)}{NBSP}$</li><li data-side="sell">{right} {usd(sell)}{NBSP}$</li></ul></>;
 };
 
+/** Outils à cocher d'un bouton déroulant. */
+export const Chips: React.FC<{ title: string; items: readonly (readonly [string, string, ...string[]])[]; on: Record<string, boolean>; toggle: (key: string) => void }> = ({ title, items, on, toggle }) =>
+  <div role="group" aria-label={title}><p className="mk-note">{title}</p><div className="mk-chips">{items.map(([key, name]) => <button type="button" className="mk-chip" key={key} aria-pressed={on[key]} onClick={() => toggle(key)}>{name}</button>)}</div></div>;
+
 /** Un trou de lecture reste dit : les montants affichés sont alors des minimums. */
 export const Gaps: React.FC<{ venues: Venue[]; what: string }> = ({ venues, what }) =>
   venues.length ? <p className="mk-gap" role="note">{what} incomplet : {names(venues)} pas lu{venues.length > 1 ? "s" : ""} en entier. Les montants sont des minimums.</p> : null;

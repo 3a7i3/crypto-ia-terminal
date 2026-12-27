@@ -58,15 +58,17 @@ export interface ProfileColumn {
   area: Area | null; total: number; delta: number; first_hour: [number, number] | null; high_nodes: number; low_nodes: number; gaps: Venue[];
 }
 export interface ProfileDoc extends Head { kind: "volume" | "tpo" | "delta"; range: string; price_step: number; columns: ProfileColumn[] }
-export interface DerivBar extends Ohlc { oi_usdt: number | null; long_liq: number; short_liq: number; liq_known: boolean }
+export interface DerivBar extends Ohlc { oi_usdt: number | null; /** ouvert ou fermé pendant la bougie, en dollars */ oi_flow: number | null; long_liq: number; short_liq: number; liq_known: boolean }
 export interface DerivVenue {
   venue: Venue; read_ms: number | null; price: number | null; oi_usdt: number | null; oi_day_pct: number | null; rate_pct: number | null;
   hours: number | null; next_ms: number | null; per_day_pct: number | null; liquidations: boolean;
 }
 export interface DerivDoc extends Head, Bars {
-  bars: DerivBar[]; venues: DerivVenue[]; price_change_pct: number | null; leverage: number | null;
+  bars: DerivBar[]; venues: DerivVenue[];
+  /** Sens lu par le serveur ; 0 : moins de la moitié du mouvement habituel. */ reading: { price: 1 | 0 | -1; oi: 1 | 0 | -1 } | null; usual_pct: Record<"price" | "oi", number | null>;
+  price_change_pct: number | null; leverage: number | null;
   oi: { sources: Venue[]; usdt: number | null; missing: Venue[]; window_pct: number | null; changes_pct: Record<"1" | "4" | "24", number | null>; sampled_ms: number | null };
-  funding: { per_day_pct: number | null; history: [number, Partial<Record<Venue, number | null>>][] };
+  funding: { per_day_pct: number | null; level: "tiny" | "usual" | "raised" | "high" | null; base_pct: number; history: [number, Partial<Record<Venue, number | null>>][] };
   liquidations: { venues: Venue[]; long: number; short: number; known: boolean; largest: [number, Venue, 0 | 1, number, number][] };
   map: { low: number; high: number; columns: number[][]; longs: number[]; shorts: number[] } | null;
   hypotheses: { shares: Record<string, number>; maintenance: number };

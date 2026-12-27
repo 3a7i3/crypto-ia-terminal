@@ -35,6 +35,9 @@ ACTIVITY_BARS = 20
 SAMPLE_EVERY_MS = 5 * MINUTE_MS
 SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
 MAP_ROWS = 64
+USUAL_DAYS_MS = 24 * 60 * MINUTE_MS  # historique minimal pour dire ce qui est habituel
+QUIET_PCT = 0.1  # seuil de repli, en %, tant que l'historique est trop court
+FUNDING_BASE = 0.03  # % par jour : taux de base courant des contrats perpétuels, soit 0,01 % toutes les huit heures
 CACHE_SIZE = 48
 WALL, WALL_MINUTES, WALL_WITHIN_PCT = 5, 5, 2.0  # murs retenus comme repères du footprint
 
@@ -476,6 +479,38 @@ def _change(series: list) -> float | None:
     return (after / before - 1) * 100 if before and after is not None else None
 
 
+def _usual(doc: dict, sources, length: int) -> dict:
+    """Variation habituelle du prix et des positions sur une même durée : médiane, sans le signe, de tout l'historique."""
+    samples = doc["samples"]
+    if not samples or samples[-1][0] - samples[0][0] < max(USUAL_DAYS_MS, 3 * length):
+        return {"oi": None, "price": None}
+    ends = [row[0] for row in samples if row[0] - length >= samples[0][0]]
+    after, before = (_held_series(doc, sources, instants) for instants in (ends, [at - length for at in ends]))
+    oi = [abs(b / a - 1) * 100 for a, b in zip(before["quantity"], after["quantity"]) if a and b is not None]
+    name = reference(sources)
+    prices = {row[0]: row[1][name][0] for row in samples if name in row[1] and row[1][name][0]}
+    price = [abs(prices[at] / prices[at - length] - 1) * 100 for at in ends if at in prices and at - length in prices]
+    return {"oi": views.middle(oi), "price": views.middle(price)}
+
+
+def _reading(price, oi, usual: dict) -> dict | None:
+    """Sens du prix et des positions. Un mouvement plus petit que la moitié de l'habituel est « calme »."""
+    if price is None or oi is None:
+        return None
+
+    def way(value: float, common: float | None) -> int:
+        return 0 if abs(value) < (common / 2 if common else QUIET_PCT) else 1 if value > 0 else -1
+
+    return {"price": way(price, usual["price"]), "oi": way(oi, usual["oi"])}
+
+
+def _funding_level(per_day) -> str | None:
+    if per_day is None:
+        return None
+    size = abs(per_day) / FUNDING_BASE
+    return "tiny" if size < 1 / 3 else "usual" if size <= 1.5 else "raised" if size < 3 else "high"
+
+
 def derivatives(ask: Request) -> dict:
     lever = int(ask.number("leverage", 0, 0, 100))
     if lever and lever not in views.LEVERAGE:
@@ -525,18 +560,24 @@ def derivatives(ask: Request) -> dict:
     history = []
     for row in doc["samples"][:: -1][:: 8 * 12][:6]:  # un relevé toutes les huit heures, du plus récent au plus ancien
         history.append([row[0], {name: value[2] for name, value in row[1].items() if name in window.sources}])
+    flows = []
+    for before, after, usdt in zip(held["quantity"], held["quantity"][1:], held["usdt"][1:]):
+        flows.append(round((after - before) * usdt / after) if before is not None and after else None)
     price_change = (priced[-1]["c"] / priced[0]["o"] - 1) * 100 if priced else None
+    oi_change, usual = _change(held["quantity"]), _usual(doc, window.sources, window.count * window.step)
+    funding = views.middle(row["per_day_pct"] for row in venues)
     return {
         **window.head(ask),
+        "reading": _reading(price_change, oi_change, usual), "usual_pct": usual,
         "bars": [
-            {**{key: bar[key] for key in ("at", "o", "h", "l", "c", "gaps", "long_liq", "short_liq", "liq_known")}, "oi_usdt": oi}
-            for bar, oi in zip(bars, held["usdt"][1:])
+            {**{key: bar[key] for key in ("at", "o", "h", "l", "c", "gaps", "long_liq", "short_liq", "liq_known")}, "oi_usdt": oi, "oi_flow": flow}
+            for bar, oi, flow in zip(bars, held["usdt"][1:], flows)
         ],
         "oi": {"sources": held["sources"], "usdt": sum(v for v in totals if v is not None) if any(totals) else None,
                "missing": [row["venue"] for row in venues if row["oi_usdt"] is None],
-               "window_pct": _change(held["quantity"]), "changes_pct": changes, "sampled_ms": now if doc["samples"] else None},
+               "window_pct": oi_change, "changes_pct": changes, "sampled_ms": now if doc["samples"] else None},
         "price_change_pct": price_change, "venues": venues,
-        "funding": {"per_day_pct": views.middle(row["per_day_pct"] for row in venues), "history": history},
+        "funding": {"per_day_pct": funding, "level": _funding_level(funding), "base_pct": FUNDING_BASE, "history": history},
         "liquidations": {
             "venues": published, "since_ms": since, "long": sum(bar["long_liq"] for bar in bars),
             "short": sum(bar["short_liq"] for bar in bars), "known": all(bar["liq_known"] for bar in bars),
