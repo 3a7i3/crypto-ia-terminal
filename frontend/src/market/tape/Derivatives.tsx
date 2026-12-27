@@ -67,7 +67,7 @@ const Summary: React.FC<{ doc: DerivDoc }> = ({ doc }) => {
   const share = forced ? 100 * long / forced : 0;
   return <><div className="mk-deriv-now"><small>Sur {length}</small><h3>{said ? said[0] : "Pas encore assez de relevés pour conclure"}</h3><p>{said ? said[1] : "Ils s’accumulent, un toutes les cinq minutes."}</p>
       {reading && <ul className="mk-deriv-ways"><li data-way={reading.price}>Prix <b>{WAY.price[reading.price]}</b> <Pct value={doc.price_change_pct!} /></li><li data-way={reading.oi} data-oi>Paris <b>{WAY.oi[reading.oi]}</b> <span>{signedPct(oi.window_pct!)}</span></li></ul>}
-      {reading && <small>{usual.oi === null || usual.price === null ? "Moins d’un jour de relevés : « calme » veut dire moins de 0,1 %." : `D’habitude, sur ${length} : prix ${num(usual.price, 2)}${NBSP}%, paris ${num(usual.oi, 2)}${NBSP}%, dans un sens ou dans l’autre.`}</small>}</div>
+      {reading && <small>{usual.oi === null || usual.price === null ? "Historique encore trop court pour comparer : « calme » veut dire moins de 0,1 %." : `D’habitude, sur ${length} : prix ${num(usual.price, 2)}${NBSP}%, paris ${num(usual.oi, 2)}${NBSP}%, dans un sens ou dans l’autre.`}</small>}</div>
     <div className="mk-deriv-rows">
       <Row question="Combien d’argent est en jeu ?" answer={oi.usdt === null ? "Pas encore lu" : `${usd(oi.usdt)}${NBSP}$`}
         detail={<>Total des paris encore ouverts. Sur 24 h : {oi.changes_pct["24"] === null ? "à venir" : <b>{signedPct(oi.changes_pct["24"])}</b>}.{oi.missing.length > 0 && ` Sans ${names(oi.missing)}, non lu.`}</>} />
