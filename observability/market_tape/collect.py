@@ -1,7 +1,8 @@
 """Collecte continue de transactions publiques, des positions ouvertes, du financement et des liquidations.
 
 Usage : ``python -m observability.market_tape.collect --state DOSSIER --live DOSSIER [--radar FICHIER]``. Un seul
-processus : chaque exchange a trois lecteurs (transactions, dérivés, carnets) et une seule cadence d'appels.
+processus : chaque exchange a trois lecteurs (transactions, dérivés, carnets) et une seule cadence d'appels ;
+deux connexions continues s'y ajoutent, pour Hyperliquid et les sorties de force de Bitget (``more``).
 Dix cryptos sont toujours lues ; avec ``--radar``, les premières du Scanner Radar s'y ajoutent (``follow``).
 L'heure en cours est réécrite en mémoire (``--live``) ; une heure close part sur disque (``--state``) et y reste
 ``KEEP_DAYS`` jours. Un relevé des carnets par minute y reste ``BOOK_DAYS`` jours. Aucune clé, aucun ordre, aucune décision.
@@ -31,12 +32,14 @@ from pathlib import Path
 
 from observability.scanner_radar.collect import SLOW_DOWN_S
 from observability.scanner_radar.compute import SourceInvalid
-from observability.scanner_radar.venues import VENUES, Listing
+from observability.scanner_radar.venues import Listing
 
 from . import follow, orders, past
 from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
-from .sources import READERS, Trade
+from .more import MORE, READERS, VENUES, BitgetForced, HyperStream, agree
+from .sources import Liquidation, Trade
 from .traders import CHART_SCHEMA, Traders, journal
+from .wires import Socket
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "SUI", "ADA", "TAO", "HYPE", "LINK")
 KEEP_DAYS = 8
@@ -44,6 +47,8 @@ BOOK_DAYS = 60  # relevés des carnets, un par minute
 SIGNAL_DAYS = 180  # historique des constats : environ 1 Mo par jour
 WRITE_EVERY_S = 3.0
 DERIVATIVES_EVERY_S = 60.0
+CONFIRM_EVERY_S = 6.0  # tant qu'une crypto d'un exchange ajouté attend sa comparaison de prix
+STREAM_EVERY_S = 2.0
 ORDERS_EVERY_S = 15.0
 ORDERS_FRESH_MS = 60_000
 TRADERS_EVERY_MS = 15_000
@@ -63,6 +68,9 @@ TIMEOUT_S = 10
 HEADERS = {"User-Agent": "market-tape", "Accept": "application/json", "X-Gate-Size-Decimal": "1"}
 MAX_RESPONSE = 24_000_000
 FAILURES = (OSError, ValueError, ArithmeticError, http.client.HTTPException, KeyError, TypeError, AttributeError)
+
+
+STREAMS = {"hyperliquid": HyperStream(), "bitget-sorties": BitgetForced()}
 
 
 def now_ms() -> int:
@@ -88,12 +96,15 @@ class Wire:
             self._links[host] = link
         return self._links[host]
 
-    def get(self, url: str):
+    def get(self, url: str, body: str | None = None):
         parts = urllib.parse.urlsplit(url)
         path = parts.path + (f"?{parts.query}" if parts.query else "")
         try:
             link = self._link(parts.netloc)
-            link.request("GET", path, headers=HEADERS)
+            if body is None:
+                link.request("GET", path, headers=HEADERS)
+            else:
+                link.request("POST", path, body, {**HEADERS, "Content-Type": "application/json"})
             answer = link.getresponse()
             raw = answer.read(MAX_RESPONSE + 1)
         except (OSError, http.client.HTTPException):
@@ -142,7 +153,8 @@ class Client:
         for last in (False, True):
             self._pace.wait()
             try:
-                answer = self._get(self.venue.base + path)
+                posts = getattr(self.venue, "posts", False)  # le chemin est alors le corps de la demande
+                answer = self._get(self.venue.base, path) if posts else self._get(self.venue.base + path)
                 return answer if plain else self.venue.unwrap(answer)
             except (OSError, ValueError, http.client.HTTPException) as exc:
                 if getattr(exc, "code", None) in (418, 429):
@@ -270,8 +282,9 @@ class Tape:
         self.status = {name: {"contracts": {}, "trades_ms": None, "derivatives_ms": None, "orders_ms": None, "error": None} for name in VENUES}
         self.latest: dict[str, dict] = {asset: {} for asset in assets}
         self._listings: dict[str, dict[str, Listing]] = {}
+        self.agreed: dict[str, dict[str, bool]] = {name: {} for name in MORE}  # même crypto que sur les autres exchanges ?
         self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
-        self._get = get
+        self._get, self.wire = get, Socket
         self.traders = Traders(assets, self.stop)
         self._traders_ms = self._flows_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
@@ -358,10 +371,23 @@ class Tape:
         self._name_contracts(name)
         return self.items(name)
 
-    def items(self, name: str) -> dict[str, Listing]:
-        """Contrats des cryptos lues en ce moment ; vide tant que la liste de l'exchange n'est pas connue."""
-        found = self._listings.get(name, {})
-        return {asset: found[asset] for asset in self.books if asset in found}
+    def items(self, name: str, all_names: bool = False) -> dict[str, Listing]:
+        """Contrats des cryptos lues en ce moment ; vide tant que la liste de l'exchange n'est pas connue.
+
+        Un exchange ajouté n'y met que les cryptos dont le prix confirme le nom ; ``all_names`` les rend toutes."""
+        found, checked = self._listings.get(name, {}), self.agreed.get(name)
+        return {asset: found[asset] for asset in self.books if asset in found and (all_names or checked is None or checked.get(asset))}
+
+    def confirm(self, name: str, prices: dict[str, float | None]) -> None:
+        """Compare les prix d'un exchange ajouté à ceux des autres ; sans comparaison possible, l'avis d'avant reste."""
+        held = dict(self.agreed[name])
+        for asset, price in prices.items():
+            others = [row[1] for other, row in dict(self.latest.get(asset, {})).items() if other not in MORE and row[1]]
+            if (same := agree(price, others)) is not None:
+                held[asset] = same
+        if held != self.agreed[name]:
+            self.agreed[name] = held
+            self._name_contracts(name)
 
     def _name_contracts(self, name: str) -> None:
         self.status[name]["contracts"] = {f"{asset}_USDT": item.contract for asset, item in self.items(name).items()}
@@ -397,6 +423,17 @@ class Tape:
                 self._failed(name, exc)
                 feed.due = asked + 5.0
 
+    def keep_listed(self, name: str) -> None:
+        """Liste des contrats d'un exchange dont les transactions arrivent par ``follow_stream``."""
+        client = self.client(name)
+        while not self.stop.is_set():
+            try:
+                self.listings(name, client)
+                self.stop.wait(CONTRACTS_EVERY_S)
+            except FAILURES as exc:
+                self._failed(name, exc)
+                self.stop.wait(20 if name not in self._listings else 300)
+
     def feeds(self, name: str, known: dict[str, Feed]) -> dict[str, Feed]:
         """Un lecteur par crypto lue ; nouveau quand son contrat change ou qu'elle revient après une sortie."""
         books, out = self.books, {}
@@ -412,6 +449,10 @@ class Tape:
         trades, joined = catch_up(reader, client, feed.item, feed.seen, asked_ms - book.back_ms if book.filling(asked_ms) else None)
         book.take(feed, trades, joined, asked_ms)
         feed.remember(trades)
+        if reader.liquidations_traded and feed.venue in MORE:
+            self.add_liquidations(book, feed.venue, [Liquidation(t.at_ms, t.forced, t.price, t.usdt) for t in trades if t.forced is not None])
+            if since is not None and not joined:
+                self.miss_liquidations(book, feed.venue, since, asked_ms)
         self.status[feed.venue]["trades_ms"] = asked_ms
         # Repasse avant que l'exchange n'ait pu publier plus de transactions qu'il n'en rend.
         span = (asked_ms - since) / 1000 if since else SLOWEST_S
@@ -421,25 +462,116 @@ class Tape:
     def follow_derivatives(self, name: str) -> None:
         client, reader = self.client(name), READERS[name]
         while not self.stop.is_set():
-            began, items = time.monotonic(), self.items(name)
+            began, items = time.monotonic(), self.items(name, all_names=True)
             if items:
                 try:
                     at = now_ms()
-                    latest = self.latest
-                    for asset, value in reader.snapshots(client, items).items():
+                    latest, found = self.latest, reader.snapshots(client, items)
+                    if name in MORE:
+                        self.confirm(name, {asset: value.price for asset, value in found.items()})
+                        kept = self.items(name)
+                        found = {asset: value for asset, value in found.items() if asset in kept}
+                    for asset, value in found.items():
                         if asset in latest:
                             latest[asset][name] = [at, *value]
                     self.status[name]["derivatives_ms"] = at
                 except FAILURES as exc:
                     self._failed(name, exc)
-                for asset, item in items.items() if reader.liquidations_published else ():
+                for asset, item in items.items() if reader.liquidations_published and not reader.liquidations_traded else ():
                     if self.stop.is_set() or (book := self.books.get(asset)) is None:
                         continue
                     try:
                         self.add_liquidations(book, name, reader.liquidations(client, item))
                     except FAILURES as exc:
                         self._failed(name, exc)
-            self.stop.wait(max(1.0, DERIVATIVES_EVERY_S - (time.monotonic() - began)) if items else 2.0)
+            waiting = name in MORE and any(asset not in self.agreed[name] for asset in items)
+            every = CONFIRM_EVERY_S if waiting else DERIVATIVES_EVERY_S
+            self.stop.wait(max(1.0, every - (time.monotonic() - began)) if items else 2.0)
+
+    # ── Connexions continues ─────────────────────────────────────────────────
+    def follow_stream(self, name: str) -> None:
+        """Garde une connexion ouverte ; chaque coupure laisse un trou visible, jamais un zéro."""
+        source, pause = STREAMS[name], 2.0
+        while not self.stop.is_set():
+            if not self.items(source.venue):
+                self.stop.wait(2.0)  # contrats pas encore connus
+                continue
+            wire, began = None, time.monotonic()
+            try:
+                wire = self.wire(source.url)
+                self.read_stream(source, wire)
+            except FAILURES as exc:
+                self._failed(source.venue, exc)
+            finally:
+                if wire:
+                    wire.close()
+            pause = 2.0 if time.monotonic() - began > 60 else min(60.0, pause * 2)
+            self.stop.wait(pause)
+
+    def read_stream(self, source, wire) -> None:
+        """Les cryptos qui entrent sont ajoutées à la même connexion : les autres n'y perdent rien."""
+        feeds: dict[str, tuple[Feed, int, list]] = {}  # contrat : lecteur, début d'écoute, lignes en attente
+        heard = pinged = time.monotonic()
+        flushed = 0.0
+        while not self.stop.is_set():
+            clock = time.monotonic()
+            if clock - flushed >= STREAM_EVERY_S:
+                flushed, asked_ms = clock, now_ms()
+                for contract, (feed, opened, rows) in list(feeds.items()):
+                    if self.books.get(feed.item.asset) is feed.book:
+                        feeds[contract] = (feed, opened, [])
+                        self.take_stream(source, feed, rows, opened, asked_ms)
+                    else:
+                        del feeds[contract]
+                fresh = {item.contract: item for item in self.items(source.venue).values() if item.contract not in feeds}
+                if fresh:
+                    if not feeds or not source.whole:
+                        for request in source.subscribe(list(fresh)):
+                            wire.send(request)
+                    for contract, item in fresh.items():
+                        if (book := self.books.get(item.asset)) is not None:
+                            feeds[contract] = (Feed(source.venue, item, book), now_ms(), [])
+                            self.opened(source, book, now_ms())
+            if clock - pinged >= source.ping_s:
+                wire.send(source.ping)
+                pinged = clock
+            if clock - heard > 3 * source.ping_s:
+                raise OSError("connexion muette")
+            if (message := wire.receive()) is not None:
+                heard = clock
+                for contract, row in source.read(message):
+                    if contract in feeds:
+                        feeds[contract][2].append(row)
+
+    def take_stream(self, source, feed: Feed, rows: list, opened: int, asked_ms: int) -> None:
+        if isinstance(source, BitgetForced):
+            if rows:
+                self.add_liquidations(feed.book, source.venue, [source.forced(row, feed.item) for row in rows])
+            feed.book.derivatives.setdefault("heard", {})[source.venue] = asked_ms
+            return
+        trades = {}
+        for row in rows:
+            trade = READERS[source.venue].trade(row, feed.item)
+            if trade.at_ms >= opened and trade.key not in feed.seen:
+                trades[trade.key] = trade
+        found = sorted(trades.values(), key=lambda trade: trade.at_ms)
+        feed.book.take(feed, found, feed.read_until is not None, asked_ms)
+        feed.remember(found)
+        self.status[source.venue]["trades_ms"] = asked_ms
+
+    def opened(self, source, book: Book, at_ms: int) -> None:
+        """Début d'écoute des sorties de force, et trou depuis la fin de l'écoute précédente."""
+        if isinstance(source, BitgetForced):
+            before = book.derivatives.get("heard", {}).get(source.venue)
+            if before is not None:
+                self.miss_liquidations(book, source.venue, before, at_ms)
+            self.add_liquidations(book, source.venue, [])
+
+    def miss_liquidations(self, book: Book, name: str, start: int, end: int) -> None:
+        with book.lock:
+            oldest = now_ms() - KEEP_DAYS * 24 * HOUR_MS
+            rows = [row for row in book.derivatives.setdefault("liquidations_holes", []) if row[2] >= oldest]
+            book.derivatives["liquidations_holes"] = [*rows, [name, start, end]]
 
     def follow_past(self) -> None:
         """Passé public de chaque crypto suivie, relu une fois par heure ; une nouvelle crypto passe au tour suivant."""
@@ -506,6 +638,8 @@ class Tape:
         self.status[name]["orders_ms"] = asked_ms
 
     def add_liquidations(self, book: Book, name: str, found: list) -> None:
+        if not found and name in book.derivatives["liquidations_since"]:
+            return
         with book.lock:
             held, since = book.derivatives, now_ms() - KEEP_DAYS * 24 * HOUR_MS
             known = {tuple(row) for row in held["liquidations"]}
@@ -545,10 +679,11 @@ class Tape:
         middles = sorted((row["bid"] + row["ask"]) / 2 for row in found.values())
         middle = orders.floor_of(middles[len(middles) // 2], held["unit"])
         rows = {name: orders.shortened(row, middle) for name, row in found.items()}
+        wide = {name: orders.shortened(row, middle, orders.REACH) for name, row in found.items()}  # sur disque, pour la carte
         minutes.append([minute, rows, middles[len(middles) // 2]])
         held["minutes"] = [row for row in minutes if row[0] > minute - orders.MINUTES * MINUTE_MS]
         self.write(self.live / f"carnets-{symbol}.json", {**head, "minutes": held["minutes"]})
-        kept = {name: {**rows[name], "at": row["at"], "bid": row["bid"], "ask": row["ask"], "bands": row["bands"]} for name, row in found.items()}
+        kept = {name: {**wide[name], "at": row["at"], "bid": row["bid"], "ask": row["ask"], "bands": row["bands"]} for name, row in found.items()}
         self.keep_orders(symbol, {**head, "minute": minute, "venues": kept})
 
     def keep_orders(self, symbol: str, row: dict) -> None:
@@ -709,6 +844,8 @@ class Tape:
         try:
             held = json.loads((self.state / "derives" / f"{book.symbol}.json").read_bytes())
             book.derivatives = {name: held[name] for name in ("samples", "liquidations", "liquidations_since")}
+            book.derivatives["liquidations_holes"] = held.get("liquidations_holes", [])
+            book.derivatives["heard"] = held.get("heard", {})
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -748,9 +885,10 @@ class Tape:
     def run(self) -> None:
         threads = [
             threading.Thread(target=work, args=(name,), name=f"{name}-{work.__name__}", daemon=True)
-            for name in VENUES
-            for work in (self.follow_trades, self.follow_derivatives, self.follow_orders)
+            for name, reader in READERS.items()
+            for work in (self.follow_derivatives, self.follow_orders, self.keep_listed if reader.streamed else self.follow_trades)
         ]
+        threads += [threading.Thread(target=self.follow_stream, args=(name,), name=name, daemon=True) for name in STREAMS]
         threads += [threading.Thread(target=work, name=work.__name__, daemon=True) for work in (self.follow_traders, self.follow_past)]
         for thread in threads:
             thread.start()

@@ -71,10 +71,10 @@ def summary(bids: list, asks: list, unit: float, at_ms: int) -> dict:
     }  # fmt: skip
 
 
-def shortened(book: dict, middle: int) -> dict:
+def shortened(book: dict, middle: int, kept: int = KEPT) -> dict:
     """Même relevé, limité aux tranches proches du milieu : une ligne de l'historique."""
-    start = max(book["first"], middle - KEPT)
-    stop = min(book["first"] + len(book["buy"]), middle + KEPT + 1)
+    start = max(book["first"], middle - kept)
+    stop = min(book["first"] + len(book["buy"]), middle + kept + 1)
     cut = slice(start - book["first"], max(start, stop) - book["first"])
     return {"first": start, "buy": book["buy"][cut], "sell": book["sell"][cut]}
 

@@ -20,6 +20,7 @@ class Trade(NamedTuple):
     price: float
     usdt: float
     buy: bool
+    forced: bool | None = None  # vrai : un long sorti de force ; faux : un short ; nul : échange ordinaire
 
 
 class Liquidation(NamedTuple):
@@ -63,6 +64,8 @@ class Reader:
     limit = 100  # transactions par appel
     pages = 1  # appels au plus pour rejoindre la dernière transaction connue
     liquidations_published = False
+    liquidations_traded = False  # marquées dans les transactions, sans adresse à part
+    streamed = False  # transactions reçues par une connexion continue
 
     def page(self, client, item: Listing, before: str | None) -> list[Trade]:
         """Du plus récent au plus ancien. ``before`` : clé de la plus ancienne transaction déjà lue."""
@@ -186,7 +189,7 @@ class Okx(Reader):
 
 
 class Bitget(Reader):
-    limit, pages = 1000, 10
+    limit, pages, liquidations_published, liquidations_traded = 1000, 10, True, True  # sorties de force : ``more.BitgetForced``
 
     def __init__(self):
         self._scales: dict[tuple[str, float], str] = {}
