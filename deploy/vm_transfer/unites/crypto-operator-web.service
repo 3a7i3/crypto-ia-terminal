@@ -1,0 +1,37 @@
+# L'interface servie est choisie par le fichier « z-main.conf » de cette unité, le seul que bascule.sh réécrit.
+[Unit]
+Description=CAT interface opérateur (derrière tailscaled, socket réservée à root)
+After=network.target crypto-operator-api.service crypto-operator-web.socket
+Requires=crypto-operator-web.socket
+StartLimitIntervalSec=120
+StartLimitBurst=5
+[Service]
+Type=simple
+User=lecanada26
+Group=lecanada26
+StateDirectory=cat-paper-balance
+StateDirectoryMode=0700
+WorkingDirectory=/opt/cat-app/releases/CAT-FOOTPRINT-FINANCE-V6-RC1/frontend
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/nonexistent
+Environment=NODE_ENV=production
+Environment=CAT_WEB_PORT=8181
+Environment=CAT_WEB_LISTEN=systemd
+ExecStart=/usr/local/bin/node /opt/cat-app/releases/CAT-FOOTPRINT-FINANCE-V6-RC1/frontend/scripts/web01_local_frontend_server.mjs
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+[Install]
+WantedBy=multi-user.target
