@@ -51,10 +51,12 @@ SAMPLE_MS = 5 * MINUTE_MS  # un relevé gardé par tranche de cinq minutes
 SAMPLE_AFTER_MS = 75_000
 BACK_MS = HOUR_MS  # passé relu à l'entrée d'une crypto suivie, si l'exchange le permet
 BACK_PAGES = 10
+FILL_PAGES = 20  # appels au plus pour combler les numéros absents d'une lecture
 BACK_FOR_MS = 3 * MINUTE_MS  # délai laissé à chaque exchange pour rendre ce passé
 LATE_MS = 5 * MINUTE_MS  # délai laissé aux transactions publiées après la fin de leur heure
 PAST_EVERY_S, PAST_AGAIN_S = 3_600.0, 300.0  # passé public d'OKX et de Gate, puis nouvel essai après un échec
 RECENT = 300
+RECENT_EACH = 60  # et au moins autant par exchange : un marché rapide n'efface pas les autres
 SEEN = 6_000
 FASTEST_S, SLOWEST_S = 2.0, 15.0
 CONTRACTS_EVERY_S = 6 * 3_600.0
@@ -161,11 +163,31 @@ def catch_up(reader, client, item: Listing, seen, back_to: int | None = None) ->
         page = reader.page(client, item, before)
         fresh.update((trade.key, trade) for trade in page if trade.key not in seen and trade.key not in fresh)
         if any(trade.key in seen for trade in page):
-            return list(fresh.values())[::-1], True
+            return whole(reader, client, item, seen, fresh, True)
         if not page or page[-1].key == before or (back_to and not seen and page[-1].at_ms < back_to):
             break
         before = page[-1].key
-    return list(fresh.values())[::-1], False
+    return whole(reader, client, item, seen, fresh, False)
+
+
+def whole(reader, client, item: Listing, seen, fresh: dict[str, Trade], joined: bool) -> tuple[list[Trade], bool]:
+    """Comble les numéros absents quand l'exchange numérote ses transactions sans saut.
+
+    En forte activité, la page récente d'OKX omet pendant quelques secondes des transactions que son historique donne
+    déjà (relevé le 2026-12-27). Un numéro resté introuvable coupe la lecture : seule la suite, sans trou, est rendue."""
+    if not reader.numbered or not fresh:
+        return list(fresh.values())[::-1], joined
+    known = {int(key) for key in seen}
+    top, first = max(map(int, fresh)), max(known) if joined else min(map(int, fresh))
+    absent = lambda: next((n for n in range(top, first, -1) if str(n) not in fresh and n not in known), None)  # noqa: E731
+    for _ in range(FILL_PAGES):
+        if (hole := absent()) is None:
+            break
+        page = reader.page(client, item, str(hole + 1))
+        fresh.update((trade.key, trade) for trade in page if first < int(trade.key) and int(trade.key) not in known and trade.key not in fresh)
+    hole = absent()
+    kept = sorted((trade for key, trade in fresh.items() if hole is None or int(key) > hole), key=lambda trade: int(trade.key))
+    return kept, joined and hole is None
 
 
 class Feed:
@@ -197,6 +219,17 @@ def executions(trades: list[Trade]) -> list[list]:
         else:
             out.append([trade.at_ms, trade.price, trade.usdt, trade.buy])
     return out
+
+
+def latest_rows(rows: list[list]) -> list[list]:
+    """Les ``RECENT`` dernières exécutions, plus les ``RECENT_EACH`` dernières de chaque exchange ; ``rows`` par heure."""
+    kept, counts = [], {}
+    for row in reversed(rows[:-RECENT]):
+        counts[row[1]] = counts.get(row[1], 0) + 1
+        kept.append((row, counts[row[1]]))
+    recent = rows[-RECENT:]
+    held = {name: sum(row[1] == name for row in recent) for name in counts}
+    return [row for row, rank in reversed(kept) if held[row[1]] + rank <= RECENT_EACH] + recent
 
 
 class Book:
@@ -245,7 +278,7 @@ class Book:
                 self.recent.append([at, feed.venue, price, round(usdt, 2), int(buy)])
             if merged:
                 self.recent.sort(key=lambda row: row[0])
-                del self.recent[:-RECENT]
+                self.recent = latest_rows(self.recent)
             if joined and feed.read_until is not None and len(kept) == len(trades):
                 start = feed.read_until
             else:  # premier appel, ou transactions perdues entre deux appels

@@ -89,7 +89,7 @@ def test_an_absent_measure_is_none_never_zero():
 
 # ── Continuité ───────────────────────────────────────────────────────────────
 class Feedable:
-    limit, pages = 3, 4
+    limit, pages, numbered = 3, 4, False
 
     def __init__(self, trades):
         self.trades = trades
@@ -106,6 +106,31 @@ def test_catch_up_pages_back_to_the_last_known_trade():
     source.pages = 2  # 5 à 10 seulement : la 4 est perdue, et cela se sait
     fresh, joined = collect.catch_up(source, None, BTC, {"1", "2", "3"})
     assert ([t.key for t in fresh], joined) == ([str(n) for n in range(5, 11)], False)
+
+
+def test_a_recent_page_with_holes_is_filled_from_the_history():
+    """OKX, en forte activité : la page récente saute des numéros que l'historique donne."""
+    trades = [trade(n, HOUR + n) for n in range(1, 41)]
+
+    class Okx:
+        limit, pages, numbered = 40, 4, True
+        lost, asked = set(), 0
+
+        def page(self, client, item, before):
+            self.asked += 1
+            hidden = {20, 21, 30} | self.lost if before is None else self.lost
+            rows = [t for t in reversed(trades) if int(t.key) not in hidden and (before is None or int(t.key) < int(before))]
+            return rows[: 35 if before is None else 5]
+
+    source, seen = Okx(), {str(n) for n in range(1, 11)}
+    fresh, joined = collect.catch_up(source, None, BTC, seen)
+    assert ([int(t.key) for t in fresh], joined, source.asked) == (list(range(11, 41)), True, 3)
+    source.lost = {8, 9, 11}  # la reprise elle-même manque : la page touche du déjà lu, sans rejoindre la dernière
+    fresh, joined = collect.catch_up(source, None, BTC, seen)
+    assert ([int(t.key) for t in fresh], joined) == (list(range(12, 41)), False)
+    source.lost = {25}  # introuvable partout : la suite sans trou, et un trou déclaré
+    fresh, joined = collect.catch_up(source, None, BTC, set())
+    assert ([int(t.key) for t in fresh], joined) == (list(range(26, 41)), False)
 
 
 def taken(*steps):
@@ -140,6 +165,22 @@ def test_neighbour_fills_become_one_execution():
     at = HOUR + 1
     rows = [trade(1, at, 100, 10), trade(2, at, 102, 30), trade(3, at, 99, 5, False), trade(4, at + 1, 99, 5, False)]
     assert collect.executions(rows) == [[at, 101.5, 40, True], [at, 99, 5, False], [at + 1, 99, 5, False]]
+
+
+def test_a_fast_venue_does_not_push_out_the_others():
+    rows = [[n, "HTX", 1.0, 1.0, 1] for n in range(100)] + [[100 + n, "OKX" if n % 100 else "HTX", 1.0, 1.0, 1] for n in range(400)]
+    kept = collect.latest_rows(rows)
+    assert kept[-300:] == rows[-300:] and kept == sorted(kept, key=lambda row: row[0])
+    assert sum(row[1] == "HTX" for row in kept) == 60 and sum(row[1] == "OKX" for row in kept) == 297
+    assert collect.latest_rows(rows[:50]) == rows[:50] and collect.latest_rows(kept) == kept
+
+
+def test_htx_fills_of_one_order_keep_their_sequence():
+    """HTX publie du plus ancien au plus récent : dans une même milliseconde, le dernier prix servi reste le dernier."""
+    fills = [{"id": n + 1, "ts": HOUR + 5, "price": D(100 - n), "amount": D(40), "direction": "sell"} for n in range(3)]
+    data = [{"data": fills}, {"data": [{**fills[0], "id": 9, "ts": HOUR + 9, "price": D(90)}]}]
+    found, _ = collect.catch_up(sources.READERS["HTX"], Answers(linear_swap_ex=data), BTC, set())
+    assert [trade.price for trade in found] == [100.0, 99.0, 98.0, 90.0]
 
 
 def test_hour_document_round_trip_and_refusals():
@@ -225,6 +266,17 @@ def test_books_stay_on_disk_one_line_per_minute(folders, monkeypatch):
     clock[0] = HOUR + (collect.BOOK_DAYS + 1) * views.DAY_MS
     tape.prune()
     assert not list(path.parent.iterdir())
+
+
+def test_a_lone_absurd_open_interest_is_unknown_and_a_real_move_is_kept():
+    five = 5 * MIN
+    rows = [[HOUR + k * five, {"HTX": [100.0, held * 100.0, 0.01], "OKX": [100.0, 5e5, None]}] for k, held in enumerate((1654, 1305, 1659, 1300, 1301))]
+    cleaned = reader._without_lone_values(rows)
+    assert [row[1]["HTX"][1] for row in cleaned] == [165400.0, None, 165900.0, 130000.0, 130100.0]
+    assert cleaned[1][1]["HTX"][::2] == [100.0, 0.01] and cleaned[1][1]["OKX"] == rows[1][1]["OKX"]
+    assert rows[1][1]["HTX"][1] == 130500.0  # le relevé d'origine n'est pas modifié
+    assert reader._held_series({"samples": cleaned}, ["HTX"], [rows[1][0]])["usdt"] == [None]
+    assert reader._without_lone_values(rows[:2]) == rows[:2]  # sans relevé suivant, rien ne prouve l'erreur
 
 
 def test_samples_hold_only_values_read_in_their_slot(folders, monkeypatch):
@@ -393,8 +445,42 @@ def test_footprint_adds_up(served):
     assert doc["bars"][0]["o"] is None and "OKX" in doc["bars"][0]["gaps"]  # 4 h : la collecte n'existait pas encore
     doc = served("footprint")
     assert doc["reference"] == "OKX" and doc["bars"][-1]["gaps"] == ["HTX"] and doc["bars"][0]["gaps"] == []
-    assert sum(volume for _, volume in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"] if b["buy"] is not None), abs=99)
+    assert sum(volume for _, volume, _ in doc["profile"]) == pytest.approx(sum(b["buy"] + b["sell"] for b in doc["bars"] if b["buy"] is not None), abs=99)
     assert served("footprint", source="OKX")["bars"][-1]["gaps"] == []
+
+
+def test_footprint_fits_the_bars_on_screen(served):
+    free = served("footprint")
+    for fit, rows in ((4, 8), (4, 12), (9, 12)):
+        doc = served("footprint", fit=fit, rows=rows)
+        shown = [row[0] for bar in doc["bars"][-fit:] for row in bar["levels"]]
+        assert shown and max(shown) - min(shown) < rows
+        for a, b in zip(doc["bars"], free["bars"]):  # seul le regroupement change, pas les totaux
+            assert all(a[key] == b[key] for key in ("at", "o", "h", "l", "c", "buy", "sell", "delta", "cvd", "gaps"))
+    for bad in ({"fit": 49}, {"fit": -1}, {"fit": 4, "rows": 5}, {"fit": 4, "rows": 121}):
+        assert served("footprint", 400, **bad)["error_code"] == "TAPE_BAD_REQUEST"
+
+
+def test_footprint_profile_and_positions(served):
+    doc = served("footprint")
+    assert doc["liq_sources"] == ["OKX", "HTX"] and all(bar["liq_known"] for bar in doc["bars"])
+    held = [bar for bar in doc["bars"] if bar["levels"]]
+    assert sum(buy for _, _, buy in doc["profile"]) == pytest.approx(sum(bar["buy"] for bar in held), abs=99)
+    assert doc["profile_delta"] == pytest.approx(sum(bar["delta"] for bar in held), abs=99)
+    average = sum(row[1] for row in doc["profile"]) / len(doc["profile"])
+    assert doc["area"]["poc"] in doc["nodes"]["high"] and all(
+        dict((row[0], row[1]) for row in doc["profile"])[y] <= 0.5 * average + 1 for y in doc["nodes"]["low"]
+    )
+    bars = [{"o": 10, "c": c, "oi_delta": change} for c, change in ((11, 5), (9, 7), (11, -2), (9, -3), (10, 4), (11, None), (11, 1))]
+    reader._with_positions(bars)
+    assert [bar["oi_kind"] for bar in bars] == ["new_longs", "new_shorts", "short_cover", "long_exit", None, None, "new_longs"]
+    assert [(bar["net_longs"], bar["net_shorts"]) for bar in bars] == [(5, 0), (5, 7), (5, 5), (2, 5), (2, 5), (None, None), (3, 5)]
+    for a, b in zip(doc["bars"], served("derivatives")["bars"]):
+        assert all(a[key] == b[key] for key in ("at", "long_liq", "short_liq", "liq_known"))
+    live = served("live")
+    assert live["per_second"] is None or live["per_second"] > 0
+    assert reader._pace([[0], [30_000], [70_000], [90_000]]) == 0.03 and reader._pace([[0], [10_000]]) == 0.2
+    assert reader._pace([]) is None and reader._pace([[5]]) is None
 
 
 def test_activity_compares_with_the_twenty_bars_before(served):
@@ -421,6 +507,32 @@ def test_profile_ranges(served):
     fixed = served("profile", range="fixed", **{"from": "9", "to": "11"})["columns"][0]
     assert fixed["start_ms"] == DAY + 9 * cells.HOUR_MS - views.DAY_MS
     served("profile", 400, range="fixed", **{"from": "9", "to": "9"})
+    few = served("profile", range="bars", rows="12")["columns"][0]["rows"]
+    assert few[-1][0] - few[0][0] <= 12 and tpo[-1]["poc_open"] is None and all(c["shape"] in ("P", "D", "b", None) for c in tpo)
+
+
+def test_profile_shape_and_open_poc():
+    rows = [[y, 0, 0, 1] for y in range(10)]
+    assert [reader._shape({"poc": poc}, rows) for poc in (0, 5, 9)] == ["b", "D", "P"] and reader._shape(None, []) is None
+    columns = [{"area": {"poc": poc}, "rows": [[y, 0, 0, 1] for y in held], "gaps": gaps} for poc, held, gaps in
+               ((1, (1, 2), []), (5, (4, 5), []), (3, (2, 3), []))]  # fmt: skip
+    reader._with_open_poc(columns)
+    assert [column["poc_open"] for column in columns] == [True, True, None]
+    columns[2]["gaps"] = ["OKX"]
+    reader._with_open_poc(columns)
+    assert columns[0]["poc_open"] is None  # une lecture à trou ne prouve pas l'absence de retour
+    columns[2]["rows"].append([1, 0, 0, 1])
+    reader._with_open_poc(columns)
+    assert columns[0]["poc_open"] is False
+
+
+def test_whale_tape_is_latest_first(served):
+    span = {"from": str(CLOCK // cells.HOUR_MS * cells.HOUR_MS - cells.HOUR_MS), "to": str(CLOCK // cells.HOUR_MS * cells.HOUR_MS)}
+    doc = served("executions", **span)
+    assert doc["latest"] == [] and doc["largest"]
+    floor = doc["largest"][len(doc["largest"]) // 2][3]
+    latest = served("executions", **span, min_usd=str(floor))["latest"]
+    assert latest and all(row[3] >= floor for row in latest) and [row[0] for row in latest] == sorted((row[0] for row in latest), reverse=True)
 
 
 def test_derivatives(served):
@@ -564,7 +676,7 @@ def test_venues_exclude_an_interrupted_source_from_shares(served):
     assert doc["carry"]["pairs"] == [] and doc["carry"]["cost"] == 24
 
 
-def test_executions_and_live(served):
+def test_executions_and_live(served, monkeypatch):
     start = HOUR + 30 * MIN
     doc = served("executions", **{"from": str(start), "to": str(start + 5 * MIN)})
     assert doc["count"] == 15 and len(doc["largest"]) == 15 and doc["gaps"] == ["HTX"]
@@ -574,6 +686,8 @@ def test_executions_and_live(served):
     assert doc["price"] == {"value": 5001.0, "venue": "OKX", "at_ms": CLOCK - 900}
     assert [row[1] for row in doc["recent"]] == ["HTX", "OKX"]
     assert served("live", source="HTX")["price"]["venue"] == "HTX"
+    monkeypatch.setattr(reader, "RECENT", 1)
+    assert [[row[1] for row in served("live", source=name)["recent"]] for name in ("ALL", "OKX")] == [["HTX"], ["OKX"]]
     assert [row["listed"] for row in doc["venues"]] == [False, True, False, False, False, True]
 
 
@@ -693,6 +807,15 @@ def test_a_crossed_book_is_refused(bids, asks):
         orders.summary(bids, asks, 1.0, HOUR)
     with pytest.raises(SourceInvalid):
         orders.levels([], BTC)
+
+
+def test_a_thin_book_is_shown_with_a_wider_step():
+    sides = lambda gap: ([(1000.0 - gap * n, 5.0) for n in range(1, 40)], [(1000.0 + gap * n, 5.0) for n in range(1, 40)])  # noqa: E731
+    steps = [orders.readable({"HTX": orders.summary(*sides(gap), 1.0, HOUR)}, 1000.0, 1.0, 7) for gap in (1, 3, 12)]
+    assert steps == [1, 2, 10]
+    almost_empty = {"KUCOIN": orders.summary([(990.0, 5.0), (930.0, 5.0), (800.0, 5.0)], [(1012.0, 5.0), (1085.0, 5.0), (1200.0, 5.0)], 1.0, HOUR)}
+    assert orders.readable(almost_empty, 1000.0, 1.0, 7) == 20  # aucun pas ne suffit : celui qui en montre le plus
+    assert orders.readable({}, 1000.0, 1.0, 7) == 1
 
 
 def test_walls_and_their_presence():
@@ -938,6 +1061,12 @@ def test_orders_add_up_and_name_what_is_missing(lit):
     assert lit("orders", source="OKX")["sources"] == ["OKX"]
     grouped = {row[0]: row for row in lit("orders", step=10)["rows"]}
     assert grouped[499][1] == 1_000 + 100 and lit("orders", step=10)["price_step"] == 10
+    assert doc["spread"] == {"venue": "OKX", "price": 10, "bps": pytest.approx(20)}
+    assert doc["balance"] == {"pct": 0.5, "buy_pct": next(band["buy_pct"] for band in doc["bands"] if band["pct"] == 0.5)}
+    depth = {row[0]: row for row in doc["depth"]}
+    assert depth[4_990][1:3] == [held[4_990][1] + held[4_995][1], 0] and depth[4_995][2] == 0
+    assert depth[min(depth)][1] == sum(row[1] for row in doc["rows"]) and depth[max(depth)][2] == sum(row[2] for row in doc["rows"])
+    assert (depth[4_990][3], depth[4_950][3], depth[max(depth)][3]) == (0, 1, 1)
     assert len(doc["minutes"]) == 7 and doc["minutes"][-1][1] == 5_000
 
 
@@ -947,6 +1076,7 @@ def test_an_old_book_is_not_shown_as_current(lit, monkeypatch):
     path.write_text(json.dumps({**old, "written_ms": CLOCK - 61_000}))
     doc = lit("orders")
     assert doc["middle"] is None and doc["rows"] == [] and doc["walls"] == [] and doc["missing"] == ["OKX", "HTX"]
+    assert doc["spread"] is None and doc["balance"] is None and doc["depth"] == []
     assert all(band["buy_pct"] is None for band in doc["bands"])
     path.write_text("{}")
     assert lit("orders", 503)["error_code"] == "TAPE_INVALID"
@@ -1085,3 +1215,8 @@ def test_traders_filter_then_add(lit):
     assert lit("traders")["flows"] is None
     (lit.live / "traders.json").unlink()
     assert lit("traders", 503)["error_code"] == "TAPE_TRADERS_MISSING"
+
+
+def test_depth_starts_at_the_price():
+    levels = [[1, 10, 0, 0], [2, 20, 5, 0], [3, 4, 30, 0], [4, 0, 40, 1]]  # le rang 3 garde un achat d'un exchange décalé
+    assert orders.depth(levels, 2) == [[1, 30, 0, 0], [2, 20, 5, 0], [3, 0, 35, 0], [4, 0, 75, 1]]

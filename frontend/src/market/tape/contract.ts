@@ -21,7 +21,7 @@ export type Execution = [number, Venue, number, number, 0 | 1];
 
 export interface LiveDoc {
   symbol: string; source: Source; late: boolean; reference: Venue; written_ms: number; served_ms: number;
-  price: { value: number; venue: Venue; at_ms: number } | null; recent: Execution[];
+  price: { value: number; venue: Venue; at_ms: number } | null; recent: Execution[]; per_second: number | null;
   venues: { venue: Venue; listed: boolean; contract: string | null; trades_ms: number | null; read_ms: number | null; derivatives_ms: number | null }[];
 }
 export interface FlowWindow { minutes: number; buy: number; sell: number; count: number; price_pct: number | null; rate: number | null; gaps: Venue[] }
@@ -31,13 +31,15 @@ export interface MicroTape extends Head, Bars {
   bars: MicroBar[]; flow: FlowWindow[]; largest: Execution[];
   zones: { step: number; gaps: Venue[]; rows: { level: number; sell: number; buy: number; share_pct: number }[] };
 }
-export interface ExecutionsDoc extends Head { start_ms: number; end_ms: number; buy: number; sell: number; count: number; gaps: Venue[]; largest: Execution[] }
+export interface ExecutionsDoc extends Head { start_ms: number; end_ms: number; buy: number; sell: number; count: number; gaps: Venue[]; largest: Execution[]; /** au moins `min_usd`, de la plus récente à la plus ancienne */ latest: Execution[] }
 
 /** rang de prix, ventes, achats : le bas du niveau vaut rang × price_step */
 export type Level = [number, number, number];
+export type OiKind = "new_longs" | "new_shorts" | "short_cover" | "long_exit";
 export interface FootBar extends Ohlc {
   buy: number | null; sell: number | null; delta: number | null; max: number | null; min: number | null; count: number | null; cvd: number | null; vwap: number | null; sigma: number | null;
-  poc: number | null; oi_delta: number | null; levels: Level[]; /** rang, côté vente, côté achat */ imbalance: Level[];
+  poc: number | null; oi_delta: number | null; /** lecture usuelle : sens des positions et de la bougie */ oi_kind: OiKind | null; /** cumul depuis la première bougie */ net_longs: number | null; net_shorts: number | null;
+  long_liq: number; short_liq: number; liq_known: boolean; levels: Level[]; /** rang, côté vente, côté achat */ imbalance: Level[];
 }
 export interface Readings {
   zones: { bar: number; side: "buy" | "sell"; low: number; high: number; until: number | null }[];
@@ -49,13 +51,15 @@ export interface Readings {
 export interface Area { poc: number; vah: number; val: number }
 export interface Landmark { level: number; why: string[]; distance_pct: number }
 export interface FootDoc extends Head, Bars {
-  /** price_step en pas du carnet */ group: number; price_step: number; ratio: number; bars: FootBar[]; readings: Readings; profile: [number, number][]; area: Area | null;
-  day: { from_ms: number; gaps: Venue[] }; landmarks: { above: Landmark | null; below: Landmark | null }; oi_sources: Venue[];
+  /** price_step en pas du carnet */ group: number; price_step: number; ratio: number; bars: FootBar[]; readings: Readings; /** rang, volume, achats */ profile: [number, number, number][]; area: Area | null;
+  profile_delta: number | null; /** rangs très échangés, peu échangés */ nodes: { high: number[]; low: number[] };
+  day: { from_ms: number; gaps: Venue[] }; landmarks: { above: Landmark | null; below: Landmark | null }; oi_sources: Venue[]; /** exchanges choisis qui publient leurs liquidations */ liq_sources: Venue[];
   /** Volume de la dernière bougie contre la médiane des précédentes ; null si une lecture manque. */ activity: { relative_volume: number; bars: number } | null;
 }
 export interface ProfileColumn {
   name: string; start_ms: number; end_ms: number; running: boolean; /** rang, ventes, achats, longueur */ rows: [number, number, number, number][];
   area: Area | null; total: number; delta: number; first_hour: [number, number] | null; high_nodes: number; low_nodes: number; gaps: Venue[];
+  /** TPO seulement : forme usuelle, et prix le plus fréquenté jamais revu depuis (null : on ne sait pas) */ shape: "P" | "D" | "b" | null; poc_open?: boolean | null;
 }
 export interface ProfileDoc extends Head { kind: "volume" | "tpo" | "delta"; range: string; price_step: number; columns: ProfileColumn[] }
 export interface DerivBar extends Ohlc { oi_usdt: number | null; /** ouvert ou fermé pendant la bougie, en dollars */ oi_flow: number | null; long_liq: number; short_liq: number; liq_known: boolean }
@@ -93,6 +97,7 @@ export interface OrdersDoc {
   symbol: string; symbols: string[]; source: Source; sources: Venue[]; listed: Venue[]; reference: Venue; until_ms: number; late: boolean; served_ms: number;
   price_step: number; unit: number; middle: number | null; missing: Venue[]; strength: number;
   read: { venue: Venue; at_ms: number; bid: number; ask: number; low: number; high: number }[];
+  /** rang, achats et ventes cumulés depuis le prix, 1 si minimum */ depth: BookRow[]; spread: { venue: Venue; price: number; bps: number } | null; /** part des achats jusqu'à `pct` % du prix */ balance: { pct: number; buy_pct: number } | null;
   rows: BookRow[]; bands: { pct: number; buy: number; sell: number; buy_pct: number | null; venues: Venue[] }[];
   /** minute, prix du milieu, tranches [rang, achats, ventes] */ minutes: [number, number | null, [number, number, number][]][];
   walls: { venue: Venue; side: "buy" | "sell"; price: number; usdt: number; minutes: number; distance_pct: number }[];
@@ -151,30 +156,14 @@ export interface TradersDoc extends Head, Bars {
 /** `since_ms` : entrée dans la lecture ; `seen_ms` : fin du dernier quart d'heure en tête du Radar, au rang `rank`. */
 export interface Followed { symbol: string; since_ms: number; seen_ms: number; rank: number }
 export interface AssetsDoc { fixed: string[]; followed: Followed[]; top: number; multiple: number; stay_ms: number; radar_read: boolean; late: boolean; served_ms: number }
-/** Une ligne du DOM : `price` est un prix, ou une distance au milieu quand les six exchanges sont réunis. `usdt` nul : non lu, pas zéro. */
-export interface DomRow {
-  rank: number; price: number; usdt: number | null; partial: boolean; total: number; total_partial: boolean; bought: number; sold: number;
-  wall: boolean; wall_ms?: number | null; wall_least?: boolean;
-}
-export interface DomDoc {
-  symbol: string; source: Source; aligned: boolean; unit: number; price_step: number; at_ms: number | null; window_ms: number; wall_times: number;
-  middle: number | null; missing: Venue[]; asks: DomRow[]; bids: DomRow[]; balance: { buy_pct: number | null; reach: number | null };
-  walls_gone: { side: "buy" | "sell"; price: number; usdt: number; fate: "executed" | "withdrawn" | "mixed"; executed_pct: number; lasted_ms: number; least: boolean; end_ms: number }[];
-  orders: { at: number; venue: Venue; price: number; usdt: number; count: number; buy: boolean }[];
-  cuts: Record<DomSize, number>; size: DomSize; trades_partial: Venue[];
-  measures: { spread_bp: number | null; micro_bp: number | null; pressure_10s: number | null; bought_60s: number; sold_60s: number; orders_per_s: number };
-  venues: { venue: Venue; book_ms: number | null; middle: number | null }[]; late: boolean; served_ms: number;
-}
-export type DomSize = "all" | "big" | "huge";
 export interface TapeDocs {
-  dom: DomDoc;
   assets: AssetsDoc;
   orders: OrdersDoc; traders: TradersDoc; portfolio: PortfolioDoc;
   live: LiveDoc; micro: MicroTape; executions: ExecutionsDoc; footprint: FootDoc; profile: ProfileDoc; derivatives: DerivDoc; history: HistoryDoc; venues: VenuesDoc;
 }
 export type TapeView = keyof TapeDocs;
 const LISTS: Record<TapeView, string[]> = {
-  assets: ["fixed", "followed"], dom: ["asks", "bids", "orders", "walls_gone", "venues", "missing"],
+  assets: ["fixed", "followed"],
   live: ["recent", "venues"], micro: ["bars", "flow", "largest"], executions: ["largest"], footprint: ["bars", "profile"],
   orders: ["rows", "bands", "minutes", "walls"], traders: ["rows", "bars", "bands", "fragile", "signals"], portfolio: ["signals", "positions", "closed", "alerts", "fills", "curve"], profile: ["columns"], derivatives: ["bars", "venues"], history: ["bars", "past_sources"], venues: ["rows"],
 };

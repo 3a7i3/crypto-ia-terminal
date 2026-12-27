@@ -100,7 +100,7 @@ def test_a_followed_asset_comes_and_goes_without_losing_its_hours(folders, monke
 
 def test_first_reading_goes_back_one_hour_at_most():
     class Pages:
-        limit, pages = 1, 60
+        limit, pages, numbered = 1, 60, False
 
         def page(self, _client, _item, before):
             key = int(before or 100) - 1

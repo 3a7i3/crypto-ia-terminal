@@ -30,7 +30,7 @@ const CONTEXT_API = "/api/operator/v1/market/context";
 const CHAIN_API = "/api/operator/v1/chain-health", PILOTE_API = "/api/operator/v1/pilote/state", DEPTH_API = "/api/operator/v1/meo/perp-depth?contract=3";
 const BOOKS = MARKET + "/exchanges/BTC_USDT";
 const TAPE = "/api/operator/v1/market/tape/";
-const TAPE_VIEWS: Record<string, string[]> = { footprint: ["assets", "dom", "footprint", "live"], derives: ["assets", "derivatives", "history", "live"], exchanges: ["assets", "live", "venues"] };
+const TAPE_VIEWS: Record<string, string[]> = { footprint: ["assets", "footprint", "live", "orders", "profile"], derives: ["assets", "derivatives", "history", "live"], exchanges: ["assets", "live", "venues"] };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const serve = (url: string): Response => {

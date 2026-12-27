@@ -63,6 +63,7 @@ class Reader:
     limit = 100  # transactions par appel
     pages = 1  # appels au plus pour rejoindre la dernière transaction connue
     liquidations_published = False
+    numbered = False  # numéros de transaction qui se suivent : une transaction absente se voit
 
     def page(self, client, item: Listing, before: str | None) -> list[Trade]:
         """Du plus récent au plus ancien. ``before`` : clé de la plus ancienne transaction déjà lue."""
@@ -142,7 +143,7 @@ class Mexc(Reader):
 
 
 class Okx(Reader):
-    limit, pages, liquidations_published = 500, 60, True
+    limit, pages, liquidations_published, numbered = 500, 60, True, True
 
     def orders(self, client, item, unit):
         return _rows(client.data(f"market/books-full?instId={item.contract}&sz=2000"))[0]
@@ -302,7 +303,8 @@ class Htx(Reader):
     def rows(self, client, contract, before):
         data = client.data(f"linear-swap-ex/market/history/trade?contract_code={contract}&size=500")
         # ``cancel`` : échange annulé par HTX, qui ne compte ni comme achat ni comme vente.
-        return [row for group in _rows(data) for row in _rows(group.get("data")) if row.get("direction") != "cancel"]
+        found = [row for group in _rows(data) for row in _rows(group.get("data")) if row.get("direction") != "cancel"]
+        return found[::-1]  # seul HTX publie du plus ancien au plus récent
 
     def trade(self, row, item):
         half = number(row["amount"]) / 2

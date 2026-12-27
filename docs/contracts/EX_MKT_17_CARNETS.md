@@ -57,7 +57,7 @@ exchange : achats, ventes, delta, volume relatif, amplitude, écart achat-vente,
 | Delta, CVD, VWAP, zone de valeur | contexte : décrit la bougie écoulée |
 
 Retirés du format « Pour un futur agent » (`market-tape-footprint/2`) : POC non revisité, enchères inachevées, zones empilées,
-absorption, divergence et repères proches, murs compris. Ils restent à l'écran. Mesuré sur 14 heures seulement : à reprendre après deux à
+absorption, divergence et repères proches, murs compris. EX-MKT-23 les a retirés de l'écran ; l'API les publie toujours. Mesuré sur 14 heures seulement : à reprendre après deux à
 quatre semaines d'historique, frais compris.
 
 ## Mesures

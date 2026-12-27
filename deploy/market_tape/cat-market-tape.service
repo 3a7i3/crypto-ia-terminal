@@ -41,7 +41,8 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryMax=512M
 TasksMax=32
-CPUQuota=40%
+# Mesuré le 2026-12-27 : à 40 %, le service était freiné sur 64 % des périodes ; la lecture complète d'OKX demande environ 42 %.
+CPUQuota=60%
 Nice=10
 StandardOutput=journal
 StandardError=journal

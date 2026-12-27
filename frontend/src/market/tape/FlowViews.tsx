@@ -67,12 +67,12 @@ export const FlowViews: React.FC<{ scope: Scope; tape: TapeState<MicroTape> }> =
 };
 
 /** Plus grosses exécutions d'une bougie close, ouvertes depuis une bulle ou une colonne. */
-export const CandleTrades: React.FC<{ scope: Scope; from: number; to: number; onClose: () => void }> = ({ scope, from, to, onClose }) => {
+export const CandleTrades: React.FC<{ scope: Scope; from: number; to: number; count?: number; onClose: () => void }> = ({ scope, from, to, count = 20, onClose }) => {
   const state = useTape("executions", { symbol: scope.symbol, source: scope.source, from, to });
   return <section className="mk-block mk-linked" aria-label="Transactions de la bougie">
     <header><h3>Bougie {stamp(from, Date.now())} – {stamp(to, from)} UTC</h3><button type="button" className="mk-tool" onClick={onClose}>Fermer</button></header>
     <Ready state={state}>{doc => <><Split buy={doc.buy} sell={doc.sell} />
       <p className="mk-note">{nativeDecimal(String(doc.count))} transactions. Voici les plus grosses ; les autres ne sont pas gardées une par une.</p>
-      <Table label="Plus grosses transactions de la bougie" head={["UTC", "Exchange", "Montant $", "Prix $"]} rows={doc.largest.slice(0, 20).map(row => [clock(row[0]), VENUE_LABEL[row[1]], <Money row={row} />, px(row[2])])} />
+      <Table label="Plus grosses transactions de la bougie" head={["UTC", "Exchange", "Montant $", "Prix $"]} rows={doc.largest.slice(0, count).map(row => [clock(row[0]), VENUE_LABEL[row[1]], <Money row={row} />, px(row[2])])} />
       <Gaps venues={doc.gaps} what="Relevé" /></>}</Ready></section>;
 };
