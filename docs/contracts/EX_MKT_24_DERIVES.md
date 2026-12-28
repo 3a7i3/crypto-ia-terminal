@@ -40,10 +40,11 @@ contrat comptant pour un. **Sans clé, rien n'est lu et l'écran le dit.**
 - **Liquidations** : totaux par minute, sans prix ; elles comptent dans les barres, pas dans les points posés sur le prix.
 - **Durée de la période de financement** : non publiée. Elle est lue dans l'historique, le taux ne changeant qu'au règlement
   (8, 4, 2 ou 1 h). Moins de six changements en cinq jours, ou un changement hors de l'heure juste : coût inconnu.
-- **Clé** : `sudo bash deploy/market_tape/cle-coinalyze.sh`. Fichier lisible par root seul, remis au service par systemd, envoyé en
-  en-tête. Ni dans GitHub, ni dans un journal, ni dans l'API.
-- **Pas encore essayé avec une vraie clé** : les réponses des tests suivent la documentation. À vérifier à l'installation : cryptos
-  admises, durée des périodes, ordre de grandeur des totaux.
+- **Clé** : `sudo cat-cles ajouter coinalyze` (coffre, voir [SECURITY_SECRETS.md](../SECURITY_SECRETS.md)). Fichier lisible par root
+  seul, remis au service par systemd, envoyé en en-tête. Ni dans GitHub, ni dans un journal, ni dans l'API. Elle ne donne accès à
+  aucun compte d'exchange et ne permet aucun ordre : données de marché seulement.
+- **En service sur `cat-workers01` depuis le 2026-12-28** : clé acceptée, 26 cryptos lues chez Binance et 30 chez Bybit à la
+  première lecture. Les totaux ne peuvent pas être comparés aux chiffres officiels depuis la machine, que Binance et Bybit refusent.
 
 ## Vue `bookmap`
 
