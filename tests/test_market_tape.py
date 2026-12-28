@@ -92,7 +92,66 @@ def test_liquidation_side_is_the_closed_position():
 def test_an_absent_measure_is_none_never_zero():
     rows = [{"symbol": "BTC_USDT", "lastPrice": "100"}]
     found = sources.READERS["MEXC"].snapshots(Answers(ticker=rows, funding=[]), {"BTC": BTC})["BTC"]
-    assert found == (100.0, None, None, None, None)
+    assert found == (100.0,) + (None,) * 7
+
+
+def test_mark_and_index_are_kept_apart_from_the_last_price():
+    rows = [{"symbol": "BTC_USDT", "lastPrice": "100", "holdVol": "1000", "fairPrice": "101", "indexPrice": "102"}]
+    found = sources.READERS["MEXC"].snapshots(Answers(ticker=rows, funding=[]), {"BTC": BTC})["BTC"]
+    assert (found.price, found.oi_usdt, found.mark, found.index, found.settled_pct) == (100.0, 100.0, 101.0, 102.0, None)
+
+
+def test_an_optional_reading_that_fails_keeps_the_positions():
+    class Client:
+        def data(self, path, plain=False):
+            if path.startswith(("public/mark-price", "market/index-tickers")):
+                raise SourceInvalid("refus")
+            row = {"instId": "BTC_USDT", "oi": "1000", "last": "100", "fundingRate": "0.0001", "settFundingRate": "0.0002"}
+            return [row]
+
+    found = sources.READERS["OKX"].snapshots(Client(), {"BTC": BTC})["BTC"]
+    assert found.oi_usdt == 100.0 and (found.mark, found.index) == (None, None)
+    assert (found.rate_pct, found.settled_pct) == pytest.approx((0.01, 0.02))
+
+
+# ── Positions douteuses ──────────────────────────────────────────────────────
+def held(quantity, price=100.0):
+    return sources.Snapshot(price, quantity * price, 0.01, None, None)
+
+
+def test_a_short_jump_of_positions_becomes_unknown_never_corrected():
+    guard = sources.Doubt()
+    assert guard.check(HOUR, held(1000)) == (held(1000), None)
+    value, refused = guard.check(HOUR + MIN, held(800))
+    assert (value.oi_usdt, value.price, value.rate_pct, refused) == (None, 100.0, 0.01, [800, 1000])
+    assert guard.check(HOUR + 2 * MIN, held(1001)) == (held(1001), None)
+
+
+def test_a_price_move_alone_is_not_a_jump_of_positions():
+    guard = sources.Doubt()
+    guard.check(HOUR, held(1000, 100.0))
+    assert guard.check(HOUR + MIN, held(1000, 130.0))[1] is None
+
+
+def test_a_lasting_jump_is_admitted_after_ten_minutes():
+    guard = sources.Doubt()
+    guard.check(HOUR, held(1000))
+    refused = [guard.check(HOUR + n * MIN, held(1300))[1] is not None for n in range(1, 13)]
+    assert refused == [True] * 10 + [False] * 2
+
+
+def test_after_a_long_silence_nothing_is_left_to_compare():
+    guard = sources.Doubt()
+    guard.check(HOUR, held(1000))
+    assert guard.check(HOUR + 61 * MIN, held(1300))[1] is None
+
+
+def test_limit_a_guard_that_starts_on_a_false_value_refuses_the_right_ones_first():
+    """Limite connue : au démarrage, rien ne dit laquelle des deux quantités est vraie."""
+    guard = sources.Doubt()
+    guard.check(HOUR, held(800))
+    assert guard.check(HOUR + MIN, held(1000))[0].oi_usdt is None
+    assert guard.check(HOUR + 11 * MIN, held(1000))[0].oi_usdt == 100_000
 
 
 # ── Continuité ───────────────────────────────────────────────────────────────
@@ -296,6 +355,24 @@ def test_samples_hold_only_values_read_in_their_slot(folders, monkeypatch):
     tape.sample(HOUR + 80_000)
     tape.sample(HOUR + 90_000)
     assert tape.books["BTC"].derivatives["samples"] == [[HOUR, {"OKX": [100.0, 1e6, 0.01]}]]
+    assert tape.books["BTC"].derivatives["marks"] == [[HOUR, {}]]  # relevé sans ces mesures : rien n'est inventé
+
+
+def test_marks_and_refusals_are_written_beside_the_samples(folders, monkeypatch):
+    monkeypatch.setattr(collect, "now_ms", lambda: HOUR)
+    tape = collect.Tape(*folders, assets=("BTC",))
+    good, false = held(1000)._replace(mark=101.0, index=102.0, hours=8), held(800)._replace(mark=101.0, index=102.0, hours=8)
+    tape.doubt("HTX", "BTC", HOUR - 5, good)
+    tape.latest["BTC"]["HTX"] = [HOUR + 5, *tape.doubt("HTX", "BTC", HOUR + 5, false)]
+    tape.sample(HOUR + 80_000)
+    found = tape.books["BTC"].derivatives
+    assert found["samples"] == [[HOUR, {"HTX": [100.0, None, 0.01]}]]
+    assert found["marks"] == [[HOUR, {"HTX": [HOUR + 5, 101.0, 102.0, None, 8]}]]
+    assert found["refused"] == [[HOUR + 5, "HTX", "positions", 800, 1000]]
+    again = collect.Tape(*folders, assets=("BTC",))
+    assert {name: again.books["BTC"].derivatives[name] for name in ("samples", "marks", "refused")} == {
+        name: found[name] for name in ("samples", "marks", "refused")
+    }
 
 
 def test_client_waits_after_a_rate_refusal(monkeypatch):
