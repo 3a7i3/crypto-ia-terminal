@@ -51,6 +51,8 @@ export function studyInput({ interval, candles, flow, source, symbol, interrupte
     const valid = !!row && !pending && !gaps.length && row.buy != null && row.sell != null;
     const a = valid ? row.buy : null,
       b = valid ? row.sell : null;
+    // Lecture trouée : ce qui a été lu est montré comme tel, sans entrer dans les indicateurs calculés.
+    const read = !!row && !pending && gaps.length > 0 && !!row.count && row.buy != null && row.sell != null;
     const big =
       valid && row.big && row.big[0] >= t && row.big[0] < t + ms ? [row.big[1], row.big[2], row.big[3]] : null;
     bars.push({
@@ -63,6 +65,7 @@ export function studyInput({ interval, candles, flow, source, symbol, interrupte
       b,
       v: a == null || b == null ? null : a + b,
       d: a == null || b == null ? null : a - b,
+      partial: read ? { a: row.buy!, v: row.buy! + row.sell!, d: row.buy! - row.sell! } : null,
       n: valid ? row.count : null,
       big,
       gaps,
