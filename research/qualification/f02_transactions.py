@@ -100,7 +100,7 @@ def sides(flow: Flow, age_ms: int = STALE_MS) -> dict:
     Le carnet n'est relevé qu'une fois par seconde. ``stable`` ne juge que les transactions prises entre deux relevés aux
     mêmes meilleurs prix : ailleurs, un désaccord peut venir du prix qui a bougé. ``avant`` les juge toutes contre le
     relevé précédent, donc plus bas. Hors de ces cas, le sens n'est pas vérifié, il n'est pas dit faux."""
-    books, stable, before = AsOf(flow.books), Counter(), Counter()
+    books, stable, before = AsOf(flow.around + flow.books), Counter(), Counter()
     for row in flow.fills:
         n = bisect_right(books.times, row[1] - 1)
         book = books.rows[n - 1] if n and row[1] - books.times[n - 1] <= age_ms else None

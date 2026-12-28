@@ -19,19 +19,21 @@ class Flow:
     def __init__(self, venue: str):
         self.venue, self.trades = venue, Trades()
         self.books: list[list] = []
+        self.around: list[list] = []  # carnets relevés juste avant ou juste après la période, mais valables à ses bords
         self.fills: list[list] = []
         self.clocks: list[list] = []
         self.missed: list[list] = []
 
     def fresh(self, limit_ms: int = STALE_MS) -> list[list]:
-        return [row for row in self.books if not stale(row, limit_ms)]
+        """Carnets frais, bords compris : une valeur ne dépend pas de la période demandée autour d'elle."""
+        return [row for row in self.around + self.books if not stale(row, limit_ms)]
 
 
 def flows(root: Path, symbol: str, start_ms: int, end_ms: int) -> tuple[float, dict[str, Flow]]:
     """Largeur d'une tranche et flux de ``[start_ms, end_ms[``. La suite n'est lue que pour savoir ce qui manque."""
     found: dict[str, Flow] = {}
     unit = 0.0
-    for row in read(root, symbol, start_ms, end_ms + LATE_MS):
+    for row in read(root, symbol, start_ms - STALE_MS, end_ms + LATE_MS):
         if isinstance(row, dict):
             if unit and row["unit"] != unit:
                 raise ValueError("largeur de tranche changée")
@@ -40,7 +42,9 @@ def flows(root: Path, symbol: str, start_ms: int, end_ms: int) -> tuple[float, d
         flow = found.get(row[2]) or found.setdefault(row[2], Flow(row[2]))
         if row[0] in "otx":
             flow.trades.take(row)
-        if row[1] >= end_ms:
+        if not start_ms <= row[1] < end_ms:
+            if row[0] == "b" and (row[1] < start_ms or row[3] < end_ms):
+                flow.around.append(row)
             continue
         where = {"b": flow.books, "t": flow.fills, "c": flow.clocks, "m": flow.missed}.get(row[0])
         if where is not None:
