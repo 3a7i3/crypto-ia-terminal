@@ -38,7 +38,7 @@ from observability.scanner_radar.venues import Listing
 from . import follow, orders, past, shared
 from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
 from .more import MORE, RADAR, READERS, VENUES, BitgetForced, HyperStream, agree
-from .sources import Liquidation, Trade
+from .sources import Doubt, Liquidation, Trade
 from .traders import CHART_SCHEMA, Traders, journal
 from .wires import Socket
 
@@ -316,6 +316,7 @@ class Tape:
         self.started_ms, self.began = now_ms(), time.monotonic()
         self.status = {name: {"contracts": {}, "trades_ms": None, "derivatives_ms": None, "orders_ms": None, "error": None} for name in VENUES}
         self.latest: dict[str, dict] = {asset: {} for asset in assets}
+        self._doubts: dict[tuple, Doubt] = {}
         self._listings: dict[str, dict[str, Listing]] = {}
         self.agreed: dict[str, dict[str, bool]] = {name: {} for name in MORE}  # même crypto que sur les autres exchanges ?
         self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
@@ -500,6 +501,16 @@ class Tape:
         fill = reader.limit * span / max(1, len(trades))
         feed.due = asked + (FASTEST_S if not joined else min(SLOWEST_S, max(FASTEST_S, 0.3 * fill)))
 
+    def doubt(self, name: str, asset: str, at_ms: int, value):
+        """Écarte une quantité douteuse et garde la trace du refus."""
+        value, refused = self._doubts.setdefault((name, asset), Doubt()).check(at_ms, value)
+        if refused and (book := self.books.get(asset)):
+            with book.lock:
+                rows = book.derivatives.setdefault("refused", [])
+                rows.append([at_ms, name, "positions", *refused])
+                book.derivatives["refused"] = [row for row in rows if row[0] >= at_ms - KEEP_DAYS * 24 * HOUR_MS]
+        return value
+
     def follow_derivatives(self, name: str) -> None:
         client, reader = self.client(name), READERS[name]
         while not self.stop.is_set():
@@ -514,7 +525,7 @@ class Tape:
                         found = {asset: value for asset, value in found.items() if asset in kept}
                     for asset, value in found.items():
                         if asset in latest:
-                            latest[asset][name] = [at, *value]
+                            latest[asset][name] = [at, *(self.doubt(name, asset, at, value) if reader.doubtful else value)]
                     self.status[name]["derivatives_ms"] = at
                 except FAILURES as exc:
                     self._failed(name, exc)
@@ -809,6 +820,10 @@ class Tape:
                 rows.append([slot, fresh])
                 oldest = at_ms - KEEP_DAYS * 24 * HOUR_MS
                 book.derivatives["samples"] = [row for row in rows if row[0] >= oldest]
+                # ``[heure de lecture, prix de marque, indice, taux réglé, durée de la période]`` : à part, pour ne pas changer ``samples``.
+                more = {name: [row[0], *row[6:9], row[4]] for name, row in dict(self.latest[asset]).items() if name in fresh and len(row) >= 9}
+                marks = [row for row in book.derivatives.get("marks", []) if row[0] >= oldest]
+                book.derivatives["marks"] = [*marks, [slot, more]]
                 self.write_derivatives(book)
 
     def write_orders(self, asset: str, at_ms: int) -> None:
@@ -907,7 +922,7 @@ class Tape:
                             book.hours.pop(start, None)
             self.write(self.live / f"{book.symbol}.json", {
                 "schema": "market-tape-live/1", "symbol": book.symbol, "written_ms": at_ms, "tick": book.tick,
-                "recent": recent, "latest": dict(self.latest[asset]),
+                "recent": recent, "latest": {name: row[:6] for name, row in dict(self.latest[asset]).items()},
             })  # fmt: skip
         for asset in self.books:
             self.write_orders(asset, at_ms)
@@ -991,6 +1006,7 @@ class Tape:
             book.derivatives = {name: held[name] for name in ("samples", "liquidations", "liquidations_since")}
             book.derivatives["liquidations_holes"] = held.get("liquidations_holes", [])
             book.derivatives["heard"] = held.get("heard", {})
+            book.derivatives["marks"], book.derivatives["refused"] = held.get("marks", []), held.get("refused", [])
             book.derivatives["liquidations_until"] = held.get("liquidations_until", {})
         except (OSError, ValueError, KeyError, TypeError):
             pass
