@@ -24,6 +24,15 @@ def test_flows_separate_what_was_read_from_what_was_not(tmp_path):
     assert flow.trades.known(HOUR, HOUR + 60_000)  # grâce à la suite, qui n'est pas rendue
 
 
+def test_a_value_does_not_depend_on_the_period_asked_around_it(tmp_path):
+    # Entendu après la fin, mais daté d'avant : il était le carnet valable à la fin. Vu sur HTX, SOL, le 28/12.
+    rows = [frame(HOUR + 59_100, HOUR + 59_000, 99.0), frame(HOUR + 60_100, HOUR + 59_900, 98.0), frame(HOUR + 61_000, HOUR + 60_900, 97.0)]
+    record.Journal(tmp_path / "BTC_USDT", {"symbol": "BTC_USDT", "unit": 1.0}).write(HOUR, rows)
+    parts = [flows(tmp_path, "BTC_USDT", *period)[1]["OKX"] for period in ((HOUR, HOUR + 60_000), (HOUR, HOUR + 120_000), (HOUR + 60_000, HOUR + 120_000))]
+    assert [AsOf(flow.fresh()).at(HOUR + 60_000)[4] for flow in parts] == [98.0] * 3
+    assert [len(flow.books) for flow in parts] == [1, 3, 2]
+
+
 def test_as_of_never_reads_the_future_nor_an_old_book():
     books = AsOf([frame(5_000, 4_990), frame(2_000, 1_990)])
     assert books.at(1_989) is None and books.at(1_990)[1] == 2_000 and books.at(2_990)[1] == 2_000
