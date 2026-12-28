@@ -66,6 +66,13 @@ def test_real_messages_take_one_shape(venue):
     assert feed.read(doc, {}) == []  # contrat jamais demandé
 
 
+@pytest.mark.parametrize("price, size", [("-5", "1"), ("0", "1"), ("nan", "1"), ("inf", "1"), ("100", "-1"), ("100", "nan")])
+def test_an_impossible_level_refuses_the_whole_message(price, size):
+    with pytest.raises(ValueError):
+        FEEDS["OKX"].rows([("100", "1"), (price, size)], 1.0)
+    assert FEEDS["OKX"].rows([("0", "0"), ("100", "0")], 1.0) == [(0.0, 0.0), (100.0, 0.0)]  # KuCoin : numéro sans changement
+
+
 def test_service_messages_and_refusals():
     items = {"BTC-USDT": item("HTX")}
     assert FEEDS["HTX"].reply({"ping": 5}) == {"pong": 5} and FEEDS["HTX"].reply({"ch": "x"}) is None

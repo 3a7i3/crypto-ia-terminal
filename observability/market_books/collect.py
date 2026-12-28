@@ -146,7 +146,7 @@ class Reader:
     def take_fills(self, line: Line, fills: list) -> None:
         per, rows, at, repeats = line.item.per, [], now_ms(), 0
         for fill in fills:
-            if fill.price <= 0 or fill.size <= 0:
+            if not (fill.price > 0 and fill.size > 0):  # refuse aussi une valeur qui n'est pas un nombre
                 raise ValueError("transaction")
         for fill in fills:
             if fill.id is not None:  # la même en tout point ; un numéro repris avec un autre contenu est gardé
