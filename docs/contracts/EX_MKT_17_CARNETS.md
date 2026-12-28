@@ -88,7 +88,8 @@ Essai du 2026-12-26 sur `cat-workers01`, sans installation, à basse priorité :
 
 Heures réelles relues le 2026-12-28 (BTC 05 h, SOL 07 h UTC, six exchanges), contre les bougies officielles d'une minute :
 
-- **Minutes dites complètes et fausses de plus de 0,1 % et de plus de 5 USDT** : 8 avant, dont deux amputées de 59 % ; aucune après. HTX est
+- **Minutes dites complètes et fausses de plus de 0,1 % et de plus de 5 USDT** : 8 avant ; aucune après. Deux étaient amputées
+  de 59 % en pleine heure ; les six autres sont la dernière minute de la copie, dont la fin n'avait pas été lue. HTX est
   comparé à la moitié de son volume officiel. Deux heures ne valent pas une validation : sept jours sont prévus.
 - **Carnets frais** : MEXC n'a 55 relevés de moins d'une seconde que dans 5 minutes sur 60 (SOL) et 18 (BTC). Ses mesures par minute
   sont alors nulles, au lieu d'être fausses.
