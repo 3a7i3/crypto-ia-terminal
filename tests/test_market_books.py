@@ -414,6 +414,21 @@ def test_what_is_known_of_the_trades():
     assert not known([trade(5), lost, trade(61)], 0) and known([trade(5), ["x", HOUR, "OKX", "carnet", "carnet croisé"], trade(61)], 0)
 
 
+def test_a_date_in_the_future_never_proves_anything():
+    later = [*trade(600)[:7], HOUR + 30_000, "1", None]  # reçue à la seconde 30, datée dix minutes plus tard
+    cut = [["x", HOUR + 70_000, "OKX", "transactions", "r"], ["o", HOUR + 71_000, "OKX", "transactions"]]
+    rows = [trade(5), later, trade(65), *cut, trade(90), trade(130)]
+    assert known(rows, 0) and not known(rows, 1) and not known(rows, 5)
+    ahead = frame(HOUR)
+    ahead[3] = HOUR + 600_000
+    assert quality.stale(ahead) and not quality.stale(frame(HOUR))
+
+
+def test_an_old_trade_sent_again_after_a_cut_does_not_close_the_gap():
+    x, o = ["x", HOUR, "OKX", "transactions", "r"], ["o", HOUR, "OKX", "transactions"]
+    assert not known([trade(5), trade(30), x, o, trade(20), trade(50), trade(61)], 0)
+
+
 def test_a_minute_never_uses_a_stale_book_nor_the_future(tmp_path):
     rows = [frame(HOUR + s * 1000) for s in range(60)]
     for row in rows[:10]:

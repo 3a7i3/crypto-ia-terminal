@@ -11,8 +11,10 @@ STALE_MS = 1_000
 
 
 def stale(row: list, limit_ms: int = STALE_MS) -> bool:
-    """Vrai si le carnet ``b`` était périmé au moment du relevé. Les horloges ne sont pas alignées (lignes ``c``)."""
-    return row[1] - row[3] > limit_ms
+    """Vrai si le carnet ``b`` était périmé au moment du relevé. Les horloges ne sont pas alignées (lignes ``c``).
+
+    Une heure trop loin dans le futur ne prouve aucune fraîcheur : sans cette règle, une seule date fausse la donnait pour longtemps."""
+    return abs(row[1] - row[3]) > limit_ms
 
 
 def cuts_trades(row: list) -> bool:
@@ -33,10 +35,11 @@ class Trades:
 
     def take(self, row: list) -> None:
         if row[0] == "t":
-            if self.cut is not None:
+            if self.cut is not None and row[1] > self.cut:  # une vieille transaction renvoyée à la reprise ne ferme pas le trou
                 self.gaps.append((self.cut, row[1]))
                 self.cut = None
-            self.last = max(self.last, row[1])
+            heard = row[7] if len(row) > 7 and row[7] is not None else row[1]
+            self.last = max(self.last, min(row[1], heard))  # une date future ne prouve pas que tout a été lu jusque-là
         elif self.cut is None and (row[3] == "transactions" if row[0] == "o" else cuts_trades(row)):
             self.cut = self.last  # ``o`` sans ``x`` : arrêt brutal, ou début de l'historique
 

@@ -44,6 +44,7 @@ compare dans le temps pour un exchange, pas d'un exchange à l'autre.
   `c` borne leur écart, mesuré sur le serveur HTTPS, qui n'est pas forcément celui qui date les transactions.
 - **Retard.** Quand la VM lit en retard (jusqu'à 40 s mesurées le 2026-12-28), le carnet est écrit avec son âge, jamais effacé.
   `quality.stale` le dit périmé au-delà d'une seconde, le pas du relevé : borne technique, pas un seuil validé.
+  Une heure à plus d'une seconde dans le futur est refusée de même : elle ne prouve aucune fraîcheur.
 - **Trou des transactions.** Il va de la dernière transaction reçue avant la coupure à la première reçue après, en heure de
   l'exchange (`quality.Trades`). Un message de carnet manquant compte aussi : l'exchange a jeté des messages de cette connexion.
   Une perte sans aucun signe reste invisible ici ; seul le rapprochement avec les bougies officielles la montre.
