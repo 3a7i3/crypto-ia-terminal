@@ -1,0 +1,14 @@
+[Unit]
+Description=CAT HIST-04 fixed horizon retrospective references
+After=cat-hist.service
+[Service]
+Type=oneshot
+WorkingDirectory=%h/cat-hist-v1
+ExecStart=/usr/bin/python3 -B %h/cat-hist-v1/references.py
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CPUQuota=15%
+MemoryMax=320M
+Nice=15
+TimeoutStartSec=12min

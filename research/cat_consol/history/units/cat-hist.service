@@ -1,0 +1,16 @@
+[Unit]
+Description=CAT HIST 01-03 local archive and continuity checks
+[Service]
+Type=simple
+WorkingDirectory=%h/cat-hist-v1
+ExecStart=/usr/bin/python3 -B -u %h/cat-hist-v1/history.py
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+Nice=12
+MemoryMax=320M
+CPUQuota=25%
+Restart=on-failure
+RestartSec=60
+[Install]
+WantedBy=default.target

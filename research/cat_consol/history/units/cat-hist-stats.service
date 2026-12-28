@@ -1,0 +1,13 @@
+[Unit]
+Description=CAT descriptive F02 hourly research only
+After=cat-hist.service
+[Service]
+Type=oneshot
+WorkingDirectory=%h/cat-hist-v1
+ExecStart=/usr/bin/python3 -B %h/cat-hist-v1/stats.py
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=256M
+CPUQuota=15%
+Nice=15
