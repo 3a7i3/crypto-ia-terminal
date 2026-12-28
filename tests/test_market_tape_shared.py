@@ -63,18 +63,75 @@ def test_the_price_decides_the_unit_or_refuses_the_contract():
     assert shared.unit(10, 90_000, 1, [5_000.0]) == 0 and shared.unit(None, 1, 1, [1.0]) == 0 and shared.unit(1, 1, 1, []) == 0
 
 
-def test_the_funding_period_is_read_from_its_changes_or_left_unknown():
-    def rows(every_min, count=480):
-        return [{"t": n * 900, "c": D(n * 15 // every_min) / 1000} for n in range(count)]
+def rates(*changes, hours=120):
+    """Cinq jours de taux relevés au quart d'heure, qui changent aux heures données (en heures depuis minuit)."""
+    return [{"t": n * 900, "c": D(sum(at * 4 <= n for at in changes)) / 1000} for n in range(hours * 4)]
 
-    assert shared.funding(rows(480))[1] == 8 and shared.funding(rows(240))[1] == 4 and shared.funding(rows(60))[1] == 1
-    assert shared.funding(rows(45))[1] is None and shared.funding(rows(15))[1] is None  # bouge sans cesse : pas un taux réglé
-    late = lambda hours, by: [{"t": n * 900, "c": D((n - by[n // (hours * 4) % len(by)]) // (hours * 4)) / 1000} for n in range(480)]  # noqa: E731
-    assert [shared.funding(late(h, (0, 1, 2, 0)))[1] for h in (8, 4, 2)] == [8, 4, 2]  # Binance arrive en retard, inégalement
-    assert shared.funding(late(1, (0, 1)))[1] == 1 and shared.funding(late(1, (0, 2)))[1] is None
-    assert shared.funding(late(8, (0, 5)))[1] is None  # plus d'une heure après : rien n'est supposé
-    assert shared.funding(rows(480, 100)) == (pytest.approx(0.003), None)  # trop peu de changements
-    assert shared.funding([]) == (None, None)
+
+def every(period, late=(0,), since=0, until=120):
+    """Un changement par échéance, avec les retards donnés tour à tour (en heures)."""
+    return [at + late[k % len(late)] for k, at in enumerate(range(since, until, period)) if at + late[k % len(late)] < until]
+
+
+def hours_of(*changes, hours=120):
+    return shared.funding(rates(*changes, hours=hours))[1]
+
+
+def test_the_funding_period_is_read_from_its_settlements():
+    assert [hours_of(*every(h)) for h in (8, 4, 2, 1)] == [8, 4, 2, 1]
+    assert [hours_of(*every(h, (0, 0.25, 0.5, 0))) for h in (8, 4, 2)] == [8, 4, 2]  # Binance arrive en retard, inégalement
+    assert hours_of(*every(1, (0, 0.25))) == 1
+    assert shared.funding(rates(*every(8)))[0] == pytest.approx(0.015) and shared.funding([]) == (None, None)
+
+
+def test_several_changes_after_one_settlement_prove_only_one():
+    for period in (8, 4, 2):
+        assert hours_of(*every(period, (0, 0.25, 0.5), until=2 * period), *(at + 0.75 for at in every(period, until=2 * period)), hours=2 * period + 1) is None
+        burst = [at + k / 4 for at in (0, period, 2 * period) for k in range(1 if at == 0 else 0, 4)]  # onze changements, trois échéances
+        assert hours_of(*burst, hours=3 * period) is None
+    assert hours_of(*every(8), *every(8, (0.25,))) == 8  # doublons, mais quinze échéances distinctes
+
+
+def test_irregular_changes_prove_nothing():
+    assert hours_of(*(n * 0.75 for n in range(160))) is None and hours_of(*(n / 4 for n in range(480))) is None
+    assert hours_of(1, 7, 8, 19, 30, 33, 47, 58, 71, 90, 104) is None  # à l'heure juste, sans intervalle régulier
+    assert hours_of(*every(8), 43.5) is None  # un seul changement entre deux règlements suffit à douter
+    assert hours_of(*every(8, until=40)) is None  # cinq échéances
+
+
+def test_missing_settlements_leave_a_doubt_below_eight_hours():
+    def without(period, *gone):
+        return hours_of(*(at for at in every(period) if at not in gone))
+
+    assert without(8, 48, 72) == 8  # aucune période plus longue n'est admise
+    assert without(4, 48) == 4  # ancien, et les échéances suivantes ont été vues
+    assert without(4, 116) is None and without(4, 112) is None and without(1, 119) is None  # taux identique, ou période allongée ?
+    assert hours_of(*every(8, since=0, until=120)[::2]) is None  # une sur deux : aucun écart d'une période
+    holes = [row for row in rates(*every(4)) if row["t"] // 3600 not in range(40, 52)]  # douze heures jamais reçues
+    assert shared.funding(holes)[1] == 4
+
+
+def test_a_change_of_period_is_never_read_as_the_old_one():
+    for old, new in ((4, 8), (1, 8), (1, 4), (2, 4), (8, 4), (8, 1), (4, 1)):
+        for end in range(65, 121):  # chaque heure après le passage, à la 64e ; la première tient au délai d'une échéance
+            found = hours_of(*every(old, until=64), *every(new, since=64, until=end), hours=end)
+            settled_since = (end - 1 - 64) // new  # échéances de la nouvelle période déjà passées
+            if old < new:
+                assert found in (None, new) or end - 64 <= old + 1, (old, new, end)
+            else:
+                assert found in (None, new) or settled_since == 0, (old, new, end)
+    assert hours_of(*every(8, until=64), *every(4, since=64)) == 4
+
+
+def test_a_constant_rate_has_no_known_period():
+    assert shared.funding(rates()) == (0.0, None) and hours_of(0, 8, 16) is None
+    assert hours_of(*every(4, until=64)) is None  # constant depuis deux jours
+
+
+def test_a_settlement_received_too_late_is_not_guessed():
+    assert hours_of(*every(8, (0, 1.25))) is None and hours_of(*every(8, (1,))) is None and hours_of(*every(4, (0, 0, 1))) is None
+    assert hours_of(*every(2, (0, 1))) is None and hours_of(*every(1, (0, 0.5))) is None
+    assert all(hours_of(*every(8, (late,))) is None for late in range(1, 8))  # jamais lu comme quatre, deux ou une heure
 
 
 def answers(calls, missing=()):
@@ -132,6 +189,8 @@ def test_binance_and_bybit_enter_positions_cost_and_liquidations(served, keyed, 
     assert set(rows) == {"OKX", "HTX", "BINANCE", "BYBIT"} and doc["sources"] == ["OKX", "HTX"]
     assert rows["BINANCE"]["oi_usdt"] == 5e6 and rows["BYBIT"]["oi_usdt"] == 2.5e6 and rows["BINANCE"]["hours"] == 8
     assert rows["BINANCE"]["per_day_pct"] == pytest.approx(rows["BINANCE"]["rate_pct"] * 3) and rows["BINANCE"]["liquidations"]
+    assert (rows["BINANCE"]["rate_kind"], rows["OKX"]["rate_kind"]) == ("SETTLED", "PREDICTED") and doc["funding"]["basis"] == "EXTRAPOLATED"
+    assert reader._rate_kind("BINANCE", 0.01, None) == reader._rate_kind("COINBASE", 0.01, 8) == "OBSERVED" and reader._rate_kind("OKX", None, 8) is None
     assert set(doc["oi"]["sources"]) == {"OKX", "HTX", "BINANCE", "BYBIT"} and doc["oi"]["usdt"] == 5e6 + 1e6 + 7.5e6
     assert {row[1] for row in doc["liquidations"]["largest"]} <= {"OKX", "HTX"}  # un total par minute n'a pas de prix
     assert doc["liquidations"]["long"] > 1_234
@@ -180,22 +239,89 @@ def test_the_limit_holds_over_any_minute():
     assert 60 / shared.CALL_S + shared.BATCH <= 40
 
 
-def test_a_reached_limit_repeats_the_same_request(served, keyed, monkeypatch):
-    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK)
-    calls, ask, refused = [], answers([]), []
+def test_the_delay_asked_by_the_provider_is_kept_whole():
+    now = 1_798_448_400.0  # 2026-12-28 09:00:00 UTC
+    assert shared.retry_after("7", now) == 7 and shared.retry_after("9999", now) == 9999  # aucun plafond
+    assert shared.retry_after("Mon, 28 Dec 2026 10:00:00 GMT", now) == 3600 and shared.retry_after("Mon, 28 Dec 2026 08:00:00 GMT", now) == 0
+    assert {shared.retry_after(text, now) for text in (None, "", "x", "-5", "1.5")} == {shared.RETRY_S}
 
-    def get(url, body=None):
-        calls.append(url)
-        if "liquidation-history" in url and len(refused) < 2:
-            refused.append(url)
-            raise collect.Refused(429, "7")
-        return ask(url)
 
-    monkeypatch.setitem(globals(), "answers", lambda *_: get)
-    tape, waits = read_once(served, [])
-    assert calls.count(refused[0]) == 3 and 7 + shared.CALL_S * 2 in waits and 60.0 not in waits
-    assert all(row["error"] is None and row["read_ms"] == CLOCK for row in tape.shared.values())
-    assert collect.Refused(429, None).retry_s == collect.Refused(429, "x").retry_s == 60 and collect.Refused(429, "9999").retry_s == 120
+class Provider:
+    """Coinalyze simulé : 40 appels par minute glissante, et un délai qui doit être respecté en entier."""
+
+    def __init__(self, count, refusals=()):
+        self.now, self.log, self.closed_until, self.early, self.read = 0.0, [], 0.0, 0, []
+        self.refusals, self.asked = dict(refusals), 0
+        self.names = [f"C{n:02d}" for n in range(count)]
+        self.markets = [market(f"{n}USDT{end}", code, n) for n in self.names for end, code in (("_PERP.A", "A"), (".6", "6"))]
+
+    def get(self, url, body=None):
+        parts = urllib.parse.urlsplit(url)
+        path, asked = parts.path.rsplit("/", 1)[1], dict(urllib.parse.parse_qsl(parts.query))
+        names = asked.get("symbols", "").split(",")
+        self.asked += 1
+        self.early += self.now < self.closed_until
+        self.log = [(at, cost) for at, cost in self.log if at > self.now - 60] + [(self.now, len(names))]
+        assert sum(cost for _, cost in self.log) <= 40, "limite dépassée"
+        if self.asked in self.refusals:
+            self.closed_until = self.now + self.refusals[self.asked]
+            raise collect.Refused(429, str(self.refusals[self.asked]))
+        if path in ("exchanges", "future-markets"):
+            return EXCHANGES if path == "exchanges" else self.markets
+        if path == "open-interest":
+            return [{"symbol": n, "value": 5_000 if "convert_to_usd" in asked else 1} for n in names]
+        if path == "open-interest-history":
+            self.read += names
+            return [{"symbol": n, "history": [{"t": int(asked["to"]) // 300 * 300, "o": 1, "c": 1}]} for n in names]
+        return [{"symbol": n, "history": []} for n in names]
+
+
+def follow(folders, monkeypatch, provider):
+    """Un tour complet, à l'horloge du simulateur."""
+    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK + round(provider.now * 1000))
+    tape = collect.Tape(*folders, assets=tuple(provider.names), get=provider.get)
+    for name in provider.names:
+        tape.latest[name] = {"OKX": [CLOCK, 5000.0, 5e6, 0.01, 8, None]}
+    rounds = []
+
+    def wait(seconds):
+        provider.now += seconds
+        rounds.extend([1] if seconds == 1.0 else [])
+        return len(rounds) > 1
+
+    monkeypatch.setattr(tape.stop, "wait", wait)
+    tape.follow_shared()
+    return tape
+
+
+def test_a_series_of_refusals_never_loses_the_last_contracts(folders, keyed, monkeypatch):
+    refusals = {4: 5, 5: 300, 6: 7, 7: 61, 20: 900, 21: 900, 22: 1, 60: 45}
+    provider = Provider(33, refusals)
+    tape = follow(folders, monkeypatch, provider)
+    assert provider.early == 0  # jamais avant le délai demandé, même de quinze minutes
+    assert sorted(provider.read) == sorted(row["symbol"] for row in provider.markets)  # 66 contrats, chacun une fois
+    assert provider.asked > max(refusals) and provider.now > sum(refusals.values())
+    assert all({"BINANCE", "BYBIT"} <= set(tape.latest[name]) for name in provider.names)
+    assert "429" in tape.shared["BINANCE"]["error"][1]
+
+
+def test_a_round_without_refusal_stays_fresh_enough(folders, keyed, monkeypatch):
+    provider = Provider(36)
+    tape = follow(folders, monkeypatch, provider)
+    assert tape.shared["BYBIT"]["error"] is None and len(provider.read) == 72
+    per_round = 72 * 2 * shared.CALL_S + 72 * shared.CALL_S / 4  # relevés, et financement relu toutes les demi-heures
+    assert per_round * 1000 < reader.SHARED_FRESH_MS
+
+
+def test_a_restart_does_not_forget_the_delay(folders, keyed, monkeypatch):
+    provider = Provider(1, {1: 600})
+    tape = follow(folders, monkeypatch, provider)
+    until = tape.shared["BINANCE"]["resume_ms"]
+    assert until == CLOCK + round((1 + shared.CALL_S) * 1000) + 600_000
+    tape.write(tape.live / "etat.json", {"shared": tape.shared})
+    assert collect.Tape(*folders, assets=("C00",))._shared_from_ms == until
+    (tape.live / "etat.json").write_text("{")
+    assert collect.Tape(*folders, assets=("C00",))._shared_from_ms == 0
 
 
 def test_a_failed_batch_does_not_stop_the_next_ones(served, keyed, monkeypatch):

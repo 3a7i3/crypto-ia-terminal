@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import urllib.parse
+from email.utils import parsedate_to_datetime
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
@@ -30,7 +31,6 @@ BASE = "https://api.coinalyze.net/v1/"
 # doit rester sous la limite (34 + 5). Avec 36 et 10, des demandes inégales la dépassaient.
 CALL_S = 60 / 34
 BATCH = 5  # contrats par demande, vingt au plus
-TRIES = 3  # essais d'une même demande quand la limite est atteinte
 MINUTE_MS, HOUR_MS = 60_000, 3_600_000
 SLOT_MS = 5 * MINUTE_MS
 FIRST_OI_MS = 5 * 24 * HOUR_MS  # Coinalyze garde 1 500 périodes : cinq jours à cinq minutes, un jour à une minute
@@ -39,6 +39,8 @@ AGAIN_MS = 30 * MINUTE_MS  # part relue à chaque passage : une période récent
 SETTLED_MS = 2 * MINUTE_MS  # âge à partir duquel une minute de liquidations est tenue pour complète
 FUNDING_MS = 5 * 24 * HOUR_MS
 FUNDING_EVERY_S = 1_800.0
+DUE_MIN, STEPS_MIN = 6, 4  # échéances distinctes, et écarts d'exactement une période : bornes techniques, non validées
+RETRY_S = 60.0  # sans délai lisible dans un refus : le quota est compté par minute
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,128}")
 
 
@@ -102,6 +104,17 @@ def values(answer) -> dict[str, object]:
     return {row["symbol"]: row.get("value") for row in _rows(answer)}
 
 
+def retry_after(value: str | None, now_s: float) -> float:
+    """Secondes demandées par ``Retry-After`` (durée ou date), sans plafond ; illisible ou absent : une minute."""
+    text = (value or "").strip()
+    if text.isascii() and text.isdigit():
+        return float(text)
+    try:
+        return max(0.0, parsedate_to_datetime(text).timestamp() - now_s)
+    except (ValueError, OverflowError):
+        return RETRY_S
+
+
 def openings(history: list) -> dict[int, float]:
     """Positions au début de chaque période de cinq minutes, dans l'unité publiée."""
     out = {}
@@ -130,22 +143,31 @@ def forced(history: list, venue: str, until_ms: int) -> list[list]:
 
 
 def funding(history: list) -> tuple[float | None, int | None]:
-    """Dernier taux réglé, en %, et durée d'une période en heures.
+    """Dernier taux reçu, en %, et durée d'une période en heures ; ``None`` : pas prouvée, donc inconnue.
 
-    Coinalyze ne publie pas cette durée. Elle se lit dans l'historique : le taux ne change qu'au règlement, mais celui de
-    Binance y arrive avec quelques minutes de retard, parfois plus d'un quart d'heure. Un changement est donc rattaché au
-    règlement qui le précède de moins d'une heure (d'une demi-heure pour une période d'une heure). ``None`` tant que moins
-    de six changements ont été vus, si un seul tombe ailleurs (un taux qui bouge sans cesse n'a pas de période), ou si deux
-    changements au moins ne se suivent pas à une période d'écart : huit heures très en retard passeraient pour une heure."""
+    Coinalyze ne publie pas cette durée. Elle se lit dans l'historique : un taux réglé ne change qu'au règlement."""
     rows = [(at * 1000, value) for row in history if (at := _int(row.get("t"))) is not None and (value := _num(row.get("c"))) is not None]
     if not rows:
         return None, None
     changed = [at for (_, before), (at, value) in pairwise(rows) if value != before]
-    fits = (h for h in (8, 4, 2, 1) if all(at % (h * HOUR_MS) < min(HOUR_MS, h * HOUR_MS // 2) for at in changed))
-    hours = next(fits, None) if len(changed) >= 6 else None
-    if hours and sum(after - before < 1.5 * hours * HOUR_MS for before, after in pairwise(changed)) < 2:
-        hours = None
-    return rows[-1][1], hours
+    return rows[-1][1], next((h for h in (8, 4, 2, 1) if _paid_every(h * HOUR_MS, changed, rows[-1][0])), None)
+
+
+def _paid_every(period: int, changed: list[int], now: int) -> bool:
+    """Ces changements prouvent-ils un règlement à chaque ``period`` ?
+
+    Le taux de Binance arrive en retard chez Coinalyze, parfois de plus d'un quart d'heure : chaque changement est rattaché
+    à l'échéance passée depuis moins de ``late``. Plusieurs changements après une même échéance n'en prouvent qu'une."""
+    late = min(HOUR_MS, period // 2)
+    if any(at % period >= late for at in changed):
+        return False  # un taux qui bouge entre deux règlements n'a pas de période
+    due = sorted({at // period for at in changed})
+    steps = [after - before for before, after in pairwise(due)]
+    if len(due) < DUE_MIN or steps.count(1) < STEPS_MIN:
+        return False
+    # Échéance sans changement : taux identique, ou période devenue plus longue. Rien ne les distingue, sauf à huit heures,
+    # la plus longue admise. En dessous, la dernière échéance attendue et la précédente doivent donc avoir été vues.
+    return period == 8 * HOUR_MS or (steps[-1] == 1 and now < (due[-1] + 1) * period + late)
 
 
 def price_of(row: dict) -> float | None:

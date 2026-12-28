@@ -280,7 +280,7 @@ describe("Dérivés et exchanges", () => {
   it("change le petit graphique : paris, coût, CVD, sorties", async () => {
     await open("derives/LINK_USDT");
     const read = () => screen.getByTestId("bougie-derives").textContent!.replace(/\s/g, " ");
-    await press("Coût"); expect(read()).toContain("Coût +1,00 $/jour (KuCoin −0,50, Hyperliquid +3,00)");
+    await press("Coût"); expect(read()).toContain("Coût estimé +1,00 $/jour (KuCoin −0,50, Hyperliquid +3,00)");
     await press("CVD"); expect(read()).toMatch(/Delta .*CVD/); await press("Sorties"); expect(read()).toMatch(/Sorties : longs .*, shorts/); clean();
   });
   it("dit que la bookmap manque, sans perdre le graphique", async () => {
@@ -302,15 +302,15 @@ describe("Dérivés et exchanges", () => {
   it("traduit le coût en dollars par jour, dans le bon sens", async () => {
     Object.assign(docs.derivatives.funding, { per_day_pct: -0.03, level: "usual" });
     await open("derives/LINK_USDT");
-    expect(fact("Coût")).toBe("Coût3,00 $/jourles shorts paient, habituel");
+    expect(fact("Coût estimé")).toBe("Coût estimé3,00 $/jourà la charge des shorts, habituel");
   });
   it("montre Binance et Bybit avec leur source, ou dit pourquoi ils manquent", async () => {
     await open("derives/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Exchanges" }));
     const table = () => screen.getByRole("region", { name: "Exchanges lus" }).textContent;
     expect(table()).toContain("Binancerefuse notre serveur"); expect(table()).not.toContain("Coinalyze"); cleanup();
-    docs.derivatives.venues.push({ ...docs.derivatives.venues[0], venue: "BINANCE", oi_usdt: 9e9, liquidations: true });
+    docs.derivatives.venues.push({ ...docs.derivatives.venues[0], venue: "BINANCE", oi_usdt: 9e9, liquidations: true, rate_kind: "SETTLED" });
     await open("derives/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Exchanges" }));
-    expect(table()).toContain("Binancepar Coinalyze"); expect(table()).toContain("Bybitrefuse notre serveur"); expect(screen.getByRole("link", { name: "Coinalyze" })).toHaveAttribute("href", "https://coinalyze.net");
+    expect(table()).toContain("Binancepar Coinalyze"); expect(table()).toContain("Bybitrefuse notre serveur"); expect(table()).toContain("ce n’est pas un montant payé"); expect(table()).toContain("Dernier taux réglé : Binance."); expect(screen.getByRole("link", { name: "Coinalyze" })).toHaveAttribute("href", "https://coinalyze.net");
   });
   it("dit qui ne publie pas ses sorties de force", async () => {
     Object.assign(docs.derivatives.liquidations, { venues: [], long: 0, short: 0, largest: [] });

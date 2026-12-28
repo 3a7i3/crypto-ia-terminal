@@ -19,6 +19,7 @@ import fcntl
 import gzip
 import http.client
 import json
+import math
 import os
 import signal
 import ssl
@@ -129,7 +130,7 @@ class Refused(OSError):
     def __init__(self, status: int, retry_after: str | None = None):
         super().__init__(f"HTTP {status}")
         self.code = status
-        self.retry_s = min(float(retry_after), 120.0) if retry_after and retry_after.isdecimal() else 60.0
+        self.retry_s = shared.retry_after(retry_after, time.time())
 
 
 class Pace:
@@ -323,6 +324,7 @@ class Tape:
         self._get, self.wire = get, Socket
         self.key = shared.key()
         self.shared: dict[str, dict] = {name: {"contracts": {}, "read_ms": None, "error": None} for name in shared.VENUES} if self.key else {}
+        self._shared_from_ms = self.held_back() if self.key else 0  # aucun appel à Coinalyze avant cette heure
         self._units: dict[tuple[str, str], int] = {}  # unités publiées de Binance et Bybit ; 0 : contrat écarté
         self._rates: dict[tuple[str, str], tuple] = {}
         self._rates_at: dict[tuple[str, str], float] = {}
@@ -692,29 +694,41 @@ class Tape:
             held["liquidations_since"].setdefault(name, first)
 
     # ── Binance et Bybit, par Coinalyze ──────────────────────────────────────
+    def held_back(self) -> int:
+        """Délai demandé par Coinalyze avant un redémarrage : il tient encore après."""
+        try:
+            return max(int(row.get("resume_ms") or 0) for row in json.loads((self.live / "etat.json").read_bytes())["shared"].values())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return 0
+
     def follow_shared(self) -> None:
         """Un tour de toutes les cryptos lues, au rythme permis par la clé ; un échec laisse la valeur vieillir."""
         ask = self._get or Wire({"api_key": self.key}).get
         known, listed_at = {}, -CONTRACTS_EVERY_S
 
         def call(path: str, cost: int = 1, **params):
-            pause = shared.CALL_S * cost  # attendu avant l'appel : la limite tient aussi après un redémarrage
-            for left in reversed(range(shared.TRIES)):
-                if self.stop.wait(pause):
+            while True:  # attendu avant l'appel : la limite tient aussi après un redémarrage
+                if self.stop.wait(max(0.0, (self._shared_from_ms - now_ms()) / 1000) + shared.CALL_S * cost):
                     raise OSError("arrêt")
                 try:
                     return ask(shared.address(path, **params))
                 except Refused as exc:
-                    if exc.code != 429 or not left:
+                    if exc.code != 429:
                         raise
-                    pause = exc.retry_s + shared.CALL_S * cost  # limite atteinte : la même demande est refaite, le tour continue
+                    # Limite atteinte : la même demande est refaite après tout le délai demandé, et le tour continue.
+                    self._shared_from_ms = now_ms() + math.ceil(exc.retry_s * 1000)
+                    note(exc)
+
+        def note(exc: Exception) -> None:
+            for row in self.shared.values():
+                row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
+                row["resume_ms"] = self._shared_from_ms
 
         def failed(exc: Exception) -> bool:
             """Note l'échec et attend une minute ; vrai si le service s'arrête."""
             if not self.stop.is_set():
-                for row in self.shared.values():
-                    row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
-                self.stop.wait(60.0)  # le quota est compté par minute
+                note(exc)
+                self.stop.wait(60.0)
             return self.stop.is_set()
 
         while not self.stop.wait(1.0):

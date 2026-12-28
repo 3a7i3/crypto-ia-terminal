@@ -4,7 +4,7 @@ import { baseOf, signedPct } from "../format";
 import { Icon } from "../icons";
 import { derivativesPath } from "../paths";
 import { useSteady, useTape } from "./client";
-import { TAPE_INTERVAL_LABEL, type DerivDoc } from "./contract";
+import { TAPE_INTERVAL_LABEL, type DerivDoc, type RateKind } from "./contract";
 import { DerivChart, dollars, LAYERS, type ChartControls, type Layers, type Pane } from "./DerivChart";
 import { useFull } from "./Footprint";
 import { Dom, Tape } from "./Instruments";
@@ -29,19 +29,20 @@ const Summary: React.FC<{ doc: DerivDoc }> = ({ doc }) => {
   const { reading, oi, funding } = doc, { long, short, known, venues } = doc.liquidations, all = long + short, rate = funding.per_day_pct, day = oi.changes_pct["24"], least = known ? "" : "≥ ";
   return <div className="mk-dv-now"><h3>{reading ? READINGS[`${reading.oi}|${reading.price}`] : "Pas encore assez de relevés pour conclure"} <small>sur {lengthOf(doc)}</small></h3>
     <div><Fact name="Paris ouverts" value={oi.usdt === null ? "Pas encore lu" : `${oi.missing.length ? "≥ " : ""}${usd(oi.usdt)}${NBSP}$`}>{day === null ? "24 h : à venir" : `${signedPct(day)} / 24${NBSP}h`}</Fact>
-      <Fact name="Coût" value={rate === null ? "Pas encore lu" : `${num(Math.abs(dollars(rate)), 2)}${NBSP}$/jour`}>{rate === null ? "non publié" : <>{rate === 0 ? "personne ne paie" : rate > 0 ? "les longs paient" : "les shorts paient"}, {LEVEL[funding.level!]}</>}</Fact>
+      <Fact name="Coût estimé" value={rate === null ? "Pas encore lu" : `${num(Math.abs(dollars(rate)), 2)}${NBSP}$/jour`}>{rate === null ? "non publié" : <>{rate === 0 ? "personne ne paie" : rate > 0 ? "à la charge des longs" : "à la charge des shorts"}, {LEVEL[funding.level!]}</>}</Fact>
       <Fact name="Sorties de force" value={!venues.length ? "Non publié" : `${least}${usd(all)}${NBSP}$`}>{!venues.length ? "par cet exchange" : all ? `à ${Math.round(100 * Math.max(long, short) / all)}${NBSP}% des ${long >= short ? "longs" : "shorts"}` : "aucune vue"}</Fact></div></div>;
 };
 
-const Venues: React.FC<{ doc: DerivDoc }> = ({ doc }) => <div className="mk-dv-venues" role="region" aria-label="Exchanges lus"><table><thead><tr><th scope="col">Exchange</th><th scope="col">Paris $</th><th scope="col">Coût $/j</th><th scope="col">Sorties</th></tr></thead>
+const RATES: [RateKind, string][] = [["PREDICTED", "Taux prévu, qui bouge jusqu’au paiement"], ["SETTLED", "Dernier taux réglé"], ["OBSERVED", "Taux observé, sans échéance connue"]];
+const Venues: React.FC<{ doc: DerivDoc }> = ({ doc }) => <div className="mk-dv-venues" role="region" aria-label="Exchanges lus"><table><thead><tr><th scope="col">Exchange</th><th scope="col">Paris $</th><th scope="col">Coût estimé $/j</th><th scope="col">Sorties</th></tr></thead>
   <tbody>{doc.venues.map(row => <tr key={row.venue}><th scope="row">{VENUE_LABEL[row.venue]}{row.venue === "COINBASE" && <small>chez Deribit</small>}{isShared(row.venue) && <small>par Coinalyze</small>}</th><td>{usd(row.oi_usdt)}</td><td>{row.per_day_pct === null ? "—" : `${row.per_day_pct < 0 ? "\u2212" : ""}${num(Math.abs(dollars(row.per_day_pct)), 2)}`}</td>
     <td>{row.liquidations ? "lues" : row.venue === "HYPERLIQUID" ? "leviers" : "non publiées"}</td></tr>)}
     {doc.source === "ALL" && SHARED.filter(venue => !doc.venues.some(row => row.venue === venue)).map(venue => <tr key={venue} data-off><th scope="row">{VENUE_LABEL[venue]}</th><td colSpan={3}>refuse notre serveur (États-Unis)</td></tr>)}</tbody></table>
-  <p className="mk-note">Coût d’un long pour 10 000{NBSP}$, par jour. Négatif : le long est payé.{doc.venues.some(row => isShared(row.venue)) && <> Binance et Bybit, avec quelques minutes de retard : données de <a href="https://coinalyze.net" target="_blank" rel="noopener">Coinalyze</a>.</>}</p></div>;
+  <p className="mk-note">Estimation pour un long de 10 000{NBSP}$, si le taux connu ne changeait pas de la journée : ce n’est pas un montant payé. Négatif : il recevrait.{RATES.map(([kind, text]) => { const found = doc.venues.filter(row => row.rate_kind === kind); return found.length > 0 && <React.Fragment key={kind}> {text} : {found.map(row => VENUE_LABEL[row.venue]).join(", ")}.</React.Fragment>; })}{doc.venues.some(row => isShared(row.venue)) && <> Binance et Bybit, avec quelques minutes de retard : données de <a href="https://coinalyze.net" target="_blank" rel="noopener">Coinalyze</a>.</>}</p></div>;
 
 const Lesson = () => <details className="mk-block mk-dv-lesson"><summary>Comprendre</summary><ol className="mk-deriv-lesson">
   <li><b>Pari ouvert.</b> Un pari à crédit sur le prix. Le long gagne si le prix monte, le short s’il baisse.</li>
-  <li><b>Coût</b> (funding). Ce qu’un camp paie à l’autre pour garder son pari. Compté ici par jour, pour 10 000{NBSP}$.</li>
+  <li><b>Coût</b> (funding). Ce qu’un camp paie à l’autre pour garder son pari. Estimé ici par jour, pour 10 000{NBSP}$, avec le dernier taux connu. Le montant vraiment payé dépend du taux de chaque règlement.</li>
   <li><b>Sortie de force</b> (liquidation). La mise est presque perdue : l’exchange ferme le pari.</li>
   <li><b>Bookmap.</b> Les ordres en attente, à chaque prix, tous exchanges réunis. Plus la couleur tranche avec le fond, plus il y a d’argent. Chaque exchange ne montre qu’une partie de son carnet, près du prix.</li>
   <li><b>Leviers.</b> Bande pointillée : prix où des paris ×10 à ×100 seraient sortis de force. C’est une estimation, pas une mesure. Barre pleine : prix de liquidation réels des adresses lues sur Hyperliquid.</li>
