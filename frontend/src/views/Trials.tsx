@@ -24,8 +24,10 @@ const matches=(i:number,p:Phase)=>i===0 || [[],["running","continuous"],["stale"
 export function TrialList({rows,at}:{rows:Row[];at:number}){
   const [filter,setFilter]=useState(0);
   const selected=rows.filter(r=>matches(filter,r.phase));
+  // 2026-12-28 (Mathieu) : un seul bloc. Le choix des essais tient dans une seule commande, à côté du compte.
   return <>
-    <div className="trial-filters">{filters.map((f,i)=><button key={f} aria-pressed={i===filter} onClick={()=>setFilter(i)}>{f}</button>)}</div>
+    <div className="trial-filters"><label>Afficher <select aria-label="Essais affichés" value={filter} onChange={e=>setFilter(Number(e.target.value))}>
+      {filters.map((f,i)=><option key={f} value={i}>{f} ({rows.filter(r=>matches(i,r.phase)).length})</option>)}</select></label></div>
     <div className="trial-list">{!selected.length && <p>Aucun essai dans cette catégorie.</p>}
     {selected.map(r=>{
       const end=Math.min(r.phase==="stale" || r.phase==="failed" ? r.proof||0 : at, r.stop||at);
@@ -73,10 +75,10 @@ export function Trials(){
     evidence:b?[b.event_count+" événements · "+b.open_lifecycles.length+" cycles ouverts","Durée et verdict non publiés."]:["Aucun relevé validé disponible."],
     next:"Vérifier la clôture des cycles et le rapport de finalisation."};
   const rows:Row[]=(snap?.rows||[]).map(r=>error?{...r,phase:"stale"}:r);
-  return <div data-testid="trial-register" className="trial-register">
-    <h1>Suivi des essais</h1>
-    <p role="status">{error?"Relevé indisponible ou périmé. Progression suspendue.":snap?"Relevé du "+stamp(snap.at)+" · Heure locale":"Lecture des essais…"}</p>
+  return <section data-testid="trial-register" className="trial-register">
+    <header><h1>Suivi des essais</h1>
+    <p role="status">{error?"Relevé indisponible ou périmé. Progression suspendue.":snap?"Relevé du "+stamp(snap.at)+" · Heure locale":"Lecture des essais…"}</p></header>
     <TrialList rows={[...rows,info]} at={snap?.at||Date.now()}/>
-    <p>Les barres indiquent la durée écoulée. À 100 %, les résultats restent à examiner tant que le verdict manque.</p>
-  </div>;
+    <p className="trial-note">Les barres indiquent la durée écoulée. À 100 %, les résultats restent à examiner tant que le verdict manque.</p>
+  </section>;
 }
