@@ -12,6 +12,7 @@ ne contactent aucun service et ne qualifient rien. La qualification reste réser
 | `comparer.py` | Deux calculs ou deux versions sur les mêmes entrées : écarts, couverture, cas non comparables |
 | `pannes.py` | 59 pannes : entrée minimale, résultat attendu, suites |
 | `persistance.py` | Expériences F08-E02 et F08-E03 |
+| `campagne.py` | Contrôle avant départ et rapport d'une période ; un point inconnu bloque le départ |
 | `registre.py`, `experiences/` | Une fiche par expérience, échecs compris |
 
 Commande unique : `python -m research.qualification.labo`, sans argument, donne la liste des usages.

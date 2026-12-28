@@ -1,11 +1,13 @@
 """Laboratoire de mesure : graphe, pannes, rejeu, comparaison, registre."""
 
+import gzip
 import json
 
 import pytest
 
 from research.qualification.labo import __main__ as commande
-from research.qualification.labo import comparer, mesures, pannes, registre, rejeu
+from observability.market_books.venues import FEEDS
+from research.qualification.labo import campagne, comparer, mesures, pannes, registre, rejeu
 from research.qualification.labo.graphe import GRAPHE, PARTIELS, ordre, suites
 from research.qualification.labo.persistance import same
 
@@ -90,3 +92,45 @@ def test_one_command_reads_a_measure_a_family_and_a_failure(tmp_path):
     assert commande.run(["diagnostic", *period[:3]])[0].keys() == {"OKX"}
     with pytest.raises(SystemExit):
         commande.run(["installer"])
+
+
+def _ready(tmp_path):
+    root, now = tmp_path / "carnets", pannes.H + 30 * 3_600_000
+    for symbol in campagne.SYMBOLS:
+        (root / symbol).mkdir(parents=True)
+        for n in range(24):
+            (root / symbol / f"{now - (n + 1) * 3_600_000}.jsonl.gz").write_bytes(gzip.compress(b'{"schema":"market-books/2"}\n'))
+    venue = {"connected": True, "error": None, "clock": [now, -20, 30], "books": {"BTC": {"open": True}}}
+    doc = {"written_ms": now - 1_000, "disk_full": False, "pack_error": None, "keep_days": 60, "venues": {name: venue for name in campagne.FEEDS}}
+    return root, now, doc
+
+
+@pytest.mark.parametrize(
+    "change, point",
+    [
+        ({"written_ms": 0}, "état du collecteur"), ({"disk_full": True}, "écriture sur le disque"), ({"keep_days": 14}, "durée gardée"),
+        ({"venues": {}}, "OKX : écoute"), ({"venues": {name: {"connected": True, "error": None, "clock": None, "books": {}} for name in FEEDS}}, "OKX : horloge"),
+    ],
+)  # fmt: skip
+def test_a_campaign_starts_only_when_every_point_is_known_and_good(tmp_path, change, point):
+    root, now, doc = _ready(tmp_path)
+    state = tmp_path / "etat.json"
+    state.write_text(json.dumps(doc))
+    assert campagne.prevol(state, root, 14, now, free=10**12)["depart_possible"] is True
+    assert campagne.prevol(state, root, 14, now, free=10**10)["points"]["place"]["etat"] == "bloque"
+    state.write_text(json.dumps(doc | change))
+    found = campagne.prevol(state, root, 14, now, free=10**12)
+    assert found["depart_possible"] is False and found["points"][point]["etat"] != "ok"
+
+
+def test_a_campaign_report_stops_on_a_loss_nobody_announced(tmp_path):
+    start, end = pannes.H, pannes.H + 3_600_000
+    rows = [row for row in pannes.sain(end=3_602) if not (row[0] == "t" and 60_000 <= row[1] - start < 90_000)]
+    pannes.ecrit(tmp_path, rows)
+
+    def ask(venue, asset, first, last):
+        return {at: 900.0 for at in range(first, last, 60_000)}
+
+    found = campagne.rapport(tmp_path, tmp_path / "rien", "BTC_USDT", start, end, ask)
+    assert found["exchanges"]["OKX"]["minutes sûres"] == 60 and "OKX : 1 minutes en écart sans annonce" in found["a_expliquer_avant_de_continuer"]
+    assert "GATE : aucun rapprochement possible" in found["a_expliquer_avant_de_continuer"]
