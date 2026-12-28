@@ -57,6 +57,7 @@ possède aucune autorité de trading.
 | Domaine | Sources principales | Autorité / rôle |
 |---|---|---|
 | Market Observatory | `market_data/`, `trade_analysis/`, producteurs CryptoRadar | observations de marché, sans permission d'exécution |
+| Coinalyze (service externe) | [contrat EX-MKT-24](docs/contracts/EX_MKT_24_DERIVES.md), `observability/market_tape/shared.py` | positions, coût et liquidations de Binance et Bybit pour l'analyse ; données de [Coinalyze](https://coinalyze.net), sans permission d'exécution |
 | PAPER Science | `core/advisor_loop.py`, `paper_trading/` | orchestration de l'expérience ; PPL porte le lifecycle |
 | Financial Institute | `financial_institute/` | vérité financière, pas recomputation UI |
 | Research Lab | `research_data/`, `research_replay/`, `research_diag/`, `research_candidate/` | datasets immuables, analyse et hypothèses non autoritaires |
