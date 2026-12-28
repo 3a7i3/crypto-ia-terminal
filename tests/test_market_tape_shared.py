@@ -190,7 +190,7 @@ def test_binance_and_bybit_enter_positions_cost_and_liquidations(served, keyed, 
     assert rows["BINANCE"]["oi_usdt"] == 5e6 and rows["BYBIT"]["oi_usdt"] == 2.5e6 and rows["BINANCE"]["hours"] == 8
     assert rows["BINANCE"]["per_day_pct"] == pytest.approx(rows["BINANCE"]["rate_pct"] * 3) and rows["BINANCE"]["liquidations"]
     assert (rows["BINANCE"]["rate_kind"], rows["OKX"]["rate_kind"]) == ("SETTLED", "PREDICTED") and doc["funding"]["basis"] == "EXTRAPOLATED"
-    assert reader._rate_kind("BINANCE", 0.01, None) == reader._rate_kind("COINBASE", 0.01, 8) == "OBSERVED" and reader._rate_kind("OKX", None, 8) is None
+    assert reader._rate_kind("BINANCE", 0.01, None) == reader._rate_kind("COINBASE", 0.01, 8) == reader._rate_kind("KRAKEN", 0.01, 1) == "OBSERVED" and reader._rate_kind("OKX", None, 8) is None
     assert set(doc["oi"]["sources"]) == {"OKX", "HTX", "BINANCE", "BYBIT"} and doc["oi"]["usdt"] == 5e6 + 1e6 + 7.5e6
     assert {row[1] for row in doc["liquidations"]["largest"]} <= {"OKX", "HTX"}  # un total par minute n'a pas de prix
     assert doc["liquidations"]["long"] > 1_234

@@ -946,12 +946,13 @@ def _rate_kind(name: str, rate: float | None, hours: int | None) -> str | None:
     """Ce qu'est le taux lu. Aucun n'est un coût payé : cela dépend des règlements traversés par une position.
 
     ``PREDICTED`` : période en cours, il bouge jusqu'au règlement. ``SETTLED`` : dernier taux réglé, rendu par Coinalyze.
-    ``OBSERVED`` : ni l'un ni l'autre n'est prouvé (période inconnue), ou moyenne des huit dernières heures (Deribit)."""
+    ``OBSERVED`` : ni l'un ni l'autre n'est prouvé (période inconnue) ; moyenne des huit dernières heures
+    (Deribit) ; ou taux de l'heure en cours, que Kraken publie à côté de sa prévision."""
     if rate is None:
         return None
     if name in shared.VENUES:
         return "SETTLED" if hours else "OBSERVED"
-    return "OBSERVED" if name == "COINBASE" else "PREDICTED"
+    return "OBSERVED" if name in ("COINBASE", "KRAKEN") else "PREDICTED"
 
 
 def _funding_curve(doc: dict, latest: dict, sources, ends: list[int]) -> list:

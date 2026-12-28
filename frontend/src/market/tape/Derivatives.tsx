@@ -33,7 +33,7 @@ const Summary: React.FC<{ doc: DerivDoc }> = ({ doc }) => {
       <Fact name="Sorties de force" value={!venues.length ? "Non publié" : `${least}${usd(all)}${NBSP}$`}>{!venues.length ? "par cet exchange" : all ? `à ${Math.round(100 * Math.max(long, short) / all)}${NBSP}% des ${long >= short ? "longs" : "shorts"}` : "aucune vue"}</Fact></div></div>;
 };
 
-const RATES: [RateKind, string][] = [["PREDICTED", "Taux prévu, qui bouge jusqu’au paiement"], ["SETTLED", "Dernier taux réglé"], ["OBSERVED", "Taux observé, sans échéance connue"]];
+const RATES: [RateKind, string][] = [["PREDICTED", "Taux prévu, qui bouge jusqu’au paiement"], ["SETTLED", "Dernier taux réglé"], ["OBSERVED", "Taux observé"]];
 const Venues: React.FC<{ doc: DerivDoc }> = ({ doc }) => <div className="mk-dv-venues" role="region" aria-label="Exchanges lus"><table><thead><tr><th scope="col">Exchange</th><th scope="col">Paris $</th><th scope="col">Coût estimé $/j</th><th scope="col">Sorties</th></tr></thead>
   <tbody>{doc.venues.map(row => <tr key={row.venue}><th scope="row">{VENUE_LABEL[row.venue]}{row.venue === "COINBASE" && <small>chez Deribit</small>}{isShared(row.venue) && <small>par Coinalyze</small>}</th><td>{usd(row.oi_usdt)}</td><td>{row.per_day_pct === null ? "—" : `${row.per_day_pct < 0 ? "\u2212" : ""}${num(Math.abs(dollars(row.per_day_pct)), 2)}`}</td>
     <td>{row.liquidations ? "lues" : row.venue === "HYPERLIQUID" ? "leviers" : "non publiées"}</td></tr>)}

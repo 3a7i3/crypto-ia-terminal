@@ -61,7 +61,7 @@ contrat comptant pour un. **Sans clé, rien n'est lu et l'écran le dit.**
 | --- | --- | --- |
 | `PREDICTED` | taux de la période en cours, qui bouge jusqu'au règlement | MEXC, OKX, Bitget, Gate, KuCoin, HTX, Hyperliquid |
 | `SETTLED` | dernier taux réglé, rendu par Coinalyze, période prouvée | Binance, Bybit |
-| `OBSERVED` | taux lu, nature non prouvée (période inconnue) ou moyenne des huit dernières heures (Deribit) | Binance, Bybit, Coinbase |
+| `OBSERVED` | taux lu, nature non prouvée (période inconnue) ; moyenne des huit dernières heures (Deribit) ; taux de l'heure en cours, publié à côté d'une prévision (Kraken) | Binance, Bybit, Coinbase, Kraken |
 
 `per_day_pct` est une **extrapolation** (`funding.basis` = `EXTRAPOLATED`) : dernier taux × 24 h ÷ période, supposé constant. Ce n'est
 ni un coût payé, ni un historique de paiements. La médiane réunit des taux prévus et réglés ; elle décrit un ordre de grandeur.
