@@ -111,15 +111,16 @@ def controle(root: Path, symbol: str) -> dict:
     return {"fichiers": files, "entetes": sessions, "comptes": {k: v for k, v in sorted(count.items()) if v}}
 
 
-def fuites(measure: Callable[[Path], dict], root: Path, work: Path, symbol: str, cuts: list[int]) -> list[dict]:
+def fuites(measure: Callable[[Path, int | None], dict], root: Path, work: Path, symbol: str, cuts: list[int]) -> list[dict]:
     """Rejoue ``measure`` à chaque instant. Une valeur déjà donnée qui change quand la suite arrive est une fuite ou une révision.
 
-    ``measure`` rend ``{clé: valeur}`` ; ``None`` veut dire « pas encore connu », ce qui n'est pas une fuite."""
-    whole, out = measure(root), []
+    ``measure(dossier, instant)`` rend ``{clé: valeur}`` ; l'instant vaut ``None`` pour l'historique entier. Une valeur ``None`` veut dire
+    « pas encore connu », ce qui n'est pas une fuite."""
+    whole, out = measure(root, None), []
     for n, at in enumerate(cuts):
         folder = work / str(n)
         jusqua(root, folder, symbol, at)
-        for key, value in measure(folder).items():
+        for key, value in measure(folder, at).items():
             if value is not None and whole.get(key) != value:
                 out.append({"instant_ms": at, "cle": key, "alors": value, "ensuite": whole.get(key)})
     return out
