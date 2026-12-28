@@ -37,6 +37,9 @@ class Change(NamedTuple):
     after: bool = False
 
 
+_INF = float("inf")
+
+
 def _side(value, buy, sell) -> bool:
     if value not in (buy, sell):
         raise ValueError("sens")
@@ -75,7 +78,12 @@ class Feed:
 
     @staticmethod
     def rows(rows, size: float) -> list[tuple[float, float]]:
-        return [(float(row[0]), float(row[1]) * size) for row in rows]
+        """Une quantité nulle retire un prix. Un prix ou une quantité impossibles refusent le message entier."""
+        out = [(float(row[0]), float(row[1]) * size) for row in rows]
+        for price, held in out:
+            if not (0 <= held < _INF and (0 < price < _INF or held == 0)):
+                raise ValueError("carnet")
+        return out
 
 
 class Okx(Feed):
@@ -242,7 +250,7 @@ class Kucoin(Feed):
         if doc["topic"].startswith("/contractMarket/execution:"):
             return [(item.contract, [Fill(int(data["ts"]) // 1_000_000, float(data["price"]), float(data["size"]) * size, _side(data["side"], "buy", "sell"), _id(data.get("tradeId")))])]
         price, side, quantity = data["change"].split(",")
-        row = [(float(price), float(quantity) * size)]
+        row = self.rows([(price, quantity)], size)
         bids, asks = (row, []) if _side(side, "buy", "sell") else ([], row)
         at = int(data["sequence"])
         return [(item.contract, Change(at, at, int(data["timestamp"]), bids, asks))]
