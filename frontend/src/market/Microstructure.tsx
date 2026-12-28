@@ -90,8 +90,6 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const read = collected || (!demo && assets.loading);
   const tape = useTape("micro", collected ? { symbol, source: scope.source, interval } : null);
   const flow = tape.kind === "ready" ? tape.doc : undefined;
-  // 2026-12-28 (Mathieu) : le passé public de l'actif (prix et volume de l'exchange des bougies) prolonge le graphique V3.
-  const history = useTape("history", collected ? { symbol, source: scope.source, interval } : null);
   const [opened, setOpened] = useState<{ from: number; step: number } | null>(null);
   const radar = useRadar();
   const navigate = useNavigate();
@@ -105,6 +103,9 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const bubbles = demo ? undefined : bubblesOf(candles, flow);
   const [advanced, setAdvanced] = useState<boolean | null>(null);
   const studies = !demo && !!candles?.rows.length && (advanced ?? (collected && tape.kind !== "unavailable"));
+  // 2026-12-28 (Mathieu) : le passé public de l'actif (prix et volume de l'exchange des bougies) prolonge le graphique V3.
+  // Il n'est lu que pendant que ce graphique est affiché.
+  const history = useTape("history", collected && studies && scope.view === "ensemble" ? { symbol, source: scope.source, interval } : null);
   const tabs = !demo && <SubTabs label="Vues de microstructure" views={VIEWS} current={scope.view} />;
   if (!demo && scope.view !== "ensemble") return <div className="mk-micro" data-testid="microstructure">
     <ScopeBar scope={scope} path={microPath} interval={false} />{tabs}
