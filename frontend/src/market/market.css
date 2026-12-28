@@ -125,7 +125,9 @@
 .mk-frame .mk-tool { min-width: 44px; height: 44px; padding: 0 10px; text-align: center; border: 1px solid var(--mk-line); border-radius: 8px; background: var(--mk-soft-bg); font-size: 16px; }
 .mk-frame .mk-tool:disabled { opacity: .45; cursor: default; }
 .mk-chart svg { display: block; }
-.mk-grid { stroke: var(--mk-line); stroke-width: 1; }
+/* 2026-12-28 (Mathieu) : plus de lignes de grille, ni horizontales ni verticales, sur aucun graphique. Les valeurs restent sur les échelles. */
+.mk-grid { display: none; }
+.mk-pane-band { fill: var(--mk-accent); opacity: .07; }
 .mk-axis { stroke: var(--mk-soft); stroke-width: 1; fill: none; }
 .mk-last { stroke: var(--mk-accent); stroke-width: 1.2; stroke-dasharray: 5 3.5; }
 .mk-tick { fill: var(--mk-text); font-size: 12px; }

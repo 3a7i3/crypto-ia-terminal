@@ -4,16 +4,16 @@ import { VENUE_LABEL, VENUES } from "../tape/venues";
 const layout = `<style>
 :host{display:block;color-scheme:light;--bg:#edf1f5;--ink:#090b13;--mut:#535e70;--card:#fff;--soft:#f2f4f8;--line:#dce1ea;--up:#007654;--down:#bd2044;--blue:#1557ce;--gold:#865100;--sel:#e3efff;--plot:#090b13}
 :host(.dark){color-scheme:dark;--bg:#000;--ink:#f5f6fb;--mut:#a6aab6;--card:#121214;--soft:#202024;--line:#303036;--up:#32d59c;--down:#ff647f;--blue:#76abff;--gold:#ffc263;--sel:#17294a;--plot:#fff}
-*{box-sizing:border-box}main{margin:0;background:var(--bg);color:var(--ink);font:14px/1.38 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1120px;margin:auto;padding:12px 10px 24px}header,.row,.bar,.tools,.tags{display:flex;align-items:center;gap:6px}header,.row{justify-content:space-between}header{margin:0 4px 12px}h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.75px}h2{font-size:19px}small,.note,footer{color:var(--mut);font-size:12px}header small{font-size:10px;font-weight:700;letter-spacing:1.45px}section{background:var(--card);border:1px solid var(--line);border-radius:19px;padding:13px}button,select,input{color:inherit;background:var(--soft);font:600 13px system-ui;border:none;border-radius:9px;padding:8px 10px;min-height:36px;cursor:pointer;touch-action:manipulation}button:hover{box-shadow:inset 0 0 0 1px var(--blue)}button:focus-visible,select:focus-visible,input:focus-visible,#chart:focus-visible{outline:2px solid var(--blue)}button[aria-pressed=true],.chosen{background:var(--sel);color:var(--blue)}.primary{background:#1557ce;color:white}.up{color:var(--up)}.down{color:var(--down)}.gold{color:var(--gold)}select{max-width:50%}#pair{font-size:15px;font-weight:720}#price{font-size:24px;font-weight:700;letter-spacing:-.75px}#q{margin:10px 0 7px}#diff{font-weight:650}#ref{text-align:right}.bar{gap:3px;flex-wrap:wrap}.bar button{font-size:12px;min-height:34px;padding:6px 8px}#open{margin-left:auto}#ohlc{font-size:11px;margin:9px 0 5px;color:var(--mut);display:flex;gap:4px 10px;flex-wrap:wrap}#ohlc b{color:var(--ink);font-weight:600}
+*{box-sizing:border-box}main{margin:0;background:var(--bg);color:var(--ink);font:14px/1.38 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:none;margin:0;padding:12px 10px 24px}header,.row,.bar,.tools,.tags{display:flex;align-items:center;gap:6px}header,.row{justify-content:space-between}header{margin:0 4px 12px}h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.75px}h2{font-size:19px}small,.note,footer{color:var(--mut);font-size:12px}header small{font-size:10px;font-weight:700;letter-spacing:1.45px}section{background:var(--card);border:1px solid var(--line);border-radius:19px;padding:13px}button,select,input{color:inherit;background:var(--soft);font:600 13px system-ui;border:none;border-radius:9px;padding:8px 10px;min-height:36px;cursor:pointer;touch-action:manipulation}button:hover{box-shadow:inset 0 0 0 1px var(--blue)}button:focus-visible,select:focus-visible,input:focus-visible,#chart:focus-visible{outline:2px solid var(--blue)}button[aria-pressed=true],.chosen{background:var(--sel);color:var(--blue)}.primary{background:#1557ce;color:white}.up{color:var(--up)}.down{color:var(--down)}.gold{color:var(--gold)}select{max-width:50%}#pair{font-size:15px;font-weight:720}#price{font-size:24px;font-weight:700;letter-spacing:-.75px}#q{margin:10px 0 7px}#diff{font-weight:650}#ref{text-align:right}.bar{gap:3px;flex-wrap:wrap}.bar button{font-size:12px;min-height:34px;padding:6px 8px}#open{margin-left:auto}#ohlc{font-size:11px;margin:9px 0 5px;color:var(--mut);display:flex;gap:4px 10px;flex-wrap:wrap}#ohlc b{color:var(--ink);font-weight:600}
 #chart{background:var(--plot);border-radius:10px;overflow:hidden;position:relative;outline-offset:1px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair}svg{display:block;width:100%;height:auto}#overlay{position:absolute;inset:0;pointer-events:none}#nav{margin:7px 0;gap:3px}#nav button{font-size:16px;min-width:32px;padding:4px 8px}#nav small{margin-right:auto;font-size:11px}#nav{flex-wrap:wrap}#nav .tools{margin-left:auto}#chart.scroll{touch-action:pan-y;cursor:default}#touch{font-size:18px}.foot{padding-bottom:max(12px,env(safe-area-inset-bottom))}.tools{gap:3px}#legend{display:flex;gap:4px 10px;overflow:auto;margin:4px 0 7px;scrollbar-width:thin}#legend:empty{display:none}#legend button{padding:0;font-size:11px;white-space:nowrap;background:transparent;min-height:24px;color:var(--mut);font-weight:500}i.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}
 #sum{border-top:1px solid var(--line);padding-top:10px}#when{font-size:12px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);margin:10px 0;gap:7px}.metrics div+div{border-left:1px solid var(--line);padding-left:9px}.metrics b{display:block;font-size:16px}.metrics small{font-size:11px}.pct{height:7px;overflow:hidden;background:var(--down);border-radius:10px;margin-top:6px}.pct span{height:100%;background:var(--up);display:block}#bias{font-size:12px;font-weight:600}#tip{font-size:11px;color:var(--mut);margin:6px 0 0}footer{margin:10px 2px;font-size:11px}dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);width:min(800px,96vw);height:min(890px,94dvh);max-width:96vw;max-height:94dvh;padding:0;border-radius:18px}dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#050916ad;backdrop-filter:blur(3px)}.head,.foot{padding:12px 14px}.head{border-bottom:1px solid var(--line)}.foot{border-top:1px solid var(--line)}.tags{overflow:auto;scrollbar-width:none;margin-top:9px}.tags button{font-size:12px;white-space:nowrap;min-height:32px}input{width:100%;cursor:text;font-weight:450;margin-top:10px;min-height:40px;font-size:14px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;overflow-y:auto;overscroll-behavior:contain;flex:1;padding:11px;gap:7px}.item{display:flex;gap:8px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:11px;text-align:left;cursor:pointer;padding:10px}.item b{font-size:13px}.item span{flex:1}.item small{display:block;font-weight:400;margin-top:3px;line-height:1.38}.item em{border:1px solid var(--line);width:18px;height:18px;border-radius:5px;text-align:center;font-style:normal;flex:none}.item[aria-pressed=true]{border-color:var(--blue)}.item[aria-pressed=true] em{background:#1557ce;color:#fff;border-color:#1557ce}.clear{color:var(--down)}#presets button{font-size:11px}#count{font-size:12px}:host(.wide) main{max-width:none;padding:0}:host(.wide) header,:host(.wide) footer,:host(.wide) #sum{display:none}:host(.wide) section{border:0;border-radius:0;padding:6px}:host(.wide) #q{margin:2px 0}:host(.wide) #price{font-size:18px}
 @media(max-width:570px){#cards{grid-template-columns:1fr}.head{padding:10px}.foot{padding:9px}#ref{font-size:11px}.bar button{padding:6px 7px}}@media(max-width:390px){main{padding:9px 6px}section{padding:10px}#price{font-size:21px}.bar button{font-size:11px;padding:6px}#nav button{min-width:28px;padding:4px 7px}.metrics b{font-size:14px}#venue{font-size:12px}}@media(min-width:800px){main{padding:21px}section{padding:20px}.bar button{font-size:14px;padding:8px 13px}#ohlc{font-size:13px}.tags{flex-wrap:wrap}}
-main{padding:0}section{padding:10px}#tf{margin:4px 0 8px}#nav{flex-wrap:wrap}#q{margin-top:0}#venue{max-width:54%} :host(.wide){position:fixed;inset:0;z-index:9999;overflow:auto;background:var(--card)} :host(.wide) #wide{position:fixed;top:8px;right:8px;z-index:2} :host(.wide) #q{padding-right:42px}
+main{padding:0}section{padding:10px}#tf{margin:4px 0 8px}#nav{flex-wrap:wrap}#q{margin-top:0}#venue{max-width:54%} :host(.wide){position:fixed;inset:0;z-index:9999;overflow:hidden;background:var(--card)} :host(.wide) #legend,:host(.wide) #inspectTrades{display:none} :host(.wide) #nav{margin:4px 0 0} :host(.wide) #q{padding-right:4px} :host(.wide) #wide{background:var(--sel);color:var(--blue)}
 </style><main><section><div class="row" id="q"><div><b id="price"></b>　<span id="diff"></span></div><select id="venue" aria-label="Source du flux"></select></div>
 <div class="bar" id="tf"></div>
 <small id="ref"></small><div id="ohlc"></div>
 <div id="chart" tabindex="0" aria-label="Graphique. Faire glisser la croix ou utiliser les flèches. Pincer pour zoomer."><div id="base"></div><div id="overlay"></div></div>
-<div class="row" id="nav"><small id="range"></small><div class="tools"><button id="touch" aria-label="Activer la croix ou faire défiler" aria-pressed="true">⌖</button><button id="older" aria-label="Précédent">‹</button><button id="minus" aria-label="Dézoomer">−</button><button id="plus" aria-label="Zoomer">+</button><button id="newer" aria-label="Suivant">›</button><button id="reset" aria-label="Recentrer">↺</button><button id="wide" aria-label="Agrandir">⛶</button></div></div>
+<div class="row" id="nav"><small id="range"></small><div class="tools"><button id="touch" aria-label="Activer la croix ou faire défiler" aria-pressed="true">⌖</button><button id="older" aria-label="Précédent">‹</button><button id="minus" aria-label="Dézoomer">−</button><button id="plus" aria-label="Zoomer">+</button><button id="newer" aria-label="Suivant">›</button><button id="reset" aria-label="Recentrer">↺</button><button id="wide" aria-label="Plein écran" aria-pressed="false">⛶</button></div></div>
 <div id="legend"></div>
 <div id="sum"><div class="row"><b id="when"></b><small id="status"></small></div><div class="metrics" id="metrics"></div><div id="bias"></div><p id="tip"></p></div>
 <button id="inspectTrades" type="button">Transactions de la bougie</button></section></main><dialog id="library" aria-labelledby="libtitle"><div class="head"><div class="row"><h2 id="libtitle">Indicateurs</h2><button id="close" aria-label="Fermer">✕</button></div>
@@ -723,6 +723,8 @@ export function mountStudies(host) {
     psar: "SAR",
   };
   const nameOf = (id) => shortNames[id] || titles[id].split(" · ")[0];
+  const PANE_TINT = { vol: "#e8aa3b", delta: "#ac7eff", norm: "#ac7eff", trades: "#5795ff", cvd: "#17b9c0" };
+  const paneTint = (p) => PANE_TINT[p.id] || p.lines[0]?.[1] || "#5795ff";
   function palette() {
     return dark
       ? ["#535e70", "#dce1ea", "#007654", "#bd2044", "#090b13", "#edf1f5", "#865100"]
@@ -831,10 +833,6 @@ export function mountStudies(host) {
       axis = mobile ? 62 : 78,
       R = w - axis;
     let [mut, grid, up, down, ink, soft, amber] = palette();
-    let ph = Math.round(
-        wide ? Math.max(260, window.innerHeight * 0.68) : mobile ? Math.min(415, Math.max(290, w * 0.97)) : 410,
-      ),
-      sub = mobile ? 86 : 102;
     offset = clamp(offset, 0, Math.max(0, bars.length - qty));
     let to = bars.length - offset,
       from = Math.max(0, to - qty),
@@ -843,6 +841,16 @@ export function mountStudies(host) {
       shift = Math.min(qty, Math.max(12, bars.length)) - visible.length,
       X = (i) => 6 + (shift + i - from + 0.5) * dx;
     study(from, to);
+    // 2026-12-28 (Mathieu) : en plein écran, prix et indicateurs se partagent toute la hauteur de l'écran ;
+    // ailleurs, le graphique grandit avec l'écran au lieu de rester à 410 px.
+    const screenH = window.innerHeight || 800,
+      room = Math.max(240, screenH - (mobile ? 128 : 112) - 23);
+    let sub = mobile ? 86 : 102,
+      ph;
+    if (wide) {
+      sub = panels.length ? clamp(Math.floor((room * 0.42) / panels.length), 56, mobile ? 92 : 120) : 0;
+      ph = Math.max(180, room - panels.length * sub);
+    } else ph = Math.round(mobile ? Math.min(460, Math.max(300, w * 1.05)) : clamp(screenH * 0.52, 380, 620));
     const height = ph + panels.length * sub + 23;
     let prices = visible.flatMap((r) => [r.h, r.l]).filter(ok),
       lo = prices.length ? min(prices) : 0,
@@ -858,14 +866,13 @@ export function mountStudies(host) {
     let s = '<defs><clipPath id="clip"><rect width="' + R + '" height="' + ph + '"/></clipPath></defs>';
     for (let n = 0; n <= 5; n++) {
       let y = 15 + ((ph - 33) * n) / 5;
-      s += line(0, y, R, y, grid) + txt(w - 5, y + 3, fmt(back(y), dec), mut, "end");
+      s += txt(w - 5, y + 3, fmt(back(y), dec), mut, "end");
     }
     let chunks = Math.min(visible.length, mobile ? 4 : 6);
     for (let j = 0; j < chunks; j++) {
       let i = from + Math.round(((to - from) * j) / chunks),
         x = X(i);
       s +=
-        line(x, 0, x, height - 22, grid) +
         txt(
           x,
           height - 6,
@@ -876,7 +883,7 @@ export function mountStudies(host) {
           j ? "middle" : "start",
         );
     }
-    s += line(R, 0, R, height - 22, grid) + '<g clip-path="url(#clip)">';
+    s += '<g clip-path="url(#clip)">';
     for (let z of zones) {
       if (z.j < from) continue;
       let a = X(Math.max(from, z.i)) - dx / 2,
@@ -956,12 +963,20 @@ export function mountStudies(host) {
       }
       const Z = (x) => bottom - ((bottom - top - 23) * (x - a)) / (b - a);
       geom.scales.push({ top, bottom, Z, back: (y) => a + ((bottom - y) * (b - a)) / (bottom - top - 23) });
-      s += line(0, top, w, top, grid) + txt(6, top + 14, nameOf(p.id), mut);
+      // 2026-12-28 (Mathieu) : chaque indicateur du bas a sa bande teintée et son nom dans sa couleur,
+      // séparée de la voisine par un espace, sans ligne horizontale ni verticale.
+      const tint = paneTint(p),
+        name = nameOf(p.id),
+        chip = Math.round(name.length * 6.4 + 16);
+      s +=
+        rect(0, top + 3, w, sub - 5, tint, dark ? 0.1 : 0.07) +
+        rect(0, top + 3, 3, sub - 5, tint, 0.85) +
+        rect(8, top + 6, chip, 17, tint, dark ? 0.28 : 0.18) +
+        txt(16, top + 18, name, tint, "start", 11).replace("<text ", '<text font-weight="700" ');
       if (!vals.length) {
         s += txt(8, top + sub * 0.66, "Données insuffisantes", amber);
         return;
       }
-      for (let v of p.base) s += line(0, Z(v), R, Z(v), grid, "3 2");
       let lab = (x) => (Math.abs(x) < 1 && x !== 0 ? fmt(x, Math.min(dec + 1, 7)) : abbr(x));
       s += txt(w - 4, top + 26, lab(b), mut, "end") + txt(w - 4, bottom, lab(a), mut, "end");
       for (let i = from; i < to; i++) {
@@ -971,7 +986,7 @@ export function mountStudies(host) {
           r = bars[i];
         if (ok(v) && v) {
           let c = p.kind === "vol" ? (r.c >= r.o ? up : down) : p.kind === "count" ? "#5285ed" : v > 0 ? up : down;
-          s += rect(x - bw / 2, Math.min(Z(v), Z(0)), bw, Math.abs(Z(v) - Z(0)), c, whole ? 0.82 : 0.42);
+          s += rect(x - bw / 2, Math.min(Z(v), Z(0)), bw, Math.abs(Z(v) - Z(0)), c, p.kind === "vol" ? (whole ? 0.55 : 0.28) : whole ? 0.9 : 0.42);
         }
         if (p.id === "ttm" && summary.squeeze[i]) s += dot(x, Z(0), 1.8, amber);
       }
@@ -1141,9 +1156,11 @@ export function mountStudies(host) {
     if (active.has("big") && r.big) note.push("Plus grand groupe observé · " + abbr(r.big[1]) + " USDT");
     $("tip").textContent = note.join(" · ");
   }
+  // Tout l'historique chargé peut tenir à l'écran (600 bougies au plus), plus seulement 160.
+  const MAX_BARS = 600;
   function zoom(n, ratio = 0.5) {
     let old = Math.min(qty, Math.max(12, bars.length));
-    qty = clamp(Math.round(n), 12, Math.min(160, Math.max(12, bars.length)));
+    qty = clamp(Math.round(n), 12, Math.min(MAX_BARS, Math.max(12, bars.length)));
     offset += Math.round((old - qty) * (1 - ratio));
     sel = null;
     render();
@@ -1265,11 +1282,43 @@ export function mountStudies(host) {
     render();
   };
   $("close").onclick = $("done").onclick = () => $("library").close();
-  $("wide").onclick = () => {
-    wide = host.classList.toggle("wide");
+  // 2026-12-28 (Mathieu) : le bouton met le graphique en vrai plein écran, comme un poste d'observation.
+  // Sans l'API du navigateur, le graphique couvre quand même toute la fenêtre. Retour, Échap ou le même bouton en sortent.
+  let entered = false;
+  const setWide = (on) => {
+    wide = on;
+    host.classList.toggle("wide", on);
+    $("wide").setAttribute("aria-pressed", String(on));
+    $("wide").setAttribute("aria-label", on ? "Quitter le plein écran" : "Plein écran");
+    $("wide").textContent = on ? "✕" : "⛶";
     render();
-    host.scrollTop = 0;
   };
+  const leaveWide = () => {
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => undefined);
+    entered = false;
+    setWide(false);
+  };
+  $("wide").onclick = () => {
+    if (wide) return leaveWide();
+    setWide(true);
+    host.scrollTop = 0;
+    host.requestFullscreen?.({ navigationUI: "hide" })?.then(() => {
+      entered = true;
+      screen.orientation?.lock?.("landscape").catch(() => undefined);
+    }).catch(() => undefined);
+  };
+  const onFullscreen = () => {
+    if (document.fullscreenElement) render();
+    else if (entered && wide) {
+      entered = false;
+      setWide(false);
+    }
+  };
+  const onEscape = (e) => {
+    if (e.key === "Escape" && wide && !document.fullscreenElement) leaveWide();
+  };
+  document.addEventListener("fullscreenchange", onFullscreen);
+  document.addEventListener("keydown", onEscape);
   $("reset").onclick = () => {
     offset = 0;
     qty = 48;
@@ -1289,8 +1338,13 @@ export function mountStudies(host) {
   };
   $("plus").onclick = () => zoom(qty * 0.75, 1);
   $("minus").onclick = () => zoom(qty * 1.33, 1);
+  // 2026-12-28 (Mathieu) : les gestes du graphique des Dérivés. Un doigt glisse dans le temps, deux doigts
+  // zooment autour de leur milieu et se déplacent ensemble, un appui pose ou retire la croix, un appui long
+  // puis un glissement la promène. À la souris : le survol lit une bougie, glisser déplace le graphique.
+  const TAP = 7,
+    HOLD_MS = 380;
   let fingers = new Map(),
-    dist = 0;
+    gesture = null;
   const chart = $("chart");
   $("touch").onclick = () => {
     cross = !cross;
@@ -1309,16 +1363,37 @@ export function mountStudies(host) {
     sel = clamp(geom.from + Math.floor((x - 6) / geom.dx) - geom.shift, geom.from, geom.to - 1);
     inspect();
   }
-  function distance() {
-    let [a, b] = [...fingers.values()];
-    return Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const ratioAt = (clientX) =>
+    clamp((clientX - chart.getBoundingClientRect().left - 6) / Math.max(1, (geom.R || 1) - 7), 0, 1);
+  function begin(e) {
+    clearTimeout(gesture?.timer);
+    const held = [...fingers.values()];
+    if (!held.length) return void (gesture = null);
+    const x = held.reduce((sum, p) => sum + p[0], 0) / held.length;
+    gesture = {
+      x,
+      y: held[0][1],
+      offset,
+      qty: Math.min(qty, Math.max(12, bars.length)),
+      dist: held.length > 1 ? Math.max(20, Math.hypot(held[0][0] - held[1][0], held[0][1] - held[1][1])) : 0,
+      ratio: ratioAt(x),
+      moved: held.length > 1,
+      aim: false,
+      timer: null,
+    };
+    if (held.length === 1 && e && e.pointerType !== "mouse")
+      gesture.timer = setTimeout(() => {
+        if (gesture && !gesture.moved) {
+          gesture.aim = true;
+          locate(e);
+        }
+      }, HOLD_MS);
   }
   chart.onpointerdown = (e) => {
-    if (!cross) return;
-    chart.setPointerCapture(e.pointerId);
+    if (!cross || e.button) return;
+    chart.setPointerCapture?.(e.pointerId);
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
-    if (fingers.size === 1) locate(e);
-    else dist = distance();
+    begin(e);
   };
   chart.onpointermove = (e) => {
     if (!cross) return;
@@ -1327,16 +1402,51 @@ export function mountStudies(host) {
       return;
     }
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
-    if (fingers.size === 1) locate(e);
-    else {
-      let d = distance();
-      if (d > 12 && Math.abs(d - dist) > 6) {
-        zoom((qty * dist) / d);
-        dist = d;
-      }
+    const from = gesture;
+    if (!from || !geom.to) return;
+    const held = [...fingers.values()];
+    if (held.length > 1) {
+      // Pincement : la bougie sous le milieu des doigts reste sous les doigts.
+      const d = Math.max(20, Math.hypot(held[0][0] - held[1][0], held[0][1] - held[1][1])),
+        x = (held[0][0] + held[1][0]) / 2,
+        next = clamp(Math.round((from.qty * from.dist) / d), 12, Math.min(MAX_BARS, Math.max(12, bars.length))),
+        anchor = bars.length - from.offset - from.qty * (1 - from.ratio),
+        slide = (from.x - x) / Math.max(1, ((geom.R || 1) - 7) / next);
+      qty = next;
+      offset = Math.round(bars.length - (anchor + slide + next * (1 - from.ratio)));
+      from.moved = true;
+      sel = null;
+      cursorY = null;
+      render();
+      return;
+    }
+    if (from.aim) return locate(e);
+    const dx = e.clientX - from.x;
+    if (!from.moved && Math.max(Math.abs(dx), Math.abs(e.clientY - from.y)) <= TAP) return;
+    from.moved = true;
+    clearTimeout(from.timer);
+    const next = from.offset + Math.round(dx / Math.max(1, geom.dx));
+    if (next !== offset) {
+      offset = next;
+      render();
     }
   };
-  chart.onpointerup = chart.onpointercancel = (e) => fingers.delete(e.pointerId);
+  chart.onpointerup = chart.onpointercancel = (e) => {
+    if (!fingers.delete(e.pointerId)) return;
+    const from = gesture;
+    clearTimeout(from?.timer);
+    if (e.type === "pointerup" && from && !from.moved && !from.aim && e.pointerType !== "mouse") {
+      // Appui : pose la croix, ou la retire si elle est déjà sur cette bougie.
+      const before = sel;
+      locate(e);
+      if (before !== null && before === sel) {
+        sel = null;
+        cursorY = null;
+        inspect();
+      }
+    }
+    begin();
+  };
   chart.ondblclick = () => {
     sel = null;
     cursorY = null;
@@ -1401,6 +1511,9 @@ export function mountStudies(host) {
     dispose() {
       observer.disconnect();
       window.removeEventListener("resize", render);
+      document.removeEventListener("fullscreenchange", onFullscreen);
+      document.removeEventListener("keydown", onEscape);
+      if (wide && document.fullscreenElement) document.exitFullscreen?.().catch(() => undefined);
       root.replaceChildren();
     },
   };
