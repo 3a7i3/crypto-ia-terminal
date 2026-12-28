@@ -1,0 +1,32 @@
+{
+ "id": "F06-E01",
+ "famille": "F06",
+ "mesures": [
+  "F06-M01"
+ ],
+ "hypothese": "Les positions relevées par CAT égalent celles des exchanges.",
+ "protocole": "Relevé de 12:00Z contre lecture publique cinq minutes plus tard.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "voir PREUVES/f06_positions.txt",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": false,
+ "version": "dfd8c580",
+ "entrees": [
+  {
+   "nom": "Relevés des dérivés BTC et SOL et réponses publiques",
+   "usage": "calibration",
+   "sha256": "b30a6516bb575556123ee7dd2bd2ffa11786325b7a7626aaff6d7141cce44e77"
+  }
+ ],
+ "periode": "2026-12-28, 12:00 à 12:05Z",
+ "resultats": {
+  "rapports entre 0,99 et 1,01": "11 sur 12",
+  "exception": "Gate BTC 0,987, expliquée par un vrai mouvement de l'historique officiel"
+ },
+ "limites": "exploratoire : hypothèse écrite après lecture des données, même échantillon pour trouver et pour juger. Un seul instant. HTX reste douteux par moments.",
+ "verdict": "NON RÉFUTÉE SUR CET ÉCHANTILLON"
+}

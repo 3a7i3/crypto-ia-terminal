@@ -25,7 +25,7 @@ from observability.scanner_radar.venues import Listing
 from ..f02_transactions import official, verdict
 from ..f05_liquidite import cost
 from ..f07_relations import clock_ms, pairs
-from ..flux import flows
+from ..flux import flows, usable
 from .graphe import suites
 from .rejeu import canonique, controle, jusqua
 
@@ -270,7 +270,7 @@ def _fige_mais_redate(folder: Path) -> dict:
     """L'exchange renvoie un vieux carnet avec une heure neuve, pendant que l'autre marché monte de 1 %."""
     rows = ensemble(sain(), [carnet(s, "GATE", 100 + s / 300) for s in range(302)])
     found = flows(ecrit(folder, rows), "BTC_USDT", H, H + MINUTES * MINUTE_MS)[1]
-    return {"relevés frais": len(found["OKX"].fresh()), "écart avec l'autre exchange": round(pairs(found["OKX"], found["GATE"], H, H + 300_000)["gap_p5_bps"]) < -50}
+    return {"relevés frais": sum(map(usable, found["OKX"].books)), "écart avec l'autre exchange": round(pairs(found["OKX"], found["GATE"], H, H + 300_000)["gap_p5_bps"]) < -50}
 
 
 def _absent(folder: Path) -> dict:

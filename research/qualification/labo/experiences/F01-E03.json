@@ -1,0 +1,44 @@
+{
+ "id": "F01-E03",
+ "famille": "F01",
+ "mesures": [
+  "F01-M05",
+  "F02-M03",
+  "F03-M01",
+  "F04-M02",
+  "F05-M03",
+  "F07-M01",
+  "F08-M01"
+ ],
+ "hypothese": "Aucune valeur donnée à un instant ne change quand la suite arrive.",
+ "protocole": "Historique coupé à six instants, sept familles, avec et sans attente de 60 s ; toute valeur déjà donnée qui change est comptée.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "python -m research.qualification.labo rejeu CARNETS SOL_USDT 1798441200000 1798444800000",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": false,
+ "version": "dfd8c580",
+ "entrees": [
+  {
+   "nom": "Carnets et transactions écoutés, BTC_USDT, une heure (début 1798434000000)",
+   "usage": "calibration",
+   "sha256": "f6b188663bd963ff30e15d2ac423d519f57af21e4e2ecfe19f5a765832ae8de9"
+  },
+  {
+   "nom": "Carnets et transactions écoutés, SOL_USDT, une heure (début 1798441200000)",
+   "usage": "calibration",
+   "sha256": "726e98448b22886280e1630e1ccd5c71c84518bfd4f73f6e8d5e818fc7b4aa7c"
+  }
+ ],
+ "periode": "2026-12-28, 05:00 à 06:00Z (BTC) et 07:00 à 08:00Z (SOL)",
+ "resultats": {
+  "avant correction": "une fenêtre F03 (HTX, SOL) changeait : le carnet valable à la fin était jeté s'il avait été entendu après la fin",
+  "après correction": "aucune valeur changée dans les familles F02, F03, F04, F05, F07 et F08",
+  "F01": "quatre réponses « incomplète » deviennent « complète » plus tard (HTX) : doute levé, jamais l'inverse"
+ },
+ "limites": "exploratoire : hypothèse écrite après lecture des données, même échantillon pour trouver et pour juger. Six instants par heure. La règle peut encore être trompée par des transactions publiées très tard (panne A06).",
+ "verdict": "NON RÉFUTÉE SUR CET ÉCHANTILLON"
+}

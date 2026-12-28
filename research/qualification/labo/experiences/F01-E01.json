@@ -1,0 +1,40 @@
+{
+ "id": "F01-E01",
+ "famille": "F01",
+ "mesures": [
+  "F01-M05",
+  "F01-M09"
+ ],
+ "hypothese": "Une minute dite complète par l'ancien calcul contient toutes ses transactions.",
+ "protocole": "Minute par minute, ancien calcul (d55165bf) contre bougie officielle, puis contre le calcul corrigé.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "python -m research.qualification.labo versions CARNETS BTC_USDT 1798434000000 1798437600000 d55165bf HEAD",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": false,
+ "version": "dfd8c580",
+ "entrees": [
+  {
+   "nom": "Carnets et transactions écoutés, BTC_USDT, une heure (début 1798434000000)",
+   "usage": "calibration",
+   "sha256": "f6b188663bd963ff30e15d2ac423d519f57af21e4e2ecfe19f5a765832ae8de9"
+  },
+  {
+   "nom": "Carnets et transactions écoutés, SOL_USDT, une heure (début 1798441200000)",
+   "usage": "calibration",
+   "sha256": "726e98448b22886280e1630e1ccd5c71c84518bfd4f73f6e8d5e818fc7b4aa7c"
+  }
+ ],
+ "periode": "2026-12-28, 05:00 à 06:00Z (BTC) et 07:00 à 08:00Z (SOL)",
+ "resultats": {
+  "minutes déclarées complètes à tort": "2 (SOL, 07:10Z sur OKX et 07:11Z sur KuCoin)",
+  "minutes refusées à tort puis rendues": "6 (BTC, 05:02Z, les six exchanges)",
+  "dernière minute de l'heure": "12 fois refusée par le nouveau calcul, faute de l'heure suivante dans la copie",
+  "pire cas": "59,2 % du volume manquant dans une minute dite complète (OKX)"
+ },
+ "limites": "exploratoire : hypothèse écrite après lecture des données, même échantillon pour trouver et pour juger. Deux heures seulement.",
+ "verdict": "RÉFUTÉE"
+}

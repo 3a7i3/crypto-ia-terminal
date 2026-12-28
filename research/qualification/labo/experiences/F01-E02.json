@@ -1,0 +1,38 @@
+{
+ "id": "F01-E02",
+ "famille": "F01",
+ "mesures": [
+  "F01-M02"
+ ],
+ "hypothese": "Un carnet écrit chaque seconde est un carnet frais.",
+ "protocole": "Âge de chaque carnet à l'écriture, limite d'une seconde.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "python -m research.qualification.labo versions CARNETS SOL_USDT 1798441200000 1798444800000 d55165bf HEAD",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": false,
+ "version": "dfd8c580",
+ "entrees": [
+  {
+   "nom": "Carnets et transactions écoutés, BTC_USDT, une heure (début 1798434000000)",
+   "usage": "calibration",
+   "sha256": "f6b188663bd963ff30e15d2ac423d519f57af21e4e2ecfe19f5a765832ae8de9"
+  },
+  {
+   "nom": "Carnets et transactions écoutés, SOL_USDT, une heure (début 1798441200000)",
+   "usage": "calibration",
+   "sha256": "726e98448b22886280e1630e1ccd5c71c84518bfd4f73f6e8d5e818fc7b4aa7c"
+  }
+ ],
+ "periode": "2026-12-28, 05:00 à 06:00Z (BTC) et 07:00 à 08:00Z (SOL)",
+ "resultats": {
+  "minutes devenues inconnues, BTC": "48 sur 360",
+  "minutes devenues inconnues, SOL": "83 sur 360",
+  "âge maximal vu": "40 s"
+ },
+ "limites": "exploratoire : hypothèse écrite après lecture des données, même échantillon pour trouver et pour juger. La limite d'une seconde est un choix, pas un seuil validé.",
+ "verdict": "RÉFUTÉE"
+}

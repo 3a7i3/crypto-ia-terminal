@@ -21,16 +21,38 @@
  "commande": "python -m research.qualification.labo.persistance bougies_reserve.json",
  "enregistree_le": "2026-12-28T15:16Z",
  "avant_lecture": true,
- "version": null,
+ "version": "dfd8c580",
  "entrees": [
   {
    "nom": "Clôtures MEXC de cinq minutes, perpétuels",
-   "usage": "jamais consultée",
-   "sha256": null
+   "usage": "validation",
+   "sha256": "89d40ba7e298780fbc2ea6fd27799cbff87078403647cea10a36a24ebe874410"
   }
  ],
- "periode": "2026-08-31T00:00Z à 2026-10-30T00:00Z environ : les 60 jours qui précèdent l'échantillon exploré (secondes 1788091200 à 1793275200)",
- "resultats": null,
- "limites": "Les trois cryptos bougent ensemble : ce ne sont pas trois preuves indépendantes.",
- "verdict": "EN ATTENTE"
+ "periode": "2026-08-30T12:00Z à 2026-10-29T12:00Z",
+ "resultats": {
+  "BTC_USDT": {
+   "n": 96,
+   "part": 0.7396,
+   "hasard": 0.7032,
+   "p": 0.2155,
+   "p_holm": 0.6465
+  },
+  "ETH_USDT": {
+   "n": 101,
+   "part": 0.7228,
+   "hasard": 0.7091,
+   "p": 0.42,
+   "p_holm": 0.84
+  },
+  "SOL_USDT": {
+   "n": 99,
+   "part": 0.6667,
+   "hasard": 0.6734,
+   "p": 0.629,
+   "p_holm": 0.84
+  }
+ },
+ "limites": "Les trois cryptos bougent ensemble : ce ne sont pas trois preuves indépendantes. Période annoncée avant lecture avec une erreur de libellé (31/08 au lieu du 30/08 à 12:00Z) ; les bornes en secondes étaient justes. L'effet vu sur l'échantillon exploré (ETH, SOL) ne se retrouve pas.",
+ "verdict": "RÉFUTÉE"
 }

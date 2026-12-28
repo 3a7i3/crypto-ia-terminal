@@ -1,0 +1,48 @@
+{
+ "id": "F08-E01",
+ "famille": "F08",
+ "mesures": [
+  "F08-M03",
+  "F08-M04"
+ ],
+ "hypothese": "L'état d'agitation dure huit heures plus tard plus souvent que par hasard.",
+ "protocole": "Même calcul que F08-E02, sur l'échantillon exploré.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "ETH_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "python -m research.qualification.labo.persistance bougies5.json",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": false,
+ "version": "dfd8c580",
+ "entrees": [
+  {
+   "nom": "Clôtures MEXC de cinq minutes, 60 jours",
+   "usage": "calibration",
+   "sha256": "d9e80c90864757aa06613c89a43cbf67fb9937d31b284e8873eb53757067fb69"
+  }
+ ],
+ "periode": "2026-10-29T12:00Z à 2026-12-28T12:00Z",
+ "resultats": {
+  "BTC": {
+   "part": 0.5333,
+   "hasard": 0.367,
+   "p_holm": 0.021
+  },
+  "ETH": {
+   "part": 0.5521,
+   "hasard": 0.3599,
+   "p_holm": 0.021
+  },
+  "SOL": {
+   "part": 0.5758,
+   "hasard": 0.3621,
+   "p_holm": 0.021
+  },
+  "direction": "p corrigées 0,31 (BTC), 0,043 (ETH), 0,017 (SOL)"
+ },
+ "limites": "exploratoire : hypothèse écrite après lecture des données, même échantillon pour trouver et pour juger. Remplacée par F08-E02 et F08-E03, sur données neuves.",
+ "verdict": "NON RÉFUTÉE SUR CET ÉCHANTILLON"
+}

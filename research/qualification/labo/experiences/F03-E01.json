@@ -1,0 +1,39 @@
+{
+ "id": "F03-E01",
+ "famille": "F03",
+ "mesures": [
+  "F03-M03",
+  "F03-M04",
+  "F03-M06"
+ ],
+ "hypothese": "La réponse du prix au delta et à la pression dépasse le hasard.",
+ "protocole": "1999 décalages circulaires, 54 essais corrigés par Holm.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "python -m research.qualification.f03_microstructure CARNETS BTC_USDT 1798434000000 1798437600000",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": false,
+ "version": "dfd8c580",
+ "entrees": [
+  {
+   "nom": "Carnets et transactions écoutés, BTC_USDT, une heure (début 1798434000000)",
+   "usage": "calibration",
+   "sha256": "f6b188663bd963ff30e15d2ac423d519f57af21e4e2ecfe19f5a765832ae8de9"
+  },
+  {
+   "nom": "Carnets et transactions écoutés, SOL_USDT, une heure (début 1798441200000)",
+   "usage": "calibration",
+   "sha256": "726e98448b22886280e1630e1ccd5c71c84518bfd4f73f6e8d5e818fc7b4aa7c"
+  }
+ ],
+ "periode": "2026-12-28, 05:00 à 06:00Z (BTC) et 07:00 à 08:00Z (SOL)",
+ "resultats": {
+  "plus petite probabilité corrigée": 0.092,
+  "épuisements vus en deux heures": 3
+ },
+ "limites": "exploratoire : hypothèse écrite après lecture des données, même échantillon pour trouver et pour juger. Une heure par crypto : puissance trop faible.",
+ "verdict": "NON CONCLUANTE"
+}

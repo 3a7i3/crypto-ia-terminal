@@ -21,16 +21,38 @@
  "commande": "python -m research.qualification.labo.persistance bougies_reserve.json",
  "enregistree_le": "2026-12-28T15:16Z",
  "avant_lecture": true,
- "version": null,
+ "version": "dfd8c580",
  "entrees": [
   {
    "nom": "Clôtures MEXC de cinq minutes, perpétuels",
-   "usage": "jamais consultée",
-   "sha256": null
+   "usage": "validation",
+   "sha256": "89d40ba7e298780fbc2ea6fd27799cbff87078403647cea10a36a24ebe874410"
   }
  ],
- "periode": "2026-08-31T00:00Z à 2026-10-30T00:00Z environ : les 60 jours qui précèdent l'échantillon exploré (secondes 1788091200 à 1793275200)",
- "resultats": null,
- "limites": "Les trois cryptos bougent ensemble : ce ne sont pas trois preuves indépendantes.",
- "verdict": "EN ATTENTE"
+ "periode": "2026-08-30T12:00Z à 2026-10-29T12:00Z",
+ "resultats": {
+  "BTC_USDT": {
+   "n": 114,
+   "part": 0.5877,
+   "hasard": 0.3757,
+   "p": 0.02,
+   "p_holm": 0.0555
+  },
+  "ETH_USDT": {
+   "n": 115,
+   "part": 0.5478,
+   "hasard": 0.3888,
+   "p": 0.0185,
+   "p_holm": 0.0555
+  },
+  "SOL_USDT": {
+   "n": 100,
+   "part": 0.48,
+   "hasard": 0.3735,
+   "p": 0.0365,
+   "p_holm": 0.0555
+  }
+ },
+ "limites": "Les trois cryptos bougent ensemble : ce ne sont pas trois preuves indépendantes. Période annoncée avant lecture avec une erreur de libellé (31/08 au lieu du 30/08 à 12:00Z) ; les bornes en secondes étaient justes. Les trois écarts vont dans le sens attendu et la probabilité corrigée vaut 0,0555 : le critère fixé n'est pas atteint, il est appliqué tel quel. Il confondait « réfuté » et « preuve insuffisante » ; une nouvelle expérience doit distinguer les deux.",
+ "verdict": "RÉFUTÉE"
 }

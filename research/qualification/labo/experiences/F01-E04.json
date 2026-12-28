@@ -1,0 +1,34 @@
+{
+ "id": "F01-E04",
+ "famille": "F01",
+ "mesures": [
+  "F01-M01",
+  "F01-M02",
+  "F01-M04",
+  "F01-M05",
+  "F01-M09"
+ ],
+ "hypothese": "Sept jours durant, aucune minute dite complète ne s'écarte de l'officiel sans être annoncée.",
+ "protocole": "Rapprochement de chaque minute, six exchanges ; réfutée à la première minute en écart de plus de 0,1 % non annoncée et non expliquée par l'exchange.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "ETH_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "à fixer avec la version installée",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": true,
+ "version": null,
+ "entrees": [
+  {
+   "nom": "données à venir",
+   "usage": "jamais consultée",
+   "sha256": null
+  }
+ ],
+ "periode": "7 jours après installation, à fixer",
+ "resultats": null,
+ "limites": "",
+ "verdict": "EN ATTENTE"
+}

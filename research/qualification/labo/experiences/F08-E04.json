@@ -1,0 +1,31 @@
+{
+ "id": "F08-E04",
+ "famille": "F08",
+ "mesures": [
+  "F08-M03",
+  "F08-M04"
+ ],
+ "hypothese": "L'état d'agitation dure huit heures plus tard plus souvent que par hasard.",
+ "protocole": "Même calcul que F08-E02, sur 180 jours neufs. Non réfutée si les trois probabilités corrigées sont sous 0,05 ; réfutée si l'écart au hasard est sous 0,05 pour les trois ; sinon non concluante.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "ETH_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "à fixer avec la version installée",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": true,
+ "version": null,
+ "entrees": [
+  {
+   "nom": "données à venir",
+   "usage": "jamais consultée",
+   "sha256": null
+  }
+ ],
+ "periode": "180 jours après le 2026-12-28T12:00Z",
+ "resultats": null,
+ "limites": "",
+ "verdict": "EN ATTENTE"
+}
