@@ -65,3 +65,8 @@ class AsOf:
 
 def middle(row: list) -> float:
     return (row[4] + row[6]) / 2
+
+
+def usable(row: list | None) -> bool:
+    """Carnet présent, frais et non croisé."""
+    return row is not None and not stale(row) and 0 < row[4] < row[6]
