@@ -68,7 +68,11 @@ def test_the_funding_period_is_read_from_its_changes_or_left_unknown():
         return [{"t": n * 900, "c": D(n * 15 // every_min) / 1000} for n in range(count)]
 
     assert shared.funding(rows(480))[1] == 8 and shared.funding(rows(240))[1] == 4 and shared.funding(rows(60))[1] == 1
-    assert shared.funding(rows(45))[1] is None  # change hors des heures justes : ce n'est pas un taux réglé
+    assert shared.funding(rows(45))[1] is None and shared.funding(rows(15))[1] is None  # bouge sans cesse : pas un taux réglé
+    late = lambda hours, by: [{"t": n * 900, "c": D((n - by[n // (hours * 4) % len(by)]) // (hours * 4)) / 1000} for n in range(480)]  # noqa: E731
+    assert [shared.funding(late(h, (0, 1, 2, 0)))[1] for h in (8, 4, 2)] == [8, 4, 2]  # Binance arrive en retard, inégalement
+    assert shared.funding(late(1, (0, 1)))[1] == 1 and shared.funding(late(1, (0, 2)))[1] is None
+    assert shared.funding(late(8, (0, 5)))[1] is None  # plus d'une heure après : rien n'est supposé
     assert shared.funding(rows(480, 100)) == (pytest.approx(0.003), None)  # trop peu de changements
     assert shared.funding([]) == (None, None)
 
@@ -170,6 +174,44 @@ def test_a_refused_key_is_told_without_being_shown(served, keyed, monkeypatch):
     tape.stop.wait = lambda seconds: waits.append(seconds) or waits.count(1.0) > 1
     tape.follow_shared()
     assert "401" in tape.shared["BINANCE"]["error"][1] and KEY not in json.dumps(tape.shared) and 60.0 in waits
+
+
+def test_the_limit_holds_over_any_minute():
+    assert 60 / shared.CALL_S + shared.BATCH <= 40
+
+
+def test_a_reached_limit_repeats_the_same_request(served, keyed, monkeypatch):
+    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK)
+    calls, ask, refused = [], answers([]), []
+
+    def get(url, body=None):
+        calls.append(url)
+        if "liquidation-history" in url and len(refused) < 2:
+            refused.append(url)
+            raise collect.Refused(429, "7")
+        return ask(url)
+
+    monkeypatch.setitem(globals(), "answers", lambda *_: get)
+    tape, waits = read_once(served, [])
+    assert calls.count(refused[0]) == 3 and 7 + shared.CALL_S * 2 in waits and 60.0 not in waits
+    assert all(row["error"] is None and row["read_ms"] == CLOCK for row in tape.shared.values())
+    assert collect.Refused(429, None).retry_s == collect.Refused(429, "x").retry_s == 60 and collect.Refused(429, "9999").retry_s == 120
+
+
+def test_a_failed_batch_does_not_stop_the_next_ones(served, keyed, monkeypatch):
+    monkeypatch.setattr(shared, "BATCH", 1)
+    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK)
+    ask = answers([])
+
+    def get(url, body=None):
+        if "open-interest-history" in url and "BTCUSDT_PERP.A" in url:
+            raise collect.Refused(500)
+        return ask(url)
+
+    monkeypatch.setitem(globals(), "answers", lambda *_: get)
+    tape, waits = read_once(served, [])
+    assert tape.shared["BINANCE"]["read_ms"] is None and tape.shared["BYBIT"]["read_ms"] == CLOCK
+    assert "500" in tape.shared["BYBIT"]["error"][1] and waits.count(60.0) == 1
 
 
 def test_recent_samples_keep_the_last_quantity_for_ten_minutes():

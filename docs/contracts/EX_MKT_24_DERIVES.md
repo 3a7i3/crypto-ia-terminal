@@ -39,7 +39,11 @@ contrat comptant pour un. **Sans clé, rien n'est lu et l'écran le dit.**
   au plus dans les relevés récents ; après, inconnu. La variation de la dernière bougie peut donc encore changer.
 - **Liquidations** : totaux par minute, sans prix ; elles comptent dans les barres, pas dans les points posés sur le prix.
 - **Durée de la période de financement** : non publiée. Elle est lue dans l'historique, le taux ne changeant qu'au règlement
-  (8, 4, 2 ou 1 h). Moins de six changements en cinq jours, ou un changement hors de l'heure juste : coût inconnu.
+  (8, 4, 2 ou 1 h). Le taux de Binance arrive en retard chez Coinalyze (constaté le 2026-12-28 : même demande peu après 08:00Z,
+  Bybit à jour, Binance pas encore pour ETH, SUI et TAO) : un changement est rattaché au règlement passé depuis moins d'une heure.
+  Moins de six changements en cinq jours, ou un changement ailleurs : coût inconnu.
+- **Limite d'appels** : au plus 39 sur toute minute glissante. Si elle est atteinte malgré tout, la même demande est refaite
+  après le délai donné par Coinalyze ; un lot en échec n'empêche pas de lire les suivants.
 - **Clé** : `sudo cat-cles ajouter coinalyze` (coffre, voir [SECURITY_SECRETS.md](../SECURITY_SECRETS.md)). Fichier lisible par root
   seul, remis au service par systemd, envoyé en en-tête. Ni dans GitHub, ni dans un journal, ni dans l'API. Elle ne donne accès à
   aucun compte d'exchange et ne permet aucun ordre : données de marché seulement.

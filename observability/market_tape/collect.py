@@ -116,7 +116,7 @@ class Wire:
             raise
         if answer.status != 200 or len(raw) > MAX_RESPONSE:
             self.close(parts.netloc)
-            raise Refused(answer.status)
+            raise Refused(answer.status, answer.getheader("Retry-After"))
         return json.loads(raw, parse_float=Decimal)
 
     def close(self, host: str) -> None:
@@ -126,9 +126,10 @@ class Wire:
 
 
 class Refused(OSError):
-    def __init__(self, status: int):
+    def __init__(self, status: int, retry_after: str | None = None):
         super().__init__(f"HTTP {status}")
         self.code = status
+        self.retry_s = min(float(retry_after), 120.0) if retry_after and retry_after.isdecimal() else 60.0
 
 
 class Pace:
@@ -697,9 +698,24 @@ class Tape:
         known, listed_at = {}, -CONTRACTS_EVERY_S
 
         def call(path: str, cost: int = 1, **params):
-            if self.stop.wait(shared.CALL_S * cost):  # attendu avant l'appel : la limite tient aussi après un redémarrage
-                raise OSError("arrêt")
-            return ask(shared.address(path, **params))
+            pause = shared.CALL_S * cost  # attendu avant l'appel : la limite tient aussi après un redémarrage
+            for left in reversed(range(shared.TRIES)):
+                if self.stop.wait(pause):
+                    raise OSError("arrêt")
+                try:
+                    return ask(shared.address(path, **params))
+                except Refused as exc:
+                    if exc.code != 429 or not left:
+                        raise
+                    pause = exc.retry_s + shared.CALL_S * cost  # limite atteinte : la même demande est refaite, le tour continue
+
+        def failed(exc: Exception) -> bool:
+            """Note l'échec et attend une minute ; vrai si le service s'arrête."""
+            if not self.stop.is_set():
+                for row in self.shared.values():
+                    row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
+                self.stop.wait(60.0)  # le quota est compté par minute
+            return self.stop.is_set()
 
         while not self.stop.wait(1.0):
             try:
@@ -708,15 +724,17 @@ class Tape:
                     self._units = {pair: many for pair, many in self._units.items() if many}  # les refusés sont comparés à nouveau
                 self._filled = {pair for pair in self._filled if pair[1] in self.books}
                 self.confirm_shared(call, known)
-                items = self.shared_items(known)
-                for start in range(0, len(items), shared.BATCH):
-                    self.take_shared(call, items[start : start + shared.BATCH])
             except FAILURES as exc:
-                if self.stop.is_set():
+                if failed(exc):
                     return
-                for row in self.shared.values():
-                    row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
-                self.stop.wait(60.0)  # le quota est compté par minute
+                continue
+            items = self.shared_items(known)
+            for start in range(0, len(items), shared.BATCH):
+                try:
+                    self.take_shared(call, items[start : start + shared.BATCH])
+                except FAILURES as exc:  # un lot en échec n'empêche pas de lire les suivants
+                    if failed(exc):
+                        return
 
     def shared_items(self, known: dict) -> list[shared.Contract]:
         out = [

@@ -26,8 +26,11 @@ from .sources import _int, _num, _rows
 
 VENUES = {"BINANCE": "Binance", "BYBIT": "Bybit"}  # nom ici, nom chez Coinalyze
 BASE = "https://api.coinalyze.net/v1/"
-CALL_S = 60 / 36  # un peu moins que les 40 appels permis par minute
-BATCH = 10  # contrats par demande, vingt au plus
+# 40 appels permis par minute glissante. Une demande compte d'un coup : sur une minute, le rythme plus une demande entière
+# doit rester sous la limite (34 + 5). Avec 36 et 10, des demandes inégales la dépassaient.
+CALL_S = 60 / 34
+BATCH = 5  # contrats par demande, vingt au plus
+TRIES = 3  # essais d'une même demande quand la limite est atteinte
 MINUTE_MS, HOUR_MS = 60_000, 3_600_000
 SLOT_MS = 5 * MINUTE_MS
 FIRST_OI_MS = 5 * 24 * HOUR_MS  # Coinalyze garde 1 500 périodes : cinq jours à cinq minutes, un jour à une minute
@@ -129,13 +132,19 @@ def forced(history: list, venue: str, until_ms: int) -> list[list]:
 def funding(history: list) -> tuple[float | None, int | None]:
     """Dernier taux réglé, en %, et durée d'une période en heures.
 
-    Coinalyze ne publie pas cette durée. Elle se lit dans l'historique : le taux ne change qu'au règlement. ``None`` tant
-    que moins de six changements ont été vus, ou s'ils ne tombent pas tous à l'heure juste."""
+    Coinalyze ne publie pas cette durée. Elle se lit dans l'historique : le taux ne change qu'au règlement, mais celui de
+    Binance y arrive avec quelques minutes de retard, parfois plus d'un quart d'heure. Un changement est donc rattaché au
+    règlement qui le précède de moins d'une heure (d'une demi-heure pour une période d'une heure). ``None`` tant que moins
+    de six changements ont été vus, si un seul tombe ailleurs (un taux qui bouge sans cesse n'a pas de période), ou si deux
+    changements au moins ne se suivent pas à une période d'écart : huit heures très en retard passeraient pour une heure."""
     rows = [(at * 1000, value) for row in history if (at := _int(row.get("t"))) is not None and (value := _num(row.get("c"))) is not None]
     if not rows:
         return None, None
     changed = [at for (_, before), (at, value) in pairwise(rows) if value != before]
-    hours = next((h for h in (8, 4, 2, 1) if all(at % (h * HOUR_MS) == 0 for at in changed)), None) if len(changed) >= 6 else None
+    fits = (h for h in (8, 4, 2, 1) if all(at % (h * HOUR_MS) < min(HOUR_MS, h * HOUR_MS // 2) for at in changed))
+    hours = next(fits, None) if len(changed) >= 6 else None
+    if hours and sum(after - before < 1.5 * hours * HOUR_MS for before, after in pairwise(changed)) < 2:
+        hours = None
     return rows[-1][1], hours
 
 
