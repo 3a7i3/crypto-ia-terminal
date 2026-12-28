@@ -117,6 +117,17 @@ def test_best_price_survives_removal_and_pressure_adds_up():
     assert row[8] == round(total) and row[9] == len(steps) and depth.push == 0 and depth.changes == 0
 
 
+def test_a_photo_reloaded_on_an_open_book_counts_like_a_message():
+    """KuCoin et MEXC rechargent leur photo quand le prix s'approche du bord : la pression de cet instant était perdue."""
+    depth = Depth(1.0)
+    depth.load([(100.0, 1.0)], [(101.0, 1.0)], 1, 5)
+    depth.load([(100.0, 3.0)], [(101.0, 1.0)], 2, 6, fixed_reach=True)
+    assert depth.push == 200
+    depth.clear()  # coupure : ce qui a changé entre-temps est inconnu
+    depth.load([(100.0, 9.0)], [(101.0, 1.0)], 3, 7)
+    assert depth.push == 0
+
+
 def test_pressure_signs():
     same = (100.0, 1.0, 101.0, 1.0)
     assert pressure(same, same) == 0
