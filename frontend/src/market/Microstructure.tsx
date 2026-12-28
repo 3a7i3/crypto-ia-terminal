@@ -90,6 +90,8 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const read = collected || (!demo && assets.loading);
   const tape = useTape("micro", collected ? { symbol, source: scope.source, interval } : null);
   const flow = tape.kind === "ready" ? tape.doc : undefined;
+  // 2026-12-28 (Mathieu) : le passé public de l'actif (prix et volume de l'exchange des bougies) prolonge le graphique V3.
+  const history = useTape("history", collected ? { symbol, source: scope.source, interval } : null);
   const [opened, setOpened] = useState<{ from: number; step: number } | null>(null);
   const radar = useRadar();
   const navigate = useNavigate();
@@ -125,7 +127,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
     </div>}
     {studies && candles ? <>
       <LiveStudies symbol={symbol} interval={interval} candles={candles} source={scope.source}
-        venue={doc?.venue ?? "—"} flow={flow} interrupted={tape.kind === "ready" && tape.interrupted}
+        venue={doc?.venue ?? "—"} flow={flow} past={history.kind === "ready" ? history.doc : undefined} interrupted={tape.kind === "ready" && tape.interrupted}
         onInterval={onInterval} onSource={next => { setOpened(null); scope.set(VENUE_PARAM, next === "ALL" ? null : next); }}
         onTrades={(from, step) => setOpened({ from, step })} />
       {freshLine && <p data-warn={freshLine.warn} role="status">{freshLine.text}</p>}

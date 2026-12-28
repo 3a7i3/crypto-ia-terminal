@@ -90,7 +90,8 @@ export interface BookmapDoc {
   /** un point par bougie de `columns` */ funding: (FundingPoint | null)[]; funding_venues: AnyVenue[];
 }
 /** début, o, h, l, c, paris en dollars, ouvert ou fermé, longs et shorts sortis de force, tous les exchanges lus */
-export type PastRow = [number, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, boolean];
+/** … puis, depuis le 2026-12-28, le volume en USDT de l'exchange des bougies seul (absent d'une réponse plus ancienne). */
+export type PastRow = [number, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, boolean, (number | null)?];
 export interface HistoryDoc {
   symbol: string; source: Source; interval: TapeInterval; step_ms: number; late: boolean; served_ms: number;
   /** Exchange des bougies ; nul : passé pas encore lu. */ price_venue: Venue | null; past_sources: Venue[]; bars: PastRow[];

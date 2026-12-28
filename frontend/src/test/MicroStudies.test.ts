@@ -125,3 +125,24 @@ describe("Microstructure V3 · gestes et plein écran", () => {
     graph.dispose();
   });
 });
+
+describe("Microstructure V3 · passé des volumes", () => {
+  it("prolonge le graphique avec le passé du même exchange et montre son volume à part", () => {
+    const p = input();
+    p.flow.bars = [];
+    const step = 60000, before = [-3, -2, -1].map(k => [at + k * step, 100, 104, 99, 101, null, null, null, null, false, 900 + k] as const);
+    const past = { symbol: "ETH_USDT", source: "ALL", interval: "1m", step_ms: step, late: false, served_ms: at, price_venue: "OKX", past_sources: ["OKX"], bars: before.map(row => [...row]) };
+    const data = studyInput({ ...p, past } as never);
+    expect(data.bars[0].t).toBe(at - 3 * step);
+    expect(data.bars.slice(0, 3).map(b => [b.c, b.pv, b.v])).toEqual([[101, 897, null], [101, 898, null], [101, 899, null]]);
+    expect(data.bars[3].pv).toBe(100); // bougie de l'exchange de référence : son montant
+    expect(data.bars[6].pv).toBeNull(); // bougie en cours
+    // Un passé d'un autre exchange n'est jamais mêlé au prix.
+    expect(studyInput({ ...p, past: { ...past, price_venue: "GATE" } } as never).bars[0].t).toBe(at);
+    const host = document.createElement("div"), graph = mountStudies(host), root = host.shadowRoot!;
+    graph.update(data, p);
+    expect(root.getElementById("tip")!.textContent).toContain("volume de OKX seul");
+    expect(root.getElementById("metrics")!.textContent).toContain("Volume OKX seul");
+    graph.dispose();
+  });
+});
