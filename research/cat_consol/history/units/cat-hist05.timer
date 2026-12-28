@@ -1,0 +1,9 @@
+[Unit]
+Description=HIST-05 run after hourly reference and retry
+[Timer]
+OnActiveSec=5s
+OnCalendar=*-*-* *:25,55:00 UTC
+Persistent=yes
+AccuracySec=10s
+[Install]
+WantedBy=timers.target

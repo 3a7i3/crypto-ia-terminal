@@ -1,0 +1,15 @@
+[Unit]
+Description=CAT HIST-07 OKX prospective minute observer
+[Service]
+WorkingDirectory=%h/cat-hist-v1
+ExecStart=/usr/bin/python3 -B %h/cat-hist-v1/live07.py
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CPUQuota=30%
+MemoryMax=192M
+Nice=15
+[Install]
+WantedBy=default.target

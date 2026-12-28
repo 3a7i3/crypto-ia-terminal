@@ -1,0 +1,9 @@
+[Unit]
+Description=CAT HIST-04 hourly calculations and retry
+[Timer]
+OnActiveSec=5s
+OnCalendar=*-*-* *:14,44:00 UTC
+Persistent=yes
+AccuracySec=10s
+[Install]
+WantedBy=timers.target

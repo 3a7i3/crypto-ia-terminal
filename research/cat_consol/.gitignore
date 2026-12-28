@@ -1,0 +1,14 @@
+__pycache__/
+*.db
+*.db-*
+*.sqlite*
+*.gz
+*.csv
+*.ndjson
+*.json
+*.b64
+*.zip
+history/backups/
+history/fixtures/
+f03/results/
+f03/studies/*.txt

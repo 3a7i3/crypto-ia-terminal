@@ -1,0 +1,16 @@
+[Unit]
+Description=CAT HIST-08 private read-only progress
+After=cat-hist08.service
+[Service]
+WorkingDirectory=%h/cat-hist-v1
+ExecStart=/usr/bin/python3 -B %h/cat-hist-v1/report08.py
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+CPUQuota=20%
+MemoryMax=128M
+Nice=15
+Restart=on-failure
+RestartSec=30
+[Install]
+WantedBy=default.target

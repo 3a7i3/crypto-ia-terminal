@@ -1,0 +1,14 @@
+[Unit]
+Description=CAT HIST-05 retrospective OKX candidates
+After=cat-hist04.service
+[Service]
+Type=oneshot
+WorkingDirectory=%h/cat-hist-v1
+ExecStart=/usr/bin/python3 -B %h/cat-hist-v1/anomalies.py
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CPUQuota=15%
+MemoryMax=256M
+Nice=15
+TimeoutStartSec=12min
