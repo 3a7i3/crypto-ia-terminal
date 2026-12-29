@@ -40,6 +40,7 @@ from . import follow, orders, past, shared
 from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
 from .more import MORE, RADAR, READERS, VENUES, BitgetForced, HyperStream, agree
 from .sources import Liquidation, Trade
+from .texts import Texts, encode
 from .traders import CHART_SCHEMA, Traders, journal
 from .wires import Socket
 
@@ -334,6 +335,7 @@ class Tape:
         self._rates: dict[tuple[str, str], tuple] = {}
         self._rates_at: dict[tuple[str, str], float] = {}
         self._filled: set[tuple[str, str]] = set()  # contrats dont le passé a été demandé depuis le démarrage
+        self._order_texts: dict[str, Texts] = {}  # carnets d'une minute : jamais modifiés une fois ajoutés
         self.traders = Traders(assets, self.stop)
         self._traders_ms = self._flows_ms = 0
         self.paces = {name: Pace(max(venue.interval_s, 0.12)) for name, venue in VENUES.items()}
@@ -362,6 +364,7 @@ class Tape:
         leaving = [books.pop(asset) for asset in gone]
         for asset in gone:
             del latest[asset], held[asset]
+            self._order_texts.pop(asset, None)
         self.latest, self.orders, self.books = latest, held, books
         for asset in added:
             self._restore_orders(books[asset])
@@ -900,7 +903,8 @@ class Tape:
         wide = {name: orders.shortened(row, middle, orders.REACH) for name, row in found.items()}  # sur disque, pour la carte
         minutes.append([minute, rows, middles[len(middles) // 2]])
         held["minutes"] = [row for row in minutes if row[0] > minute - orders.MINUTES * MINUTE_MS]
-        self.write(self.live / f"carnets-{symbol}.json", {**head, "minutes": held["minutes"]})
+        texts = self._order_texts.setdefault(asset, Texts()).of((row[0], row) for row in held["minutes"])
+        self.write(self.live / f"carnets-{symbol}.json", encode(head)[:-1] + b',"minutes":[' + b",".join(texts) + b"]}")
         kept = {name: {**wide[name], "at": row["at"], "bid": row["bid"], "ask": row["ask"], "bands": row["bands"]} for name, row in found.items()}
         self.keep_orders(symbol, {**head, "minute": minute, "venues": kept})
 
@@ -987,7 +991,7 @@ class Tape:
         if everything or at_ms - self._traders_ms >= TRADERS_EVERY_MS:
             self._traders_ms = at_ms
             if doc := self.traders.document(at_ms):
-                details = self.traders.details(at_ms)
+                details = self.traders.details_text(at_ms)
                 for folder in (self.live, self.state) if everything else (self.live,):
                     self.write(folder / "traders.json", doc)
                     self.write(folder / "portefeuilles.json", details)
@@ -1007,9 +1011,9 @@ class Tape:
             "traders": {"read_ms": self.traders.read_ms, "accounts": len(self.traders.accounts), "error": self.traders.error},
         })  # fmt: skip
 
-    def write(self, path: Path, doc: dict, durable: bool = False) -> None:
+    def write(self, path: Path, doc: dict | bytes, durable: bool = False) -> None:
         path.parent.mkdir(exist_ok=True)
-        raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+        raw = doc if isinstance(doc, bytes) else encode(doc)
         handle, name = tempfile.mkstemp(prefix=".", dir=path.parent)
         try:
             with os.fdopen(handle, "wb") as stream:
