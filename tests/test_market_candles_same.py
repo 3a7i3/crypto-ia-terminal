@@ -98,7 +98,7 @@ def test_a_part_out_of_step_changes_nothing():
 def test_amounts_are_added_in_time_order():
     """Au-delà de 28 chiffres, une somme de ``Decimal`` est arrondie : l'ordre compte."""
     start = READ // 300_000 * 300 - 3_600
-    amounts = ["0." + "4" * 24, "0." + "9" * 24, "1" + "0" * 19 + ".5", "3", "0." + "7" * 24]
+    amounts = ["1" + "0" * 19, *["0.000000004"] * 4]
     parts = {start + 60 * n: (*[Decimal(1)] * 4, Decimal(text)) for n, text in enumerate(amounts)}
     new = bars.aggregate(parts, 60, 300, READ)
     assert repr(new) == repr(old_aggregate(parts, 60, 300, READ)) and new[start][4] != sum(map(Decimal, amounts[::-1]))
