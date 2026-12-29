@@ -777,7 +777,8 @@ def _past_rows(ask: Request, step: int) -> tuple[str | None, list[list]]:
 def history(ask: Request) -> dict:
     """Bougies closes de tout l'historique gardé. ``wide`` : tous les exchanges lus ; sinon OKX et Gate seulement.
 
-    Chaque ligne : ``[début, o, h, l, c, positions, ouvert ou fermé, longs sortis, shorts sortis, wide]``."""
+    Chaque ligne : ``[début, o, h, l, c, positions, ouvert ou fermé, longs sortis, shorts sortis, wide, volume]``. Le volume,
+    en USDT, est celui de l'exchange des bougies seul ; ``None`` à une minute (le ruban lu le donne déjà) ou s'il n'est pas lu."""
     interval = ask.choice("interval", INTERVALS, "5m")
     step = INTERVALS[interval][0] * MINUTE_MS
     asked = ask.choice("source", ("ALL", *VENUES), "ALL")
@@ -785,7 +786,7 @@ def history(ask: Request) -> dict:
     if step < SAMPLE_EVERY_MS:
         window = Window(ask, before=PAST_MINUTES - INTERVALS[interval][1], rows=None)
         venue = window.reference
-        rows = [[bar["at"], *(bar[key] for key in "ohlc"), None, None, None, None] for bar in window.bars]
+        rows = [[bar["at"], *(bar[key] for key in "ohlc"), None, None, None, None, None] for bar in window.bars]
         rows = rows[next((i for i, row in enumerate(rows) if row[1] is not None), len(rows)) :]
     else:
         venue, rows = _past_rows(ask, step)
@@ -800,7 +801,7 @@ def history(ask: Request) -> dict:
             forced.setdefault(at_ms // step * step, [0.0, 0.0])[0 if long else 1] += usdt
     public = [column - 5 for name, column in archive.POSITIONS.items() if name in sources]
     out, before = [], None
-    for i, (at, o, h, low, c, *positions, long, short) in enumerate(rows):
+    for i, (at, o, h, low, c, *positions, long, short, volume) in enumerate(rows):
         start, end = held["quantity"][2 * i], held["quantity"][2 * i + 1]
         wide = start is not None and end is not None
         if wide:
@@ -816,7 +817,7 @@ def history(ask: Request) -> dict:
                 long = short = None
         before = (at, positions)
         numbers = (None if value is None else round(value) for value in (usdt, flow, long, short))
-        out.append([at, o, h, low, c, *numbers, wide])
+        out.append([at, o, h, low, c, *numbers, wide, None if volume is None else round(volume)])
     return {"symbol": ask.symbol, "source": asked, "interval": interval, "step_ms": step, "price_venue": venue,
             "past_sources": [name for name in archive.POSITIONS if name in sources], "bars": out}  # fmt: skip
 

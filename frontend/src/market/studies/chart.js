@@ -282,8 +282,8 @@ export function mountStudies(host) {
       ceiling = good.length ? max(good.map((r) => r.h)) : 1,
       span = ceiling - floor || 1;
     const line = (id, a, col, style = "", label = "") => over.push({ id, a, col, style, label }),
-      panel = (id, lines, base = [], kind = "line", hist = null, part = null) =>
-        panels.push({ id, lines, base, kind, hist, part }),
+      panel = (id, lines, base = [], kind = "line", hist = null, part = null, single = null) =>
+        panels.push({ id, lines, base, kind, hist, part, single }),
       mark = (id, i, y, label, col, extra) => marks.push({ id, i, y, label, col, extra }),
       zone = (id, i, j, y, z, col) => zones.push({ id, i, j, y, z, col }),
       band = (id, a, b, k, col) => {
@@ -577,7 +577,8 @@ export function mountStudies(host) {
           label,
         );
     }
-    if (on("vol")) panel("vol", [[rolling(V, 20), gold]], [0], "vol", V, bars.map((r) => r.partial?.v));
+    // Avant les transactions lues : le volume de l'exchange des bougies seul, en gris, hors de la MA20.
+    if (on("vol")) panel("vol", [[rolling(V, 20), gold]], [0], "vol", V, bars.map((r) => r.partial?.v), bars.map((r) => r.pv));
     if (on("delta")) panel("delta", [], [0], "bar", D, bars.map((r) => r.partial?.d));
     if (on("cvd")) panel("cvd", [[acc(D), cyan]], [0]);
     if (on("obv")) panel("obv", [[acc(zip((x, y) => Math.sign(x) * y, R, V)), blue]], [0]);
@@ -953,7 +954,7 @@ export function mountStudies(host) {
     panels.forEach((p, j) => {
       let top = ph + j * sub,
         bottom = top + sub - 6;
-      let vals = [...p.lines.map((l) => l[0]), p.hist || [], p.part || []].flatMap((a) => a.slice(from, to)).filter(ok),
+      let vals = [...p.lines.map((l) => l[0]), p.hist || [], p.part || [], p.single || []].flatMap((a) => a.slice(from, to)).filter(ok),
         all = vals.concat(p.base);
       let a = all.length ? min(all) : 0,
         b = all.length ? max(all) : 1;
@@ -988,6 +989,7 @@ export function mountStudies(host) {
           let c = p.kind === "vol" ? (r.c >= r.o ? up : down) : p.kind === "count" ? "#5285ed" : v > 0 ? up : down;
           s += rect(x - bw / 2, Math.min(Z(v), Z(0)), bw, Math.abs(Z(v) - Z(0)), c, p.kind === "vol" ? (whole ? 0.55 : 0.28) : whole ? 0.9 : 0.42);
         }
+        if (!ok(v) && ok(p.single?.[i]) && p.single[i]) s += rect(x - bw / 2, Math.min(Z(p.single[i]), Z(0)), bw, Math.abs(Z(p.single[i]) - Z(0)), mut, 0.5);
         if (p.id === "ttm" && summary.squeeze[i]) s += dot(x, Z(0), 1.8, amber);
       }
       for (let [a, c] of p.lines) s += trace(a, Z, c);
@@ -1070,6 +1072,7 @@ export function mountStudies(host) {
           .join("  ");
       if (!ok(p.hist?.[i]) && ok(p.part?.[i]))
         value = p.id === "vol" ? "≥ " + abbr(p.part[i]) : abbr(p.part[i]) + " lu";
+      else if (!ok(p.hist?.[i]) && ok(p.single?.[i])) value = abbr(p.single[i]) + " · " + (VENUE_LABEL[ref] ?? ref) + " seul";
       s += txt(w - 5, top + 14, value, ink, "end");
     });
     $("overlay").innerHTML = svg(w, height, s);
@@ -1098,7 +1101,9 @@ export function mountStudies(host) {
       flow = part ?? r;
     let share = flow.v ? (100 * flow.a) / flow.v : null;
     $("metrics").innerHTML = [
-      ["Volume", (part ? "≥ " : "") + abbr(flow.v)],
+      !part && !ok(r.v) && ok(r.pv)
+        ? ["Volume " + (VENUE_LABEL[ref] ?? ref) + " seul", abbr(r.pv)]
+        : ["Volume", (part ? "≥ " : "") + abbr(flow.v)],
       [part ? "Delta lu" : "Delta", abbr(flow.d), tone(flow.d)],
       [part ? "Delta norm. lu" : "Delta norm.", share == null ? "—" : sign(share * 2 - 100, 1) + " %", tone(flow.d)],
     ]
@@ -1125,6 +1130,8 @@ export function mountStudies(host) {
     let note = [];
     if (bars.slice(from, to).some((b) => b.gaps.length)) note.push("Trait doré et barres pâles = lecture incomplète");
     if (active.has("cvd")) note.push("CVD réinitialisé après un trou");
+    if (active.has("vol") && bars.slice(from, to).some((b) => !ok(b.v) && ok(b.pv)))
+      note.push("Barres grises = volume de " + (VENUE_LABEL[ref] ?? ref) + " seul, avant les transactions lues (sans delta)");
     if (active.has("vp") || active.has("zones") || active.has("vwap"))
       note.push("Profil / VWAP estimés sur les flux couverts");
     let missing = [...active].filter(

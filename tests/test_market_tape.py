@@ -611,22 +611,39 @@ def test_past_holds_closed_periods_and_fills_a_silent_venue_later(folders, monke
     size = float(BTC.size)
     assert not done and doc["price_venue"] == "OKX"
     assert len(doc["fine"]) == 5 * 288 and len(doc["coarse"]) == 60 * 24
-    assert all(row[1:5] == [100, 102, 99, 101] and row[6:] == [None] * 3 for row in doc["fine"])  # Gate muet : inconnu, pas zéro
+    assert all(row[1:5] == [100, 102, 99, 101] and row[6:9] == [None] * 3 for row in doc["fine"])  # Gate muet : inconnu, pas zéro
+    assert all(row[9] == 500 for row in doc["fine"] + doc["coarse"])  # volume en USDT de l'exchange des bougies
     assert doc["fine"][-1][0] // 1000 + 300 <= now - past.SETTLE_S
     archive.down = False
     done, doc = read()
-    assert done and all(row[6:] == [2000 * size, 7.5, 0] for row in doc["fine"] + doc["coarse"])  # un seul côté compté
+    assert done and all(row[6:9] == [2000 * size, 7.5, 0] for row in doc["fine"] + doc["coarse"])  # un seul côté compté
     archive.calls.clear()
     done, doc = read(now + 3600)
     assert done and len(archive.calls) <= 8 and len(doc["fine"]) == 5 * 288 + 12  # seulement ce qui manque
     assert [b[0] - a[0] for a, b in zip(doc["fine"], doc["fine"][1:])] == [300_000] * (len(doc["fine"]) - 1)
 
 
+def test_past_written_before_the_volume_is_read_then_completed(folders, monkeypatch):
+    """Un fichier à neuf colonnes reste lisible ; son volume, inconnu, est relu une fois sans rien perdre."""
+    now = CLOCK // 1000
+    archive = Archive(now)
+    read = reading_past(folders, monkeypatch, archive)
+    done, doc = read()
+    path = folders[0] / "passe/BTC_USDT.json"
+    old = json.loads(path.read_bytes())
+    for name in past.SERIES:
+        old[name] = [row[:9] for row in old[name]]
+    path.write_text(json.dumps(old))
+    assert all(row[9] is None for row in past.validate(json.loads(path.read_bytes()), "BTC_USDT")["fine"])
+    done, doc = read()
+    assert all(row[9] == 500 for row in doc["fine"] + doc["coarse"]) and all(row[6] is not None for row in doc["fine"])
+
+
 def test_past_rows_join_without_inventing():
-    rows = [[at, 10, 12 + k, 9 - k, 11, 100 + k, 50, 1.0, 2.0] for k, at in enumerate(range(0, 6 * 300_000, 300_000))]
-    assert past.grouped(rows, 900_000, 300_000)[0] == [0, 10, 14, 7, 11, 102, 50, 3.0, 6.0]
+    rows = [[at, 10, 12 + k, 9 - k, 11, 100 + k, 50, 1.0, 2.0, 40.0] for k, at in enumerate(range(0, 6 * 300_000, 300_000))]
+    assert past.grouped(rows, 900_000, 300_000)[0] == [0, 10, 14, 7, 11, 102, 50, 3.0, 6.0, 120.0]
     hole = past.grouped(rows[:1] + rows[2:], 900_000, 300_000)
-    assert hole[0][7:] == [None, None] and hole[0][5] == 102 and hole[1][7] == 3.0
+    assert hole[0][7:] == [None, None, None] and hole[0][5] == 102 and hole[1][7] == 3.0 and hole[1][9] == 120.0
     assert len(past.grouped(rows[:5], 900_000, 300_000)) == 1  # la dernière bougie n'est pas finie
 
 
@@ -646,11 +663,14 @@ def test_history_joins_public_past_and_own_readings(served, folders, monkeypatch
         assert all(row[0] > first - 300_000 for row in doc["bars"] if row[9])
         assert doc["bars"][0][9] is False and doc["bars"][0][7] is None and doc["bars"][1][6] is not None
         assert all(b[0] - a[0] == doc["step_ms"] for a, b in zip(doc["bars"], doc["bars"][1:]))
+        pieces = doc["step_ms"] // (300_000 if doc["step_ms"] < cells.HOUR_MS else cells.HOUR_MS)
+        assert doc["bars"][-1][10] == 500 * pieces  # volume de l'exchange des bougies, sommé sur la période
     own, shown = {row[0]: row for row in served("history")["bars"]}, served("derivatives")["bars"]
     for bar in shown[:-1]:  # la période lue et l'historique disent la même chose
         assert own[bar["at"]][5:7] == [round(bar["oi_usdt"]), bar["oi_flow"]] and own[bar["at"]][7:9] == [bar["long_liq"], bar["short_liq"]]
     minute_by_minute = served("history", interval="1m")["bars"]
     assert len(minute_by_minute) == reader.PAST_MINUTES and minute_by_minute[-1][4] is not None
+    assert all(row[10] is None for row in minute_by_minute)  # à une minute, le ruban lu donne déjà le volume
     served("history", 400, interval="2h")
     (folders[0] / "passe/BTC_USDT.json").write_text('{"schema": "autre"}')
     forget()

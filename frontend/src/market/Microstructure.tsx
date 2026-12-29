@@ -103,6 +103,9 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
   const bubbles = demo ? undefined : bubblesOf(candles, flow);
   const [advanced, setAdvanced] = useState<boolean | null>(null);
   const studies = !demo && !!candles?.rows.length && (advanced ?? (collected && tape.kind !== "unavailable"));
+  // 2026-12-28 (Mathieu) : le passé public de l'actif (prix et volume de l'exchange des bougies) prolonge le graphique V3.
+  // Il n'est lu que pendant que ce graphique est affiché.
+  const history = useTape("history", collected && studies && scope.view === "ensemble" ? { symbol, source: scope.source, interval } : null);
   const tabs = !demo && <SubTabs label="Vues de microstructure" views={VIEWS} current={scope.view} />;
   if (!demo && scope.view !== "ensemble") return <div className="mk-micro" data-testid="microstructure">
     <ScopeBar scope={scope} path={microPath} interval={false} />{tabs}
@@ -125,7 +128,7 @@ const MicroPair: React.FC<{ symbol: string; interval: (typeof INTERVALS)[number]
     </div>}
     {studies && candles ? <>
       <LiveStudies symbol={symbol} interval={interval} candles={candles} source={scope.source}
-        venue={doc?.venue ?? "—"} flow={flow} interrupted={tape.kind === "ready" && tape.interrupted}
+        venue={doc?.venue ?? "—"} flow={flow} past={history.kind === "ready" ? history.doc : undefined} interrupted={tape.kind === "ready" && tape.interrupted}
         onInterval={onInterval} onSource={next => { setOpened(null); scope.set(VENUE_PARAM, next === "ALL" ? null : next); }}
         onTrades={(from, step) => setOpened({ from, step })} />
       {freshLine && <p data-warn={freshLine.warn} role="status">{freshLine.text}</p>}
