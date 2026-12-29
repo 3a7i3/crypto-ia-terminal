@@ -48,7 +48,7 @@ const said = (pane: Pane, bar: ChartBar, funding: FundingPoint | null | undefine
   if (pane === "flow") return <>Paris <b>{bar.oi_flow === null ? "non lus" : bar.oi_flow === 0 ? "stables" : `${signedAmount(bar.oi_flow)}${NBSP}$ ${bar.oi_flow > 0 ? "ouverts" : "fermés"}`}</b></>;
   if (pane === "exits") return <>Sorties : longs <b>{forced(bar.long_liq, bar.liq_known)}</b>, shorts <b>{forced(bar.short_liq, bar.liq_known)}</b></>;
   if (pane === "cvd") return <>Delta <b>{bar.delta === null ? "non lu" : `${signedAmount(bar.delta)}${NBSP}$`}</b> CVD <b>{bar.cvd === null ? "non lu" : `${signedAmount(bar.cvd)}${NBSP}$`}</b></>;
-  return !funding ? <>Coût <b>non lu</b></> : <>Coût <b>{signed(dollars(funding[0]))}{NBSP}$/jour</b> ({VENUE_LABEL[funding[2]]} {signed(dollars(funding[1]))}, {VENUE_LABEL[funding[4]]} {signed(dollars(funding[3]))})</>;
+  return !funding ? <>Coût estimé <b>non lu</b></> : <>Coût estimé <b>{signed(dollars(funding[0]))}{NBSP}$/jour</b> ({VENUE_LABEL[funding[2]]} {signed(dollars(funding[1]))}, {VENUE_LABEL[funding[4]]} {signed(dollars(funding[3]))})</>;
 };
 
 /** Bougie lue : celle du réticule, sinon la dernière visible. Puis le carnet au prix pointé. */
