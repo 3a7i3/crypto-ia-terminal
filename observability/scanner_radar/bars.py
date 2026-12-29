@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import re
 from decimal import Decimal
+from operator import itemgetter
 
 from .compute import SETTLE_MS, SourceInvalid, same_trades
 from .contract import CONTRACT, SYMBOL, VENUE_NAMES, ContractError
@@ -22,7 +23,9 @@ KEEP = {"1m": 1500, "5m": 300, "15m": 960, "1h": 240}
 DAY_S = 86_400
 NEWEST_MAX_MS = 180_000  # âge maximal de l'ouverture de la dernière minute au moment de la lecture
 MAX_BYTES = 1_000_000
-_DECIMAL = re.compile(r"\d{1,20}(\.\d{1,24})?")
+_DECIMAL = r"\d{1,20}(?:\.\d{1,24})?"
+_VALUES = re.compile(",".join([_DECIMAL] * 5))  # les cinq textes d'une ligne, d'un seul contrôle
+_HIGH, _LOW, _AMOUNT = itemgetter(1), itemgetter(2), itemgetter(4)
 _DOC = {"schema", "venue", "contract", "product", "symbol", "read_ms", "change_24h_pct", "series"}
 
 
@@ -38,13 +41,15 @@ def aggregate(parts: dict, part_s: int, step: int, read_ms: int) -> dict:
         groups.setdefault(at // step * step, []).append(at)
     out = {}
     for start, found in groups.items():
-        # Parties dont la période est déjà finie à l'heure de lecture : toutes obligatoires.
-        ended = [at for at in range(start, start + step, part_s) if (at + part_s) * 1000 <= read_ms]
-        if not set(ended) <= set(found):
-            continue
+        wanted = range(start, start + step, part_s)
+        if len(found) != len(wanted) or found != list(wanted):
+            # Parties dont la période est déjà finie à l'heure de lecture : toutes obligatoires.
+            ended = [at for at in wanted if (at + part_s) * 1000 <= read_ms]
+            if not set(ended) <= set(found):
+                continue
         rows = [parts[at] for at in found]
-        high, low = max(r[1] for r in rows), min(r[2] for r in rows)
-        out[start] = (rows[0][0], high, low, rows[-1][3], sum(r[4] for r in rows))
+        high, low = max(map(_HIGH, rows)), min(map(_LOW, rows))
+        out[start] = (rows[0][0], high, low, rows[-1][3], sum(map(_AMOUNT, rows)))
     return out
 
 
@@ -95,8 +100,9 @@ def document(symbol: str, venue: str, contract: str, minutes: dict, quarters: di
 def _rows(bars: dict, step: int, keep: int, read_ms: int) -> list:
     # Limite en heure et non en nombre : un trou ne fait pas remonter une bougie plus ancienne.
     first = read_ms // 1000 // step * step - (keep - 1) * step
+    ended = read_ms - SETTLE_MS - step * 1000  # même règle que ``closed``
     return [
-        [at * 1000, *(format(v, "f") for v in bars[at]), closed(at, step, read_ms)]
+        [at * 1000, *[format(v, "f") for v in bars[at]], at * 1000 <= ended]
         for at in sorted(bars)
         if at >= first
     ]
@@ -113,17 +119,26 @@ def _need(ok: bool, what: str) -> None:
 
 
 def _series(rows, name: str, read_ms: int) -> None:
-    step = STEP_S[name]
+    step = STEP_S[name] * 1000
     _need(isinstance(rows, list) and len(rows) <= KEEP[name], f"{name}.rows")
-    before = 0
+    before, ended = 0, read_ms - SETTLE_MS - step  # ouverture de la dernière bougie close
     for row in rows:
-        _need(isinstance(row, list) and len(row) == 7, f"{name}.row")
+        if not (isinstance(row, list) and len(row) == 7):
+            raise ContractError(f"{name}.row")
         at, *values, done = row
-        _need(type(at) is int and at % (step * 1000) == 0 and before < at <= read_ms, f"{name}.open_ms")
-        _need(all(isinstance(v, str) and _DECIMAL.fullmatch(v) for v in values), f"{name}.values")
-        o, high, low, c, _ = map(Decimal, values)
-        _need(0 < low <= min(o, c) and max(o, c) <= high, f"{name}.ohlc")
-        _need(done is closed(at // 1000, step, read_ms), f"{name}.closed")
+        if not (type(at) is int and at % step == 0 and before < at <= read_ms):
+            raise ContractError(f"{name}.open_ms")
+        try:
+            readable = _VALUES.fullmatch(",".join(values)) is not None
+        except TypeError:  # un nombre à la place d'un texte
+            readable = False
+        if not readable:
+            raise ContractError(f"{name}.values")
+        o, high, low, c = map(Decimal, values[:4])
+        if not (0 < low and low <= o and low <= c and o <= high and c <= high):
+            raise ContractError(f"{name}.ohlc")
+        if done is not (at <= ended):
+            raise ContractError(f"{name}.closed")
         before = at
 
 

@@ -42,22 +42,21 @@ def _start(known: dict, oldest: int) -> int:
     return max(oldest, min(missing, last) - OVERLAP_S)
 
 
-def _native_needed(previous: dict, oldest: int) -> bool:
+def _native_needed(previous: dict, quarters: dict, oldest: int) -> bool:
     """Un quart d'heure troué vient de quitter la couverture des minutes : sa valeur native redevient la règle."""
     before = bars.covered_from(previous["read_ms"])
-    quarters = bars.held(previous, "15m")
     return any(at not in quarters for at in range(-(-before // 900) * 900, oldest, 900))
 
 
-def _known(previous: dict | None, source: tuple, read_ms: int) -> dict:
-    """Minutes closes déjà connues du même exchange ; vide si le fichier ne se laisse pas lire."""
+def _known(previous: dict | None, source: tuple, read_ms: int) -> tuple[dict, dict]:
+    """Minutes et quarts d'heure clos déjà connus du même exchange ; vides si le fichier ne se laisse pas lire."""
     try:
         if previous and (previous["venue"], previous["contract"]) == source[1:] and previous["read_ms"] <= read_ms:
-            bars.held(previous, "15m")
-            return bars.held(previous, "1m")
+            quarters = bars.held(previous, "15m")
+            return bars.held(previous, "1m"), quarters
     except (KeyError, IndexError, TypeError, ArithmeticError):
         pass
-    return {}
+    return {}, {}
 
 
 def read_market(client, market: Market, previous: dict | None, now_ms) -> dict:
@@ -65,13 +64,13 @@ def read_market(client, market: Market, previous: dict | None, now_ms) -> dict:
     read_s, oldest = read_ms // 1000, bars.covered_from(read_ms)
     wide = client.venue.wide_minutes
     source = (market.symbol, market.venue, market.contract)
-    known = _known(previous, source, read_ms)
+    known, held = _known(previous, source, read_ms)
     if known:
-        if not _native_needed(previous, oldest):
+        if not _native_needed(previous, held, oldest):
             fresh = _minutes(client, market, _start(known, oldest), read_ms)
             common = known.keys() & fresh.keys()
             if common and all(known[at] == fresh[at] for at in common):
-                return bars.document(*source, {**known, **fresh}, bars.held(previous, "15m"), read_ms, wide)
+                return bars.document(*source, {**known, **fresh}, held, read_ms, wide)
     minutes = _minutes(client, market, oldest, read_ms)
     first = read_s // 900 * 900 - bars.KEEP["15m"] * 900
     quarters = client.venue.minutes(client, market.contract, market.per, 900, first, read_s)
