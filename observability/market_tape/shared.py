@@ -41,6 +41,9 @@ FUNDING_MS = 5 * 24 * HOUR_MS
 FUNDING_EVERY_S = 1_800.0
 DUE_MIN, STEPS_MIN = 6, 4  # échéances distinctes, et écarts d'exactement une période : bornes techniques, non validées
 RETRY_S = 60.0  # sans délai lisible dans un refus : le quota est compté par minute
+HOLD_SCHEMA = "market-tape-coinalyze-delai/1"
+HOLD_UNKNOWN_MS = HOUR_MS  # délai enregistré illisible : sa durée est inconnue, Coinalyze attend une heure par précaution
+SAVE_AGAIN_S = 60.0  # délai pas encore enregistré : nouvel essai pendant l'attente
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,128}")
 
 
@@ -113,6 +116,24 @@ def retry_after(value: str | None, now_s: float) -> float:
         return max(0.0, parsedate_to_datetime(text).timestamp() - now_s)
     except (ValueError, OverflowError):
         return RETRY_S
+
+
+def held_until(doc) -> int:
+    """Heure de reprise enregistrée ; ``SourceInvalid`` si le document n'est pas exactement celui attendu."""
+    until = doc.get("until_ms") if isinstance(doc, dict) and doc.get("schema") == HOLD_SCHEMA else None
+    if type(until) is not int or until < 0:
+        raise SourceInvalid("délai")
+    return until
+
+
+def published_until(doc) -> int:
+    """Même heure, dans l'état publié ; ``0`` : écrit par une version ou un service qui n'en avait pas."""
+    if not isinstance(doc, dict) or not isinstance(rows := doc.get("shared", {}), dict):
+        raise SourceInvalid("état")
+    found = [row.get("resume_ms", 0) if isinstance(row, dict) else None for row in rows.values()]
+    if any(type(until) is not int or until < 0 for until in found):
+        raise SourceInvalid("état")
+    return max(found, default=0)
 
 
 def openings(history: list) -> dict[int, float]:

@@ -49,6 +49,14 @@ contrat comptant pour un. **Sans clé, rien n'est lu et l'écran le dit.**
 - **Limite d'appels** : au plus 39 sur toute minute glissante. Sur un refus HTTP 429, aucun appel avant la fin du délai demandé par
   Coinalyze (`Retry-After`, durée ou date), sans plafond et même après un redémarrage ; puis la même demande est refaite et le tour
   continue. Un lot en échec pour une autre raison n'empêche pas de lire les suivants.
+- **Délai enregistré** : écrit dès le refus, avant toute attente, dans `coinalyze-delai.json` du dossier d'état (remplacement
+  atomique, forcé sur le disque), et recopié dans `etat.json` (`resume_ms`, `resume_saved`). Au démarrage, la copie la plus tardive
+  l'emporte ; un délai encore applicable n'est jamais raccourci.
+  - Écriture impossible : le délai tient en mémoire et dans `etat.json`, l'écriture est retentée chaque minute, un message va au
+    journal. Si les deux écritures échouent et que le service s'arrête, le délai est perdu.
+  - Copie illisible : le délai est inconnu, pas absent. Une heure est attendue, ou plus si l'autre copie le demande. Fichier absent :
+    aucun délai. Un `etat.json` illisible est ignoré quand le fichier d'état est lisible.
+  - Seuls Binance et Bybit attendent ; les autres exchanges ont leurs propres fils.
 - **Clé** : `sudo cat-cles ajouter coinalyze` (coffre, voir [SECURITY_SECRETS.md](../SECURITY_SECRETS.md)). Fichier lisible par root
   seul, remis au service par systemd, envoyé en en-tête. Ni dans GitHub, ni dans un journal, ni dans l'API. Elle ne donne accès à
   aucun compte d'exchange et ne permet aucun ordre : données de marché seulement.

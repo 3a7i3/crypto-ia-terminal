@@ -323,8 +323,13 @@ class Tape:
         self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
         self._get, self.wire = get, Socket
         self.key = shared.key()
-        self.shared: dict[str, dict] = {name: {"contracts": {}, "read_ms": None, "error": None} for name in shared.VENUES} if self.key else {}
-        self._shared_from_ms = self.held_back() if self.key else 0  # aucun appel à Coinalyze avant cette heure
+        self.shared: dict[str, dict] = {
+            name: {"contracts": {}, "read_ms": None, "error": None, "resume_ms": 0, "resume_saved": True} for name in shared.VENUES if self.key
+        }
+        self.hold_path = state / "coinalyze-delai.json"
+        self._shared_from_ms, self._hold_saved = 0, True  # aucun appel à Coinalyze avant cette heure
+        if self.key and (until := self.held_back()) > now_ms():
+            self.hold_back(until)
         self._units: dict[tuple[str, str], int] = {}  # unités publiées de Binance et Bybit ; 0 : contrat écarté
         self._rates: dict[tuple[str, str], tuple] = {}
         self._rates_at: dict[tuple[str, str], float] = {}
@@ -695,11 +700,48 @@ class Tape:
 
     # ── Binance et Bybit, par Coinalyze ──────────────────────────────────────
     def held_back(self) -> int:
-        """Délai demandé par Coinalyze avant un redémarrage : il tient encore après."""
+        """Heure avant laquelle Coinalyze a refusé tout appel, telle qu'enregistrée avant ce démarrage.
+
+        Deux copies : le fichier écrit dès le refus, qui fait foi, et l'état publié, qui le remplace s'il n'a pas pu être
+        écrit. La plus tardive l'emporte. Une copie illisible n'est pas une absence : le délai est inconnu, et une heure est
+        attendue. Aucune copie : aucun délai."""
+        found, unknown = [], False
+        for path, read in ((self.hold_path, shared.held_until), (self.live / "etat.json", shared.published_until)):
+            try:
+                found.append(read(json.loads(path.read_bytes())))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError, RecursionError):  # ``SourceInvalid`` est une ``ValueError``
+                # L'état publié ne compte comme inconnu que si le fichier qui fait foi n'a rien dit.
+                unknown = unknown or path == self.hold_path or not found
+        return max([0, *found, *([now_ms() + shared.HOLD_UNKNOWN_MS] if unknown else [])])
+
+    def hold_back(self, until_ms: int) -> None:
+        """Aucun appel à Coinalyze avant cette heure : retenu, puis enregistré aussitôt. Jamais raccourci."""
+        self._shared_from_ms = max(self._shared_from_ms, until_ms)
+        for row in self.shared.values():
+            row["resume_ms"] = self._shared_from_ms
+        self.save_hold()
+
+    def save_hold(self) -> None:
+        """Un échec n'arrête rien : le délai tient en mémoire, passe dans l'état publié, et l'écriture est retentée."""
         try:
-            return max(int(row.get("resume_ms") or 0) for row in json.loads((self.live / "etat.json").read_bytes())["shared"].values())
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return 0
+            self.write(self.hold_path, {"schema": shared.HOLD_SCHEMA, "until_ms": self._shared_from_ms}, durable=True)
+            self._hold_saved = True
+        except OSError as exc:
+            self._hold_saved = False
+            print(f"délai de Coinalyze non enregistré : {type(exc).__name__}", file=sys.stderr, flush=True)
+        for row in self.shared.values():
+            row["resume_saved"] = self._hold_saved
+
+    def wait_shared(self, cost: int) -> bool:
+        """Attend la fin du délai demandé, puis le rythme de la clé ; vrai si le service s'arrête."""
+        while (left := (self._shared_from_ms - now_ms()) / 1000) > 0:
+            if self.stop.wait(min(left, 3_600.0 if self._hold_saved else shared.SAVE_AGAIN_S)):
+                return True
+            if not self._hold_saved:
+                self.save_hold()
+        return self.stop.wait(shared.CALL_S * cost)
 
     def follow_shared(self) -> None:
         """Un tour de toutes les cryptos lues, au rythme permis par la clé ; un échec laisse la valeur vieillir."""
@@ -708,7 +750,7 @@ class Tape:
 
         def call(path: str, cost: int = 1, **params):
             while True:  # attendu avant l'appel : la limite tient aussi après un redémarrage
-                if self.stop.wait(max(0.0, (self._shared_from_ms - now_ms()) / 1000) + shared.CALL_S * cost):
+                if self.wait_shared(cost):
                     raise OSError("arrêt")
                 try:
                     return ask(shared.address(path, **params))
@@ -716,13 +758,12 @@ class Tape:
                     if exc.code != 429:
                         raise
                     # Limite atteinte : la même demande est refaite après tout le délai demandé, et le tour continue.
-                    self._shared_from_ms = now_ms() + math.ceil(exc.retry_s * 1000)
+                    self.hold_back(now_ms() + math.ceil(exc.retry_s * 1000))
                     note(exc)
 
         def note(exc: Exception) -> None:
             for row in self.shared.values():
                 row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
-                row["resume_ms"] = self._shared_from_ms
 
         def failed(exc: Exception) -> bool:
             """Note l'échec et attend une minute ; vrai si le service s'arrête."""
@@ -966,15 +1007,24 @@ class Tape:
             "traders": {"read_ms": self.traders.read_ms, "accounts": len(self.traders.accounts), "error": self.traders.error},
         })  # fmt: skip
 
-    def write(self, path: Path, doc: dict) -> None:
+    def write(self, path: Path, doc: dict, durable: bool = False) -> None:
         path.parent.mkdir(exist_ok=True)
         raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
         handle, name = tempfile.mkstemp(prefix=".", dir=path.parent)
         try:
             with os.fdopen(handle, "wb") as stream:
                 stream.write(raw)
+                if durable:  # tient aussi une coupure de courant
+                    stream.flush()
+                    os.fsync(stream.fileno())
             os.chmod(name, 0o644)
             os.replace(name, path)
+            if durable:
+                folder = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(folder)
+                finally:
+                    os.close(folder)
         except BaseException:
             Path(name).unlink(missing_ok=True)
             raise

@@ -2,6 +2,11 @@
 # ruff: noqa: F811
 
 import json
+import signal
+import subprocess
+import sys
+import threading
+import time
 import urllib.parse
 from decimal import Decimal as D
 
@@ -295,7 +300,7 @@ def follow(folders, monkeypatch, provider):
 
 
 def test_a_series_of_refusals_never_loses_the_last_contracts(folders, keyed, monkeypatch):
-    refusals = {4: 5, 5: 300, 6: 7, 7: 61, 20: 900, 21: 900, 22: 1, 60: 45}
+    refusals = {4: 5, 5: 300, 6: 7, 7: 61, 20: 900, 21: 900, 22: 2, 60: 45}
     provider = Provider(33, refusals)
     tape = follow(folders, monkeypatch, provider)
     assert provider.early == 0  # jamais avant le délai demandé, même de quinze minutes
@@ -313,15 +318,178 @@ def test_a_round_without_refusal_stays_fresh_enough(folders, keyed, monkeypatch)
     assert per_round * 1000 < reader.SHARED_FRESH_MS
 
 
-def test_a_restart_does_not_forget_the_delay(folders, keyed, monkeypatch):
-    provider = Provider(1, {1: 600})
+# ── Délai demandé par Coinalyze, à travers les arrêts. Rien n'est écrit par ces tests à la place du collecteur. ──
+KILLED = """
+import sys
+from pathlib import Path
+from observability.market_tape import collect
+
+def refused(url, body=None):
+    raise collect.Refused(429, "600")
+
+tape = collect.Tape(Path(sys.argv[1]), Path(sys.argv[2]), assets=("BTC",), get=refused)
+wait = tape.stop.wait
+def told(seconds):
+    if seconds > 60:
+        print("attend", tape._shared_from_ms, flush=True)
+        return wait(seconds)
+    return False
+tape.stop.wait = told
+tape.follow_shared()
+"""
+
+
+def killed(folders):
+    """Un vrai processus reçoit un refus de 600 s, puis il est tué (SIGKILL) pendant l'attente, sans aucun ``flush``."""
+    with subprocess.Popen([sys.executable, "-c", KILLED, *map(str, folders)], stdout=subprocess.PIPE, text=True) as process:
+        said = process.stdout.readline().split()
+        process.kill()
+    assert said[0] == "attend" and process.returncode == -signal.SIGKILL
+    return int(said[1])
+
+
+def restarted(folders):
+    return collect.Tape(*folders, assets=("BTC",))
+
+
+def test_a_sudden_kill_before_any_flush_keeps_the_delay(folders, keyed):
+    before = collect.now_ms()
+    until = killed(folders)
+    assert before + 600_000 <= until <= collect.now_ms() + 600_000 and not (folders[1] / "etat.json").exists()
+    tape = restarted(folders)
+    assert tape._shared_from_ms == until and {row["resume_ms"] for row in tape.shared.values()} == {until}
+
+
+def test_successive_restarts_and_flushes_keep_the_delay(folders, keyed):
+    until = killed(folders)
+    for _ in range(3):
+        tape = restarted(folders)
+        assert tape._shared_from_ms == until
+        tape.flush(everything=True)
+    assert shared.published_until(json.loads((folders[1] / "etat.json").read_bytes())) == until
+    (folders[0] / "coinalyze-delai.json").unlink()  # l'état publié suffit, et le fichier est refait
+    assert restarted(folders)._shared_from_ms == until and (folders[0] / "coinalyze-delai.json").exists()
+    (folders[1] / "etat.json").unlink()  # /run est vidé quand la machine redémarre
+    assert restarted(folders)._shared_from_ms == until
+
+
+@pytest.mark.parametrize("stops", [0, 1, 3])
+def test_ten_minutes_are_waited_in_full_then_reading_resumes(folders, keyed, monkeypatch, stops):
+    provider = Provider(2, {1: 600})
+
+    class Stopped(BaseException):
+        """Arrêt net pendant l'attente : rien de ce qui suit n'est exécuté."""
+
+    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK + round(provider.now * 1000))
+    for _ in range(stops):
+        tape = collect.Tape(*folders, assets=tuple(provider.names), get=provider.get)
+
+        def wait(seconds):
+            provider.now += min(seconds, 100)
+            if seconds > 100:
+                raise Stopped
+            return False
+
+        monkeypatch.setattr(tape.stop, "wait", wait)
+        with pytest.raises(Stopped):
+            tape.follow_shared()
+        assert provider.asked == 1
+        tape.flush(everything=True)
     tape = follow(folders, monkeypatch, provider)
-    until = tape.shared["BINANCE"]["resume_ms"]
-    assert until == CLOCK + round((1 + shared.CALL_S) * 1000) + 600_000
-    tape.write(tape.live / "etat.json", {"shared": tape.shared})
-    assert collect.Tape(*folders, assets=("C00",))._shared_from_ms == until
-    (tape.live / "etat.json").write_text("{")
-    assert collect.Tape(*folders, assets=("C00",))._shared_from_ms == 0
+    assert provider.early == 0 and provider.closed_until > 600 and len(provider.read) == 4  # expiré : la lecture reprend
+    assert tape.shared["BINANCE"]["read_ms"] > tape.shared["BINANCE"]["resume_ms"]
+    provider.now += 60
+    assert restarted(folders)._shared_from_ms == 0  # délai passé : le démarrage suivant n'attend rien
+
+
+def test_a_failed_write_keeps_the_delay_and_is_tried_again(folders, keyed, monkeypatch, capsys):
+    path = folders[0] / "coinalyze-delai.json"
+    provider = Provider(1, {1: 600})
+    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK + round(provider.now * 1000))
+    tape = collect.Tape(*folders, assets=tuple(provider.names), get=provider.get)
+    path.mkdir()  # obstacle réel, après le démarrage : le fichier ne peut plus être posé
+    until, seen = CLOCK + round((1 + shared.CALL_S + 600) * 1000), []
+
+    def wait(seconds):
+        provider.now += seconds
+        if tape._shared_from_ms and not seen:  # premier essai manqué : l'arrêt à ce moment garde le délai par l'état publié
+            seen.append(tape.shared["BINANCE"]["resume_saved"])
+            tape.flush()  # les autres lecteurs et l'écriture courante continuent
+            assert restarted(folders)._shared_from_ms >= until
+            path.rmdir()
+        elif seen and len(seen) == 1:
+            seen.append(tape.shared["BINANCE"]["resume_saved"])
+        return provider.asked > 1
+
+    monkeypatch.setattr(tape.stop, "wait", wait)
+    tape.follow_shared()
+    assert seen == [False, True] and provider.early == 0 and provider.asked == 2
+    assert shared.held_until(json.loads(path.read_bytes())) == until and "non enregistré" in capsys.readouterr().err
+    assert not [p for p in folders[0].iterdir() if p.name.startswith(".")]
+
+
+@pytest.mark.parametrize("raw", [b"", b"{", b"\xff\xfe", b"null", b"[]", b"{}", b'{"schema":"market-tape-coinalyze-delai/1","until_ms":"5"}',
+                                 b'{"schema":"market-tape-coinalyze-delai/1","until_ms":-5}', b'{"schema":"autre","until_ms":5}'])  # fmt: skip
+def test_a_corrupt_file_is_an_unknown_delay_not_an_absent_one(folders, keyed, monkeypatch, raw):
+    clock = [CLOCK]
+    monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
+    (folders[0] / "coinalyze-delai.json").write_bytes(raw)
+    until = CLOCK + shared.HOLD_UNKNOWN_MS
+    assert restarted(folders)._shared_from_ms == until
+    clock[0] += 60_000
+    assert restarted(folders)._shared_from_ms == until  # refait lisible : les démarrages suivants ne rallongent pas l'attente
+
+
+def test_the_latest_copy_wins_and_nothing_shortens_it(folders, keyed, monkeypatch):
+    monkeypatch.setattr(collect, "now_ms", lambda: CLOCK)
+    assert restarted(folders)._shared_from_ms == 0 and not (folders[0] / "coinalyze-delai.json").exists()
+    tape = restarted(folders)
+    tape.hold_back(CLOCK + 3 * shared.HOUR_MS)
+    tape.hold_back(CLOCK + 5_000)
+    assert tape._shared_from_ms == CLOCK + 3 * shared.HOUR_MS
+    tape.flush(everything=True)
+    (folders[0] / "coinalyze-delai.json").write_text("{")  # la copie publiée dépasse la précaution d'une heure
+    assert restarted(folders)._shared_from_ms == CLOCK + 3 * shared.HOUR_MS
+    (folders[1] / "etat.json").write_text("{")  # le fichier, refait, fait foi
+    assert restarted(folders)._shared_from_ms == CLOCK + 3 * shared.HOUR_MS
+    (folders[0] / "coinalyze-delai.json").unlink()
+    assert restarted(folders)._shared_from_ms == CLOCK + shared.HOLD_UNKNOWN_MS  # seule copie restante illisible
+
+
+def test_waiting_for_coinalyze_does_not_hold_the_other_readers(folders, keyed, monkeypatch):
+    """Le service entier, avec ses fils : Coinalyze refuse pour dix minutes, les autres exchanges sont toujours lus."""
+    asked, refused = [], threading.Event()
+
+    def get(url, body=None):
+        if "coinalyze" in url:
+            refused.set()
+            raise collect.Refused(429, "600")
+        asked.append(refused.is_set())
+        raise OSError("hors ligne")
+
+    monkeypatch.setattr(shared, "CALL_S", 0.01)
+    monkeypatch.setattr(collect, "WRITE_EVERY_S", 0.05)
+    for name in ("follow_stream", "follow_traders"):  # connexions continues : aucun réseau dans un test
+        monkeypatch.setattr(collect.Tape, name, lambda self, *_: self.stop.wait())
+    tape = collect.Tape(*folders, assets=("BTC",), get=get)
+    wait = tape.stop.wait  # attentes vraies ; celles des autres lecteurs sont écourtées pour ne pas durer vingt secondes
+    tape.stop.wait = lambda s=None: wait(s if s is None or threading.current_thread().name == "follow_shared" else min(s, 0.1))
+    service = threading.Thread(target=tape.run)
+    service.start()
+    try:
+        assert refused.wait(20)
+        written, deadline = collect.now_ms(), time.monotonic() + 20
+        while time.monotonic() < deadline:
+            state = json.loads(path.read_bytes()) if (path := folders[1] / "etat.json").exists() else {"written_ms": 0}
+            if state["written_ms"] > written + 200 and sum(asked) > 3:
+                break
+            time.sleep(0.05)
+        assert state["written_ms"] > written + 200 and sum(asked) > 3
+        assert state["shared"]["BINANCE"]["resume_ms"] == tape._shared_from_ms > collect.now_ms() + 500_000
+    finally:
+        tape.stop.set()
+        service.join(40)
+    assert not service.is_alive()  # l'arrêt n'attend pas la fin du délai
 
 
 def test_a_failed_batch_does_not_stop_the_next_ones(served, keyed, monkeypatch):
