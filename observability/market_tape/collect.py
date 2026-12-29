@@ -37,7 +37,7 @@ from observability.scanner_radar.compute import SourceInvalid
 from observability.scanner_radar.venues import Listing
 
 from . import follow, orders, past, shared
-from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
+from .cells import HOUR_MS, MINUTE_MS, Hour, encode, nice_tick, validate
 from .more import MORE, RADAR, READERS, VENUES, BitgetForced, HyperStream, agree
 from .sources import Liquidation, Trade
 from .traders import CHART_SCHEMA, Traders, journal
@@ -372,9 +372,9 @@ class Tape:
 
     def _leave(self, book: Book) -> None:
         with book.lock:
-            docs = {start: hour.document() for start, hour in book.hours.items()}
-        for start, doc in docs.items():
-            self.write(self.state / "heures" / book.symbol / f"{start}.json", doc)
+            texts = {start: hour.text() for start, hour in book.hours.items()}
+        for start, text in texts.items():
+            self.write_text(self.state / "heures" / book.symbol / f"{start}.json", text)
         if book.derivatives["samples"] or book.derivatives["liquidations"]:
             self.write_derivatives(book)
         for path in (*self.live.glob(f"{book.symbol}.*json"), *self.live.glob(f"carnet*-{book.symbol}.json")):
@@ -963,16 +963,16 @@ class Tape:
                     continue
                 book.changed = False
                 current = max(book.hours, default=0)
-                docs = {start: hour.document() for start, hour in book.hours.items()}
+                texts = {start: hour.text() for start, hour in book.hours.items()}
                 recent = [list(row) for row in book.recent]
             if everything:
                 self.write_derivatives(book)
-            for start, doc in docs.items():
+            for start, text in texts.items():
                 old = at_ms >= start + HOUR_MS + LATE_MS + MINUTE_MS
                 if old or everything:
-                    self.write(self.state / "heures" / book.symbol / f"{start}.json", doc)
+                    self.write_text(self.state / "heures" / book.symbol / f"{start}.json", text)
                 if not old:
-                    self.write(self.live / f"{book.symbol}.{start}.json", doc)
+                    self.write_text(self.live / f"{book.symbol}.{start}.json", text)
                 else:
                     (self.live / f"{book.symbol}.{start}.json").unlink(missing_ok=True)
                     if start < current and not book.filling(at_ms - MINUTE_MS):
@@ -1008,8 +1008,10 @@ class Tape:
         })  # fmt: skip
 
     def write(self, path: Path, doc: dict, durable: bool = False) -> None:
+        self.write_text(path, encode(doc), durable)
+
+    def write_text(self, path: Path, raw: bytes, durable: bool = False) -> None:
         path.parent.mkdir(exist_ok=True)
-        raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
         handle, name = tempfile.mkstemp(prefix=".", dir=path.parent)
         try:
             with os.fdopen(handle, "wb") as stream:
