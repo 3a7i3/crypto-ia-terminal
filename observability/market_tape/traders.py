@@ -19,6 +19,8 @@ import urllib.parse
 
 from observability.scanner_radar.compute import SourceInvalid
 
+from .texts import Texts, encode
+
 SCHEMA = "market-tape-traders/1"
 FLOW_SCHEMA = "market-tape-trader-flows/1"
 CHART_SCHEMA = "market-tape-wallet-chart/1"
@@ -243,6 +245,7 @@ class Traders:
         self.assets, self.stop, self.info = tuple(assets), stop, Info(stop, post)
         self.lock = threading.Lock()
         self.accounts: dict[str, dict] = {}
+        self._texts = Texts()  # textes de ``portefeuilles.json``, lus par le seul fil qui écrit
         self.marks: dict[str, dict] = {}
         self.queue: dict[str, float] = {}  # adresse à découvrir → plus gros échange vu
         self.small: dict[str, int] = {}  # adresse trop petite → heure de lecture
@@ -542,6 +545,17 @@ class Traders:
         with self.lock:
             accounts = {name: {key: row[key] for key in DETAILS if key in row} for name, row in self.accounts.items()}
         return {"schema": DETAIL_SCHEMA, "written_ms": at_ms, "accounts": accounts}
+
+    def details_text(self, at_ms: int) -> bytes:
+        """Les octets exacts de ``encode(self.details(at_ms))``.
+
+        ``fills``, ``alerts``, ``curve`` et ``side`` sont toujours remplacés, jamais modifiés sur place : seuls ceux qui
+        viennent d'être relus sont remis en texte."""
+        doc = self.details(at_ms)
+        accounts = doc.pop("accounts")
+        texts = iter(self._texts.of(((name, key), value) for name, row in accounts.items() for key, value in row.items()))
+        rows = [encode(name) + b":{" + b",".join(encode(key) + b":" + next(texts) for key in row) + b"}" for name, row in accounts.items()]
+        return encode(doc)[:-1] + b',"accounts":{' + b",".join(rows) + b"}}"
 
     def restore_details(self, doc: dict) -> None:
         if doc["schema"] != DETAIL_SCHEMA:
