@@ -26,3 +26,22 @@ Instrument de mesure, éteint par défaut. Il n'est pas activé dans `deploy/mar
 `tools/radar_profile_bench.py` rejoue 32 passes réelles enregistrées le 2026-12-29 entre 14:25Z et 14:59Z (réponses publiques des six
 exchanges, archive `radar_passes.tar.xz`, SHA-256 `5858790fc96482fc4282963d9c035e5c2e27bb57738f18676670fa99e875c31d`, gardée hors du dépôt).
 Aucun exchange n'est appelé. Les tests de l'intégration continue n'en ont pas besoin.
+
+## Refaire les mesures de la contre-revue et tous les tableaux
+
+Aucun outil ne contient de chemin local : cache, dossiers des versions et résultats sont des arguments. Aucun exchange n'est appelé.
+
+```bash
+# 1. surcoût de la mesure : blocs appariés, ordre tiré au sort
+python tools/radar_profile_overhead.py CACHE TRAVAIL RESULTATS/surcout/directe.jsonl --arms off,on --blocks 50 --seed 101
+python tools/radar_profile_overhead.py CACHE TRAVAIL2 RESULTATS/surcout/amplifiee.jsonl --arms off,x10,x20 --blocks 18 --seed 202
+# 2. cas de reprise et de panne, puis comparaison des versions
+python tools/radar_variant_bench.py scenarios CACHE CAS --code DOSSIER_R0
+python tools/radar_variant_campaign.py CACHE CAS TRAVAIL3 RESULTATS/variantes/temps.jsonl --code R0=DOSSIER_R0 --code R1=DOSSIER_R1
+#    puis --probe phases vers phases.jsonl et --probe counts vers comptes.jsonl
+# 3. tous les tableaux, depuis les seuls résultats bruts
+python tools/radar_profile_report.py RESULTATS TABLEAUX
+```
+
+Les temps d'une passe sondée (`phases`, `counts`) ne servent jamais au CPU total. `R1` est comparée sans être modifiée : les sondes
+entourent ses fonctions depuis l'extérieur.

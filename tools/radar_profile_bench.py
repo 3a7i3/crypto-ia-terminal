@@ -250,8 +250,26 @@ def fill_history(root: Path, count: int) -> None:
         (folder / f"{end}.json").write_text(json.dumps({**model, "window_end_ms": end}, separators=(",", ":")))
 
 
+def amplify(dose: int) -> None:
+    """Refait ``dose`` fois le travail de chaque repère, pour mesurer son coût au-dessus du bruit."""
+    profiling = sys.modules["observability.scanner_radar.profiling"]
+    original = profiling.span
+
+    def span(name, venue=None):
+        for _ in range(dose - 1):
+            with original(name, venue) as item:
+                item.add(1, 1)
+        return original(name, venue)
+
+    for name, module in list(sys.modules.items()):
+        if name.startswith("observability.scanner_radar.") and getattr(module, "span", None) is original:
+            module.span = span
+
+
 def run(args) -> None:
     collect, frozen = load_code(args.code)
+    if args.dose > 1:
+        amplify(args.dose)
     work, output = Path(args.work), Path(args.output)
     work.mkdir(parents=True)
     profiled = hasattr(collect, "session")
@@ -298,6 +316,7 @@ def main() -> None:
     second.add_argument("--repeat", type=int, default=1)
     second.add_argument("--mode", choices=("on", "off", "both"), default="both")
     second.add_argument("--transport", choices=("memory", "tls"), default="memory")
+    second.add_argument("--dose", type=int, default=1, help="refait chaque repère N fois, pour l'étude du surcoût")
     second.add_argument("--size", type=int, default=0)
     second.add_argument("--history", type=int, default=0, help="nombre de relevés de contexte gardés avant la passe")
     second.add_argument("--quarter", action="store_true", help="avec --case size : réduit aussi les actifs hors classement")
