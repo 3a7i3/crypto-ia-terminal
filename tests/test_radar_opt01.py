@@ -367,6 +367,16 @@ def test_a_divergence_is_replaced_kept_and_declared(ready, tmp_path, monkeypatch
     assert (note["verdict"], note["divergent"]) == ("FAIL", ["T2_USDT"])
 
 
+def test_a_full_journal_still_takes_a_divergence(tmp_path, monkeypatch):
+    monkeypatch.setattr(bars_index, "MAX_NOTES", 0)
+    (tmp_path / "incremental.jsonl").write_text("")
+    for divergent, lines in (([], 0), (["T1_USDT"], 1)):
+        quick = bars_index.Incremental(tmp_path, collect.encode, collect.store)
+        quick.divergent += divergent
+        quick.finish(tmp_path, 1)
+        assert len((tmp_path / "incremental.jsonl").read_text().splitlines()) == lines
+
+
 def test_a_refusal_of_the_full_computation_wins(ready, tmp_path, monkeypatch):
     monkeypatch.setattr(bars_collect, "read_at", lambda *a: (_ for _ in ()).throw(bars.SourceInvalid("refus")))
     step, radar = after(ready, tmp_path, check=6)
