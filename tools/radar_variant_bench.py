@@ -307,10 +307,19 @@ def probe_phases(collect):
         (collect.context_collect, "publish", "context"),
     ):  # fmt: skip
         _wrap(owner, name, stage(label))
+    quick = getattr(collect, "bars_index", None)  # R2 et R3 : mêmes phases, quelques fonctions de plus
+    if quick:
+        for name, label in (("verify", "index.verify"), ("unseal", "index.verify"), ("first_minute", "index.verify"), ("build", "index.build"),
+                            ("describe", "index.describe"), ("seal", "index.write")):  # fmt: skip
+            _wrap(quick, name, span(label))
+        _wrap(quick.Incremental, "finish", stage("index_finish"))
+        _wrap(collect, "store", span("write.file"))
+        _wrap(collect, "encode", span("candles.encode"))
+    reading = [("read_at", "candles.other"), ("parse", "candles.load")] if quick else [("read_market", "candles.other"), ("load", "candles.load")]
     for owner, name, label in (
-        (bars_collect, "read_market", "candles.other"), (bars_collect, "load", "candles.load"), (bars, "held", "candles.rebuild"),
+        *((bars_collect, *item) for item in reading), (bars, "held", "candles.rebuild"),
         (bars, "aggregate", "candles.aggregate"), (bars, "_rows", "candles.format"), (bars, "validate", "candles.validate"),
-        (bars_collect, "_minutes", "http.minutes"), (collect, "write", "write.file"),
+        (bars_collect, "_minutes", "http.minutes"), *([] if quick else [(collect, "write", "write.file")]),
     ):  # fmt: skip
         _wrap(owner, name, span(label))
     return profiling
@@ -327,7 +336,8 @@ def _io() -> dict:
 
 def once(args, collect, frozen, cache: Path, number: int, root: Path) -> dict:
     doc = pickle.loads((cache / f"passe{number:03}.pkl").read_bytes())
-    shutil.copytree(cache / f"avant{number:03}", root)
+    if not getattr(args, "ready", False):  # ``radar_opt_campaign`` a déjà préparé l'état et ses index
+        shutil.copytree(cache / f"avant{number:03}", root)
     if args.pick:
         reduce_by_activity(collect, root, args.pick, args.size)
     published: dict = {}
