@@ -61,14 +61,18 @@ def _known(previous: dict | None, source: tuple, read_ms: int) -> dict:
 
 
 def read_market(client, market: Market, previous: dict | None, now_ms) -> dict:
-    read_ms = now_ms()
+    return read_at(client, market, previous, now_ms())
+
+
+def read_at(client, market: Market, previous: dict | None, read_ms: int, fresh: dict | None = None) -> dict:
+    """``fresh`` : dernières minutes déjà reçues pour cette lecture ; elles ne sont pas redemandées."""
     read_s, oldest = read_ms // 1000, bars.covered_from(read_ms)
     wide = client.venue.wide_minutes
     source = (market.symbol, market.venue, market.contract)
     known = _known(previous, source, read_ms)
     if known:
         if not _native_needed(previous, oldest):
-            fresh = _minutes(client, market, _start(known, oldest), read_ms)
+            fresh = _minutes(client, market, _start(known, oldest), read_ms) if fresh is None else fresh
             common = known.keys() & fresh.keys()
             if common and all(known[at] == fresh[at] for at in common):
                 return bars.document(*source, {**known, **fresh}, bars.held(previous, "15m"), read_ms, wide)
@@ -83,10 +87,16 @@ def load(path: Path) -> dict | None:
     """Dernier fichier écrit par cette commande. Il n'est pas validé ici, pour ne pas payer deux fois ce contrôle à
     chaque minute : ce qui en est repris est comparé à la source, et la nouvelle publication est validée en entier."""
     try:
-        raw = path.read_bytes()
+        return parse(path.read_bytes(), path)
+    except OSError:
+        return None
+
+
+def parse(raw: bytes, path: Path) -> dict | None:
+    try:
         doc = json.loads(raw) if len(raw) <= bars.MAX_BYTES else None
         return doc if doc["schema"] == bars.SCHEMA and doc["symbol"] == path.stem else None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         return None
 
 
@@ -100,8 +110,8 @@ def _on_time(clients: dict, now_ms, tolerance_ms: int) -> bool:
     return False
 
 
-def publish(clients: dict, folder: Path, markets, write, workers: int, tolerance_ms: int, now_ms=None) -> dict:
-    """Une panne ne touche que son actif : son fichier reste en place et son âge le dit."""
+def publish(clients: dict, folder: Path, markets, write, workers: int, tolerance_ms: int, now_ms=None, incremental=None) -> dict:
+    """Une panne ne touche que son actif : son fichier reste en place et son âge le dit. ``incremental`` : voir ``bars_index``."""
     now_ms = now_ms or (lambda: time.time_ns() // 1_000_000)
     markets = sorted(markets)
     if not markets:
@@ -109,9 +119,15 @@ def publish(clients: dict, folder: Path, markets, write, workers: int, tolerance
     if not _on_time(clients, now_ms, tolerance_ms):
         return {"written": 0, "failed": [market.symbol for market in markets]}
 
+    if incremental is not None:
+        incremental.start(folder, [market.symbol for market in markets])
+
     def one(market: Market) -> bool:
         path = folder / f"{market.symbol}.json"
         try:
+            if incremental is not None:
+                incremental.refresh(clients[market.venue], market, path, now_ms)
+                return True
             write(path, read_market(clients[market.venue], market, load(path), now_ms), bars.MAX_BYTES)
             return True
         except (OSError, ValueError, ArithmeticError):

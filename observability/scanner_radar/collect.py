@@ -33,7 +33,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import bars_collect, compute, context_collect, signals, volumes
+from . import bars_collect, bars_index, compute, context_collect, signals, volumes
 from .contract import MAX_BYTES, RETRY, VENUE_NAMES, WINDOW_MS, ContractError, interrupted, validate
 from .venues import VENUES
 
@@ -264,8 +264,15 @@ def load(path: Path) -> dict | None:
         return None
 
 
+def encode(doc: dict) -> bytes:
+    return (json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
+
+
 def write(path: Path, doc: dict, limit: int | None = None) -> None:
-    raw = (json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
+    store(path, encode(doc), limit)
+
+
+def store(path: Path, raw: bytes, limit: int | None = None) -> None:
     if len(raw) > (limit or MAX_BYTES):
         raise ContractError("doc.size")
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".radar-", suffix=".json")
@@ -333,11 +340,17 @@ def main(argv=None, clients: dict | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--candles", type=Path, help="dossier existant, un fichier par actif classé")
     parser.add_argument("--context", type=Path, help="dossier existant et durable, un relevé par quart d'heure")
+    parser.add_argument("--incremental", type=Path, help="calcul incrémental des bougies ; dossier existant et durable des diagnostics")
     args = parser.parse_args(argv)
     try:
         # Le fichier précédent est lu sous le verrou : une passe ne repart jamais d'un état dépassé.
         with single_pass(args.output, args.candles, args.context):
-            return _run(args, clients or {name: Client(VENUES[name]) for name in VENUE_NAMES})
+            quick = args.quick = bars_index.Incremental(args.incremental, encode, store) if args.incremental and args.candles else None
+            try:
+                return _run(args, clients or {name: Client(VENUES[name]) for name in VENUE_NAMES})
+            finally:
+                if quick:  # même après une passe en échec : une divergence est toujours déclarée
+                    quick.finish(args.candles, time.time_ns() // 1_000_000)
     except PassRunning:
         print("RADAR_PASS_SKIPPED une passe est déjà en cours", file=sys.stderr)
         return 0
@@ -349,11 +362,12 @@ def main(argv=None, clients: dict | None = None) -> int:
 def _run(args, clients: dict) -> int:
     previous = load(args.output)
     failed: list = []
+    more = {"incremental": args.quick} if args.quick else {}
 
     def candles(markets: set) -> int:
         if args.candles is None:
             return 0
-        done = bars_collect.publish(clients, args.candles, markets, write, WORKERS, CLOCK_TOLERANCE_MS)
+        done = bars_collect.publish(clients, args.candles, markets, write, WORKERS, CLOCK_TOLERANCE_MS, **more)
         failed.extend(done["failed"])
         return done["written"]
 
