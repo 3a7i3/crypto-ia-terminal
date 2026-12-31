@@ -410,7 +410,8 @@ class Incremental:
         }  # fmt: skip
         try:
             path = self.notes / "incremental.jsonl"
-            if not path.exists() or path.stat().st_size < MAX_NOTES:
+            # Journal plein : une divergence est écrite quand même.
+            if self.divergent or not path.exists() or path.stat().st_size < MAX_NOTES:
                 with path.open("a") as stream:
                     stream.write(json.dumps(line, ensure_ascii=False) + "\n")
         except OSError:
