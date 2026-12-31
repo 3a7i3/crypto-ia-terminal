@@ -374,9 +374,10 @@ class Tape:
     def _leave(self, book: Book) -> None:
         with book.lock:
             docs = {start: hour.document() for start, hour in book.hours.items()}
+            held = bool(book.derivatives["samples"] or book.derivatives["liquidations"])  # vides un instant pendant un remplacement
         for start, doc in docs.items():
             self.write(self.state / "heures" / book.symbol / f"{start}.json", doc)
-        if book.derivatives["samples"] or book.derivatives["liquidations"]:
+        if held:
             self.write_derivatives(book)
         for path in (*self.live.glob(f"{book.symbol}.*json"), *self.live.glob(f"carnet*-{book.symbol}.json")):
             path.unlink(missing_ok=True)
@@ -1073,7 +1074,7 @@ class Tape:
             book.derivatives["liquidations_holes"] = held.get("liquidations_holes", [])
             book.derivatives["heard"] = held.get("heard", {})
             book.derivatives["liquidations_until"] = held.get("liquidations_until", {})
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError):  # une ligne vide, un nombre qui ne tient pas
             pass
 
     def _restore_orders(self, book: Book) -> None:

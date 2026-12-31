@@ -181,6 +181,37 @@ def test_a_sample_and_a_late_position_written_together_are_both_kept(tmp_path, m
     assert [at for at, row in book.derivatives["samples"] if set(row) != {"OKX", "BINANCE"}] == []
 
 
+@pytest.mark.parametrize("field, row", [("samples", []), ("samples", [2**70, {}]), ("liquidations", [2**70, "OKX", 1, 5.0, 9.0]), ("liquidations", [T0, "OKX"])])
+def test_an_unreadable_file_never_stops_the_collector(tmp_path, monkeypatch, field, row):
+    monkeypatch.setattr(collect, "now_ms", lambda: T0)
+    for name in ("live", "state/derives"):
+        (tmp_path / name).mkdir(parents=True)
+    doc = {"samples": [], "liquidations": [], "liquidations_since": {}, field: [row]}
+    (tmp_path / "state/derives/BTC_USDT.json").write_text(json.dumps(doc))
+    tape = collect.Tape(tmp_path / "state", tmp_path / "live", assets=("BTC",))
+    assert tape.books["BTC"].derivatives == Derivatives()
+    tape.flush(everything=True)
+
+
+def test_a_leaving_crypto_is_looked_at_under_its_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "now_ms", lambda: T0)
+    for name in ("live", "state"):
+        (tmp_path / name).mkdir()
+    tape = collect.Tape(tmp_path / "state", tmp_path / "live", assets=("BTC",))
+    book, looks = tape.books["BTC"], []
+
+    class Watched(Liquidations):  # ses colonnes sont vides un instant pendant un remplacement
+        def __len__(self):
+            looks.append(book.lock.locked())
+            return super().__len__()
+
+    book.derivatives["liquidations"] = Watched([[T0, "OKX", 1, 5.0, 9.0]])
+    looks.clear()
+    tape._leave(book)
+    assert looks and all(looks)
+    assert json.loads((tmp_path / "state/derives/BTC_USDT.json").read_text())["liquidations"] == [[T0, "OKX", 1, 5.0, 9.0]]
+
+
 def test_memory_per_row_stays_small():
     names = [f"PLACE{n}" for n in range(9)]
     samples = Samples([[T0 + n * SLOT, {name: [48_336.5 + n, 1445794946.2908 + n, -0.0018] for name in names}] for n in range(500)])
