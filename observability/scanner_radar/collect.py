@@ -35,6 +35,7 @@ from types import SimpleNamespace
 
 from . import bars_collect, compute, context_collect, signals, volumes
 from .contract import MAX_BYTES, RETRY, VENUE_NAMES, WINDOW_MS, ContractError, interrupted, validate
+from .profiling import current, journal, session, span, stage
 from .venues import VENUES
 
 TIMEOUT_S = 10
@@ -65,11 +66,15 @@ _OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.cr
 
 def http_get(url: str):
     request = urllib.request.Request(url, headers={"User-Agent": "market-radar", "Accept": "application/json"})
-    with _OPENER.open(request, timeout=TIMEOUT_S) as response:  # URL https fixe
-        raw = response.read(MAX_RESPONSE + 1)
+    with span("http.transport") as op:
+        with _OPENER.open(request, timeout=TIMEOUT_S) as response:  # URL https fixe
+            raw = response.read(MAX_RESPONSE + 1)
+        op.add(1, len(raw))
     if len(raw) > MAX_RESPONSE:
         raise compute.SourceInvalid("taille")
-    return json.loads(raw, parse_float=Decimal)
+    with span("json.decode") as op:
+        op.add(1, len(raw))
+        return json.loads(raw, parse_float=Decimal)
 
 
 class Client:
@@ -91,9 +96,11 @@ class Client:
 
     def data(self, path: str):
         for last in (False, True):
-            self._wait_turn()
+            with span("wait.pacing", self.venue.name):
+                self._wait_turn()
             try:
-                value = self.venue.unwrap(self._get(self.venue.base + path))
+                with span("http.request", self.venue.name):
+                    value = self.venue.unwrap(self._get(self.venue.base + path))
                 if path in ("ticker", "detail"):
                     self.last[path] = value  # relu par le contexte, sans nouvel appel
                 return value
@@ -109,7 +116,8 @@ class Client:
         return SimpleNamespace(data=self.last.__getitem__)
 
     def rest(self, until_s: float) -> None:
-        self._sleep(max(0.0, until_s))
+        with span("wait.settle", self.venue.name):
+            self._sleep(max(0.0, until_s))
 
 
 def _attempt(read, *args):
@@ -129,7 +137,9 @@ def read_venue(client: Client, old: dict, state: dict | None, start_ms: int, now
     items = {name: volumes.listing_of(name, entry) for name, entry in old.items()}
     state = state or {"venue": venue.name, "listed": False, "unclassified": 0}
     if not state["listed"]:
-        found = _attempt(venue.contracts, client)
+        with span("normalise.contracts", venue.name) as op:
+            found = _attempt(venue.contracts, client)
+            op.add(len(found[0])) if found else op.fail()
         if found and found[0]:
             items = {item.contract: item for item in found[0]}
             state = {**state, "listed": True, "unclassified": found[1]}
@@ -143,7 +153,12 @@ def read_venue(client: Client, old: dict, state: dict | None, start_ms: int, now
 
     def one(item) -> dict:
         entry = old.get(item.contract)
-        return _attempt(volumes.refresh, venue, client, item, entry, start) or volumes.lost(item, entry)
+        with span("volumes.contract", venue.name) as op:
+            op.add(1)
+            fresh = _attempt(volumes.refresh, venue, client, item, entry, start)
+            if not fresh:
+                op.fail()
+            return fresh or volumes.lost(item, entry)
 
     with ThreadPoolExecutor(WORKERS) as pool:
         fresh = dict(zip((item.contract for item in todo), pool.map(one, todo)))
@@ -160,7 +175,9 @@ def _curve(clients: dict, book: dict, entries: list, start_ms: int) -> tuple | N
             continue
         observed, start = tuple(map(Decimal, entry["bar"])), start_ms // 1000
         args = (client, item["contract"], 60, start, start + compute.WINDOW_S - 60)
-        minutes = _attempt(client.venue.bars, *args)
+        with span("normalise.curve", item["venue"]) as op:
+            minutes = _attempt(client.venue.bars, *args)
+            op.add(len(minutes)) if minutes is not None else op.fail()
         kind = client.venue.silent_gaps, client.venue.wide_minutes
         closes, complete = compute.minute_closes(minutes or {}, start_ms, observed, *kind)
         if complete:
@@ -171,11 +188,17 @@ def _curve(clients: dict, book: dict, entries: list, start_ms: int) -> tuple | N
 
 
 def read_asset(clients: dict, book: dict, asset: str, keys: list, start_ms: int) -> dict:
-    parts = {(name, contract): volumes.part(book[name][contract]) for name, contract in keys}
-    total, entries, left_out, reason = compute.add_up(parts)
+    with span("assets.parts") as op:
+        op.add(len(keys))
+        parts = {(name, contract): volumes.part(book[name][contract]) for name, contract in keys}
+    with span("assets.add_up") as op:
+        op.add(1)
+        total, entries, left_out, reason = compute.add_up(parts)
     if reason:
         return compute.excluded(asset, reason, left_out)
-    curve = _curve(clients, book, entries, start_ms)
+    with span("assets.curve") as op:
+        curve = _curve(clients, book, entries, start_ms)
+        op.add(1) if curve else op.fail()
     if curve is None:
         return compute.excluded(asset, "WINDOW_INCOMPLETE", left_out)
     return compute.ranked(asset, total, entries, left_out, *curve)
@@ -195,7 +218,9 @@ def run_pass(clients: dict, previous: dict | None, store: Path, now_ms=lambda: t
         rows, venues = previous["rows"], previous["venues"]
     else:
         rows, venues = _read_all(clients, previous if same else None, store, start_ms, now_ms)
-    latest = _prices(clients, now_ms, optional=not same)
+    with stage("prices") as op:
+        latest = _prices(clients, now_ms, optional=not same)
+        op.add(len(latest))
     known = {r["symbol"]: r for r in previous["rows"]} if previous else {}
     kept = []
     for row in rows:
@@ -203,23 +228,33 @@ def run_pass(clients: dict, previous: dict | None, store: Path, now_ms=lambda: t
         if row["price"] is None and before and row["lead"] and before["lead"] == row["lead"]:
             row = {**row, "price": before["price"]}
         kept.append(row)
-    return validate(compute.publication(kept, latest, start_ms, now_ms(), venues)), latest
+    with stage("publication") as op:
+        op.add(len(kept))
+        doc = compute.publication(kept, latest, start_ms, now_ms(), venues)
+    with stage("validate") as op:
+        op.add(len(kept))
+        return validate(doc), latest
 
 
 def _read_all(clients: dict, same: dict | None, store: Path, start_ms: int, now_ms) -> tuple[list, list]:
-    old = volumes.load(store)
+    with stage("volumes_load") as op:
+        old = volumes.load(store)
+        op.add(sum(map(len, old.values())))
     states = {v["venue"]: v for v in same["venues"]} if same else {}
-    with ThreadPoolExecutor(len(VENUE_NAMES)) as pool:
+    with stage("venues_read") as op, ThreadPoolExecutor(len(VENUE_NAMES)) as pool:
         jobs = {
             name: pool.submit(read_venue, clients[name], old.get(name, {}), states.get(name), start_ms, now_ms)
             for name in VENUE_NAMES
         }
         done = {name: job.result() for name, job in jobs.items()}
+        op.add(sum(len(found[2]) for found in done.values()))
     book = {name: found[0] for name, found in done.items()}
     if not any(entry["reason"] != "FEED_INTERRUPTED" for venue in book.values() for entry in venue.values()):
         raise PassFailed("aucun contrat lu")
     if any(found[2] for found in done.values()):
-        write(store, volumes.document(book), volumes.MAX_BYTES)
+        with stage("volumes_write") as op:
+            op.add(sum(map(len, book.values())))
+            write(store, volumes.document(book), volumes.MAX_BYTES)
     assets: dict = {}
     for name in VENUE_NAMES:
         for contract, entry in sorted(book[name].items()):
@@ -231,7 +266,8 @@ def _read_all(clients: dict, same: dict | None, store: Path, start_ms: int, now_
         for asset, keys in assets.items()
         if asset not in kept or kept[asset]["reason"] in RETRY or any(c in done[name][2] for name, c in keys)
     }
-    with ThreadPoolExecutor(WORKERS * 3) as pool:
+    with stage("assets") as op, ThreadPoolExecutor(WORKERS * 3) as pool:
+        op.add(len(stale))
         jobs = {a: pool.submit(read_asset, clients, book, a, assets[a], start_ms) for a in sorted(stale)}
         rows = [jobs[a].result() if a in jobs else kept[a] for a in sorted(assets)]
     return rows, [done[name][1] for name in VENUE_NAMES]
@@ -253,7 +289,10 @@ def _prices(clients: dict, now_ms, optional: bool) -> dict:
 
 
 def _read_prices(client: Client, now_ms) -> dict | None:
-    return _attempt(lambda: client.venue.prices(client, now_ms()))
+    with span("normalise.prices", client.venue.name) as op:
+        found = _attempt(lambda: client.venue.prices(client, now_ms()))
+        op.add(len(found)) if found is not None else op.fail()
+        return found
 
 
 def load(path: Path) -> dict | None:
@@ -265,9 +304,17 @@ def load(path: Path) -> dict | None:
 
 
 def write(path: Path, doc: dict, limit: int | None = None) -> None:
-    raw = (json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
+    with span("write.json") as op:
+        raw = (json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
+        op.add(1, len(raw))
     if len(raw) > (limit or MAX_BYTES):
         raise ContractError("doc.size")
+    with span("write.disk") as op:
+        op.add(1, len(raw))
+        _replace(path, raw)
+
+
+def _replace(path: Path, raw: bytes) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".radar-", suffix=".json")
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -333,10 +380,19 @@ def main(argv=None, clients: dict | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--candles", type=Path, help="dossier existant, un fichier par actif classé")
     parser.add_argument("--context", type=Path, help="dossier existant et durable, un relevé par quart d'heure")
+    parser.add_argument("--profile", type=journal, help="journal de mesure .jsonl ; absent par défaut : aucune mesure")
     args = parser.parse_args(argv)
+    with session(args.profile, startup=clients is None) as run:
+        code = _admitted(args, clients)
+        run.result(code)
+        return code
+
+
+def _admitted(args, clients: dict | None) -> int:
     try:
         # Le fichier précédent est lu sous le verrou : une passe ne repart jamais d'un état dépassé.
         with single_pass(args.output, args.candles, args.context):
+            current().acquired()
             return _run(args, clients or {name: Client(VENUES[name]) for name in VENUE_NAMES})
     except PassRunning:
         print("RADAR_PASS_SKIPPED une passe est déjà en cours", file=sys.stderr)
@@ -347,7 +403,8 @@ def main(argv=None, clients: dict | None = None) -> int:
 
 
 def _run(args, clients: dict) -> int:
-    previous = load(args.output)
+    with stage("load_previous"):
+        previous = load(args.output)
     failed: list = []
 
     def candles(markets: set) -> int:
@@ -357,7 +414,9 @@ def _run(args, clients: dict) -> int:
         failed.extend(done["failed"])
         return done["written"]
 
-    written = candles(followed(previous))
+    with stage("candles_followed") as op:
+        written = candles(followed(previous))
+        op.add(written)
     try:
         doc, latest = run_pass(clients, previous, args.output.with_name(VOLUMES))
     except PassFailed as exc:
@@ -367,22 +426,31 @@ def _run(args, clients: dict) -> int:
     if args.context is not None:
         # Écrits avant le classement : l'écran qui voit un nouveau classement trouve déjà ses signaux.
         try:
-            signals.publish(args.context, doc, args.output.with_name(VOLUMES), write)
+            with stage("signals"):
+                signals.publish(args.context, doc, args.output.with_name(VOLUMES), write)
         except (OSError, ValueError, ArithmeticError, KeyError) as exc:
             print(f"SIGNALS_PASS_FAILED {exc!r}", file=sys.stderr)
             broken_signals = True
-    write(args.output, doc)
+    with stage("radar_write") as op:
+        op.add(len(doc["rows"]))
+        write(args.output, doc)
+    current().published()
+    current().facts(doc)
     read = {v["venue"]: [v["read"], v["contracts"]] for v in doc["venues"]}
     summary = {"window_end_ms": doc["window"]["end_ms"], **doc["coverage"], "venues": read}
     if args.candles is not None:
-        written += candles(followed(doc) - followed(previous))
-        bars_collect.prune(args.candles, {m.symbol for m in followed(doc)}, time.time_ns() // 1_000_000)
+        with stage("candles_new") as op:
+            fresh = candles(followed(doc) - followed(previous))
+            op.add(fresh)
+            written += fresh
+            bars_collect.prune(args.candles, {m.symbol for m in followed(doc)}, time.time_ns() // 1_000_000)
         summary.update(candles_written=written, candles_failed=failed)
     broken = broken_signals or (failed and not written)
     if args.context is not None:
         try:
             now = time.time_ns() // 1_000_000
-            summary["context"] = context_collect.publish(clients["MEXC"], args.context, doc, latest, write, now)
+            with stage("context"):
+                summary["context"] = context_collect.publish(clients["MEXC"], args.context, doc, latest, write, now)
         except (OSError, ValueError, ArithmeticError) as exc:
             print(f"CONTEXT_PASS_FAILED {exc}", file=sys.stderr)
             broken = True

@@ -15,6 +15,7 @@ from decimal import Decimal
 
 from .compute import SETTLE_MS, SourceInvalid, same_trades
 from .contract import CONTRACT, SYMBOL, VENUE_NAMES, ContractError
+from .profiling import span
 
 SCHEMA = "market-candles/2"
 STEP_S = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
@@ -59,26 +60,28 @@ def document(symbol: str, venue: str, contract: str, minutes: dict, quarters: di
     Un quart d'heure entièrement couvert par les minutes n'est publié que si ses 15 minutes sont là, à la
     première lecture comme aux suivantes (MICRO-01). Plus ancien, il garde sa valeur native.
     """
-    derived = aggregate(minutes, 60, 900, read_ms)
-    for at in derived.keys() & quarters.keys():
-        if not same_trades(derived[at], quarters[at], wide):
-            raise SourceInvalid("minutes et quart d'heure en désaccord")
-    first = covered_from(read_ms)
-    quarters = {**{at: bar for at, bar in quarters.items() if at < first}, **derived}
-    hours = aggregate(quarters, 900, 3600, read_ms)
-    running = read_ms // 900_000 * 900
-    if running not in quarters and max(minutes) >= running:
-        hours.pop(running // 3600 * 3600, None)  # quart d'heure en cours troué : l'heure en cours l'est aussi
-    series = {
-        "1m": minutes,
-        "5m": aggregate(minutes, 60, 300, read_ms),
-        "15m": quarters,
-        "1h": hours,
-    }
+    with span("candles.aggregate") as op:
+        op.add(len(minutes))
+        derived = aggregate(minutes, 60, 900, read_ms)
+        for at in derived.keys() & quarters.keys():
+            if not same_trades(derived[at], quarters[at], wide):
+                raise SourceInvalid("minutes et quart d'heure en désaccord")
+        first = covered_from(read_ms)
+        quarters = {**{at: bar for at, bar in quarters.items() if at < first}, **derived}
+        hours = aggregate(quarters, 900, 3600, read_ms)
+        running = read_ms // 900_000 * 900
+        if running not in quarters and max(minutes) >= running:
+            hours.pop(running // 3600 * 3600, None)  # quart d'heure en cours troué : l'heure en cours l'est aussi
+        series = {
+            "1m": minutes,
+            "5m": aggregate(minutes, 60, 300, read_ms),
+            "15m": quarters,
+            "1h": hours,
+        }
     last = max(minutes)
     before = minutes.get(last - DAY_S)
-    return validate(
-        {
+    with span("candles.format"):
+        doc = {
             "schema": SCHEMA,
             "venue": venue,
             "contract": contract,
@@ -89,7 +92,8 @@ def document(symbol: str, venue: str, contract: str, minutes: dict, quarters: di
             "change_24h_pct": None if before is None else float((minutes[last][3] / before[0] - 1) * 100),
             "series": {name: _rows(series[name], STEP_S[name], KEEP[name], read_ms) for name in STEP_S},
         }
-    )
+    with span("candles.validate"):
+        return validate(doc)
 
 
 def _rows(bars: dict, step: int, keep: int, read_ms: int) -> list:

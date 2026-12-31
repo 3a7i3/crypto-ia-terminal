@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from . import bars, compute
 from .contract import SYMBOL
+from .profiling import span
 
 OVERLAP_S = 5 * 60
 DROP_AFTER_MS = 2 * 3_600_000  # un actif sorti du classement garde ses bougies deux heures, avec leur âge
@@ -30,7 +31,9 @@ class Market(NamedTuple):
 
 def _minutes(client, market: Market, start: int, read_ms: int) -> dict:
     # Une bougie ouverte après l'heure notée avant l'appel sera lue à la passe suivante.
-    found = client.venue.minutes(client, market.contract, market.per, 60, start, read_ms // 1000)
+    with span("normalise.minutes") as op:
+        found = client.venue.minutes(client, market.contract, market.per, 60, start, read_ms // 1000)
+        op.add(len(found))
     if not found or read_ms - max(found) * 1000 > bars.NEWEST_MAX_MS:
         raise compute.SourceInvalid("bougies en retard")
     return found
@@ -65,16 +68,25 @@ def read_market(client, market: Market, previous: dict | None, now_ms) -> dict:
     read_s, oldest = read_ms // 1000, bars.covered_from(read_ms)
     wide = client.venue.wide_minutes
     source = (market.symbol, market.venue, market.contract)
-    known = _known(previous, source, read_ms)
+    with span("candles.rebuild") as op:
+        known = _known(previous, source, read_ms)
+        op.add(len(known))
     if known:
-        if not _native_needed(previous, oldest):
+        with span("candles.rebuild"):
+            native = _native_needed(previous, oldest)
+        if not native:
             fresh = _minutes(client, market, _start(known, oldest), read_ms)
             common = known.keys() & fresh.keys()
             if common and all(known[at] == fresh[at] for at in common):
-                return bars.document(*source, {**known, **fresh}, bars.held(previous, "15m"), read_ms, wide)
+                with span("candles.rebuild") as op:
+                    quarters = bars.held(previous, "15m")
+                    op.add(len(quarters))
+                return bars.document(*source, {**known, **fresh}, quarters, read_ms, wide)
     minutes = _minutes(client, market, oldest, read_ms)
     first = read_s // 900 * 900 - bars.KEEP["15m"] * 900
-    quarters = client.venue.minutes(client, market.contract, market.per, 900, first, read_s)
+    with span("normalise.quarters") as op:
+        quarters = client.venue.minutes(client, market.contract, market.per, 900, first, read_s)
+        op.add(len(quarters))
     quarters = {at: bar for at, bar in quarters.items() if bars.closed(at, 900, read_ms)}
     return bars.document(*source, minutes, quarters, read_ms, wide)
 
@@ -82,12 +94,15 @@ def read_market(client, market: Market, previous: dict | None, now_ms) -> dict:
 def load(path: Path) -> dict | None:
     """Dernier fichier écrit par cette commande. Il n'est pas validé ici, pour ne pas payer deux fois ce contrôle à
     chaque minute : ce qui en est repris est comparé à la source, et la nouvelle publication est validée en entier."""
-    try:
-        raw = path.read_bytes()
-        doc = json.loads(raw) if len(raw) <= bars.MAX_BYTES else None
-        return doc if doc["schema"] == bars.SCHEMA and doc["symbol"] == path.stem else None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    with span("candles.load") as op:
+        try:
+            raw = path.read_bytes()
+            op.add(1, len(raw))
+            doc = json.loads(raw) if len(raw) <= bars.MAX_BYTES else None
+            return doc if doc["schema"] == bars.SCHEMA and doc["symbol"] == path.stem else None
+        except (OSError, ValueError, KeyError, TypeError):
+            op.fail()
+            return None
 
 
 def _on_time(clients: dict, now_ms, tolerance_ms: int) -> bool:
@@ -112,7 +127,9 @@ def publish(clients: dict, folder: Path, markets, write, workers: int, tolerance
     def one(market: Market) -> bool:
         path = folder / f"{market.symbol}.json"
         try:
-            write(path, read_market(clients[market.venue], market, load(path), now_ms), bars.MAX_BYTES)
+            with span("candles.asset", market.venue) as op:
+                op.add(1)
+                write(path, read_market(clients[market.venue], market, load(path), now_ms), bars.MAX_BYTES)
             return True
         except (OSError, ValueError, ArithmeticError):
             return False

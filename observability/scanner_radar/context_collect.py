@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import compute, context
 from .contract import WINDOW_MS, interrupted
+from .profiling import span
 
 NAME = "contexte.json"
 FOLDER = "quarts"
@@ -48,15 +49,19 @@ def publish(client, folder: Path, radar: dict, latest: dict, write, now_ms: int)
         raise compute.SourceInvalid("prix non lus")
     store, end = folder / FOLDER, radar["window"]["end_ms"]
     store.mkdir(exist_ok=True)
-    quarters = load(store, end)
-    read = context.readings(client.last["ticker"], now_ms)
-    sizes = _sizes(client, quarters)
+    with span("context.load") as op:
+        quarters = load(store, end)
+        op.add(len(quarters))
+    with span("context.readings"):
+        read = context.readings(client.last["ticker"], now_ms)
+        sizes = _sizes(client, quarters)
     unread = {r["symbol"] for r in radar["rows"] if interrupted(r)}
     age = now_ms - end
     if end not in quarters and age <= LATEST_MS and (not unread or age >= WAIT_UNREAD_MS):
         followed = {tuple(entry[2:4]) for q in quarters.values() for entry in (q["ranked"] or {}).values()}
-        photo = context.quarter(radar["rows"], unread, read, sizes, latest, followed, end)
-        write(store / f"{end}.json", context.validate_quarter(photo), context.MAX_BYTES)
+        with span("context.photo"):
+            photo = context.validate_quarter(context.quarter(radar["rows"], unread, read, sizes, latest, followed, end))
+        write(store / f"{end}.json", photo, context.MAX_BYTES)
         quarters[end] = photo
     ranked = {r["symbol"]: r["positions"] for r in radar["rows"] if r["positions"]}
     kept = []
@@ -65,6 +70,8 @@ def publish(client, folder: Path, radar: dict, latest: dict, write, now_ms: int)
             path.unlink(missing_ok=True)
         elif path.stem.isdigit() and int(path.stem) <= end:
             kept.append(int(path.stem))
-    doc = context.publication(ranked, read, sizes, quarters, min(kept, default=None), end, now_ms)
-    write(folder / NAME, context.validate(doc), context.MAX_BYTES)
+    with span("context.compute") as op:
+        op.add(len(ranked))
+        doc = context.validate(context.publication(ranked, read, sizes, quarters, min(kept, default=None), end, now_ms))
+    write(folder / NAME, doc, context.MAX_BYTES)
     return doc["history"]

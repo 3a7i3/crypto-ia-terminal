@@ -14,6 +14,7 @@ from statistics import median
 
 from observability.scanner_radar import volumes
 from observability.scanner_radar.contract import REFERENCE_WINDOWS, SAME_HOUR_OFFSETS, USUAL_BOUND, VENUE_NAMES, WINDOW_MS
+from observability.scanner_radar.profiling import span
 
 SCHEMA = "market-signals/1"
 NAME = "signaux.json"  # à côté du contexte
@@ -193,11 +194,17 @@ def publish(folder: Path, radar: dict, store: Path, write) -> bool:
     """Écrit les signaux du classement ``radar`` ; ``False`` s'ils sont déjà à jour."""
     path = folder / NAME
     try:
-        if validate(json.loads(path.read_bytes()))["basis"] == basis(radar):
-            return False
+        with span("signals.check"):
+            if validate(json.loads(path.read_bytes()))["basis"] == basis(radar):
+                return False
     except (OSError, ValueError):
         pass
-    write(path, validate(publication(radar, volumes.load(store))), MAX_BYTES)
+    with span("signals.load_volumes"):
+        book = volumes.load(store)
+    with span("signals.compute") as op:
+        op.add(len(radar["rows"]))
+        doc = validate(publication(radar, book))
+    write(path, doc, MAX_BYTES)
     return True
 
 

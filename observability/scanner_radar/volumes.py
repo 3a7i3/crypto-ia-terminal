@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import compute
 from .contract import HISTORY_WINDOWS, VENUE_NAMES
+from .profiling import span
 from .venues import Listing, Venue
 
 SCHEMA = "market-volumes/1"
@@ -61,7 +62,9 @@ def _follow(venue: Venue, client, item: Listing, old: dict, start: int) -> dict 
 
 
 def _build(venue: Venue, client, item: Listing, kept: list, first: int, start: int, price: str | None) -> dict:
-    bars = venue.bars(client, item.contract, STEP, first, start)
+    with span("normalise.quarters") as op:
+        bars = venue.bars(client, item.contract, STEP, first, start)
+        op.add(len(bars))
     amounts = list(kept)
     for at in range(first, start + 1, STEP):
         value = _value(bars.get(at), item.size)
