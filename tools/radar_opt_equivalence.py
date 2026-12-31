@@ -97,7 +97,7 @@ def cases(args) -> None:
         root = args.work / folder.name
         shutil.copytree(folder / "avant000", root)
         if args.incremental:
-            index_all(sys.modules["observability.scanner_radar.bars_index"], root / "live", args.cache.parent / "cache" / "avant009" / "live" if folder.name == "correction_ancienne" else None)
+            index_all(sys.modules["observability.scanner_radar.bars_index"], root / "live", args.cache.parent / "cache" / "avant009" / "live" if folder.name == "correction_ancienne" and not args.reindex else None)
         doc = pickle.loads((folder / "passe000.pkl").read_bytes())
         write(args.output, args, folder.name, 0, one(collect, frozen, root, doc, notes), doc)
         shutil.rmtree(root)
@@ -167,6 +167,7 @@ def main() -> None:
         sub.add_argument("--check", type=int, default=4)
         sub.add_argument("--passes", type=int, default=32)
         sub.add_argument("--keep", type=Path)
+        sub.add_argument("--reindex", action="store_true", help="refait le premier FAIL : index neuf sur un fichier rendu incohérent")
     last = commands.add_parser("compare")
     last.add_argument("paths", nargs="+")
     args = parser.parse_args()
