@@ -14,13 +14,18 @@ CASES = {
     "deux lignes, cas de la contre-revue": (2, U, "durée observée trop courte"),
     "deux lignes bien formées": (2, U, "durée observée trop courte"),
     "durée de 25 h": (3, U, "durée observée trop courte"),
+    "26 h entières, sans ligne de fin": (4, U, "sans fin"),
+    "26 h entières, arrêt à la main": (21, U, "arrêt avant la durée"),
     "fin à 3 h annoncée durée": (4, U, "fin annoncée démentie par la durée"),
     "trou de deux heures": (5, U, "trou sans observation"),
     "trou de trois minutes": (6, U, "trou sans observation"),
     "trous de 80 s répétés": (6, U, "trous cumulés trop longs"),
+    "trou entre le dernier tour et la fin": (6, U, "trou sans observation"),
+    "un tour calme sur seize jamais fait": (9, U, "trop peu de tours"),
     "horloge murale qui recule": (7, U, "horloge qui recule"),
     "horloge murale avancée, durée fausse": (7, U, "horloges en désaccord"),
     "horodatages identiques": (8, U, "horodatages identiques ou en recul"),
+    "dernier tour inachevé": (9, U, "dernier tour inachevé"),
     "numéros de ligne manquants": (9, U, "numéros de ligne manquants"),
     "tour effacé, lignes renumérotées": (9, U, "tour manquant ou répété"),
     "dernier tour retiré, lignes renumérotées": (9, U, "nombre de tours démenti par la fin"),
@@ -33,9 +38,12 @@ CASES = {
     "champ mono absent": (13, U, "champ absent ou de forme inattendue"),
     "champ cpu_s absent": (13, U, "champ absent ou de forme inattendue"),
     "heure en toutes lettres": (13, U, "ligne illisible"),
+    "ressources absentes de la fin": (13, U, "champ absent ou de forme inattendue"),
+    "liste de disparus illisible": (13, U, "ligne de forme inattendue"),
     "aucun instrument": (14, U, "aucun instrument observé"),
     "état initial sans un fichier du disque": (15, U, "actif non observé"),
     "état initial sans un actif classé": (15, U, "état initial incomplet"),
+    "actif classé sans fichier pendant des heures": (15, U, "univers attendu mal couvert"),
     "actif disparu sans un mot": (16, U, "état différent de celui que la capture a vu"),
     "actif classé déclaré parti": (16, U, "disparition sans explication"),
     "actif jamais vu déclaré parti": (16, U, "disparition d'un actif jamais vu"),
@@ -166,6 +174,29 @@ def build(name: str, rows: list, folder):
     elif name == "processeur dépassé, fin annoncée durée":
         for i, row in enumerate(rows[_turn(rows, 2000) :]):
             row["cpu_s"] += min(i, 60)
+    elif name == "26 h entières, sans ligne de fin":
+        rows.pop()
+    elif name == "26 h entières, arrêt à la main":
+        end["end"] = "demande"
+    elif name == "trou entre le dernier tour et la fin":
+        _late(rows, len(rows) - 1, 3600)
+    elif name == "un tour calme sur seize jamais fait":
+        calm = [i for i, r in enumerate(rows) if r.get("last") and not r["files"] and not r["gone"] and "ranking" not in r]
+        gone = set(calm[:: len(calm) // 300])
+        rows, number = [r for i, r in enumerate(rows) if i not in gone], -1
+        for row in rows[1:-1]:
+            row["turn"] = number + 1
+            number += row.get("last", False)
+        rows[-1]["turns"] = number + 1
+    elif name == "dernier tour inachevé":
+        rows[-2]["last"] = False
+    elif name == "ressources absentes de la fin":
+        del end["cpu_s"]
+    elif name == "liste de disparus illisible":
+        rows[_turn(rows, 2000)]["gone"] = [[]]
+    elif name == "actif classé sans fichier pendant des heures":
+        row = rows[_turn(rows, 2000)]
+        row["ranking"] = ["A_USDT", "B_USDT", "CHANGE_USDT", "CALME_USDT", "ENTRE_USDT", "ABSENT_USDT"]
     elif name == "champ mono absent":
         del rows[2000]["mono"]
     elif name == "champ cpu_s absent":

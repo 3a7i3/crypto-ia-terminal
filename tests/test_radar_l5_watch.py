@@ -51,7 +51,7 @@ def test_a_silent_market_is_not_a_blind_watch(tmp_path):
     published = record(tmp_path, still=True)
     found = watch.check(tmp_path / "capture", published=published)
     assert published == 0 and found["surveillance"] == "PROUVÉE" and found["surveillance_doubts"] == {}
-    assert found["verdict"] == "NON_CONCLUANT" and "aucune version publiée pendant la capture" in found["matter_doubts"]
+    assert found["verdict"] == "NON_CONCLUANT" and set(found["matter_doubts"]) == {"aucune version publiée pendant la capture", "événement attendu absent"}
 
 
 def test_one_silent_asset_changes_nothing(rows):
@@ -60,7 +60,8 @@ def test_one_silent_asset_changes_nothing(rows):
 
 
 def test_never_ok_without_the_count_of_the_production(whole):
-    assert watch.check(whole[0])["verdict"] == "NON_CONCLUANT"
+    found = watch.check(whole[0])
+    assert found["verdict"] == "NON_CONCLUANT" and set(found["matter_doubts"]) == {"nombre de publications de la production non fourni"}
 
 
 @pytest.fixture
