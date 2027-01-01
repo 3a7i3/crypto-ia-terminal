@@ -87,7 +87,7 @@ describe("Market = five blocks, MEO books inside Exchanges", () => {
     else if (view === "actif") expect([...new Set(urls())].sort()).toEqual([CANDLES_API.replace("BTC", "ETH"), TAPE + "assets", ...["history", "micro"].map(name => `${TAPE}${name}?interval=5m&source=ALL&symbol=ETH_USDT`)].sort()); // diagnostics repliés : rien n'est lu pour eux
     else if (view === "choix") { expect(screen.getByTestId("choix-actif")).toHaveTextContent("Quel actif ouvrir ?"); expect([...new Set(urls())]).toEqual([TAPE + "assets"]); } // aucun actif ouvert d'office
     else if (view === "traders") expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set(["live", "traders"].map(name => `/api/operator/v1/market/tape/${name}`)));
-    else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual(TAPE_VIEWS[view].map(name => TAPE + name))
+    else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual([...SHOWN[view] === "derives" || view === "derives" ? [CANDLES_API.replace(/\?.*$/, "")] : [], ...TAPE_VIEWS[view].map(name => TAPE + name)]); // ici les dérivés sont en panne : seuls les prix sont lus en plus
     else expect([...new Set(urls())]).toEqual([CONTEXT_API]);
   });
 

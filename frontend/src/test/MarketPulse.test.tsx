@@ -164,7 +164,7 @@ describe("Parcours global → contribution → Dérivés → Footprint → retou
     await click(screen.getByRole("link", { name: /^LINK .*Dérivés/ })); await frame(); await frame();
     const query = new URLSearchParams(where.split("?")[1]), instant = Number(query.get("instant"));
     expect(where).toMatch(/^\/derives\/LINK_USDT\?/); expect(query.get("intervalle")).toBe("5m"); expect(new Date(instant).toISOString().slice(11, 16)).toBe(picked.slice(6, 11));
-    expect(screen.getAllByRole("status").map(item => item.textContent).join()).toContain(picked); expect(screen.getByTestId("bougie-derives")).toHaveTextContent(picked);
+    expect(screen.getAllByRole("status").map(item => item.textContent).join()).toContain(picked); expect(screen.getByTestId("bougie-derives")).toHaveTextContent(picked); expect(asked.some(url => url.includes("/market/candles"))).toBe(false); // dérivés lus : pas de lecture de secours
     await act(async () => { const kind = derivs().root.getElementById("kind") as HTMLSelectElement; expect([...kind.options].map(item => item.textContent)).toEqual(["Bougies", "Ligne", "Footprint", "Déséquilibres"]); kind.value = "footprint"; kind.dispatchEvent(new Event("change", { bubbles: true })); }); await frame(); await frame();
     expect(where).toContain("style=footprint"); const ask = new URLSearchParams([...asked].reverse().find(url => url.includes("/tape/footprint?"))!.split("?")[1]); expect([ask.get("symbol"), Number(ask.get("end"))]).toEqual(["LINK_USDT", instant + 5 * MIN]);
     await click(screen.getByRole("link", { name: "← Market Pulse" })); await frame(); await frame();
