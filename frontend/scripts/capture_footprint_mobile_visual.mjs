@@ -169,8 +169,8 @@ try {
     await page.screenshot({ path: `${out}/parcours-2-marche-scanner.png` });
     const noTab = await page.getByRole("tab", { name: "Microstructure" }).count() === 0;
     await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "load" });
-    await page.waitForURL(/\/paper-live\/market\/microstructure\/BTC_USDT$/);
-    await page.getByTestId("microstructure").waitFor();
+    await page.waitForURL(/\/paper-live\/market\/pulse$/);
+    await page.getByTestId("pulse").waitFor();
     const noLmi = await page.getByTestId("microstructure-view").count() === 0;
     const noPanel = await page.getByTestId("footprint-panel").count() === 0;
     const noReplay = !requests.some((u) => u.includes(REPLAY));
