@@ -31,6 +31,7 @@ class Depth:
         self.fixed_reach = False
         self.best: tuple[float, float, float, float] | None = None
         self.source_ms, self.push, self.changes, self.crossed = 0, 0.0, 0, 0
+        self.heard_ms: int | None = None  # heure de la machine quand le dernier message a été lu
 
     @property
     def ready(self) -> bool:
@@ -104,7 +105,7 @@ class Depth:
         push, changes, self.push, self.changes = self.push, self.changes, 0.0, 0
         return [
             "b", at_ms, venue, self.source_ms, _price(bid / self.per), round(bid * bid_size), _price(ask / self.per),
-            round(ask * ask_size), round(push), changes, first, buy, sell,
+            round(ask * ask_size), round(push), changes, first, buy, sell, self.heard_ms,
         ]  # fmt: skip
 
     def slices(self) -> tuple[int, list[int], list[int]]:
