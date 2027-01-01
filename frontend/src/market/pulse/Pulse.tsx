@@ -9,7 +9,7 @@ import { VENUE_LABEL } from "../radarContract";
 import { session } from "../session";
 import { useNewSpot, useSpot, type Spot } from "../studies/spot";
 import { dayOf, spanText } from "../studies/view";
-import { NBSP, px, Segments, usd, useSetting } from "../tape/ui";
+import { NBSP, px, Segments, stamp, usd, useSetting } from "../tape/ui";
 import { usePulse, type PulseState } from "./client";
 import { isWeights, WEIGHTS, type PulseBar, type PulseDoc } from "./contract";
 import { MarketChoice } from "./MarketChoice";
@@ -55,7 +55,7 @@ const Detail: React.FC<{ doc: PulseDoc; bar: PulseBar; picked: boolean }> = ({ d
       <div><dt>En hausse</dt><dd><b>{bar.up} sur {all}</b><small>{bar.down} en baisse{bar.flat > 0 && `, ${bar.flat} stable${bar.flat > 1 ? "s" : ""}`}{bar.unknown > 0 && `, ${bar.unknown} inconnu${bar.unknown > 1 ? "s" : ""}`}</small></dd></div>
       <div><dt>Top 3 du volume</dt><dd><b>{bar.top3_share_pct === null ? "—" : `${nativeDecimal(bar.top3_share_pct.toFixed(1))}${NBSP}%`}</b><small>{bar.top3.length ? bar.top3.join(", ") : "volume incomplet"}</small></dd></div>
     </dl>
-    <p className="mk-pl-cover" data-warn={bar.usable < all || undefined}>Couverture {bar.usable} sur {all}{bar.usable < all && ` · ${reasonsOf(bar.reasons)}`}{bar.revised && " · corrigée depuis par la source"}</p>
+    <p className="mk-pl-cover" data-warn={bar.usable < all || undefined}>Couverture {bar.usable} sur {all}{bar.usable < all && ` · ${reasonsOf(bar.reasons)}`}{bar.corrected_ms !== null && ` · correction vue à ${stamp(bar.corrected_ms, doc.served_ms)} UTC`}</p>
     <h3>Contribution de chaque actif, en points</h3>
     <ul className="mk-pl-parts" aria-label="Contributions">{order.map(({ asset, value }) => <li key={asset}>
       <Link to={to(asset)} onClick={() => session.set(RETURN_KEY, search)} aria-label={`${asset} ${value === null ? "inconnue" : points(value)}, ouvrir dans Dérivés à la même heure`}>

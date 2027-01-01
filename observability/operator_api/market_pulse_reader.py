@@ -13,6 +13,7 @@ import threading
 import time
 from decimal import Decimal
 from pathlib import Path
+from typing import NamedTuple
 
 from observability.market_pulse import index as pulse
 from observability.operator_api.bounded_file import read_regular_file
@@ -33,14 +34,26 @@ class PulseUnavailable(Exception):
         self.code, self.status = code, status
 
 
+class Seen(NamedTuple):
+    """Heures du document où ce serveur a trouvé une valeur pour la première fois. Aucune n'est reconstituée."""
+
+    collector_ms: int  # lecture par le collecteur, inscrite dans le document
+    published_ms: int | None  # écriture du fichier ; nulle si elle contredit les deux autres
+    observed_ms: int  # horloge de ce serveur, après lecture du fichier
+    at_start: bool  # déjà là à la première lecture : disponible plus tôt, on ne sait pas depuis quand
+
+
 class Engine:
     def __init__(self, folder: Path, basket: pulse.Basket = pulse.BASKET):
         self.folder, self.basket = folder, basket
         self.assets = tuple(item.asset for item in basket.instruments)
         self.closes: dict[str, dict[int, tuple]] = {asset: {} for asset in self.assets}
         self.quarters: dict[str, dict[int, tuple]] = {asset: {} for asset in self.assets}
-        self.known: dict[str, dict[int, int | None]] = {asset: {} for asset in self.assets}
-        self.revised: dict[str, set[int]] = {asset: set() for asset in self.assets}
+        # Par série ("1m", "15m") puis par actif : première observation, et dernière correction observée.
+        self.seen = {name: {asset: {} for asset in self.assets} for name in ("1m", "15m")}
+        self.corrected = {name: {asset: {} for asset in self.assets} for name in ("1m", "15m")}
+        self.published: dict[str, int | None] = dict.fromkeys(self.assets)
+        self.observed: dict[str, int | None] = dict.fromkeys(self.assets)
         self.read_ms: dict[str, int | None] = dict.fromkeys(self.assets)
         self.faults: dict[str, str] = {}
         self.stamps: dict[str, tuple] = {}
@@ -51,7 +64,8 @@ class Engine:
 
     # Lecture
 
-    def refresh(self, now_ms: int) -> None:
+    def refresh(self, now_ms: int, clock=None) -> None:
+        """``clock`` : horloge lue après chaque fichier, pour ne jamais dater une observation trop tôt."""
         if 0 <= now_ms - self.checked_ms < CHECK_EVERY_MS:
             return
         self.checked_ms = now_ms
@@ -67,7 +81,7 @@ class Engine:
             if self.stamps.get(item.asset) == stamp:
                 continue
             self.stamps[item.asset] = stamp
-            why = self._read(item, path)
+            why = self._read(item, path, stat.st_mtime_ns // 1_000_000, clock or (lambda: now_ms))
             if why is None:
                 self.faults.pop(item.asset, None)
             else:
@@ -81,7 +95,7 @@ class Engine:
                     self.faults.pop(item.asset, None)
         self._forget(now_ms // 1000)
 
-    def _read(self, item: pulse.Instrument, path: Path) -> str | None:
+    def _read(self, item: pulse.Instrument, path: Path, written_ms: int, clock) -> str | None:
         self.stats["files_read"] += 1
         raw = read_regular_file(path, MAX_BYTES)
         if raw.error is not None:
@@ -97,23 +111,38 @@ class Engine:
         before = self.read_ms[asset]
         if before is not None and read_ms < before:
             return None  # publication plus ancienne que la précédente : rien de neuf
-        rows = self.closes[asset]
+        observed = clock()
+        # Un fichier copié, ou remplacé pendant la lecture, porte une heure qui ne dit rien de sa publication.
+        published = written_ms if read_ms <= written_ms <= observed else None
+        seen = Seen(read_ms, published, observed, before is None)
         for at_ms, _, _, _, close, amount, done in doc["series"]["1m"]:
-            at = at_ms // 1000
-            held = rows.get(at)
-            if not done or (held is not None and held[2] == (close, amount)):
-                continue
-            rows[at] = (Decimal(close), Decimal(amount), (close, amount))
-            # Première lecture du serveur : on ignore quand ces minutes ont été disponibles.
-            self.known[asset][at] = None if before is None else read_ms
-            if held is not None:
-                self.revised[asset].add(at)
-            self._touch(at)
+            if done and self._keep("1m", self.closes[asset], asset, at_ms // 1000, close, amount, seen):
+                self._touch(at_ms // 1000)
+                self._touch_base(at_ms // 1000)
         for at_ms, _, _, _, close, amount, done in doc["series"]["15m"]:
-            if done:
-                self.quarters[asset][at_ms // 1000] = (Decimal(close), Decimal(amount))
-        self.read_ms[asset] = read_ms
+            if done and self._keep("15m", self.quarters[asset], asset, at_ms // 1000, close, amount, seen):
+                self._touch_base(at_ms // 1000)
+        self.read_ms[asset], self.published[asset], self.observed[asset] = read_ms, published, observed
         return None
+
+    def _keep(self, name: str, rows: dict, asset: str, at: int, close: str, amount: str, seen: Seen) -> bool:
+        """Vrai si la valeur est nouvelle ou changée. Une correction garde l'heure de la première observation."""
+        held, value = rows.get(at), (Decimal(close), Decimal(amount))
+        if held == value:
+            return False
+        rows[at] = value
+        if held is None:
+            self.seen[name][asset][at] = seen
+        else:
+            self.corrected[name][asset][at] = seen.observed_ms
+        return True
+
+    def _touch_base(self, at: int) -> None:
+        """Un quart d'heure de la veille d'un ancrage fixe ses prix et ses poids : ses bougies sont à refaire."""
+        anchor = pulse.anchor_of(at + pulse.DAY_S)
+        if at < anchor:
+            for key in [key for key in self.bars if pulse.anchor_of(key[2]) == anchor]:
+                del self.bars[key]
 
     def _touch(self, at: int) -> None:
         """Une minute nouvelle annule la bougie qui la contient et celle qui s'ouvre sur sa clôture."""
@@ -124,12 +153,11 @@ class Engine:
 
     def _forget(self, now_s: int) -> None:
         for asset in self.assets:
-            for at in [at for at in self.closes[asset] if at < now_s - KEEP_S]:
-                del self.closes[asset][at]
-                self.known[asset].pop(at, None)
-                self.revised[asset].discard(at)
-            for at in [at for at in self.quarters[asset] if at < now_s - KEEP_QUARTERS_S]:
-                del self.quarters[asset][at]
+            for name, rows, keep in (("1m", self.closes, KEEP_S), ("15m", self.quarters, KEEP_QUARTERS_S)):
+                for at in [at for at in rows[asset] if at < now_s - keep]:
+                    del rows[asset][at]
+                    self.seen[name][asset].pop(at, None)
+                    self.corrected[name][asset].pop(at, None)
         for key in [key for key in self.bars if key[2] < now_s - KEEP_S]:
             del self.bars[key]
 
@@ -146,6 +174,22 @@ class Engine:
             volumes[asset] = None if None in day else sum((row[1] for row in day), Decimal(0))
         return pulse.base_of(self.assets, at_s, mode, starts, volumes)
 
+    def _base_inputs(self, at_s: int, mode: str) -> list[tuple]:
+        """Valeurs dont dépend une base, sous la forme ``(série, actif, ouverture)``."""
+        found = []
+        for asset in self.assets:
+            quarter = at_s - pulse.QUARTER_S
+            found.append(("15m", asset, quarter) if quarter in self.quarters[asset] else ("1m", asset, at_s - 60))
+            if mode == "volume":
+                found += [("15m", asset, at) for at in range(at_s - pulse.DAY_S, quarter, pulse.QUARTER_S)]
+        return found
+
+    def _times(self, inputs) -> tuple[Seen | None, int | None]:
+        """Heures d'un calcul : celles de sa valeur arrivée en dernier. ``None`` s'il manque une seule valeur."""
+        seen = [self.seen[name][asset].get(at) for name, asset, at in inputs]
+        corrected = [at_ms for name, asset, at in inputs if (at_ms := self.corrected[name][asset].get(at)) is not None]
+        return _latest(seen), max(corrected, default=None)
+
     def document(self, interval: str, mode: str, now_ms: int) -> dict:
         step = pulse.STEP_S[interval]
         newest = max((max(rows) for rows in self.closes.values() if rows), default=None)
@@ -160,18 +204,20 @@ class Engine:
         end = min(newest + 60, max(complete, grace)) // step * step
         start = end - COUNT[interval] * step
         bases: dict[int, pulse.Base] = {}
+        base_times: dict[int, tuple] = {}
         out = []
         for at in range(start, end, step):
             anchor = pulse.anchor_of(at)
             if anchor not in bases:
                 bases[anchor] = self._base(anchor, mode)
+                base_times[anchor] = self._times(self._base_inputs(anchor, mode))
             key = (mode, interval, at)
             held = self.bars.get(key)
             if held is None or held["reasons"]:
                 held = pulse.bar(bases[anchor], self.assets, self.closes, at, step, self.faults)
                 self.bars[key] = held
                 self.stats["bars_computed"] += 1
-            out.append(self._row(held))
+            out.append(self._row(held, base_times[anchor]))
         # Le début de la fenêtre peut précéder la collecte : ce n'est pas un trou, il n'est pas montré.
         while out and out[0]["ohlc"] is None and not out[0]["volume_read_usdt"]:
             out.pop(0)
@@ -218,15 +264,18 @@ class Engine:
             "symbol": item.symbol,
             "venue": item.venue,
             "contract": item.contract,
-            "read_ms": self.read_ms[item.asset],
+            "collector_read_ms": self.read_ms[item.asset],
+            "published_ms": self.published[item.asset],
+            "observed_ms": self.observed[item.asset],
             "last_close_ms": (max(rows) + 60) * 1000 if rows else None,
             "fault": self.faults.get(item.asset),
         }
 
-    def _row(self, found: dict) -> dict:
+    def _row(self, found: dict, base_times: tuple) -> dict:
         minutes = range(found["start_s"] - 60, found["end_s"], 60)
-        known = [value for asset in self.assets for at in minutes if (value := self.known[asset].get(at)) is not None]
-        seen = all(self.known[asset].get(found["end_s"] - 60) is not None for asset in self.assets)
+        own = self._times([("1m", asset, at) for asset in self.assets for at in minutes])
+        seen = _latest([own[0], base_times[0]])
+        fixes = [value for value in (own[1], base_times[1]) if value is not None]
         contributions = found["contributions"]
         return {
             "start_ms": found["start_s"] * 1000,
@@ -246,10 +295,27 @@ class Engine:
             "top3_share_pct": None if found["top3_share"] is None else _number(found["top3_share"] * 100, 6),
             "usable": found["usable"],
             "reasons": found["reasons"],
-            # Nul : dernières minutes lues au démarrage du serveur, l'heure de disponibilité n'a pas été observée.
-            "known_at_ms": max(known) if seen else None,
-            "revised": any(at in self.revised[asset] for asset in self.assets for at in minutes),
+            # end_ms est l'heure de l'évènement. Les quatre suivantes sont nulles si une valeur manque encore.
+            "collector_read_ms": seen and seen.collector_ms,
+            "published_ms": seen and seen.published_ms,
+            "first_observed_ms": seen and seen.observed_ms,
+            "observed_at_start": seen and seen.at_start,
+            "corrected_ms": max(fixes, default=None),
         }
+
+
+def _latest(seen: list) -> Seen | None:
+    """Heures de la valeur arrivée en dernier ; ``None`` s'il en manque une."""
+    if None in seen:
+        return None
+    published = [value.published_ms for value in seen]
+    observed = max(value.observed_ms for value in seen)
+    return Seen(
+        max(value.collector_ms for value in seen),
+        None if None in published else max(published),
+        observed,
+        any(value.at_start for value in seen if value.observed_ms == observed),
+    )
 
 
 def _number(value: Decimal | None, digits: int = 10) -> float | None:
@@ -273,7 +339,11 @@ def read(interval: str, weights: str, now_ms: int | None = None) -> dict:
         raise PulseUnavailable("PULSE_NOT_CONFIGURED")
     with _GUARD:
         engine = _ENGINES.setdefault(folder, Engine(Path(folder)))
-    now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
     with engine.lock:
-        engine.refresh(now)
-        return engine.document(interval, weights, now)
+        # L'heure est prise une fois le verrou obtenu, puis de nouveau après la lecture des fichiers.
+        engine.refresh(now_ms or _clock(), _clock if now_ms is None else None)
+        return engine.document(interval, weights, now_ms or _clock())
+
+
+def _clock() -> int:
+    return time.time_ns() // 1_000_000

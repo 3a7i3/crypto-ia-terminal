@@ -8,14 +8,15 @@ export type Weights = (typeof WEIGHTS)[number][0];
 export const isWeights = (value: string | null): value is Weights => WEIGHTS.some(([key]) => key === value);
 
 export interface PulseBase { at_ms: number; retrospective: boolean; prices: (string | null)[]; weights: (number | null)[]; missing: Record<string, string> }
-export interface PulseSource { asset: string; symbol: string; venue: Venue; contract: string; read_ms: number | null; last_close_ms: number | null; fault: string | null }
+export interface PulseSource { asset: string; symbol: string; venue: Venue; contract: string; collector_read_ms: number | null; published_ms: number | null; observed_ms: number | null; last_close_ms: number | null; fault: string | null }
 export interface PulseBar {
   start_ms: number; end_ms: number; base_ms: number; state: "COMPLETE" | "INCOMPLETE";
   /** Nul : une clôture manque, l'indice est inconnu. */ ohlc: [number, number, number, number] | null;
   volume_usdt: number | null; /** minimum quand le volume est incomplet */ volume_read_usdt: number;
   up: number; down: number; flat: number; unknown: number;
   /** même ordre que le panier */ contributions_pts: (number | null)[]; leader: string | null;
-  top3: string[]; top3_share_pct: number | null; usable: number; reasons: Record<string, string>; known_at_ms: number | null; revised: boolean;
+  top3: string[]; top3_share_pct: number | null; usable: number; reasons: Record<string, string>; /** Heures de la valeur arrivée en dernier, nulles si une valeur manque. L'évènement, lui, finit à end_ms. */
+  collector_read_ms: number | null; published_ms: number | null; first_observed_ms: number | null; observed_at_start: boolean | null; corrected_ms: number | null;
 }
 export interface PulseDoc {
   schema: "market-pulse/1"; decision_allowed: false; interval: Interval; step_ms: number; resolution_s: number; weights: Weights;
@@ -35,7 +36,8 @@ function goodBar(bar: unknown, step: number, assets: string[], bases: Set<number
   return (bar.state === "COMPLETE" || bar.state === "INCOMPLETE") && !(bar.state === "COMPLETE" && (o === null || bar.volume_usdt === null))
     && Array.isArray(parts) && parts.length === assets.length && parts.every(maybe) && all.every(count) && (all as number[]).reduce((a, b) => a + b, 0) === assets.length
     && maybe(bar.volume_usdt) && number(bar.volume_read_usdt) && maybe(bar.top3_share_pct) && Array.isArray(top) && top.every(name => assets.includes(name as string))
-    && (bar.leader === null || assets.includes(bar.leader as string)) && count(bar.usable) && record(bar.reasons) && maybe(bar.known_at_ms) && typeof bar.revised === "boolean";
+    && (bar.leader === null || assets.includes(bar.leader as string)) && count(bar.usable) && record(bar.reasons) && [bar.collector_read_ms, bar.published_ms, bar.first_observed_ms, bar.corrected_ms].every(maybe)
+    && (bar.first_observed_ms === null ? bar.observed_at_start === null && bar.state === "INCOMPLETE" : typeof bar.observed_at_start === "boolean");
 }
 /** Une réponse qui s'écarte du contrat est refusée entière : rien n'est réparé à l'écran. */
 export function parsePulse(body: unknown, interval: Interval, weights: Weights): PulseDoc | null {

@@ -35,16 +35,18 @@ def row(k: int, at: int) -> tuple:
     return (o, max(o, c), min(o, c), c, amount(k, at))
 
 
-def write(folder, k: int, item, now: int, lost=(), changed=None, **other) -> None:
-    minutes = {at: row(k, at) for at in range(bars.covered_from(now * 1000), now, 60) if at not in lost}
+def write(folder, k: int, item, now: int, lost=(), changed=None, at=None, **other) -> None:
+    minutes = {m: row(k, m) for m in range(bars.covered_from(now * 1000), now, 60) if m not in lost}
     minutes.update(changed or {})
     first = now // 900 * 900 - 950 * 900
-    quarters = bars.aggregate({at: row(k, at) for at in range(first, now // 900 * 900, 60)}, 60, 900, now * 1000)
-    for at in {at // 900 * 900 for at in (*lost, *(changed or {}))}:
-        quarters.pop(at, None)
+    quarters = bars.aggregate({m: row(k, m) for m in range(first, now // 900 * 900, 60)}, 60, 900, now * 1000)
+    for quarter in {m // 900 * 900 for m in (*lost, *(changed or {}))}:
+        quarters.pop(quarter, None)
     doc = bars.document(item.symbol, item.venue, item.contract, minutes, quarters, now * 1000, True)
     path = Path(folder) / f"{item.symbol}.json"
     path.with_suffix(".tmp").write_text(json.dumps({**doc, **other}))
+    written = (now + 3 if at is None else at) * 1_000_000_000
+    os.utime(path.with_suffix(".tmp"), ns=(written, written))
     os.replace(path.with_suffix(".tmp"), path)
 
 
@@ -171,19 +173,105 @@ def test_only_new_minutes_are_computed_and_shared(folder):
         write(folder, k, item, later)
     doc = served(folder, now=later, engine=engine)
     assert engine.stats == {"files_read": 16, "bars_computed": 97}
-    assert doc["bars"][-1]["known_at_ms"] == later * 1000 and doc["bars"][-2]["known_at_ms"] is None
+    assert [item["observed_at_start"] for item in doc["bars"][-2:]] == [True, False]
+    assert doc["bars"][-1]["first_observed_ms"] == later * 1000
 
 
-def test_a_revised_minute_is_dated_from_its_correction(folder):
+TIMES = ("collector_read_ms", "published_ms", "first_observed_ms", "observed_at_start", "corrected_ms")
+
+
+def times(item):
+    return tuple(item[name] for name in TIMES)
+
+
+def publish(folder, now, at=None, changed=None):
+    """Une passe du collecteur : lecture à ``now``, fichier écrit à ``at`` ; ``changed`` ne vise que BTC."""
+    for k, item in enumerate(pulse.BASKET.instruments):
+        write(folder, k, item, now, at=at, changed=changed if k == 0 else None)
+
+
+def test_a_file_already_there_is_never_dated_before_the_server_read_it(folder):
+    """Le collecteur a lu et publié bien avant : le serveur ne s'attribue pas cette avance."""
+    doc = served(folder, now=NOW + 200)
+    assert {times(item) for item in doc["bars"]} == {(NOW * 1000, (NOW + 3) * 1000, (NOW + 200) * 1000, True, None)}
+    assert {(s["collector_read_ms"], s["published_ms"], s["observed_ms"]) for s in doc["sources"]} == {
+        (NOW * 1000, (NOW + 3) * 1000, (NOW + 200) * 1000)
+    }
+
+
+def test_a_delay_between_collector_publication_and_server_stays_visible(tmp_path):
+    """Base et bougie arrivent après le démarrage : les quatre heures restent distinctes malgré les retards."""
+    start = MONDAY - 600
+    publish(tmp_path, start)
+    engine = reader.Engine(tmp_path)
+    served(tmp_path, now=start + 10, engine=engine)
+    edge = MONDAY + 900
+    publish(tmp_path, edge + 30, at=edge + 75)  # 45 s d'écriture
+    last = served(tmp_path, now=edge + 200, engine=engine)["bars"][-1]  # 125 s avant que le serveur ne regarde
+    assert last["end_ms"] == edge * 1000
+    assert times(last) == ((edge + 30) * 1000, (edge + 75) * 1000, (edge + 200) * 1000, False, None)
+    publish(tmp_path, edge + 240)
+    again = served(tmp_path, now=edge + 300, engine=engine)["bars"][-1]
+    assert times(again) == times(last)  # republiée sans changement : la première observation ne bouge pas
+
+
+def test_a_restart_forgets_what_the_previous_process_saw(folder):
     engine = reader.Engine(folder)
-    served(folder, engine=engine)
+    first = served(folder, now=NOW + 10, engine=engine)["bars"][-1]
+    after = served(folder, now=NOW + 180, engine=reader.Engine(folder))["bars"][-1]
+    assert after["ohlc"] == first["ohlc"] and after["observed_at_start"] is True
+    assert after["first_observed_ms"] == (NOW + 180) * 1000 > first["first_observed_ms"]
+
+
+def test_a_correction_is_dated_when_seen_and_keeps_the_first_observation(folder):
+    engine = reader.Engine(folder)
+    before = served(folder, now=NOW + 10, engine=engine)["bars"][-1]
     at, later = NOW // 900 * 900 - 300, NOW + 60
     o, h, low, c, v = row(0, at)
-    write(folder, 0, pulse.BASKET.instruments[0], later, changed={at: (o, h, low, c, v + 1)})
-    for k, item in list(enumerate(pulse.BASKET.instruments))[1:]:
-        write(folder, k, item, later)
-    last = served(folder, now=later, engine=engine)["bars"][-1]
-    assert last["revised"] is True
+    publish(folder, later, changed={at: (o, h, low, c, v + 1)})
+    rows = served(folder, now=later + 90, engine=engine)["bars"]
+    assert rows[-1]["volume_usdt"] == before["volume_usdt"] + 1
+    assert rows[-1]["corrected_ms"] == (later + 90) * 1000 and times(rows[-1])[:4] == times(before)[:4]
+    assert rows[-2]["corrected_ms"] is None
+    # Après un redémarrage, l'ancienne valeur n'est plus connue : rien ne permet d'annoncer une correction.
+    assert served(folder, now=later + 120)["bars"][-1]["corrected_ms"] is None
+
+
+def test_a_corrected_base_price_rebuilds_and_dates_every_bar_that_uses_it(folder):
+    engine = reader.Engine(folder)
+    before = served(folder, now=NOW + 10, engine=engine)["bars"]
+    path = folder / "BTC_USDT.json"
+    doc = json.loads(path.read_text())
+    for item in doc["series"]["15m"]:
+        if item[0] == (MONDAY - 900) * 1000:
+            item[2] = item[4] = str(D(item[2]) * 2)
+    path.write_text(json.dumps(doc))
+    os.utime(path, ns=((NOW + 20) * 10**9,) * 2)
+    after = served(folder, now=NOW + 60, engine=engine)
+    assert after["bars"][-1]["ohlc"][3] < before[-1]["ohlc"][3]
+    assert {item["corrected_ms"] for item in after["bars"] if item["base_ms"] == MONDAY * 1000} == {(NOW + 60) * 1000}
+
+
+@pytest.mark.parametrize("written", [NOW - 60, NOW + 500])
+def test_an_impossible_publication_time_is_unknown(folder, written):
+    """Fichier copié : son heure précède la lecture du collecteur, ou suit celle du serveur."""
+    publish(folder, NOW, at=written)
+    last = served(folder, now=NOW + 200)["bars"][-1]
+    assert last["published_ms"] is None and last["first_observed_ms"] == (NOW + 200) * 1000
+
+
+def test_an_incomplete_bar_has_no_observation_time(folder):
+    write(folder, 2, pulse.BASKET.instruments[2], NOW, lost={NOW // 900 * 900 - 300})
+    assert times(served(folder)["bars"][-1]) == (None,) * 5
+
+
+def test_the_observation_is_dated_after_the_file_is_read(folder):
+    """Une lecture lente ne donne pas l'heure de la demande."""
+    ticks = iter(range((NOW + 100) * 1000, (NOW + 200) * 1000, 1000))
+    engine = reader.Engine(folder)
+    engine.refresh(NOW * 1000, lambda: next(ticks))
+    last = engine.document("15m", "equal", (NOW + 120) * 1000)["bars"][-1]
+    assert last["first_observed_ms"] == (NOW + 107) * 1000  # la huitième source, lue en dernier
 
 
 def test_an_older_publication_changes_nothing(folder):

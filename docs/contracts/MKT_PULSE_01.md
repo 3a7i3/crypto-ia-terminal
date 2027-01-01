@@ -39,9 +39,26 @@ de ses minutes change. Aucun cache sur disque, aucune écriture.
 | Une minute de volume manque | `volume_usdt` nul ; `volume_read_usdt` est un minimum |
 | Source en retard | la dernière bougie attend 240 s au plus, puis paraît incomplète |
 | Motifs | `FILE_MISSING`, `FILE_INVALID`, `SOURCE_CHANGED`, `LATE`, `MINUTE_MISSING`, `ANCHOR_MISSING`, `WEIGHT_UNKNOWN` |
-| `known_at_ms` | première lecture par ce serveur ; `null` si la bougie a été lue au démarrage |
-| `revised` | une minute publiée a changé de valeur ; `known_at_ms` prend l'heure de la correction |
 | `retrospective` | base ancrée avant la définition du panier (`defined_ms`) : description du passé, pas un résultat hors échantillon |
+
+## Heures
+
+Cinq heures différentes, jamais confondues. Une bougie, sa base comprise, prend celles de sa valeur arrivée en dernier ;
+elles sont nulles tant qu'une valeur manque.
+
+| Champ | Ce qu'il mesure |
+| --- | --- |
+| `end_ms` | l'évènement : fin de la bougie |
+| `collector_read_ms` | lecture par le collecteur, inscrite dans le document où ce serveur a trouvé la valeur |
+| `published_ms` | écriture de ce fichier, d'après le système de fichiers ; `null` si elle précède la lecture du collecteur ou suit celle du serveur (fichier copié) |
+| `first_observed_ms` | première observation effective : horloge du serveur **après** lecture du fichier. Une republication ou une correction ne la change pas |
+| `observed_at_start` | `true` : la valeur était déjà dans le fichier au démarrage. Elle était disponible plus tôt, on ne sait pas depuis quand ; `first_observed_ms` reste l'heure du démarrage |
+| `corrected_ms` | dernière correction observée d'une valeur déjà servie ; `null` si aucune n'a été vue. Les corrections antérieures au démarrage sont inconnues |
+
+Pour rejouer sans regard vers l'avenir, la valeur servie n'est utilisable qu'à partir de `corrected_ms`, ou de
+`first_observed_ms` s'il n'y a pas eu de correction ; jamais à partir de `collector_read_ms`, `published_ms` ou `end_ms`.
+Le serveur lit les fichiers à la demande : sans visite, l'observation est plus tardive que la publication, jamais plus tôt.
+Rien n'est gardé sur disque : après un redémarrage, les observations passées sont perdues et toutes les heures repartent.
 
 Erreurs : `PULSE_BAD_REQUEST` (400), `PULSE_NOT_CONFIGURED`, `PULSE_MISSING`, `PULSE_TOO_OLD` (503).
 

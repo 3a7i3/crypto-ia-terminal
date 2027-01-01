@@ -55,7 +55,9 @@
    "symbol": "BTC_USDT",
    "venue": "OKX",
    "contract": "BTC-USDT-SWAP",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   },
@@ -64,7 +66,9 @@
    "symbol": "ETH_USDT",
    "venue": "OKX",
    "contract": "ETH-USDT-SWAP",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   },
@@ -73,7 +77,9 @@
    "symbol": "SOL_USDT",
    "venue": "MEXC",
    "contract": "SOL_USDT",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   },
@@ -82,7 +88,9 @@
    "symbol": "DOGE_USDT",
    "venue": "OKX",
    "contract": "DOGE-USDT-SWAP",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   },
@@ -91,7 +99,9 @@
    "symbol": "LINK_USDT",
    "venue": "GATE",
    "contract": "LINK_USDT",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   },
@@ -100,7 +110,9 @@
    "symbol": "XRP_USDT",
    "venue": "GATE",
    "contract": "XRP_USDT",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   },
@@ -109,7 +121,9 @@
    "symbol": "ADA_USDT",
    "venue": "OKX",
    "contract": "ADA-USDT-SWAP",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   },
@@ -118,7 +132,9 @@
    "symbol": "AVAX_USDT",
    "venue": "GATE",
    "contract": "AVAX_USDT",
-   "read_ms": 1798826530000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
    "last_close_ms": 1798826460000,
    "fault": null
   }
@@ -160,8 +176,11 @@
    "top3_share_pct": 39.553314,
    "usable": 8,
    "reasons": {},
-   "known_at_ms": null,
-   "revised": false
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "first_observed_ms": 1798826539000,
+   "observed_at_start": true,
+   "corrected_ms": null
   },
   {
    "start_ms": 1798824600000,
@@ -192,8 +211,11 @@
    "reasons": {
     "SOL": "MINUTE_MISSING"
    },
-   "known_at_ms": null,
-   "revised": false
+   "collector_read_ms": null,
+   "published_ms": null,
+   "first_observed_ms": null,
+   "observed_at_start": null,
+   "corrected_ms": null
   },
   {
    "start_ms": 1798825500000,
@@ -231,12 +253,15 @@
    "top3_share_pct": 38.990182,
    "usable": 8,
    "reasons": {},
-   "known_at_ms": null,
-   "revised": false
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "first_observed_ms": 1798826539000,
+   "observed_at_start": true,
+   "corrected_ms": null
   }
  ],
  "end_ms": 1798826400000,
- "served_ms": 1798826530000,
+ "served_ms": 1798826540000,
  "late": false,
  "example": "Valeurs synthétiques de tests/test_market_pulse.py"
 }
