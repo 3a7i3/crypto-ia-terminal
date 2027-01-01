@@ -1,5 +1,117 @@
-// CAT Microstructure. Isolated presentation layer. No network, storage or order access.
+// Graphique commun de Market Pulse et Dérivés. Dessin et gestes seulement : ni réseau, ni stockage, ni ordre.
 import { VENUE_LABEL, VENUES } from "../tape/venues";
+import { DAY, fullDate, panned, pinchAxis, placeTags, settle, spanText, spreadRatio, squeezed, timeTicks, widened } from "./view";
+
+/** Les 49 indicateurs : nom, titre, règle. */
+export const CATALOGUE = [
+  [
+    "alpha",
+    "Alpha · confluence CAT",
+    "Variante CAT. Croisement EMA 9/20 confirmé par RSI et MACD. Entrée théorique à la clôture, stop à 1,5 ATR et objectifs 1R / 2R. Simulation.",
+  ],
+  ["fvg", "FVG · déséquilibres", "Écart entre les mèches de trois bougies, prolongé jusqu’au comblement."],
+  [
+    "ob",
+    "Order Blocks · offre et demande",
+    "Variante CAT. Dernière bougie opposée avant la cassure d’un extrême à 10 périodes.",
+  ],
+  [
+    "bos",
+    "Structure · BOS et CHoCH",
+    "Cassure en clôture du canal précédent à 10 périodes. CHoCH si le sens bascule.",
+  ],
+  [
+    "sweep",
+    "Balayages de liquidité",
+    "Mèche au-delà du haut ou du bas précédent sur 10 bougies, puis clôture à l’intérieur.",
+  ],
+  [
+    "daily",
+    "Haut et bas de la veille · ouverture",
+    "Niveaux UTC de la source de prix si la journée précédente est complète.",
+  ],
+  [
+    "sessions",
+    "ICT Killzones · sessions",
+    "Repères UTC fixes de recherche. Asie 00–03 h, Londres 07–10 h, New York 13–16 h.",
+  ],
+  ["sr", "Supports et résistances", "Extrêmes des bougies visibles et marges de 3 % de leur amplitude."],
+  [
+    "vp",
+    "Profil visible · VPVR, POC, VAH, VAL",
+    "Estimation sur 28 niveaux. Répartition uniforme entre haut et bas, zone de valeur 70 %.",
+  ],
+  ["delta", "Delta achat / vente", "Achats agressifs moins ventes agressives en USDT par bougie."],
+  ["cvd", "CVD · delta cumulé", "Depuis le début des flux disponibles. Reprise à zéro après chaque trou."],
+  [
+    "vwap",
+    "VWAP et bandes ±1σ, ±2σ",
+    "Estimation sur prix typique et quantités approchées par volume USDT / prix. Reprise après interruption.",
+  ],
+  ["vol", "Volume + MA 20", "Volume agressif en USDT et moyenne des 20 dernières bougies complètes."],
+  ["obv", "OBV · volume en équilibre", "Cumul du volume signé par la variation de clôture, en USDT."],
+  ["cmf", "Chaikin Money Flow · 20", "Position de clôture dans la bougie pondérée par le volume USDT."],
+  ...[9, 20, 50, 200].map((n) => ["ema" + n, "EMA " + n, "Moyenne exponentielle sur " + n + " clôtures."]),
+  ["sma", "SMA 20", "Moyenne simple des 20 dernières clôtures."],
+  ["ribbon", "Ruban EMA", "Six moyennes exponentielles de 8, 13, 21, 34, 55 et 89 périodes."],
+  ["hma", "Hull MA · 21", "Moyenne de Hull. Couleur selon la pente."],
+  [
+    "reg",
+    "Canal de régression · 100",
+    "Droite ajustée aux 100 dernières clôtures à droite de l’écran et couloir à ±2σ des résidus.",
+  ],
+  ["bb", "Bandes de Bollinger · 20", "Moyenne 20 et enveloppes à deux écarts types."],
+  ["kc", "Canaux de Keltner", "EMA 20 et enveloppes à deux ATR 20."],
+  [
+    "ichi",
+    "Nuage Ichimoku · 9/26/52",
+    "Tenkan, Kijun et nuage décalé de 26 bougies vers la droite, limité aux dates du graphique.",
+  ],
+  ["st", "Supertrend · 10, 3", "Bandes de tendance à trois ATR de Wilder."],
+  ["rsi", "RSI · 14", "Force relative lissée par Wilder, repères 30 et 70."],
+  ["macd", "MACD · 12/26/9", "Différence des EMA, signal à 9 périodes et histogramme."],
+  ["mfi", "Money Flow Index · 14", "Flux monétaire positif et négatif en USDT, selon le prix typique."],
+  [
+    "ttm",
+    "TTM Squeeze · variante CAT",
+    "Compression Bollinger dans Keltner et momentum de régression sur 20 périodes.",
+  ],
+  ["adx", "ADX et DI · 14", "Force de tendance et directions positive et négative."],
+  ["atr", "ATR · 14", "Amplitude vraie lissée en unités de prix."],
+  ["stoch", "Stochastique · 14/3/3", "Position de la clôture dans la plage récente, puis deux lissages."],
+  ["srsi", "Stoch RSI · 14/3/3", "Stochastique appliquée au RSI 14."],
+  ["cci", "CCI · 20", "Écart au prix typique moyen, normalisé par l’écart absolu moyen."],
+  ["roc", "ROC · 12", "Variation du prix en pourcentage sur 12 périodes."],
+  ["will", "Williams %R · 14", "Position relative entre −100 et 0."],
+  ["mom", "Momentum · 10", "Différence de clôture sur 10 bougies."],
+  ["don", "Canal de Donchian · 20", "Bornes haute, basse et médiane sur 20 périodes."],
+  ["psar", "SAR parabolique", "Variante à accélération de 0,02 jusqu’à 0,2."],
+  ["trades", "Transactions", "Nombre enregistré avant regroupement du ruban."],
+  ["norm", "Delta normalisé", "Delta divisé par le volume, en pourcentage."],
+  ["speed", "Intensité · transactions/s", "Débit moyen par seconde pendant la bougie."],
+  ["div", "Divergences prix / delta", "Marque une opposition de signe lorsque le delta atteint 10 % du volume."],
+  [
+    "big",
+    "Grosses exécutions",
+    "Plus grand groupe conservé par bougie. Bulles au prix enregistré, au-dessus du P90 visible.",
+  ],
+  ["rel", "Volume relatif", "Volume divisé par la moyenne des 20 bougies précédentes, bougie étudiée exclue."],
+  ["zones", "Zones de fort volume", "Deux concentrations du profil visible estimé, hors niveaux voisins."],
+  [
+    "impact",
+    "Réaction du prix",
+    "Variation signée en points de base orientée selon le delta. Une barre négative indique une opposition.",
+  ],
+];
+const catalog = CATALOGUE;
+/** Nom, intervalle demandé. */
+const STEP_KEY = { 1: "1m", 5: "5m", 15: "15m", 30: "30m", 60: "1h", 240: "4h" };
+export const STYLES = [["candles", "Bougies"], ["line", "Ligne"], ["footprint", "Footprint"], ["imbalance", "Déséquilibres"]];
+/** Calculs qui dépendent de la fenêtre visible ; les autres ne sont refaits que si les données changent. */
+const BY_VIEW = ["sr", "vp", "zones", "reg", "sessions", "big", "alpha", "daily", "ichi"];
+/** Position, zoom et bougie choisie de chaque graphique, le temps de la visite. */
+const kept = new Map();
+export const forgetViews = () => kept.clear();
 
 const layout = `<style>
 :host{display:block;color-scheme:light;--bg:#edf1f5;--ink:#090b13;--mut:#535e70;--card:#fff;--soft:#f2f4f8;--line:#dce1ea;--up:#007654;--down:#bd2044;--blue:#1557ce;--gold:#865100;--sel:#e3efff;--plot:#090b13}
@@ -7,13 +119,14 @@ const layout = `<style>
 *{box-sizing:border-box}main{margin:0;background:var(--bg);color:var(--ink);font:14px/1.38 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:none;margin:0;padding:12px 10px 24px}header,.row,.bar,.tools,.tags{display:flex;align-items:center;gap:6px}header,.row{justify-content:space-between}header{margin:0 4px 12px}h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:-.75px}h2{font-size:19px}small,.note,footer{color:var(--mut);font-size:12px}header small{font-size:10px;font-weight:700;letter-spacing:1.45px}section{background:var(--card);border:1px solid var(--line);border-radius:19px;padding:13px}button,select,input{color:inherit;background:var(--soft);font:600 13px system-ui;border:none;border-radius:9px;padding:8px 10px;min-height:36px;cursor:pointer;touch-action:manipulation}button:hover{box-shadow:inset 0 0 0 1px var(--blue)}button:focus-visible,select:focus-visible,input:focus-visible,#chart:focus-visible{outline:2px solid var(--blue)}button[aria-pressed=true],.chosen{background:var(--sel);color:var(--blue)}.primary{background:#1557ce;color:white}.up{color:var(--up)}.down{color:var(--down)}.gold{color:var(--gold)}select{max-width:50%}#pair{font-size:15px;font-weight:720}#price{font-size:24px;font-weight:700;letter-spacing:-.75px}#q{margin:10px 0 7px}#diff{font-weight:650}#ref{text-align:right}.bar{gap:3px;flex-wrap:wrap}.bar button{font-size:12px;min-height:34px;padding:6px 8px}#open{margin-left:auto}#ohlc{font-size:11px;margin:9px 0 5px;color:var(--mut);display:flex;gap:4px 10px;flex-wrap:wrap}#ohlc b{color:var(--ink);font-weight:600}
 #chart{background:var(--plot);border-radius:10px;overflow:hidden;position:relative;outline-offset:1px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair}svg{display:block;width:100%;height:auto}#overlay{position:absolute;inset:0;pointer-events:none}#nav{margin:7px 0;gap:3px}#nav button{font-size:16px;min-width:32px;padding:4px 8px}#nav small{margin-right:auto;font-size:11px}#nav{flex-wrap:wrap}#nav .tools{margin-left:auto}#chart.scroll{touch-action:pan-y;cursor:default}#touch{font-size:18px}.foot{padding-bottom:max(12px,env(safe-area-inset-bottom))}.tools{gap:3px}#legend{display:flex;gap:4px 10px;overflow:auto;margin:4px 0 7px;scrollbar-width:thin}#legend:empty{display:none}#legend button{padding:0;font-size:11px;white-space:nowrap;background:transparent;min-height:24px;color:var(--mut);font-weight:500}i.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}
 #sum{border-top:1px solid var(--line);padding-top:10px}#when{font-size:12px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);margin:10px 0;gap:7px}.metrics div+div{border-left:1px solid var(--line);padding-left:9px}.metrics b{display:block;font-size:16px}.metrics small{font-size:11px}.pct{height:7px;overflow:hidden;background:var(--down);border-radius:10px;margin-top:6px}.pct span{height:100%;background:var(--up);display:block}#bias{font-size:12px;font-weight:600}#tip{font-size:11px;color:var(--mut);margin:6px 0 0}footer{margin:10px 2px;font-size:11px}dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);width:min(800px,96vw);height:min(890px,94dvh);max-width:96vw;max-height:94dvh;padding:0;border-radius:18px}dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#050916ad;backdrop-filter:blur(3px)}.head,.foot{padding:12px 14px}.head{border-bottom:1px solid var(--line)}.foot{border-top:1px solid var(--line)}.tags{overflow:auto;scrollbar-width:none;margin-top:9px}.tags button{font-size:12px;white-space:nowrap;min-height:32px}input{width:100%;cursor:text;font-weight:450;margin-top:10px;min-height:40px;font-size:14px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;overflow-y:auto;overscroll-behavior:contain;flex:1;padding:11px;gap:7px}.item{display:flex;gap:8px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:11px;text-align:left;cursor:pointer;padding:10px}.item b{font-size:13px}.item span{flex:1}.item small{display:block;font-weight:400;margin-top:3px;line-height:1.38}.item em{border:1px solid var(--line);width:18px;height:18px;border-radius:5px;text-align:center;font-style:normal;flex:none}.item[aria-pressed=true]{border-color:var(--blue)}.item[aria-pressed=true] em{background:#1557ce;color:#fff;border-color:#1557ce}.clear{color:var(--down)}#presets button{font-size:11px}#count{font-size:12px}:host(.wide) main{max-width:none;padding:0}:host(.wide) header,:host(.wide) footer,:host(.wide) #sum{display:none}:host(.wide) section{border:0;border-radius:0;padding:6px}:host(.wide) #q{margin:2px 0}:host(.wide) #price{font-size:18px}
-@media(max-width:570px){#cards{grid-template-columns:1fr}.head{padding:10px}.foot{padding:9px}#ref{font-size:11px}.bar button{padding:6px 7px}}@media(max-width:390px){main{padding:9px 6px}section{padding:10px}#price{font-size:21px}.bar button{font-size:11px;padding:6px}#nav button{min-width:28px;padding:4px 7px}.metrics b{font-size:14px}#venue{font-size:12px}}@media(min-width:800px){main{padding:21px}section{padding:20px}.bar button{font-size:14px;padding:8px 13px}#ohlc{font-size:13px}.tags{flex-wrap:wrap}}
+@media(max-width:570px){#cards{grid-template-columns:1fr}.head{padding:10px}.foot{padding:9px}#ref{font-size:11px}.bar button{padding:6px 7px}}@media(max-width:390px){main{padding:9px 6px}section{padding:10px}#price{font-size:21px}.bar button{font-size:11px;padding:6px}.metrics b{font-size:14px}#venue{font-size:12px}}@media(min-width:800px){main{padding:21px}section{padding:20px}.bar button{font-size:14px;padding:8px 13px}#ohlc{font-size:13px}.tags{flex-wrap:wrap}}
+.item:disabled{opacity:.62;cursor:not-allowed;background:var(--soft)}.item:disabled em{visibility:hidden}.item .why{color:var(--gold)}#cards{grid-auto-rows:max-content}#cards h3{grid-column:1/-1;margin:4px 2px 0;font-size:13px}#base,#overlay{position:relative}#overlay{position:absolute;inset:0;pointer-events:none}::slotted([slot=under]),::slotted([slot=over]){position:absolute;inset:0;pointer-events:none;overflow:hidden}.bar{flex-wrap:wrap}#kind{min-height:36px;max-width:none}#open{margin-left:auto}#legend button{min-height:30px}:host(.stage) #chart,:host(.stage) #nav small,:host(.stage) #touch,:host(.stage) #legend,:host(.stage) #sum,:host(.stage) #inspectTrades,:host(.stage) #ohlc,:host(.stage) #ref{display:none}:host(.nosum) #sum,:host(.noq) #q,:host(.novenue) #venue{display:none}:host(.nosum) #tip{display:none}#tf button,#tf select{min-height:40px}#nav button{min-width:44px!important;min-height:40px}
 main{padding:0}section{padding:10px}#tf{margin:4px 0 8px}#nav{flex-wrap:wrap}#q{margin-top:0}#venue{max-width:54%} :host(.wide){position:fixed;inset:0;z-index:9999;overflow:hidden;background:var(--card)} :host(.wide) #legend,:host(.wide) #inspectTrades{display:none} :host(.wide) #nav{margin:4px 0 0} :host(.wide) #q{padding-right:4px} :host(.wide) #wide{background:var(--sel);color:var(--blue)}
 </style><main><section><div class="row" id="q"><div><b id="price"></b>　<span id="diff"></span></div><select id="venue" aria-label="Source du flux"></select></div>
 <div class="bar" id="tf"></div>
 <small id="ref"></small><div id="ohlc"></div>
-<div id="chart" tabindex="0" aria-label="Graphique. Faire glisser la croix ou utiliser les flèches. Pincer pour zoomer."><div id="base"></div><div id="overlay"></div></div>
-<div class="row" id="nav"><small id="range"></small><div class="tools"><button id="touch" aria-label="Activer la croix ou faire défiler" aria-pressed="true">⌖</button><button id="older" aria-label="Précédent">‹</button><button id="minus" aria-label="Dézoomer">−</button><button id="plus" aria-label="Zoomer">+</button><button id="newer" aria-label="Suivant">›</button><button id="reset" aria-label="Recentrer">↺</button><button id="wide" aria-label="Plein écran" aria-pressed="false">⛶</button></div></div>
+<div id="chart" tabindex="0" role="group" aria-label="Graphique. Un doigt fait glisser le temps, deux doigts zooment, un appui lit une bougie, un double appui recentre. Au clavier : flèches, plus et moins, Majuscule avec haut ou bas pour les prix, Fin pour recentrer."><slot name="under"></slot><div id="base"></div><slot name="over"></slot><div id="overlay"></div></div><slot name="stage"></slot>
+<div class="row" id="nav"><small id="range"></small><div class="tools"><button id="touch" aria-label="Activer la croix ou faire défiler" aria-pressed="true">⌖</button><button id="wide" aria-label="Plein écran" aria-pressed="false">⛶</button></div></div>
 <div id="legend"></div>
 <div id="sum"><div class="row"><b id="when"></b><small id="status"></small></div><div class="metrics" id="metrics"></div><div id="bias"></div><p id="tip"></p></div>
 <button id="inspectTrades" type="button">Transactions de la bougie</button></section></main><dialog id="library" aria-labelledby="libtitle"><div class="head"><div class="row"><h2 id="libtitle">Indicateurs</h2><button id="close" aria-label="Fermer">✕</button></div>
@@ -26,8 +139,6 @@ export function mountStudies(host) {
   root.innerHTML = layout;
   let callbacks, previous;
   const $ = (id) => root.getElementById(id),
-    steps = [1, 5, 15, 60],
-    DAY = 86400000,
     fmt = (x, n = 2) =>
       Number.isFinite(x) ? x.toLocaleString("fr-FR", { maximumFractionDigits: n, minimumFractionDigits: n }) : "—",
     sign = (x, n = 2) => (x == null ? "—" : (x > 0 ? "+" : "") + fmt(x, n)),
@@ -43,7 +154,8 @@ export function mountStudies(host) {
               ? fmt(x / 1000, 1) + " k"
               : fmt(x, Math.abs(x) < 100 ? 2 : 0),
     clock = (t) => new Date(t).toISOString().slice(11, 16),
-    date = (t) => new Date(t).toISOString().slice(8, 10) + "/" + new Date(t).toISOString().slice(5, 7),
+    usable = (id) => active.has(id) && !blocked(id),
+    edge = (t) => bars.findIndex((r) => r.t <= t && t < r.t + step * 60000),
     ok = Number.isFinite,
     clamp = (x, a, b) => Math.min(Math.max(x, a), b);
   let cross = true;
@@ -55,8 +167,16 @@ export function mountStudies(host) {
     active = new Set(["ema20", "ema50", "vol", "delta"]),
     dark = false,
     wide = false,
-    qty = 48,
-    offset = 0,
+    settings = {},
+    style = "candles",
+    steps = [1, 5, 15, 60],
+    blocked = () => null,
+    extras = [],
+    view = { span: 48, right: null },
+    scale = null,
+    auto = null,
+    studied = "",
+    version = 0,
     sel = null,
     cursorY = null,
     cat = 0,
@@ -66,106 +186,6 @@ export function mountStudies(host) {
     marks = [],
     zones = [],
     summary = {};
-  const catalog = [
-    [
-      "alpha",
-      "Alpha · confluence CAT",
-      "Variante CAT. Croisement EMA 9/20 confirmé par RSI et MACD. Entrée théorique à la clôture, stop à 1,5 ATR et objectifs 1R / 2R. Simulation.",
-    ],
-    ["fvg", "FVG · déséquilibres", "Écart entre les mèches de trois bougies, prolongé jusqu’au comblement."],
-    [
-      "ob",
-      "Order Blocks · offre et demande",
-      "Variante CAT. Dernière bougie opposée avant la cassure d’un extrême à 10 périodes.",
-    ],
-    [
-      "bos",
-      "Structure · BOS et CHoCH",
-      "Cassure en clôture du canal précédent à 10 périodes. CHoCH si le sens bascule.",
-    ],
-    [
-      "sweep",
-      "Balayages de liquidité",
-      "Mèche au-delà du haut ou du bas précédent sur 10 bougies, puis clôture à l’intérieur.",
-    ],
-    [
-      "daily",
-      "Haut et bas de la veille · ouverture",
-      "Niveaux UTC de la source de prix si la journée précédente est complète.",
-    ],
-    [
-      "sessions",
-      "ICT Killzones · sessions",
-      "Repères UTC fixes de recherche. Asie 00–03 h, Londres 07–10 h, New York 13–16 h.",
-    ],
-    ["sr", "Supports et résistances", "Extrêmes des bougies visibles et marges de 3 % de leur amplitude."],
-    [
-      "vp",
-      "Profil visible · VPVR, POC, VAH, VAL",
-      "Estimation sur 28 niveaux. Répartition uniforme entre haut et bas, zone de valeur 70 %.",
-    ],
-    ["delta", "Delta achat / vente", "Achats agressifs moins ventes agressives en USDT par bougie."],
-    ["cvd", "CVD · delta cumulé", "Depuis le début des flux disponibles. Reprise à zéro après chaque trou."],
-    [
-      "vwap",
-      "VWAP et bandes ±1σ, ±2σ",
-      "Estimation sur prix typique et quantités approchées par volume USDT / prix. Reprise après interruption.",
-    ],
-    ["vol", "Volume + MA 20", "Volume agressif en USDT et moyenne des 20 dernières bougies complètes."],
-    ["obv", "OBV · volume en équilibre", "Cumul du volume signé par la variation de clôture, en USDT."],
-    ["cmf", "Chaikin Money Flow · 20", "Position de clôture dans la bougie pondérée par le volume USDT."],
-    ...[9, 20, 50, 200].map((n) => ["ema" + n, "EMA " + n, "Moyenne exponentielle sur " + n + " clôtures."]),
-    ["sma", "SMA 20", "Moyenne simple des 20 dernières clôtures."],
-    ["ribbon", "Ruban EMA", "Six moyennes exponentielles de 8, 13, 21, 34, 55 et 89 périodes."],
-    ["hma", "Hull MA · 21", "Moyenne de Hull. Couleur selon la pente."],
-    [
-      "reg",
-      "Canal de régression · 100",
-      "Droite ajustée aux 100 dernières clôtures à droite de l’écran et couloir à ±2σ des résidus.",
-    ],
-    ["bb", "Bandes de Bollinger · 20", "Moyenne 20 et enveloppes à deux écarts types."],
-    ["kc", "Canaux de Keltner", "EMA 20 et enveloppes à deux ATR 20."],
-    [
-      "ichi",
-      "Nuage Ichimoku · 9/26/52",
-      "Tenkan, Kijun et nuage décalé de 26 bougies vers la droite, limité aux dates du graphique.",
-    ],
-    ["st", "Supertrend · 10, 3", "Bandes de tendance à trois ATR de Wilder."],
-    ["rsi", "RSI · 14", "Force relative lissée par Wilder, repères 30 et 70."],
-    ["macd", "MACD · 12/26/9", "Différence des EMA, signal à 9 périodes et histogramme."],
-    ["mfi", "Money Flow Index · 14", "Flux monétaire positif et négatif en USDT, selon le prix typique."],
-    [
-      "ttm",
-      "TTM Squeeze · variante CAT",
-      "Compression Bollinger dans Keltner et momentum de régression sur 20 périodes.",
-    ],
-    ["adx", "ADX et DI · 14", "Force de tendance et directions positive et négative."],
-    ["atr", "ATR · 14", "Amplitude vraie lissée en unités de prix."],
-    ["stoch", "Stochastique · 14/3/3", "Position de la clôture dans la plage récente, puis deux lissages."],
-    ["srsi", "Stoch RSI · 14/3/3", "Stochastique appliquée au RSI 14."],
-    ["cci", "CCI · 20", "Écart au prix typique moyen, normalisé par l’écart absolu moyen."],
-    ["roc", "ROC · 12", "Variation du prix en pourcentage sur 12 périodes."],
-    ["will", "Williams %R · 14", "Position relative entre −100 et 0."],
-    ["mom", "Momentum · 10", "Différence de clôture sur 10 bougies."],
-    ["don", "Canal de Donchian · 20", "Bornes haute, basse et médiane sur 20 périodes."],
-    ["psar", "SAR parabolique", "Variante à accélération de 0,02 jusqu’à 0,2."],
-    ["trades", "Transactions", "Nombre enregistré avant regroupement du ruban."],
-    ["norm", "Delta normalisé", "Delta divisé par le volume, en pourcentage."],
-    ["speed", "Intensité · transactions/s", "Débit moyen par seconde pendant la bougie."],
-    ["div", "Divergences prix / delta", "Marque une opposition de signe lorsque le delta atteint 10 % du volume."],
-    [
-      "big",
-      "Grosses exécutions",
-      "Plus grand groupe conservé par bougie. Bulles au prix enregistré, au-dessus du P90 visible.",
-    ],
-    ["rel", "Volume relatif", "Volume divisé par la moyenne des 20 bougies précédentes, bougie étudiée exclue."],
-    ["zones", "Zones de fort volume", "Deux concentrations du profil visible estimé, hors niveaux voisins."],
-    [
-      "impact",
-      "Réaction du prix",
-      "Variation signée en points de base orientée selon le delta. Une barre négative indique une opposition.",
-    ],
-  ];
   const titles = Object.fromEntries(catalog.map((r) => [r[0], r[1]])),
     groups = ["Tous", "SMC / ICT", "Flux", "Superpositions", "Oscillateurs", "Recherche CAT", "Actifs"];
   const templates = [
@@ -222,7 +242,22 @@ export function mountStudies(host) {
       m = avg(a) - b * x;
     return [m, b, sd(a.map((p, i) => p - m - b * i))];
   }
+  /** Calcule les indicateurs. Une nouvelle base d'indice les fait repartir : rien ne traverse le changement. */
   function study(from, to) {
+    const needs = BY_VIEW.some(usable),
+      key = version + "|" + [...active].filter(usable).join() + (needs ? "|" + from + "|" + to : "");
+    if (key === studied) return;
+    studied = key;
+    const whole = bars,
+      last = bars.findLastIndex((r) => r.cut);
+    if (last > 0) bars = bars.map((r, i) => (i < last ? { ...r, o: null, h: null, l: null, c: null, v: null, d: null, n: null, big: null, pv: null, partial: null } : r));
+    try {
+      compute(needs ? from : 0, needs ? to : whole.length);
+    } finally {
+      bars = whole;
+    }
+  }
+  function compute(from, to) {
     const m = (fn) => bars.map((r, i) => fn(i, r)),
       zip = (fn, ...aa) => m((i) => (aa.every((a) => ok(a[i])) ? fn(...aa.map((a) => a[i])) : null)),
       sub = (a, b) => zip((x, y) => x - y, a, b),
@@ -296,7 +331,7 @@ export function mountStudies(host) {
             "thin",
           );
       },
-      on = (id) => active.has(id);
+      on = usable;
     panels = [];
     over = [];
     zones = [];
@@ -578,7 +613,9 @@ export function mountStudies(host) {
         );
     }
     // Avant les transactions lues : le volume de l'exchange des bougies seul, en gris, hors de la MA20.
-    if (on("vol")) panel("vol", [[rolling(V, 20), gold]], [0], "vol", V, bars.map((r) => r.partial?.v), bars.map((r) => r.pv));
+    if (settings.fixed?.includes("vol")) panel("vol", on("vol") ? [[rolling(V, 20), gold]] : [], [0], "vol", V, bars.map((r) => r.partial?.v), bars.map((r) => r.pv));
+    if (settings.fixed?.includes("part")) panels.push({ id: "part", lines: [], base: [0, 1], kind: "stack" });
+    if (on("vol") && !settings.fixed?.includes("vol")) panel("vol", [[rolling(V, 20), gold]], [0], "vol", V, bars.map((r) => r.partial?.v), bars.map((r) => r.pv));
     if (on("delta")) panel("delta", [], [0], "bar", D, bars.map((r) => r.partial?.d));
     if (on("cvd")) panel("cvd", [[acc(D), cyan]], [0]);
     if (on("obv")) panel("obv", [[acc(zip((x, y) => Math.sign(x) * y, R, V)), blue]], [0]);
@@ -694,6 +731,7 @@ export function mountStudies(host) {
   }
 
   const shortNames = {
+    part: "Participation",
     ob: "Order Blocks",
     bos: "BOS / CHoCH",
     alpha: "Alpha CAT",
@@ -723,8 +761,8 @@ export function mountStudies(host) {
     reg: "Régression",
     psar: "SAR",
   };
-  const nameOf = (id) => shortNames[id] || titles[id].split(" · ")[0];
-  const PANE_TINT = { vol: "#e8aa3b", delta: "#ac7eff", norm: "#ac7eff", trades: "#5795ff", cvd: "#17b9c0" };
+  const nameOf = (id) => (id === "vol" && !usable("vol") ? "Volume" : shortNames[id] || titles[id].split(" · ")[0]);
+  const PANE_TINT = { part: "#32b488", vol: "#e8aa3b", delta: "#ac7eff", norm: "#ac7eff", trades: "#5795ff", cvd: "#17b9c0" };
   const paneTint = (p) => PANE_TINT[p.id] || p.lines[0]?.[1] || "#5795ff";
   function palette() {
     return dark
@@ -817,6 +855,8 @@ export function mountStudies(host) {
     return res;
   }
   function render() {
+    // Footprint et déséquilibres : la page dessine à cette place, avec les mêmes boutons autour.
+    if (host.classList.contains("stage")) return;
     if (!bars.some((r) => r.c != null)) {
       geom = {};
       $("ref").textContent = "Prix indisponibles · " + ref;
@@ -834,13 +874,12 @@ export function mountStudies(host) {
       axis = mobile ? 62 : 78,
       R = w - axis;
     let [mut, grid, up, down, ink, soft, amber] = palette();
-    offset = clamp(offset, 0, Math.max(0, bars.length - qty));
-    let to = bars.length - offset,
-      from = Math.max(0, to - qty),
+    const seen = settle(view, bars.length),
+      from = Math.max(0, Math.floor(seen.left + 1e-6)),
+      to = Math.min(bars.length, Math.ceil(seen.right - 1e-6)),
       visible = bars.slice(from, to),
-      dx = (R - 7) / Math.min(qty, Math.max(12, bars.length)),
-      shift = Math.min(qty, Math.max(12, bars.length)) - visible.length,
-      X = (i) => 6 + (shift + i - from + 0.5) * dx;
+      dx = (R - 7) / seen.span,
+      X = (i) => 6 + (i - seen.left + 0.5) * dx;
     study(from, to);
     // 2026-12-28 (Mathieu) : en plein écran, prix et indicateurs se partagent toute la hauteur de l'écran ;
     // ailleurs, le graphique grandit avec l'écran au lieu de rester à 410 px.
@@ -852,41 +891,45 @@ export function mountStudies(host) {
       sub = panels.length ? clamp(Math.floor((room * 0.42) / panels.length), 56, mobile ? 92 : 120) : 0;
       ph = Math.max(180, room - panels.length * sub);
     } else ph = Math.round(mobile ? Math.min(460, Math.max(300, w * 1.05)) : clamp(screenH * 0.52, 380, 620));
-    const height = ph + panels.length * sub + 23;
+    // Petit graphique de la page (positions, coût…) : sa place est réservée ici, la page le dessine.
+    const paneH = settings.pane ? (wide ? clamp(Math.floor(ph * 0.24), 50, 110) : mobile ? 80 : 98) : 0;
+    if (wide) ph = Math.max(150, ph - paneH);
+    const height = ph + panels.length * sub + paneH + 23;
     let prices = visible.flatMap((r) => [r.h, r.l]).filter(ok),
       lo = prices.length ? min(prices) : 0,
       hi = prices.length ? max(prices) : 1,
       span = hi - lo || hi * 0.002;
     for (let l of over)
       for (let x of l.a.slice(from, to)) if (ok(x) && x > lo - span * 1.45 && x < hi + span * 1.45) prices.push(x);
-    lo = prices.length ? min(prices) - span * 0.08 : 0;
-    hi = prices.length ? max(prices) + span * 0.08 : 1;
+    for (const x of settings.levels ?? []) if (seen.following && x > lo - span && x < hi + span) prices.push(x);
+    const top = settings.tags ? 0.16 : 0.08;
+    lo = prices.length ? min(prices) - span * top : 0;
+    hi = prices.length ? max(prices) + span * top : 1;
+    if (scale) ({ lo, hi } = scale);
+    // Deux doigts sur le temps : l'échelle des prix ne bouge pas, sauf pour ne jamais couper une bougie visible.
+    else if (gesture?.keep) ({ lo, hi } = { lo: Math.min(lo, gesture.keep.lo), hi: Math.max(hi, gesture.keep.hi) });
+    else if (held && auto && held.view === view) ({ lo, hi } = { lo: Math.min(auto.lo, lo), hi: Math.max(auto.hi, hi) });
+    auto = { lo, hi };
     let Y = (v) => 5 + ((hi - v) / (hi - lo)) * (ph - 15),
       back = (y) => hi - ((y - 5) * (hi - lo)) / (ph - 15);
-    geom = { from, to, w, R, dx, ph, sub, height, X, Y, back, axis, shift, scales: [] };
+    geom = { from, to, w, R, dx, ph, sub, height, X, Y, back, axis, left: seen.left, lo, hi, scales: [], pane: paneH ? { top: height - 23 - paneH, height: paneH } : null };
     let s = '<defs><clipPath id="clip"><rect width="' + R + '" height="' + ph + '"/></clipPath></defs>';
     for (let n = 0; n <= 5; n++) {
       let y = 15 + ((ph - 33) * n) / 5;
       s += txt(w - 5, y + 3, fmt(back(y), dec), mut, "end");
     }
-    let chunks = Math.min(visible.length, mobile ? 4 : 6);
-    for (let j = 0; j < chunks; j++) {
-      let i = from + Math.round(((to - from) * j) / chunks),
-        x = X(i);
-      s +=
-        txt(
-          x,
-          height - 6,
-          step >= 60 && to - from > 24
-            ? date(bars[i].t).slice(0, 2) + " · " + clock(bars[i].t).slice(0, 2) + "h"
-            : clock(bars[i].t),
-          mut,
-          j ? "middle" : "start",
-        );
+    // Repères UTC : un trait discret et la date à chaque minuit ; sans minuit, la date est au début.
+    const first = bars[0].t + (seen.left * step) * 60000,
+      end = bars[0].t + seen.right * step * 60000,
+      xAt = (t) => 6 + ((t - bars[0].t) / (step * 60000) - seen.left) * dx;
+    for (const tick of timeTicks(Math.max(first, bars[from].t), end, dx / (step * 60000), step * 60000)) {
+      const x = xAt(tick.at);
+      if (tick.midnight) s += '<g data-midnight="' + tick.at + '">' + line(x, 0, x, height - 20, mut, "1 4", 0.8) + "</g>";
+      if (tick.label && x < R - 12) s += txt(clamp(x, tick.midnight ? 16 : 4, R - 16), height - 6, tick.label, tick.midnight ? ink : mut, tick.midnight || x > 20 ? "middle" : "start", tick.midnight ? 11 : 10);
     }
     s += '<g clip-path="url(#clip)">';
     for (let z of zones) {
-      if (z.j < from) continue;
+      if (z.j < from || z.i >= to) continue;
       let a = X(Math.max(from, z.i)) - dx / 2,
         b = X(Math.min(to - 1, z.j)) + dx / 2;
       let y = Math.min(Y(z.y), Y(z.z)),
@@ -913,11 +956,28 @@ export function mountStudies(host) {
       if (l.label && ok(l.a[to - 1])) s += txt(R - 3, Y(l.a[to - 1]) - 3, l.label, l.col, "end");
     }
     let bw = clamp(dx * 0.66, 1, 20);
+    if (style === "line") {
+      // La ligne s'interrompt sur un trou, et ne relie jamais deux bases différentes.
+      let d = "",
+        pen = false;
+      for (let i = from; i < to; i++) {
+        const c = bars[i].c;
+        if (!c || bars[i].cut) pen = false;
+        if (!c) continue;
+        d += (pen ? "L" : "M") + X(i).toFixed(2) + " " + Y(c).toFixed(2);
+        if (!pen && !bars[i + 1]?.c) s += dot(X(i), Y(c), 1.8, "#5795ff");
+        pen = true;
+      }
+      s += '<path data-line d="' + d + '" fill="none" stroke="#5795ff" stroke-width="1.9" stroke-linejoin="round"/>';
+    }
     for (let i = from; i < to; i++) {
       let r = bars[i],
         x = X(i),
         c = r.c >= r.o ? up : down;
-      if (r.c) {
+      if (r.cut) s += line(x - dx / 2, 0, x - dx / 2, ph, amber, "5 3", 1) + txt(clamp(x - dx / 2 + 4, 2, R - 90), 12, "nouvelle base 100", amber, "start", 10);
+      // Bougie sans valeur : sa place reste vide, et se voit.
+      if (settings.gaps && !r.c) s += rect(x - dx / 2, 0, dx, ph, amber, 0.09);
+      if (r.c && style !== "line") {
         s +=
           line(x, Y(r.h), x, Y(r.l), c) +
           rect(x - bw / 2, Math.min(Y(r.c), Y(r.o)), bw, Math.max(1, Math.abs(Y(r.c) - Y(r.o))), c, r.approx ? 0.6 : 1);
@@ -941,9 +1001,17 @@ export function mountStudies(host) {
       let ty = clamp(y + (m.y === bars[m.i].h ? -6 : 14), 11, ph - 6);
       s += txt(clamp(x, 18, R - 18), ty, m.label, m.col, "middle", 9);
     }
+    if (settings.tags)
+      for (const t of placeTags(
+        visible.flatMap((r, k) => (r.c ? [{ x: X(from + k), top: Y(r.h), bottom: Y(r.l), up: r.c >= r.o, text: r.tag ?? "", size: r.tag ? r.h - r.l : -1 }] : [])),
+        { width: R, height: ph },
+        mobile ? 7 : 12,
+      ))
+        if (t.text) s += '<g data-tag="' + t.text + '">' + rect(t.x, t.y, t.w, t.h, dark ? "#dfe8f7" : "#1f3350") + txt(t.x + t.w / 2, t.y + 12.5, t.text, dark ? "#1f3350" : "#ffd28a", "middle", 11.5) + "</g>";
     s += "</g>";
-    let last = visible.at(-1);
-    if (last.c) {
+    if (!visible.some((r) => r.c && Y(r.l) > 0 && Y(r.h) < ph)) s += txt(R / 2, ph / 2, visible.some((r) => r.c) ? "Prix hors de la vue · double appui pour recentrer" : "Aucun prix sur cette période", mut, "middle", 12);
+    let last = visible.findLast((r) => r.c) ?? visible.at(-1);
+    if (last.c && Y(last.c) >= 0 && Y(last.c) <= ph) {
       let y = clamp(Y(last.c), 10, ph - 10),
         c = last.c >= last.o ? up : down;
       s +=
@@ -974,6 +1042,16 @@ export function mountStudies(host) {
         rect(0, top + 3, 3, sub - 5, tint, 0.85) +
         rect(8, top + 6, chip, 17, tint, dark ? 0.28 : 0.18) +
         txt(16, top + 18, name, tint, "start", 11).replace("<text ", '<text font-weight="700" ');
+      if (p.kind === "stack") {
+        for (let i = from; i < to; i++) {
+          const r = bars[i],
+            total = r.up + r.down + r.flat + r.unknown;
+          let y = top + 26;
+          const full = bottom - y;
+          if (total) for (const [n, c, o] of [[r.up, up, 0.9], [r.flat, mut, 0.7], [r.unknown, amber, 0.35], [r.down, down, 0.9]]) if (n) { s += rect(X(i) - bw / 2, y, bw, (full * n) / total, c, o); y += (full * n) / total; }
+        }
+        return;
+      }
       if (!vals.length) {
         s += txt(8, top + sub * 0.66, "Données insuffisantes", amber);
         return;
@@ -995,31 +1073,24 @@ export function mountStudies(host) {
       for (let [a, c] of p.lines) s += trace(a, Z, c);
     });
     $("base").innerHTML = svg(w, height, s);
-    $("range").textContent =
-      (date(bars[from].t) !== date(last.t) ? date(bars[from].t) + " " : "") +
-      clock(bars[from].t) +
-      " – " +
-      clock(last.t + step * 60000) +
-      " UTC";
+    $("range").textContent = spanText(bars[from].t, bars[to - 1].t + step * 60000);
+    settings.onView?.({ left: seen.left, span: seen.span, from, to, slot: dx, plot: R, width: w, price: ph, height, high: hi, low: lo, pane: geom.pane, following: seen.following, first: bars[0].t, step: step * 60000 });
+    remember();
+    inspect();
+  }
+  /** Boutons, styles et légende : refaits quand un réglage change, jamais pendant un geste. */
+  function chrome() {
+    const shown = [...active].filter(usable),
+      on = shown.length + extras.filter((x) => x.on).length;
     $("tf").innerHTML =
-      steps
-        .map(
-          (k) =>
-            '<button aria-pressed="' +
-            (k === step) +
-            '" data-step="' +
-            k +
-            '">' +
-            (k === 60 ? "1 h" : k + " min") +
-            "</button>",
-        )
-        .join("") +
-      '<button id="open" class="chosen">ƒx Indicateurs · ' +
-      active.size +
-      "</button>";
-    $("legend").innerHTML = [...active]
+      steps.map((k) => '<button aria-pressed="' + (k === step) + '" data-step="' + k + '">' + (k >= 60 ? k / 60 + " h" : k + " min") + "</button>").join("") +
+      (settings.styles?.length > 1
+        ? '<select id="kind" aria-label="Style du graphique">' + STYLES.filter(([k]) => settings.styles.includes(k)).map(([k, n]) => '<option value="' + k + '"' + (k === style ? " selected" : "") + ">" + n + "</option>").join("") + "</select>"
+        : "") +
+      '<button id="open" class="chosen">ƒx Indicateurs · ' + on + "</button>";
+    $("legend").innerHTML = shown
       .map((id) => {
-        let l = over.find((l) => l.id === id);
+        const l = over.find((l) => l.id === id);
         return (
           '<button data-remove="' +
           id +
@@ -1033,26 +1104,31 @@ export function mountStudies(host) {
         );
       })
       .join("");
-    if (sel != null && (sel < from || sel >= to)) {
-      sel = null;
-      cursorY = null;
-    }
-    inspect();
   }
+  function remember() {
+    if (settings.memory && bars.length)
+      kept.set(settings.memory, { span: view.span, rightT: view.right === null ? null : bars[0].t + view.right * step * 60000, scale, sel: sel === null ? null : bars[sel].t });
+  }
+  /** Dernière bougie visible qui a une valeur : celle qu'on lit quand rien n'est choisi. */
+  const resting = () => {
+    let i = geom.to - 1;
+    while (i > geom.from && (bars[i].pending || (settings.gaps && !bars[i].c))) i--;
+    return i;
+  };
   function inspect() {
     if (!geom.to || !bars.length) return;
     const { from, to, w, R, dx, ph, sub, height, X, Y, back, axis, scales } = geom,
-      i = sel ?? (to - from > 1 && bars[to - 1].pending ? to - 2 : to - 1),
+      i = sel ?? resting(),
       r = bars[i],
       x = X(i),
       price = r.c,
       [mut, grid, up, down, ink, soft, amber] = palette();
     let s = "",
       y = clamp(cursorY ?? (price ? Y(price) : ph / 2), 0, height - 23);
-    if (sel !== null) {
+    if (sel !== null && sel >= from && sel < to) {
       let panel = Math.floor((y - ph) / sub),
         v = y < ph ? fmt(back(y), dec) : abbr(scales[panel]?.back(y));
-      let t = clock(r.t),
+      let t = fullDate(r.t),
         tag = dark ? "#27344c" : "#edf1f5",
         fg = dark ? "white" : "#090b13";
       s +=
@@ -1061,8 +1137,8 @@ export function mountStudies(host) {
         dot(x, y, 2.7, ink) +
         rect(R, clamp(y - 9, 0, height - 42), axis, 18, tag) +
         txt(w - 4, clamp(y - 9, 0, height - 42) + 12, v, fg, "end") +
-        rect(clamp(x - 23, 0, R - 46), height - 21, 46, 20, tag) +
-        txt(clamp(x, 23, R - 23), height - 7, t, fg, "middle");
+        rect(clamp(x - 54, 0, R - 108), height - 21, 108, 20, tag) +
+        txt(clamp(x, 54, R - 54), height - 7, t, fg, "middle");
     }
     panels.forEach((p, j) => {
       let top = ph + j * sub,
@@ -1070,22 +1146,24 @@ export function mountStudies(host) {
         value = vals
           .map((v) => (ok(v) && v !== 0 && Math.abs(v) < 1 ? fmt(v, Math.min(dec + 1, 7)) : abbr(v)))
           .join("  ");
+      if (p.kind === "stack") value = r.up + " ↑  " + r.down + " ↓" + (r.flat ? "  " + r.flat + " =" : "") + (r.unknown ? "  " + r.unknown + " ?" : "");
       if (!ok(p.hist?.[i]) && ok(p.part?.[i]))
         value = p.id === "vol" ? "≥ " + abbr(p.part[i]) : abbr(p.part[i]) + " lu";
       else if (!ok(p.hist?.[i]) && ok(p.single?.[i])) value = abbr(p.single[i]) + " · " + (VENUE_LABEL[ref] ?? ref) + " seul";
       s += txt(w - 5, top + 14, value, ink, "end");
     });
     $("overlay").innerHTML = svg(w, height, s);
+    settings.onCursor?.({ at: r.t, picked: sel !== null, price: sel !== null && cursorY !== null && cursorY >= 0 && cursorY <= ph ? back(cursorY) : null });
     let change = r.o ? (r.c / r.o - 1) * 100 : null;
     $("price").textContent = fmt(price, dec);
     $("diff").className = tone(change);
     $("diff").textContent = change == null ? "—" : sign(change, 3) + " %";
-    $("inspectTrades").hidden = !r.hasTrades;
-    $("ref").textContent = (r.approx ? "Prix partiel · " : "Prix · ") + ref;
+    $("inspectTrades").hidden = !r.hasTrades || !callbacks.onTrades;
+    $("ref").textContent = settings.label ?? (r.approx ? "Prix partiel · " : "Prix · ") + ref;
     $("ohlc").innerHTML = ["O", "H", "B", "C"]
       .map((k, j) => "<span>" + k + " <b>" + fmt([r.o, r.h, r.l, r.c][j], dec) + "</b></span>")
       .join("");
-    $("when").textContent = date(r.t) + " · " + clock(r.t) + " – " + clock(r.t + step * 60000);
+    $("when").textContent = spanText(r.t, r.t + step * 60000);
     $("status").textContent = r.pending
       ? "En cours"
       : r.archive
@@ -1129,19 +1207,19 @@ export function mountStudies(host) {
           (part ? "<small>" + late + "</small>" : "");
     let note = [];
     if (bars.slice(from, to).some((b) => b.gaps.length)) note.push("Trait doré et barres pâles = lecture incomplète");
-    if (active.has("cvd")) note.push("CVD réinitialisé après un trou");
-    if (active.has("vol") && bars.slice(from, to).some((b) => !ok(b.v) && ok(b.pv)))
+    if (usable("cvd")) note.push("CVD réinitialisé après un trou");
+    if (usable("vol") && bars.slice(from, to).some((b) => !ok(b.v) && ok(b.pv)))
       note.push("Barres grises = volume de " + (VENUE_LABEL[ref] ?? ref) + " seul, avant les transactions lues (sans delta)");
-    if (active.has("vp") || active.has("zones") || active.has("vwap"))
+    if (usable("vp") || usable("zones") || usable("vwap"))
       note.push("Profil / VWAP estimés sur les flux couverts");
-    let missing = [...active].filter(
+    let missing = [...active].filter(usable).filter(
       (id) =>
         !["sr", "ob", "alpha", "sessions", "bos", "sweep", "div", "big", "fvg", "zones", "vp"].includes(id) &&
         !panels.some((p) => p.id === id) &&
         !over.some((l) => l.id === id && l.a.slice(from, to).some(ok)),
     );
     if (missing.length) note.push("Historique insuffisant · " + missing.map(nameOf).join(", "));
-    if (active.has("alpha")) {
+    if (usable("alpha")) {
       note.push("Alpha CAT · simulation historique");
       let a = summary.alpha;
       if (a && i >= a.i)
@@ -1157,19 +1235,22 @@ export function mountStudies(host) {
         );
     }
     if (!cross) note.push("Défilement actif. Touche ⌖ pour réactiver la croix.");
-    if (active.has("sessions") && !zones.some((z) => z.id === "sessions")) note.push("Hors sessions configurées");
-    if (!r.pending && !r.archive && active.has("vol") && !ok(panels.find((p) => p.id === "vol").lines[0][0][i]))
+    if (usable("sessions") && !zones.some((z) => z.id === "sessions")) note.push("Hors sessions configurées");
+    if (!r.pending && !r.archive && usable("vol") && !ok(panels.find((p) => p.id === "vol").lines[0][0][i]))
       note.push("MA20 en attente de 20 volumes consécutifs");
-    if (active.has("big") && r.big) note.push("Plus grand groupe observé · " + abbr(r.big[1]) + " USDT");
+    if (usable("big") && r.big) note.push("Plus grand groupe observé · " + abbr(r.big[1]) + " USDT");
     $("tip").textContent = note.join(" · ");
   }
-  // Tout l'historique chargé peut tenir à l'écran (600 bougies au plus), plus seulement 160.
-  const MAX_BARS = 600;
-  function zoom(n, ratio = 0.5) {
-    let old = Math.min(qty, Math.max(12, bars.length));
-    qty = clamp(Math.round(n), 12, Math.min(MAX_BARS, Math.max(12, bars.length)));
-    offset += Math.round((old - qty) * (1 - ratio));
+  /** Zoom du clavier et de la molette ; `ratio` : place du point fixe, de gauche à droite. */
+  function zoom(factor, ratio = 0.5) {
+    view = widened(view, factor, ratio, 0, bars.length);
+    render();
+  }
+  function recentre() {
+    view = { span: 48, right: null };
+    scale = auto = held = null;
     sel = null;
+    cursorY = null;
     render();
   }
   function show() {
@@ -1200,7 +1281,10 @@ export function mountStudies(host) {
           "</button>",
       )
       .join("");
-    $("cards").innerHTML =
+    const extra = cat === 0 && !filter && extras.length
+      ? "<h3>" + (settings.extrasTitle ?? "Sur ce graphique") + "</h3>" + extras.map((x) => '<button class="item" data-extra="' + x.id + '" aria-pressed="' + x.on + '"><span><b>' + x.title + "</b>" + (x.description ? "<small>" + x.description + "</small>" : "") + "</span><em>" + (x.on ? "✓" : "") + "</em></button>").join("") + "<h3>Catalogue</h3>"
+      : "";
+    $("cards").innerHTML = extra + (
       catalog
         .map(([id, title, description], j) => {
           let group = j < 8 ? 1 : j < 15 ? 2 : j < 27 || j === 39 || j === 40 ? 3 : j < 41 ? 4 : 5;
@@ -1209,9 +1293,10 @@ export function mountStudies(host) {
             !str([id, title, description].join(" ")).includes(filter)
           )
             return "";
+          const why = blocked(id);
           return (
-            '<button class="item" aria-pressed="' +
-            active.has(id) +
+            '<button class="item"' + (why ? " disabled" : "") + ' aria-pressed="' +
+            usable(id) +
             '" data-id="' +
             id +
             '"><span><b><i class="dot" style="background:' +
@@ -1221,19 +1306,25 @@ export function mountStudies(host) {
             "</b><small>" +
             description +
             (j >= 31 ? " · Ajout CAT" : "") +
-            "</small></span><em>" +
-            (active.has(id) ? "✓" : "") +
+            "</small>" + (why ? '<small class="why">' + why + "</small>" : "") + "</span><em>" +
+            (usable(id) ? "✓" : "") +
             "</em></button>"
           );
         })
-        .join("") || '<p class="note">Aucun indicateur dans cette sélection.</p>';
+        .join("") || '<p class="note">Aucun indicateur dans cette sélection.</p>');
     $("cards").scrollTop = before;
-    $("count").textContent = active.size + " actif" + (active.size === 1 ? "" : "s");
+    const n = [...active].filter(usable).length;
+    $("count").textContent = n + " actif" + (n === 1 ? "" : "s");
   }
   function toggle(id) {
     if (active.has(id)) active.delete(id);
     else active.add(id);
+    changed();
+  }
+  function changed() {
+    settings.onActive?.([...active]);
     render();
+    chrome();
   }
   $("venue").innerHTML =
     '<option value="ALL">Tous les exchanges</option>' + VENUES.map((k) => '<option value="' + k + '">' + VENUE_LABEL[k] + "</option>").join("");
@@ -1242,15 +1333,20 @@ export function mountStudies(host) {
     callbacks.onSource(e.target.value);
   };
   $("inspectTrades").onclick = () => {
-    const r = bars[sel ?? (geom.to - geom.from > 1 && bars[geom.to - 1].pending ? geom.to - 2 : geom.to - 1)];
+    const r = bars[sel ?? resting()];
     if (r?.hasTrades) callbacks.onTrades(r.t, step * 60000);
   };
   $("tf").onclick = (e) => {
     if (e.target.id === "open") show();
     else if (e.target.dataset.step)
-      callbacks.onInterval(e.target.dataset.step === "60" ? "1h" : e.target.dataset.step + "m");
+      callbacks.onInterval(STEP_KEY[e.target.dataset.step]);
+  };
+  $("tf").onchange = (e) => {
+    if (e.target.id === "kind") settings.onStyle?.(e.target.value);
   };
   $("cards").onclick = (e) => {
+    const extra = e.target.closest("[data-extra]")?.dataset.extra;
+    if (extra) return settings.onExtra?.(extra);
     let id = e.target.closest("[data-id]")?.dataset.id;
     if (id) {
       toggle(id);
@@ -1263,8 +1359,8 @@ export function mountStudies(host) {
       active = new Set(templates[n][1].split(" "));
       cat = 6;
       $("search").value = "";
+      changed();
       list();
-      render();
     }
   };
   $("categories").onclick = (e) => {
@@ -1285,8 +1381,8 @@ export function mountStudies(host) {
   $("clear").onclick = () => {
     active.clear();
     cat = 0;
+    changed();
     list();
-    render();
   };
   $("close").onclick = $("done").onclick = () => $("library").close();
   // 2026-12-28 (Mathieu) : le bouton met le graphique en vrai plein écran, comme un poste d'observation.
@@ -1298,6 +1394,7 @@ export function mountStudies(host) {
     $("wide").setAttribute("aria-pressed", String(on));
     $("wide").setAttribute("aria-label", on ? "Quitter le plein écran" : "Plein écran");
     $("wide").textContent = on ? "✕" : "⛶";
+    settings.onWide?.(on);
     render();
   };
   const leaveWide = () => {
@@ -1326,69 +1423,82 @@ export function mountStudies(host) {
   };
   document.addEventListener("fullscreenchange", onFullscreen);
   document.addEventListener("keydown", onEscape);
-  $("reset").onclick = () => {
-    offset = 0;
-    qty = 48;
-    sel = null;
-    cursorY = null;
-    render();
-  };
-  $("older").onclick = () => {
-    offset += Math.ceil(qty / 3);
-    sel = null;
-    render();
-  };
-  $("newer").onclick = () => {
-    offset -= Math.ceil(qty / 3);
-    sel = null;
-    render();
-  };
-  $("plus").onclick = () => zoom(qty * 0.75, 1);
-  $("minus").onclick = () => zoom(qty * 1.33, 1);
-  // 2026-12-28 (Mathieu) : les gestes du graphique des Dérivés. Un doigt glisse dans le temps, deux doigts
-  // zooment autour de leur milieu et se déplacent ensemble, un appui pose ou retire la croix, un appui long
-  // puis un glissement la promène. À la souris : le survol lit une bougie, glisser déplace le graphique.
+  // Un doigt glisse dans le temps. Deux doigts élargissent les bougies ou étirent les prix, autour du point visé, et
+  // rien ne bouge au relâchement. Appui : lit une bougie. Appui long : promène la croix. Double appui : recentre.
   const TAP = 7,
-    HOLD_MS = 380;
-  let fingers = new Map(),
-    gesture = null;
+    HOLD_MS = 380,
+    TWICE_MS = 320;
+  const fingers = new Map();
+  let gesture = null,
+    held = null,
+    tapped = null,
+    frame = 0;
   const chart = $("chart");
   $("touch").onclick = () => {
     cross = !cross;
     chart.classList.toggle("scroll", !cross);
     $("touch").setAttribute("aria-pressed", String(cross));
     $("touch").textContent = cross ? "⌖" : "↕";
+    drop();
     sel = null;
     cursorY = null;
     inspect();
   };
+  /** Un dessin par image au plus : les mouvements du doigt arrivent plus vite que l'écran ne se rafraîchit. */
+  function paint() {
+    if (frame || typeof requestAnimationFrame !== "function") return frame || render();
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      render();
+    });
+  }
+  const flush = () => {
+    if (!frame) return;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    render();
+  };
+  /** Geste interrompu (rotation, onglet quitté, appel) : la vue reste où elle est. */
+  function drop() {
+    clearTimeout(gesture?.timer);
+    fingers.clear();
+    gesture = null;
+    flush();
+  }
   function locate(e) {
     if (!geom.to || !bars.length) return;
     let b = chart.getBoundingClientRect(),
       x = e.clientX - b.left;
     cursorY = e.clientY - b.top;
-    sel = clamp(geom.from + Math.floor((x - 6) / geom.dx) - geom.shift, geom.from, geom.to - 1);
+    sel = clamp(Math.floor(geom.left + (x - 6) / geom.dx), geom.from, geom.to - 1);
+    remember();
     inspect();
   }
   const ratioAt = (clientX) =>
     clamp((clientX - chart.getBoundingClientRect().left - 6) / Math.max(1, (geom.R || 1) - 7), 0, 1);
-  function begin(e) {
+  const box = () => chart.getBoundingClientRect();
+  function begin(e, moved = false) {
     clearTimeout(gesture?.timer);
-    const held = [...fingers.values()];
-    if (!held.length) return void (gesture = null);
-    const x = held.reduce((sum, p) => sum + p[0], 0) / held.length;
+    const two = [...fingers.values()];
+    if (!two.length) return void (gesture = null);
+    const x = two.reduce((sum, p) => sum + p[0], 0) / two.length,
+      y = two.reduce((sum, p) => sum + p[1], 0) / two.length;
     gesture = {
       x,
-      y: held[0][1],
-      offset,
-      qty: Math.min(qty, Math.max(12, bars.length)),
-      dist: held.length > 1 ? Math.max(20, Math.hypot(held[0][0] - held[1][0], held[0][1] - held[1][1])) : 0,
+      y,
+      view: settle(view, bars.length).following ? { ...view, right: null } : view,
+      range: auto,
+      axis: null,
+      dx: two.length > 1 ? Math.abs(two[0][0] - two[1][0]) : 0,
+      dy: two.length > 1 ? Math.abs(two[0][1] - two[1][1]) : 0,
       ratio: ratioAt(x),
-      moved: held.length > 1,
+      at: clamp((y - box().top - 5) / Math.max(1, (geom.ph || 16) - 15), 0, 1),
+      moved: moved || two.length > 1,
+      pan: false,
       aim: false,
       timer: null,
     };
-    if (held.length === 1 && e && e.pointerType !== "mouse")
+    if (two.length === 1 && !moved && e && e.pointerType !== "mouse")
       gesture.timer = setTimeout(() => {
         if (gesture && !gesture.moved) {
           gesture.aim = true;
@@ -1397,7 +1507,7 @@ export function mountStudies(host) {
       }, HOLD_MS);
   }
   chart.onpointerdown = (e) => {
-    if (!cross || e.button) return;
+    if (!cross || e.button || fingers.size > 1) return;
     chart.setPointerCapture?.(e.pointerId);
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     begin(e);
@@ -1411,67 +1521,94 @@ export function mountStudies(host) {
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     const from = gesture;
     if (!from || !geom.to) return;
-    const held = [...fingers.values()];
-    if (held.length > 1) {
-      // Pincement : la bougie sous le milieu des doigts reste sous les doigts.
-      const d = Math.max(20, Math.hypot(held[0][0] - held[1][0], held[0][1] - held[1][1])),
-        x = (held[0][0] + held[1][0]) / 2,
-        next = clamp(Math.round((from.qty * from.dist) / d), 12, Math.min(MAX_BARS, Math.max(12, bars.length))),
-        anchor = bars.length - from.offset - from.qty * (1 - from.ratio),
-        slide = (from.x - x) / Math.max(1, ((geom.R || 1) - 7) / next);
-      qty = next;
-      offset = Math.round(bars.length - (anchor + slide + next * (1 - from.ratio)));
-      from.moved = true;
-      sel = null;
-      cursorY = null;
-      render();
-      return;
+    const two = [...fingers.values()];
+    if (two.length > 1) {
+      const now = { dx: Math.abs(two[0][0] - two[1][0]), dy: Math.abs(two[0][1] - two[1][1]) };
+      from.axis ??= pinchAxis(from, now);
+      if (!from.axis) return;
+      if (from.axis !== "price") {
+        const factor = spreadRatio(from.dx, now.dx),
+          next = settle(widened(from.view, factor, from.ratio, 0, bars.length), bars.length),
+          slide = ((two[0][0] + two[1][0]) / 2 - from.x) / Math.max(1, ((geom.R || 1) - 7) / next.span);
+        view = widened(from.view, factor, from.ratio, slide, bars.length);
+        from.keep = from.range;
+      }
+      if (from.axis !== "time") {
+        const slide = ((two[0][1] + two[1][1]) / 2 - from.y) / Math.max(1, geom.ph - 15),
+          next = squeezed(from.range, spreadRatio(from.dy, now.dy), from.at),
+          shift = slide * (next.hi - next.lo);
+        scale = { lo: next.lo + shift, hi: next.hi + shift };
+      }
+      return paint();
     }
     if (from.aim) return locate(e);
-    const dx = e.clientX - from.x;
-    if (!from.moved && Math.max(Math.abs(dx), Math.abs(e.clientY - from.y)) <= TAP) return;
-    from.moved = true;
-    clearTimeout(from.timer);
-    const next = from.offset + Math.round(dx / Math.max(1, geom.dx));
-    if (next !== offset) {
-      offset = next;
-      render();
+    const far = e.clientX - from.x;
+    if (!from.pan) {
+      if (Math.max(Math.abs(far), Math.abs(e.clientY - from.y)) <= TAP) return;
+      from.pan = from.moved = true;
+      clearTimeout(from.timer);
     }
+    held = null;
+    view = panned(from.view, far / Math.max(1, geom.dx), bars.length);
+    paint();
   };
   chart.onpointerup = chart.onpointercancel = (e) => {
     if (!fingers.delete(e.pointerId)) return;
     const from = gesture;
     clearTimeout(from?.timer);
-    if (e.type === "pointerup" && from && !from.moved && !from.aim && e.pointerType !== "mouse") {
-      // Appui : pose la croix, ou la retire si elle est déjà sur cette bougie.
-      const before = sel;
-      locate(e);
-      if (before !== null && before === sel) {
-        sel = null;
-        cursorY = null;
-        inspect();
-      }
+    flush();
+    // Un doigt levé sur deux : l'autre ne déplace rien avant un vrai mouvement. L'échelle atteinte est gardée.
+    if (from?.keep) held = { view };
+    begin(null, true);
+    if (e.type !== "pointerup" || !from || from.moved || from.aim) return;
+    const twice = tapped && e.timeStamp - tapped.at < TWICE_MS && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) < 32;
+    if (twice) {
+      tapped = null;
+      return recentre();
     }
-    begin();
-  };
-  chart.ondblclick = () => {
-    sel = null;
-    cursorY = null;
-    inspect();
+    tapped = { at: e.timeStamp, x: e.clientX, y: e.clientY };
+    if (e.pointerType === "mouse") return settings.pick ? locate(e) : undefined;
+    // Appui : pose la croix, ou la retire si elle est déjà sur cette bougie.
+    const before = sel;
+    locate(e);
+    if (before !== null && before === sel) {
+      sel = null;
+      cursorY = null;
+      remember();
+      inspect();
+    }
   };
   chart.onwheel = (e) => {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
-      zoom(qty * (e.deltaY > 0 ? 1.2 : 0.83));
+      zoom(e.deltaY > 0 ? 0.83 : 1.2, ratioAt(e.clientX));
     }
   };
   chart.onkeydown = (e) => {
-    if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
-      e.preventDefault();
-      sel = clamp((sel ?? geom.to - 1) + (e.key === "ArrowLeft" ? -1 : 1), geom.from, geom.to - 1);
+    if (!geom.to) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      sel = clamp((sel ?? geom.to - 1) + (e.key === "ArrowLeft" ? -1 : 1), 0, bars.length - 1);
       cursorY = null;
+      const seen = settle(view, bars.length);
+      if (sel < seen.left) view = panned(view, seen.left - sel, bars.length);
+      else if (sel + 1 > seen.right) view = panned(view, seen.right - sel - 1, bars.length);
+      render();
+    } else if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      scale = squeezed(auto, e.key === "ArrowUp" ? 1.25 : 0.8, 0.5);
+      render();
+    } else if (e.key === "+" || e.key === "-") zoom(e.key === "+" ? 1.35 : 0.74, 1);
+    else if (e.key === "End") recentre();
+    else if (e.key === "Escape" && sel !== null) {
+      sel = null;
       inspect();
-    }
+    } else return;
+    e.preventDefault();
+  };
+  const onHidden = () => document.visibilityState === "hidden" && drop();
+  document.addEventListener("visibilitychange", onHidden);
+  const onResize = () => {
+    drop();
+    render();
   };
 
   function syncTheme() {
@@ -1481,43 +1618,75 @@ export function mountStudies(host) {
   }
   const observer = new MutationObserver(syncTheme);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  window.addEventListener("resize", render);
+  window.addEventListener("resize", onResize);
+  const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => chart.clientWidth && Math.abs(chart.clientWidth - (geom.w || 0)) > 1 && onResize());
+  sized?.observe(chart);
   syncTheme();
   return {
     update(data, props) {
       callbacks = props;
-      if (previous === data) return;
-      const fresh = !previous || data.step !== step || data.source !== src || data.reference !== ref;
-      let pin = sel === null ? null : bars[sel]?.t;
-      let right = offset ? bars[bars.length - offset - 1]?.t : null;
+      const first = !previous,
+        before = [style, steps.join(), extras.map((x) => x.id + x.on).join(), settings.pane, settings.levels?.join(), settings.why, settings.fixed?.join()].join("|");
+      settings = props.chart ?? {};
+      if (first) active = new Set(settings.active ?? ["ema20", "ema50", "vol", "delta"]);
+      blocked = settings.blocked ?? (() => null);
+      style = settings.style ?? "candles";
+      steps = settings.steps ?? [1, 5, 15, 60];
+      extras = settings.extras ?? [];
+      host.classList.toggle("stage", style === "footprint" || style === "imbalance");
+      host.classList.toggle("nosum", settings.sum === false);
+      host.classList.toggle("noq", settings.head === false);
+      host.classList.toggle("novenue", settings.venue === false);
+      const after = [style, steps.join(), extras.map((x) => x.id + x.on).join(), settings.pane, settings.levels?.join(), settings.why, settings.fixed?.join()].join("|");
+      if (previous === data) {
+        if (before !== after) {
+          version++;
+          render();
+          chrome();
+          if ($("library").open) list();
+        }
+        return;
+      }
+      // Autre durée, autre exchange ou nouvelles bougies : le même instant reste à l'écran.
+      const saved = first ? kept.get(settings.memory) : null,
+        pin = saved ? saved.sel : sel === null ? null : bars[sel]?.t,
+        oldStep = step,
+        seen = settle(view, bars.length),
+        rightT = saved ? saved.rightT : first || seen.following || !bars.length ? null : bars[0].t + seen.right * oldStep * 60000,
+        moved = first || data.step !== step || data.source !== src || data.reference !== ref;
+      if (saved) ({ span: view.span, scale } = saved);
+      else if (moved) scale = held = null;
       bars = data.bars;
       step = data.step;
       src = data.source;
       ref = data.reference;
       previous = data;
+      version++;
       $("venue").value = src;
-      if (fresh) {
-        offset = 0;
-        sel = null;
-        cursorY = null;
-      } else {
-        if (pin != null) {
-          const i = bars.findIndex((r) => r.t === pin);
-          sel = i < 0 ? null : i;
-        }
-        if (right != null) {
-          const i = bars.findIndex((r) => r.t === right);
-          if (i >= 0) offset = bars.length - i - 1;
-        }
+      view = { span: view.span, right: rightT === null || !bars.length ? null : (rightT - bars[0].t) / (step * 60000) };
+      if (held) held = { view };
+      const at = first && settings.at != null ? settings.at : pin;
+      if (at != null) {
+        const i = edge(at);
+        sel = i < 0 ? null : i;
+        // L'instant demandé est montré, au deux tiers de l'écran s'il n'y est pas déjà.
+        const now = settle(view, bars.length);
+        if (sel !== null && (sel < now.left || sel >= now.right) && (moved || first)) view = { span: now.span, right: sel + now.span / 3 };
       }
       const price = bars.findLast((r) => r.c)?.c ?? 1;
       dec =
-        price < 0.0001 ? 10 : price < 0.01 ? 8 : price < 0.1 ? 6 : price < 1 ? 5 : price < 10 ? 4 : price < 100 ? 3 : 2;
+        settings.decimals ?? (price < 0.0001 ? 10 : price < 0.01 ? 8 : price < 0.1 ? 6 : price < 1 ? 5 : price < 10 ? 4 : price < 100 ? 3 : 2);
       render();
+      chrome();
+      if (first) settings.ready?.();
     },
     dispose() {
       observer.disconnect();
-      window.removeEventListener("resize", render);
+      clearTimeout(gesture?.timer);
+      if (frame) cancelAnimationFrame(frame);
+      sized?.disconnect();
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onHidden);
       document.removeEventListener("fullscreenchange", onFullscreen);
       document.removeEventListener("keydown", onEscape);
       if (wide && document.fullscreenElement) document.exitFullscreen?.().catch(() => undefined);

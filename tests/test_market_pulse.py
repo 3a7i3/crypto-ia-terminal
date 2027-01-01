@@ -67,7 +67,7 @@ def test_index_is_the_weighted_sum_of_normalised_prices(folder):
     assert doc["decision_allowed"] is False and last["state"] == "COMPLETE" and last["usable"] == 8
     assert (last["start_ms"], last["end_ms"]) == ((NOW // 900 - 1) * 900_000, NOW // 900 * 900_000)
     start, end = last["start_ms"] // 1000, last["end_ms"] // 1000
-    at = lambda t: sum(D(100) / 8 * price(k, t - 60) / price(k, MONDAY - 60) for k in range(8))  # noqa: E731
+    at = lambda t: sum(D(100) / 8 * price(k, t - 60) / price(k, MONDAY - 60) for k in range(8))
     levels = [at(t) for t in range(start, end + 1, 60)]
     assert len(levels) == 16
     assert last["ohlc"] == pytest.approx([float(v) for v in (levels[0], max(levels), min(levels), levels[-1])], abs=1e-9)

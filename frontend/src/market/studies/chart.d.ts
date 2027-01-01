@@ -1,5 +1,6 @@
-import type { studyInput } from "../LiveStudies";
+import type { ChartData, ChartProps } from "../LiveStudies";
+export const CATALOGUE: [id: string, title: string, description: string][];
 export function mountStudies(node: HTMLElement): {
-  update(data: ReturnType<typeof studyInput>, props: Parameters<typeof studyInput>[0]): void;
+  update(data: ChartData, props: ChartProps): void;
   dispose(): void;
 };

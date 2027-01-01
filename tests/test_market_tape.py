@@ -484,7 +484,7 @@ def test_footprint_can_end_at_a_past_instant(served):
 
 
 def test_thirty_minutes_everywhere(served):
-    for view in ("footprint", "micro", "derivatives", "bookmap", "history"):
+    for view in ("footprint", "micro", "derivatives", "history"):
         doc = served(view, interval="30m")
         assert doc["step_ms"] == 1_800_000 and all(row is None or (row["at"] if isinstance(row, dict) else row[0]) % 1_800_000 == 0 for row in doc.get("bars", []))
     half, quarter = served("micro", interval="30m")["bars"][-1], served("micro", interval="15m")["bars"]

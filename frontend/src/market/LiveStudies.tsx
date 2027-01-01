@@ -2,6 +2,39 @@ import React, { useLayoutEffect, useMemo, useRef } from "react";
 import type { CandleBlock, Interval } from "./microContract";
 import type { HistoryDoc, MicroTape, Source } from "./tape/contract";
 import { mountStudies } from "./studies/chart";
+import { useSetting } from "./tape/ui";
+
+/** Une bougie du graphique commun. `null` : inconnu, jamais zéro. */
+export interface ChartBar {
+  t: number; o: number | null; h: number | null; l: number | null; c: number | null;
+  /** Volume d'un seul exchange, hors des indicateurs calculés. */ pv: number | null;
+  a: number | null; b: number | null; v: number | null; d: number | null;
+  partial: { a: number | null; v: number; d: number | null } | null; n: number | null; big: (number | 0 | 1)[] | null;
+  gaps: string[]; pending: boolean; approx: boolean; archive: boolean; hasTrades: boolean;
+  /** Market Pulse : participation, nom posé sur la bougie, première bougie d'une nouvelle base. */
+  up?: number; down?: number; flat?: number; unknown?: number; tag?: string; cut?: boolean;
+}
+export interface ChartData { bars: ChartBar[]; step: number; reference: string; source: string }
+export type ChartStyle = "candles" | "line" | "footprint" | "imbalance";
+export const isStage = (style: ChartStyle) => style === "footprint" || style === "imbalance";
+/** Place de chaque chose, pour ce que la page dessine par-dessus. Positions en numéros de bougie depuis `first`. */
+export interface ChartView {
+  left: number; span: number; from: number; to: number; slot: number; plot: number; width: number; price: number; height: number; high: number; low: number;
+  pane: { top: number; height: number } | null; following: boolean; first: number; step: number;
+}
+export interface Cursor { at: number; /** Choisie par l'utilisateur, sinon dernière lisible. */ picked: boolean; price: number | null }
+export interface ChartExtra { id: string; title: string; description?: string; on: boolean }
+export interface ChartSettings {
+  steps?: number[]; styles?: ChartStyle[]; style?: ChartStyle; onStyle?: (style: ChartStyle) => void;
+  /** Motif d'un indicateur incompatible ; `why` change quand ces motifs changent. */ blocked?: (id: string) => string | null; why?: string;
+  extras?: ChartExtra[]; extrasTitle?: string; onExtra?: (id: string) => void;
+  active?: string[]; onActive?: (ids: string[]) => void;
+  /** Nom sous lequel la position, le zoom et la bougie choisie sont gardés pendant la visite. */ memory?: string; at?: number | null;
+  onView?: (view: ChartView) => void; onCursor?: (cursor: Cursor) => void; onWide?: (wide: boolean) => void;
+  /** Place réservée au petit graphique de la page. */ pane?: boolean; levels?: number[]; fixed?: string[]; tags?: boolean; gaps?: boolean; pick?: boolean;
+  label?: string; decimals?: number; sum?: boolean; head?: boolean; venue?: boolean;
+}
+export interface ChartProps { onInterval: (value: string) => void; onSource?: (value: string) => void; onTrades?: (at: number, step: number) => void; chart?: ChartSettings }
 
 type Input = {
   symbol: string;
@@ -16,13 +49,14 @@ type Input = {
   onInterval: (value: string) => void;
   onSource: (value: string) => void;
   onTrades: (at: number, step: number) => void;
+  settings?: ChartSettings;
 };
 
-const stepMinutes = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
+export const stepMinutes = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240 };
 
 /** A candle and an execution window must describe the same UTC bucket. Never
  * borrow another venue's OHLC for a single-venue view, even during reload. */
-export function studyInput({ interval, candles, flow, past, source, symbol, interrupted, venue }: Input) {
+export function studyInput({ interval, candles, flow, past, source, symbol, interrupted, venue }: Input): ChartData {
   const step = stepMinutes[interval],
     ms = step * 60000;
   const tape =
@@ -49,7 +83,7 @@ export function studyInput({ interval, candles, flow, past, source, symbol, inte
   if (end == null) return { bars: [], step, reference, source };
   // Bound the time axis even when a provider has omitted a long interval.
   const start = Math.max(stamps[0], end - 599 * ms);
-  const bars = [];
+  const bars: ChartBar[] = [];
   for (let t = start; t <= end; t += ms) {
     const candle = prices.get(t),
       row = trades.get(t),
@@ -90,11 +124,12 @@ export function studyInput({ interval, candles, flow, past, source, symbol, inte
   return { bars, step, reference, source };
 }
 
-export const LiveStudies: React.FC<Input> = (props) => {
+/** Le graphique commun de Market Pulse et Dérivés : mêmes gestes, mêmes axes, même catalogue. `remember` : nom du réglage des indicateurs.
+ *  Les enfants portent `slot="under"` (derrière les bougies), `slot="over"` (devant) ou `slot="stage"` (à la place). */
+export const StudyChart: React.FC<{ data: ChartData; remember: string; start: string[]; settings: ChartSettings; testId?: string; children?: React.ReactNode } & Omit<ChartProps, "chart">> = ({ data, remember, start, settings, testId, children, ...actions }) => {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<ReturnType<typeof mountStudies> | null>(null);
-  const { candles, interval, flow, past, source, venue, symbol, interrupted } = props;
-  const data = useMemo(() => studyInput(props), [candles, interval, flow, past, source, venue, symbol, interrupted]);
+  const [active, setActive] = useSetting<string[]>(remember, start);
   useLayoutEffect(() => {
     const node = host.current!;
     const chart = mountStudies(node);
@@ -105,11 +140,18 @@ export const LiveStudies: React.FC<Input> = (props) => {
     };
   }, []);
   useLayoutEffect(() => {
-    instance.current?.update(data, props);
+    instance.current?.update(data, { ...actions, chart: { ...settings, active, onActive: ids => { setActive(ids); settings.onActive?.(ids); } } });
   });
+  return <div ref={host} className="mk-studies" data-testid={testId} style={{ minWidth: 0 }}>{children}</div>;
+};
+
+/** Un actif dans Market Pulse : prix de son exchange, transactions lues, 49 indicateurs. */
+export const LiveStudies: React.FC<Input> = (props) => {
+  const { candles, interval, flow, past, source, venue, symbol, interrupted, onInterval, onSource, onTrades, settings = {} } = props;
+  const data = useMemo(() => studyInput(props), [candles, interval, flow, past, source, venue, symbol, interrupted]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <div ref={host} className="mk-studies" data-testid="micro-v3" style={{ minWidth: 0 }} />
+      <StudyChart data={data} remember="pulse.actif.indicateurs" start={["ema20", "ema50", "vol", "delta"]} settings={settings} testId="micro-v3" onInterval={onInterval} onSource={onSource} onTrades={onTrades} />
       {interrupted || flow?.late ? (
         <small role="status">Flux en retard ou interrompu · indicateurs de flux suspendus.</small>
       ) : null}

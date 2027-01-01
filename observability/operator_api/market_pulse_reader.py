@@ -155,7 +155,7 @@ class Engine:
         if now_ms - max(read) > REFUSE_AFTER_MS:
             raise PulseUnavailable("PULSE_TOO_OLD")
         # Les sources arrivent l'une après l'autre : la dernière bougie attend les retardataires, dans une limite dite.
-        complete = min((max(rows) if rows else 0 for rows in self.closes.values())) + 60
+        complete = min(max(rows) if rows else 0 for rows in self.closes.values()) + 60
         grace = (now_ms - LATE_AFTER_MS) // 1000
         end = min(newest + 60, max(complete, grace)) // step * step
         start = end - COUNT[interval] * step
