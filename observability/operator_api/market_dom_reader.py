@@ -14,7 +14,8 @@ import threading
 from pathlib import Path
 from statistics import median
 
-from observability.market_books.record import HOUR_MS, SCHEMA
+from observability.market_books.quality import cuts_trades
+from observability.market_books.record import HOUR_MS, READABLE
 from observability.scanner_radar.venues import VENUES
 
 ROOT_ENV, LIVE_ENV = "OPERATOR_MARKET_BOOKS_DIR", "OPERATOR_MARKET_BOOKS_LIVE_DIR"
@@ -88,14 +89,14 @@ class Tail:
         except ValueError:
             return  # ligne coupée par un arrêt : sautée, jamais réparée
         if isinstance(row, dict):
-            if row.get("schema") != SCHEMA or not row["unit"] > 0:
+            if row.get("schema") not in READABLE or not row["unit"] > 0:
                 raise ValueError("schéma inconnu")
             self.unit = row["unit"]
         elif row[0] == "b":
-            self.books.setdefault(row[2], []).append(row)
+            self.books.setdefault(row[2], []).append(row[:13])  # les champs ajoutés ensuite ne servent pas ici
         elif row[0] == "t":
-            self.fills.append(row)
-        elif row[0] in "ox" and row[3] == "transactions":
+            self.fills.append(row[:7])
+        elif row[0] == "o" and row[3] == "transactions" or cuts_trades(row):
             self.gaps.append([row[1], row[2], row[0] == "o"])
 
 
@@ -103,7 +104,8 @@ class Book:
     """Un relevé : tranches complètes, montants en USDT."""
 
     def __init__(self, row: list):
-        _, self.at, self.venue, _, self.bid, self.bid_usd, self.ask, self.ask_usd, self.push, _, self.first, self.buy, self.sell = row
+        _, self.at, self.venue, source, self.bid, self.bid_usd, self.ask, self.ask_usd, self.push, _, self.first, self.buy, self.sell = row
+        self.lag = self.at - source  # âge du carnet au moment du relevé, en heure de l'exchange
         self.middle, self.last = (self.bid + self.ask) / 2, self.first + len(self.buy) - 1
 
     def bins(self, unit: float, group: int, aligned: bool, sell: bool):
@@ -232,7 +234,7 @@ def view(tail: Tail, state: dict, params: dict, now: int) -> dict:
     names = list(VENUES) if asked == "ALL" else [asked]
     unit = tail.unit
     latest = {name: Book(rows[-1]) for name, rows in tail.books.items()}
-    live = [latest[name] for name in names if name in latest and now - latest[name].at <= FRESH_MS]
+    live = [latest[name] for name in names if name in latest and now - latest[name].at + max(0, latest[name].lag) <= FRESH_MS]
     fills = [row for row in tail.fills if row[2] in names]
     minute = [row for row in fills if row[1] > now - MINUTE_MS]
     book = ladder(live, minute, unit, group, asked == "ALL")
@@ -258,6 +260,8 @@ def view(tail: Tail, state: dict, params: dict, now: int) -> dict:
     bought, sold = (sum(row[4] for row in minute if bool(row[5]) == side) for side in (True, False))
     # Transactions pas lues pendant toute la dernière minute : les montants exécutés sont des minimums.
     cut = {name for at, name, _ in tail.gaps if at > now - MINUTE_MS}
+    # Un carnet en retard annonce que des transactions attendent encore dans la même connexion.
+    cut |= {name for name, found in latest.items() if found.lag > FRESH_MS}
     partial = [name for name in names if name in cut or not (state["venues"].get(name) or {}).get("connected")]
     return {
         "symbol": params["symbol"], "source": asked, "aligned": asked == "ALL", "unit": unit, "price_step": _round(unit * group),
