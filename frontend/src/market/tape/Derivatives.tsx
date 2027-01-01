@@ -112,7 +112,7 @@ export const Derivatives: React.FC<{ symbol: string }> = ({ symbol }) => {
       {!stage && <div className="fp-bar"><button type="button" className="mk-dv-switch" aria-pressed={layers.bookmap} onClick={() => flip("bookmap")}>Bookmap</button>
         <button type="button" className="mk-dv-switch" aria-pressed={leverOn} onClick={() => setSaved({ ...saved, levers: !leverOn, real: !leverOn })}>Leviers</button></div>}
       <Ready state={state}>{found => <StudyChart key={instant ?? "live"} data={data!} remember={ACTIVE} start={FIRST} settings={settings} testId="graphique-derives" onInterval={value => scope.set(INTERVAL_PARAM, value)} onTrades={(from, step) => setOpened({ from, step })}>
-        {stage ? <div slot="stage"><FootStage scope={scope} only={style === "imbalance"} tools={tools} height={wide ? Math.max(220, window.innerHeight - 124) : null} instant={instant} width={width.width} /></div>
+        {stage ? <div slot="stage"><FootStage scope={scope} only={style === "imbalance"} tools={tools} height={wide ? Math.max(220, window.innerHeight - (window.innerHeight <= 500 ? 88 : 184)) : null} instant={instant} width={width.width} /></div>
           : <><div slot="under">{layers.bookmap && <BookLayer bars={bars!} view={view} book={heat} />}</div><div slot="over"><FrontLayer bars={bars!} view={view} book={heat} doc={found} layers={layers} pane={pane} /></div></>}</StudyChart>}</Ready>
       {doc && bars && !stage && <><DerivReadout doc={doc} history={history} bars={bars} book={heat} layers={layers} pane={pane} cursor={cursor} />
         {layers.pane && <div className="mk-dv-foot"><Segments label="Petit graphique" value={pane} options={PANES.map(([key, name]) => [key, name])} onChange={key => setPane(key as Pane)} /></div>}
