@@ -53,8 +53,9 @@ import time as os_time  # noqa: E402
 class Radar:
     """Une passe par minute. ``still`` : marché immobile, la passe ne publie rien."""
 
-    def __init__(self, folder: Path, still=False, back=None, same=None):
+    def __init__(self, folder: Path, still=False, back=None, same=None, lost=None, extra=None):
         self.back, self.same = back, same  # heure où l'actif sorti revient ; heure où un fichier est réécrit à l'identique
+        self.lost, self.extra, self.passes = lost, extra, []  # (actif, début, fin) en heures : publié sans être vu, ou vu sans être déclaré
         self.live, self.ranking, self.still, self.published, self.next = folder / "live", folder / "radar.json", still, 0, 0.0
         self.live.mkdir(parents=True)
         self.ranked = [*ALWAYS, LEAVES]
@@ -78,7 +79,13 @@ class Radar:
         os.replace(new, self.live / f"{symbol}.json")
         self.published += 1
 
+    late = None
+
     def __call__(self, now):
+        if self.late and now >= self.late:
+            self.late = None
+            self.put(self.extra[0], now)
+            self.published -= 1
         if now < self.next or self.still:
             return
         self.next += 60
@@ -88,8 +95,15 @@ class Radar:
             self.ranked.append(COMES)
             self.rank()
         for symbol in self.ranked:
-            if symbol != QUIET:
-                self.put(symbol, now)
+            if symbol == QUIET:
+                continue
+            if self.lost and symbol == self.lost[0] and self.lost[1] <= hour < self.lost[2]:
+                self.published += 1
+                continue
+            self.put(symbol, now)
+        self.passes.append([now * 1000, now * 1000, [QUIET]])  # journal : QUIET n'a pas été mis à jour
+        if self.extra and self.extra[1] <= hour < self.extra[2]:
+            self.late = now + 30
         if self.same and hour > self.same:
             self.same, path = None, self.live / f"{QUIET}.json"
             new = self.live / ".t"
@@ -124,6 +138,7 @@ def record(folder: Path, hours=26, still=False, unreadable=(), **more) -> int:
         mock.patch.object(watch, "memory", lambda path, key: fixed[path]), mock.patch.object(watch, "FREE_BYTES", 0),
     ):  # fmt: skip
         assert watch.Watch(radar.live, folder / "capture", hours, 20, radar.ranking).run() == "durée"
+    (folder / "passes.json").write_text(json.dumps(radar.passes))
     return radar.published
 
 

@@ -218,3 +218,20 @@ def test_the_command(whole, tmp_path):
         for more in ([str(whole[0]), "--published", str(whole[1])], [str(whole[0])], [str(tmp_path / "absent")])
     ]
     assert [d.returncode for d in done] == [0, 3, 3] and all(json.loads(d.stdout) for d in done)
+
+
+def test_the_study_by_asset_sees_what_the_global_count_hides(tmp_path):
+    """Étude, mission 4 : cinq heures perdues pour un actif, cinq heures en double pour un autre. M1 ne voit rien ; le verdict n'est pas changé ici."""
+    import radar_l5_counts
+
+    published = record(tmp_path, lost=("A_USDT", 8, 13), extra=("B_USDT", 14, 19))
+    assert watch.check(tmp_path / "capture", published=published)["versions"] == published
+    found = radar_l5_counts.compare(tmp_path / "capture", json.loads((tmp_path / "passes.json").read_text()))
+    assert found["manquantes par actif"] == {"A_USDT": 300} and found["en trop par actif"] == {"B_USDT": 300} and found["compensées dans M1"] == 300
+
+
+def test_the_study_finds_nothing_in_a_healthy_capture(whole):
+    import radar_l5_counts
+
+    found = radar_l5_counts.compare(whole[0], json.loads((whole[0].parent / "passes.json").read_text()))
+    assert (found["manquantes"], found["en trop"], found["vues"]) == (0, 0, whole[1])
