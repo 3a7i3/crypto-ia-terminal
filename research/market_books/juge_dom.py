@@ -68,7 +68,7 @@ def main() -> int:
                     began = time.perf_counter()
                     doc = dom.read({"symbol": symbol, "source": source, "step": group}, now)
                     spent.append(time.perf_counter() - began)
-                    names = [n for n in (VENUES if source == "ALL" else [source]) if n in books and now - books[n][1] <= dom.FRESH_MS]
+                    names = [n for n in (VENUES if source == "ALL" else [source]) if n in books and now - books[n][1] + max(0, books[n][1] - books[n][3]) <= dom.FRESH_MS]
                     for sell, side in ((True, doc["asks"]), (False, doc["bids"])):
                         for row in side:
                             found = [expected(row, books[n], unit * int(group), unit, source == "ALL", sell) for n in names]
