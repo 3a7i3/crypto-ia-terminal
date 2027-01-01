@@ -4,9 +4,10 @@ Le fichier de bougies reste la seule source. À côté, un petit index sans aucu
 empreinte, a déjà passé tous les contrôles, et voici où sont ses lignes ». Les lignes closes que rien ne touche sont alors
 recopiées telles quelles ; les autres sont refaites par les mêmes fonctions que d'habitude, puis contrôlées.
 
-Au moindre doute, le calcul complet est utilisé, avec les réponses déjà reçues. À chaque passe, quelques actifs sont aussi
-refaits en entier et comparés octet pour octet. Rien de tout cela ne change les appels, le résumé ni le code de sortie :
-les diagnostics vont dans un dossier à part.
+Au moindre doute, le calcul complet est utilisé, avec les réponses déjà reçues. À chaque passe, les actifs publiés depuis le
+plus longtemps sans preuve sont aussi refaits en entier et comparés octet pour octet ; après ``bars_proofs.LIMIT`` raccourcis de
+suite, le calcul complet est obligatoire. Rien de tout cela ne change les appels, le résumé ni le code de sortie : les preuves
+vont dans un dossier à part, et sans elles il n'y a pas de raccourci (voir ``bars_proofs``).
 """
 
 from __future__ import annotations
@@ -16,21 +17,20 @@ import json
 import os
 import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 
-from . import bars, bars_collect
+from . import bars, bars_collect, bars_proofs
 from .compute import same_trades
 
-FORMAT = 1
+FORMAT = 2
 MAX_INDEX = 16_384
 MAX_HOLES = 256  # au-delà, pas d'index : relire tout coûte alors moins que tout vérifier
-MAX_NOTES = 64_000_000
-MAX_PROOFS = 20
+MAX_AWAY_MS = 30 * 60_000  # un fichier plus ancien vient d'un actif revenu : calcul complet
 CHECKED = 4
-CURSOR = ".controle"
-_RULES = ("bars", "bars_collect", "bars_index", "collect", "compute", "contract", "venues")
-_BODY = {"format", "rules", "symbol", "venue", "contract", "read_ms", "size", "sha256", "series"}
+_RULES = ("bars", "bars_collect", "bars_index", "bars_proofs", "collect", "compute", "contract", "venues")
+_BODY = {"format", "rules", "symbol", "venue", "contract", "read_ms", "size", "sha256", "unproven", "series"}
 _PART = {"at", "end", "rows", "first", "last", "closed", "closed_rows", "closed_last", "holes"}
 
 
@@ -89,10 +89,11 @@ def describe(raw: bytes, doc: dict, version: str) -> dict:
     return _body(raw, doc, version, series)
 
 
-def _body(raw: bytes, doc: dict, version: str, series: dict) -> dict:
+def _body(raw: bytes, doc: dict, version: str, series: dict, unproven: int = 0) -> dict:
+    """``unproven`` : raccourcis publiés de suite depuis la dernière preuve, celui-ci compris."""
     _sure(sum(len(part["holes"]) for part in series.values()) <= MAX_HOLES, "trop de trous")
     who = {name: doc[name] for name in ("symbol", "venue", "contract", "read_ms")}
-    return {"format": FORMAT, "rules": version, **who, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "series": series}
+    return {"format": FORMAT, "rules": version, **who, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "unproven": unproven, "series": series}
 
 
 def seal(body: dict) -> bytes:
@@ -107,6 +108,7 @@ def unseal(sealed: bytes) -> dict:
     _sure(rest.endswith(b"\n") and hashlib.sha256(rest[:-1]).hexdigest().encode() == digest, "index abîmé")
     body = json.loads(rest)
     _sure(isinstance(body, dict) and set(body) == _BODY, "champs de l'index")
+    _sure(type(body["unproven"]) is int and 0 <= body["unproven"] <= bars_proofs.LIMIT, "compteur de l'index")
     _sure(isinstance(body["series"], dict) and list(body["series"]) == list(bars.STEP_S), "séries de l'index")
     for part in body["series"].values():
         _sure(isinstance(part, dict) and set(part) == _PART and isinstance(part["holes"], list), "champs d'une série")
@@ -121,6 +123,7 @@ def verify(raw: bytes, body: dict, version: str, market, symbol: str, read_ms: i
     _sure((body["symbol"], body["venue"], body["contract"]) == (symbol, market.venue, market.contract), "autre marché")
     _sure(symbol == market.symbol, "nom du fichier")
     _sure(type(body["read_ms"]) is int and body["read_ms"] <= read_ms, "heure qui recule")
+    _sure(read_ms - body["read_ms"] <= MAX_AWAY_MS, "retour après absence")
     _sure(body["size"] == len(raw) and hashlib.sha256(raw).hexdigest() == body["sha256"], "empreinte du fichier")
     parts = body["series"]
     names, end = list(parts), None
@@ -279,7 +282,7 @@ def build(raw: bytes, body: dict, fresh: dict, start: int, read_ms: int, wide: b
     # Tout ce qui est neuf passe le contrôle habituel, avec la dernière ligne gardée : l'ordre est donc vérifié à la jonction.
     bars.validate({**doc, "series": checked})
     new = b"".join([*pieces, b"}}\n"])
-    return new, _body(new, doc, version, series)
+    return new, _body(new, doc, version, series, body["unproven"] + 1)
 
 
 def _text(rows: list) -> bytes:
@@ -290,13 +293,15 @@ def _text(rows: list) -> bytes:
 
 
 class Incremental:
-    """``encode`` et ``store`` : mise en texte et écriture atomique de ``collect``. ``notes`` : diagnostics et preuves, à part."""
+    """``encode`` et ``store`` : mise en texte et écriture atomique de ``collect``. ``notes`` : journal et preuves, à part."""
 
     def __init__(self, notes: Path, encode, store, checked: int | None = None):
         self.notes, self.encode, self.store = notes, encode, store
         self.lock, self.turn, self.counts, self.why = threading.Lock(), None, Counter(), Counter()
         self.checked = CHECKED if checked is None else checked
         self.divergent: list = []
+        self.compared, self.rebuilt, self.shortcuts, self.most, self.dropped = set(), set(), 0, 0, 0
+        self.journal, self.folder = bars_proofs.Journal(notes), None
         try:
             # Sans endroit où garder une preuve, pas de raccourci.
             self.version = rules() if notes.is_dir() and os.access(notes, os.W_OK | os.X_OK) else None
@@ -304,16 +309,24 @@ class Incremental:
             self.version = None
 
     def start(self, folder: Path, symbols: list) -> None:
-        """Les actifs contrôlés suivent, par ordre alphabétique, le dernier contrôlé de la passe d'avant."""
+        """Désigne les actifs à contrôler, puis ouvre le journal. Sans ligne de début sur le disque, pas de raccourci."""
         if self.turn is not None:
             return
+        self.folder = folder
+        waiting = sorted((-count, symbol) for symbol in symbols if (count := _unproven(folder, symbol)) is not None)
+        self.turn = [symbol for _, symbol in waiting[: self.checked]]
+        self._open()
+
+    def _open(self, at_ms: int | None = None) -> None:
+        if self.version is None:
+            return
         try:
-            after = json.loads((folder / CURSOR).read_bytes())["after"]
-            after = after if isinstance(after, str) else ""
-        except (OSError, ValueError, KeyError, TypeError):
-            after = ""
-        symbols = sorted(symbols)
-        self.turn = ([s for s in symbols if s > after] + [s for s in symbols if s <= after])[: self.checked]
+            lost = os.path.lexists(self.folder / bars_proofs.LOST)
+        except OSError:
+            lost = True
+        line = {"rules": self.version, "selected": self.turn or [], "shortcut_allowed": not lost}
+        if not self.journal.open(at_ms or time.time_ns() // 1_000_000, self.folder / bars_proofs.ANCHOR, line) or lost:
+            self.version = None
 
     def refresh(self, client, market, path: Path, now_ms) -> None:
         """Publie un actif. Mêmes appels, mêmes refus et mêmes octets que le calcul complet."""
@@ -328,6 +341,7 @@ class Incremental:
             _sure(raw is not None and len(raw) <= bars.MAX_BYTES, "pas de fichier")
             body = unseal(index_path(path).read_bytes())
             verify(raw, body, self.version, market, path.stem, read_ms)
+            _sure(body["unproven"] < bars_proofs.LIMIT, "preuve obligatoire")
             start = first_minute(body, read_ms)
         except Exception as exc:
             body, why = None, _reason(exc)
@@ -343,6 +357,12 @@ class Incremental:
         self._count("raccourci" if not why else "complet", why)
         new, body = ready
         self.store(path, new, bars.MAX_BYTES)
+        with self.lock:
+            if why:
+                self.rebuilt.add(market.symbol)
+            elif not check:
+                self.shortcuts += 1
+                self.most = max(self.most, body["unproven"])
         if body is not None:
             try:
                 self.store(index_path(path), seal(body), MAX_INDEX)
@@ -357,36 +377,59 @@ class Incremental:
             new = self.encode(doc)
         except Exception as exc:
             if ready is not None:
+                self._compared(market.symbol)
                 self._diverged(path, raw, ready[0], f"{type(exc).__name__}: {exc}".encode())
             raise
         if ready is not None:
             self._count("contrôlé")
+            self._compared(market.symbol)
             if new != ready[0]:
                 self._diverged(path, raw, ready[0], new)
                 return new, None
-            return ready
+            return new, {**ready[1], "unproven": 0}  # seule une comparaison égale efface le compteur
         try:
             _sure(self.version is not None, "raccourci indisponible")
             return new, describe(new, doc, self.version)
         except Exception:
             return new, None
 
+    def _compared(self, symbol: str) -> None:
+        with self.lock:
+            self.compared.add(symbol)
+
     def _diverged(self, path: Path, *found: bytes) -> None:
-        """Le calcul complet l'emporte ; l'écart est gardé et déclaré, jamais effacé."""
+        """Le calcul complet l'emporte. L'écart est déclaré sur le disque avant la publication, et jamais effacé."""
         self._count("divergence")
+        digests = [hashlib.sha256(data).hexdigest() for data in found]
         with self.lock:
             self.divergent.append(path.stem)
+        if not self.journal.add({"kind": "divergence", "symbol": path.stem, **dict(zip(("before", "shortcut", "complete"), digests))}):
+            self._lost(path.stem)
         try:
-            index_path(path).replace(self.notes / f"{path.stem}.dernier-index")
+            index = index_path(path).read_bytes()
+            index_path(path).unlink()
         except OSError:
-            index_path(path).unlink(missing_ok=True)
+            index = b""  # resté là, il ne correspondra plus au fichier : il sera refusé
         try:
-            if len(list(self.notes.glob("divergence-*.avant"))) < MAX_PROOFS:
-                name = f"divergence-{path.stem}-{hashlib.sha256(b''.join(found)).hexdigest()[:16]}"
-                for kind, data in zip(("avant", "raccourci", "complet"), found):
-                    (self.notes / f"{name}.{kind}").write_bytes(data)
+            with self.lock:
+                kept = len(list(self.notes.glob("divergence-*.avant"))) < bars_proofs.MAX_PROOFS
+                if kept:
+                    name = f"divergence-{path.stem}-{hashlib.sha256(b''.join(found)).hexdigest()[:16]}"
+                    for kind, data in zip(("avant", "raccourci", "complet", "index"), (*found, index)):
+                        (self.notes / f"{name}.{kind}").write_bytes(data)
         except OSError:
-            pass
+            kept = False
+        if not kept:
+            with self.lock:
+                self.dropped += 1
+
+    def _lost(self, symbol: str) -> None:
+        """Le journal refuse une divergence : marque sur l'autre support. Tant qu'elle est là, aucun raccourci."""
+        try:
+            with (self.folder / bars_proofs.LOST).open("ab") as stream:
+                stream.write(json.dumps({"n": self.journal.number, "symbol": symbol}).encode() + b"\n")
+        except OSError:
+            self._count("marque impossible")  # reste la passe sans fin, ou sa ligne de fin
 
     def _count(self, name: str, why: str = "") -> None:
         with self.lock:
@@ -395,27 +438,38 @@ class Incremental:
                 self.why[why] += 1
 
     def finish(self, folder: Path, now_ms: int) -> None:
-        """Curseur, index orphelins et diagnostics. Aucun échec ici ne touche la passe."""
+        """Index orphelins et ligne de fin. Aucun échec ici ne touche la passe."""
         try:
             for path in folder.glob(".*_USDT.index"):
                 if not (folder / f"{path.stem[1:]}.json").exists():
                     path.unlink(missing_ok=True)
-            if self.turn:
-                self.store(folder / CURSOR, json.dumps({"after": self.turn[-1]}).encode(), MAX_INDEX)
-        except (OSError, ValueError):
-            self._count("rangement manqué")
-        line = {
-            "at_ms": now_ms, "verdict": "FAIL" if self.divergent else "OK", "counts": dict(self.counts), "why": dict(self.why),
-            "checked": self.turn or [], "divergent": sorted(self.divergent), "rules": self.version,
-        }  # fmt: skip
-        try:
-            path = self.notes / "incremental.jsonl"
-            # Journal plein : une divergence est écrite quand même.
-            if self.divergent or not path.exists() or path.stat().st_size < MAX_NOTES:
-                with path.open("a") as stream:
-                    stream.write(json.dumps(line, ensure_ascii=False) + "\n")
         except OSError:
-            pass
+            self._count("rangement manqué")
+        if self.folder is None:  # aucun actif lu : la passe figure quand même au journal
+            self.folder = folder
+            self._open(now_ms)
+        selected, compared, rebuilt = self.turn or [], sorted(self.compared), sorted(self.rebuilt)
+        line = {
+            "kind": "end", "at_ms": now_ms, "counts": dict(self.counts), "why": dict(self.why),
+            "selected": selected, "compared": compared, "full_rebuild": rebuilt,
+            "skipped": [s for s in selected if s not in self.compared and s not in self.rebuilt], "divergent": sorted(self.divergent),
+            "shortcut": self.shortcuts, "max_unproven": self.most, "proofs_dropped": self.dropped,
+        }  # fmt: skip
+        self.ended = {**line, "verdict": bars_proofs.pass_verdict(line)}
+        if not self.journal.add(self.ended):
+            return  # un début sans fin : la période n'est pas concluante
+        try:
+            self.store(folder / bars_proofs.ANCHOR, json.dumps({"n": self.journal.number}).encode(), MAX_INDEX)
+        except (OSError, ValueError):
+            pass  # l'ancre d'avant reste vraie
+
+
+def _unproven(folder: Path, symbol: str) -> int | None:
+    """Compteur d'un actif, ou ``None`` sans index lisible : il sera refait en entier, sans avoir à être désigné."""
+    try:
+        return unseal(index_path(folder / f"{symbol}.json").read_bytes())["unproven"]
+    except Exception:
+        return None
 
 
 def _reason(exc: Exception) -> str:

@@ -30,7 +30,7 @@ def test_same_as_r0(name, golden, tmp_path):
     assert digest(play(name, tmp_path / "off")[0]) == golden[name]
     steps, radar = play(name, tmp_path / "on", check=0)
     assert digest(steps) == golden[name]
-    counts = [json.loads(line)["counts"] for line in (radar.notes / "incremental.jsonl").read_text().splitlines()]
+    counts = [line["counts"] for line in lines_of(radar.notes) if line["kind"] == "end"]
     assert sum(c.get("raccourci", 0) for c in counts) > 0, "le raccourci n'a jamais servi : essai vide"
 
 
@@ -76,6 +76,10 @@ def after(ready, folder, spoil=None, check=0, times=(HOUR + 440,)):
     return run(world, radar, times)[-1], radar
 
 
+def lines_of(notes) -> list:
+    return [json.loads(line) for path in sorted(notes.glob("incremental-*.jsonl")) for line in path.read_text().splitlines() if line]
+
+
 def read_index(path):
     return bars_index.unseal(bars_index.index_path(path).read_bytes())
 
@@ -85,13 +89,14 @@ def test_an_intact_index_is_used_and_is_the_one_a_full_pass_would_write(ready, t
     assert step == ready[1] and radar.quick.counts == {"raccourci": 6}
     for path in radar.live.glob("*_USDT.json"):
         raw = path.read_bytes()
-        assert read_index(path) == bars_index.describe(raw, json.loads(raw), bars_index.rules())
+        assert read_index(path) == {**bars_index.describe(raw, json.loads(raw), bars_index.rules()), "unproven": 3}
 
 
 def _mutations(body):
     """Chaque champ faussé, l'index étant ensuite rescellé : son empreinte et celle du fichier restent justes."""
-    for key, value in {"format": 2, "rules": "0" * 64, "symbol": "X_USDT", "venue": "GATE2", "contract": "X", "size": 1}.items():
+    for key, value in {"format": 1, "unproven": 65, "rules": "0" * 64, "symbol": "X_USDT", "venue": "GATE2", "contract": "X", "size": 1}.items():
         yield key, {**body, key: value}
+    yield "absence", {**body, "read_ms": body["read_ms"] - bars_index.MAX_AWAY_MS}
     for delta in (-60_000, 1, 10**9):
         yield f"read_ms {delta}", {**body, "read_ms": body["read_ms"] + delta}
     for name, part in body["series"].items():
@@ -346,7 +351,8 @@ def test_four_by_four_every_asset_in_turn(ready, tmp_path):
         turns.append([s[:2] for s in radar.quick.turn])
         assert sum(map(len, step["urls"].values())) == 7  # l'heure et une demande par actif : aucun appel de plus
         assert radar.quick.counts == {"raccourci": 6, "contrôlé": 4}
-    assert turns[:3] == [["T0", "T1", "T2", "T3"], ["T4", "T5", "T0", "T1"], ["T2", "T3", "T4", "T5"]] and turns[3:] == turns[:3]
+    # T4 et T5 attendent depuis plus longtemps, puis l'ordre alphabétique départage.
+    assert turns[:3] == [["T0", "T1", "T2", "T3"], ["T4", "T5", "T0", "T1"], ["T2", "T3", "T0", "T1"]]
 
 
 def test_a_divergence_is_replaced_kept_and_declared(ready, tmp_path, monkeypatch):
@@ -359,22 +365,12 @@ def test_a_divergence_is_replaced_kept_and_declared(ready, tmp_path, monkeypatch
     monkeypatch.setattr(bars_index, "build", wrong)
     step, radar = after(ready, tmp_path, check=6)
     assert step == ready[1] and radar.quick.divergent == ["T2_USDT"]
-    assert not (radar.live / ".T2_USDT.index").exists() and (radar.notes / "T2_USDT.dernier-index").exists()
+    assert not (radar.live / ".T2_USDT.index").exists()
     kept = {p.suffix: p.read_bytes() for p in radar.notes.glob("divergence-T2_USDT-*")}
-    assert set(kept) == {".avant", ".raccourci", ".complet"} and kept[".complet"] == (radar.live / "T2_USDT.json").read_bytes()
+    assert set(kept) == {".avant", ".raccourci", ".complet", ".index"} and bars_index.unseal(kept[".index"]) and kept[".complet"] == (radar.live / "T2_USDT.json").read_bytes()
     assert b"SWAP" in kept[".raccourci"]
-    note = json.loads((radar.notes / "incremental.jsonl").read_text().splitlines()[-1])
+    note = lines_of(radar.notes)[-1]
     assert (note["verdict"], note["divergent"]) == ("FAIL", ["T2_USDT"])
-
-
-def test_a_full_journal_still_takes_a_divergence(tmp_path, monkeypatch):
-    monkeypatch.setattr(bars_index, "MAX_NOTES", 0)
-    (tmp_path / "incremental.jsonl").write_text("")
-    for divergent, lines in (([], 0), (["T1_USDT"], 1)):
-        quick = bars_index.Incremental(tmp_path, collect.encode, collect.store)
-        quick.divergent += divergent
-        quick.finish(tmp_path, 1)
-        assert len((tmp_path / "incremental.jsonl").read_text().splitlines()) == lines
 
 
 def test_a_refusal_of_the_full_computation_wins(ready, tmp_path, monkeypatch):
@@ -398,7 +394,7 @@ def test_the_option_is_off_by_default_and_says_nothing_in_the_summary(tmp_path, 
     notes = tmp_path / "notes"
     notes.mkdir()
     assert collect.main([*args, "--incremental", str(notes)], clients={}) == 0 and len(made) == 1
-    assert capsys.readouterr() == before and (notes / "incremental.jsonl").exists()
+    assert capsys.readouterr() == before and lines_of(notes)
 
 
 def test_a_divergence_is_declared_even_when_the_pass_fails(tmp_path, monkeypatch):
@@ -410,7 +406,7 @@ def test_a_divergence_is_declared_even_when_the_pass_fails(tmp_path, monkeypatch
     notes = tmp_path / "notes"
     notes.mkdir()
     args = ["--output", str(tmp_path / "radar.json"), "--candles", str(tmp_path), "--incremental", str(notes)]
-    assert collect.main(args, clients={}) == 1 and (notes / "incremental.jsonl").exists()
+    assert collect.main(args, clients={}) == 1 and lines_of(notes)
 
 
 def test_installed_units_do_not_turn_it_on():
