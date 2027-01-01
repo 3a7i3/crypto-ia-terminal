@@ -91,7 +91,8 @@ def main() -> None:
         held[variant][code] = held[variant].get(code, True) and ok
         print(f"{code}\t{variant}\t{'TENU' if ok else 'NON TENU'}\t{text}")
 
-    for v in ("R2", "R3"):
+    last = "R31" if any(r["variant"] == "R31" for r in ordinary) else "R3"
+    for v in ("R2", last):
         for name in ("ordinaire", "quart_heure", "froid", "repli"):
             high = interval(paired(found[name], "R0", v, lambda x, y: (y["rss_before"] + y["peak_added"] - x["rss_before"] - x["peak_added"]) / MO))
             inside = max(r["internal_bytes"] for r in found[name] if r["variant"] == v) / MO
@@ -99,16 +100,16 @@ def main() -> None:
         for code, name in (("C6", "froid"), ("C7", "repli")):
             seen = change(found[name], "R0", v)
             rule(code, v, seen[2] <= 5, f"{name} : {show(seen)}")
-        base = {"R2": "R0", "R3": "R1"}[v]
+        base = {"R2": "R0", last: "R1"}[v]
         seen = change(quarter, base, v)
         rule("C9", v, seen[2] <= 5, f"quart d'heure face à {base} : {show(seen)}")
         seen = change(ordinary, "R1", v)
         rule("C8", v, -seen[2] >= 30, f"ordinaire face à R1 : {show(seen)}")
-    better = change(ordinary, "R2", "R3")
+    better = change(ordinary, "R2", last)
     close = -better[1] <= 5
-    print(f"R3 face à R2, ordinaire : {show(better)} ; avantage de R3 au plus 5 % (borne haute) : {'oui' if close else 'non'}")
-    print("R2 face à R0, ordinaire :", show(change(ordinary, "R0", "R2")), "; R3 face à R0 :", show(change(ordinary, "R0", "R3")))
-    choice = "R2" if all(held["R2"].values()) and close else "R3" if all(held["R3"].values()) else "R1"
+    print(f"{last} face à R2, ordinaire : {show(better)} ; avantage de {last} au plus 5 % (borne haute) : {'oui' if close else 'non'}")
+    print("R2 face à R0, ordinaire :", show(change(ordinary, "R0", "R2")), f"; {last} face à R0 :", show(change(ordinary, "R0", last)))
+    choice = "R2" if all(held["R2"].values()) and close else last if all(held[last].values()) else "R1"
     print("CHOIX SELON LA RÈGLE FIGÉE (si C1 à C4 tenus) :", choice)
 
 

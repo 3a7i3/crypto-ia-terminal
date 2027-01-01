@@ -41,7 +41,7 @@ def main() -> None:
                 why.update(y["note"]["why"])
                 divergent += len(y["note"]["divergent"])
         version = Path(other).name.replace(".jsonl", "")
-        version = next((v for v in ("R1", "R2", "R3") if v in version.upper()), "0924a1be" if "P" in version.replace("-", " ").split() else "?")
+        version = next((v for v in ("R1", "R2", "R31", "R3") if v in version.upper()), "0924a1be" if "P" in version.replace("-", " ").split() else "?")
         lines.append("\t".join(map(str, (name, version, len(a), files, gaps["f"], gaps["s"], gaps["rc"], gaps["u"], counts["raccourci"],
                      counts["complet"], counts["contrôlé"], divergent, ", ".join(f"{k} {n}" for k, n in why.most_common()), *(note or [""])))))  # fmt: skip
     Path(sys.argv[1]).write_text("\n".join(lines) + "\n")

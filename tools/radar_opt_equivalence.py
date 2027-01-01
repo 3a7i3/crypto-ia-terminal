@@ -53,11 +53,17 @@ def setup(code: str, incremental: Path | None, check: int):
     return collect, frozen
 
 
+def ends(notes: Path) -> list:
+    """Lignes de fin de passe : un seul journal pour R2 et R3, un par jour et trois sortes de lignes pour R3.1."""
+    rows = [json.loads(line) for path in sorted(notes.glob("incremental*.jsonl")) for line in path.read_text().splitlines() if line]
+    return [row for row in rows if row.get("kind", "end") == "end"]
+
+
 def one(collect, frozen, root: Path, doc: dict, notes: Path | None, case: str = "normal") -> dict:
     Listened.seen = []
-    before = len((notes / "incremental.jsonl").read_text().splitlines()) if notes and (notes / "incremental.jsonl").exists() else 0
+    before = len(ends(notes)) if notes else 0
     done = bench.once(collect, frozen, root, doc, case, None, None)
-    note = json.loads((notes / "incremental.jsonl").read_text().splitlines()[before]) if notes else None
+    note = ends(notes)[before] if notes else None
     urls = hashlib.sha256("\n".join(sorted(Listened.seen)).encode()).hexdigest()
     keep = ("rc", "stdout", "stderr", "calls", "unknown")
     return {**{k: done[k] for k in keep}, "prints": bench.prints(root), "urls": urls, "note": note}

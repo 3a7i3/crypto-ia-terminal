@@ -77,7 +77,7 @@ def trial(args) -> None:
     plan = json.loads(args.plan.read_text())
     variant, _, check = args.variant.partition("-")
     check = int(check or 4)
-    quick = variant in ("R2", "R3")
+    quick = variant in ("R2", "R3", "R31")
     name, number = args.input.split(":")
     number = int(number)
     cache = Path(plan["cache"] if name == "cache" else plan[name.split("/")[0]] + "/" + name.split("/")[1])
@@ -99,7 +99,7 @@ def trial(args) -> None:
     given = argparse.Namespace(variant=args.variant, scenario=args.situation, probe=args.probe, pick=None, size=0, ready=True)
     done = variants.once(given, collect, frozen, cache, number, root)
     inside = [p for p in equivalence.hidden(root)]
-    note = json.loads((notes / "incremental.jsonl").read_text().splitlines()[-1]) if quick else {}
+    note = equivalence.ends(notes)[-1] if quick else {}
     done.update(input=args.input, internal_files=len(inside), internal_bytes=sum(p.stat().st_size for p in inside),
                 notes_bytes=sum(p.stat().st_size for p in notes.iterdir()) if quick else 0, quick=note.get("counts"), why=note.get("why"),
                 verdict=note.get("verdict"), load=os.getloadavg()[0])  # fmt: skip
@@ -127,9 +127,10 @@ def inputs(situation: str, plan: dict) -> list:
 def campaign(args) -> None:
     plan = json.loads(args.plan.read_text())
     repeat, seed = PLAN[args.situation]
-    versions = ("R2", "R3", "R2-0", "R3-0") if args.situation == "sans_controle" else ALL
+    four = tuple(plan.get("versions", ALL))  # campagne R3.1 : R31 à la place de R3
+    versions = (*four[2:], *(f"{v}-0" for v in four[2:])) if args.situation == "sans_controle" else four
     if args.probe != "none":
-        repeat, versions = 1, ALL
+        repeat, versions = 1, four
     todo = [(item, order) for item in inputs(args.situation, plan) for order in ORDERS for _ in range(repeat)]
     if args.first:
         todo = todo[:: max(1, len(todo) // args.first)][: args.first]
