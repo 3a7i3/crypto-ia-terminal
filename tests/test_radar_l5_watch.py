@@ -1,0 +1,153 @@
+"""Capture L5 : aucune anomalie technique ne donne OK, et la capture complète le donne. Aucun réseau, aucune production."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.append(str(Path(__file__).parent))
+from radar_l5_cases import CASES, build  # noqa: E402
+from radar_l5_world import LEAVES, QUIET, Clock, Radar, read, record, save, seal, watch  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def whole(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("complete")
+    return folder / "capture", record(folder)
+
+
+@pytest.fixture(scope="module")
+def rows(whole):
+    return read(whole[0])
+
+
+def test_the_real_tool_gives_a_capture_that_passes(whole, tmp_path):
+    found = watch.check(whole[0], tmp_path / "rejeu", published=whole[1])
+    assert found["verdict"] == "OK" and found["surveillance_doubts"] == found["matter_doubts"] == {}
+    assert found["versions"] == whole[1] and (found["entries"], found["exits"], found["venue_changes"]) == (1, 1, 1)
+    assert found["observed_h"] >= 26 and found["turns"] == 4681 and found["initial"] == 5
+    assert len(list((tmp_path / "rejeu" / "depart").iterdir())) == 5 and json.loads((tmp_path / "rejeu" / "verdict.json").read_text()) == found
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_falsification(rows, whole, tmp_path, name):
+    _, expected, why = CASES[name]
+    published = whole[1] * 2 if name == "publications manquantes" else whole[1]
+    found = watch.check(build(name, rows, tmp_path / "x"), published=published)
+    assert found["verdict"] == expected, found
+    assert not why or why in {**found["surveillance_doubts"], **found["matter_doubts"]}, found
+
+
+def test_no_line_can_vanish(rows, whole, tmp_path):
+    """Une ligne quelconque retirée, tout le reste refait : jamais OK."""
+    for i, place in enumerate([0, 1, 2, 777, 2345, len(rows) - 2, len(rows) - 1]):
+        kept = json.loads(json.dumps(rows[:place] + rows[place + 1 :]))
+        assert watch.check(save(tmp_path / str(i), seal(kept)), published=whole[1])["verdict"] == "NON_CONCLUANT", place
+
+
+def test_a_silent_market_is_not_a_blind_watch(tmp_path):
+    published = record(tmp_path, still=True)
+    found = watch.check(tmp_path / "capture", published=published)
+    assert published == 0 and found["surveillance"] == "PROUVÉE" and found["surveillance_doubts"] == {}
+    assert found["verdict"] == "NON_CONCLUANT" and "aucune version publiée pendant la capture" in found["matter_doubts"]
+
+
+def test_one_silent_asset_changes_nothing(rows):
+    told = [r for r in rows if QUIET in r["files"]]
+    assert all(r["files"][QUIET]["again"] or r.get("first") for r in told) and len(told) >= 13  # copies entières de contrôle
+
+
+def test_never_ok_without_the_count_of_the_production(whole):
+    assert watch.check(whole[0])["verdict"] == "NON_CONCLUANT"
+
+
+@pytest.fixture
+def small(tmp_path, monkeypatch):
+    radar = Radar(tmp_path)
+    (tmp_path / "capture").mkdir()
+    monkeypatch.setattr(watch, "time", Clock(radar))
+    monkeypatch.setattr(watch.os, "nice", lambda by: 0)
+    monkeypatch.setattr(watch, "FREE_BYTES", 0)
+    monkeypatch.setattr(watch, "memory", lambda path, key: 4_000_000 if "meminfo" in path else 80_000)
+    return radar, watch.Watch(radar.live, tmp_path / "capture", 26, 20, radar.ranking)
+
+
+def verdict(tool):
+    found = watch.check(tool.output, published=1)
+    assert found["verdict"] == "NON_CONCLUANT"
+    return found
+
+
+def test_the_watch_stops_at_once_when_a_ranked_asset_has_no_file(small):
+    radar, tool = small
+    (radar.live / f"{LEAVES}.json").unlink()
+    assert tool.run() == "état initial incomplet" and tool.turns == 1
+    assert "état initial incomplet" in verdict(tool)["surveillance_doubts"]
+
+
+@pytest.mark.parametrize("raw", [None, b"{", b"{}", b'{"rows":[{}]}'])
+def test_the_watch_needs_a_ranking(small, raw):
+    radar, tool = small
+    radar.ranking.unlink() if raw is None else radar.ranking.write_bytes(raw)
+    assert tool.run() == "état initial incomplet" and "classement illisible" in verdict(tool)["surveillance_doubts"]
+
+
+@pytest.mark.parametrize(
+    "why, name, value",
+    [("mémoire de la capture", "MEMORY_KB", 10), ("mémoire de la machine", "FREE_MEMORY_KB", 1 << 50), ("taille de la capture", "OUTPUT_BYTES", 10),
+     ("disque", "FREE_BYTES", 1 << 60), ("processeur", "CPU_SHARE", 0.0001)],
+)  # fmt: skip
+def test_every_automatic_stop(small, monkeypatch, why, name, value):
+    with monkeypatch.context() as tight:
+        tight.setattr(watch, name, value)
+        assert small[1].run() == why
+    assert "arrêt avant la durée" in verdict(small[1])["surveillance_doubts"]
+
+
+def test_a_stop_by_hand(small):
+    (small[1].output / "STOP").touch()
+    assert small[1].run() == "demande"
+    verdict(small[1])
+
+
+def test_a_write_error_ends_the_watch(small, monkeypatch):
+    def fail(number):
+        if small[1].number > 20:
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(watch.os, "fsync", fail)
+    with pytest.raises(OSError):
+        small[1].run()
+    assert "sans fin" in verdict(small[1])["surveillance_doubts"]
+
+
+def test_a_file_that_cannot_be_read_is_named(small, monkeypatch):
+    radar, tool = small
+    plain = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: (_ for _ in ()).throw(PermissionError()) if p.name == "B_USDT.json" else plain(p))
+    tool.turn()
+    monkeypatch.undo()
+    last = read(tool.output)[-1]
+    assert last["missed"] == {"B_USDT": "PermissionError"} and last["seen"] == 5
+
+
+@pytest.mark.parametrize("value", [None, "x", True, -1, [], {}, 1e999])
+@pytest.mark.parametrize("key", ["at", "mono", "turn", "seen", "state", "missed", "gone", "files", "passe", "cpu_s", "rss_kb"])
+def test_any_field_of_a_wrong_shape(rows, tmp_path, key, value):
+    if value in ([], {}) and not value and type(value) in (list, dict) and key in ("missed", "gone", "files"):
+        pytest.skip("valeur normale d'un tour sans changement")
+    kept = json.loads(json.dumps(rows[:40]))
+    kept[20][key] = value
+    found = watch.check(save(tmp_path / "x", seal(kept, numbers=key != "passe")), published=1)
+    assert found["verdict"] == "NON_CONCLUANT" and set(found["surveillance_doubts"]) - {"sans fin", "durée observée trop courte", "trop peu de tours"}
+
+
+def test_the_command(whole, tmp_path):
+    tool = str(Path(watch.__file__))
+    done = [
+        subprocess.run([sys.executable, tool, "check", *more], capture_output=True, text=True)
+        for more in ([str(whole[0]), "--published", str(whole[1])], [str(whole[0])], [str(tmp_path / "absent")])
+    ]
+    assert [d.returncode for d in done] == [0, 3, 3] and all(json.loads(d.stdout) for d in done)

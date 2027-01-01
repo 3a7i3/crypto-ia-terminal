@@ -19,7 +19,8 @@ FAIL l'emporte sur NON_CONCLUANT, qui l'emporte sur OK. Cinq étapes séparées 
 5. complétude : chaîne, numéros, nombre de passes, code, taille.
 
 - Divergence démontrée : fichier de preuve, marque, ligne `divergence`, ligne de fin avec une liste `divergent` non vide ou un verdict FAIL.
-- Une ligne coupée mais qui porte encore `"kind":"divergence"` est aussi une divergence : le programme n'écrit ces mots dans aucun autre cas.
+- Une ligne coupée mais qui porte encore `"kind":"divergence"`, ou une liste `divergent` commencée, est aussi une divergence : le programme
+  n'écrit ces mots dans aucun autre cas.
 - Erreur d'accès sans divergence démontrée : NON_CONCLUANT, avec le nom et la cause.
 
 ## Portée

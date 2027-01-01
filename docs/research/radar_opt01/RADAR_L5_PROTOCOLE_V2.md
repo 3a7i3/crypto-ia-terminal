@@ -42,7 +42,7 @@ Un fichier **inchangé** est compté dans le tour et dans l'empreinte d'état. U
 | S8 | Univers | les actifs classés ont un fichier pendant au moins 99 % du temps cumulé | nouveau ; 99 % repris de L1 |
 | S9 | Disparition | actif sorti du classement et fichier vieux de plus de deux heures, la règle de la production | règle du Radar |
 | S10 | Reconstruction | tous les fichiers relus, empreinte juste ; état égal à celui de chaque tour ; aucune ligne abîmée | L6 |
-| S11 | Fin | motif « durée », et seulement si S1 tient ; rien après la fin | L6 |
+| S11 | Fin | motif « durée », et seulement si S1 tient ; nombre de tours annoncé égal au nombre lu ; rien après la fin | L6 |
 | S12 | Ressources | 2 % d'un cœur sur 10 min, 200 Mo, recalculés par le vérificateur | L7, inchangé |
 | M1 | Versions | au moins 99 % et au plus 101 % des publications comptées dans le journal systemd du Radar, donné par `--published` | L1 ; plafond nouveau |
 | M2 | Événements | au moins une entrée, une sortie et un changement d'exchange de référence | V1 § 3 |

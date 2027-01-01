@@ -1,0 +1,131 @@
+"""Capture L5 d'essai : le vrai outil suit un faux Radar pendant 26 heures simulées. Aucun réseau, aucune production."""
+
+import gzip
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import radar_l5_watch as watch  # noqa: E402
+
+BEGIN = 1_798_761_600  # 2027-01-01 00:00 UTC
+QUIET, LEAVES, COMES, MOVES = "CALME_USDT", "SORT_USDT", "ENTRE_USDT", "CHANGE_USDT"
+ALWAYS = ["A_USDT", "B_USDT", MOVES, QUIET]
+
+
+class Clock:
+    """Horloges simulées ; un tour coûte 20 ms de processeur."""
+
+    def __init__(self, each=None):
+        self.now, self.up, self.cpu, self.each = float(BEGIN), 1000.0, 0.0, each
+
+    def time(self):
+        return self.now
+
+    def monotonic(self):
+        return self.up
+
+    def process_time(self):
+        return self.cpu
+
+    def sleep(self, seconds):
+        for _ in range(4):  # le Radar publie pendant l'attente
+            self.now, self.up = self.now + seconds / 4, self.up + seconds / 4
+            self.each(self.now)
+        self.cpu += 0.02
+
+    def pass_(self, seconds):
+        self.now, self.up = self.now + seconds, self.up + seconds
+
+    def strftime(self, *args):
+        return os_time.strftime(*args)
+
+    def gmtime(self, *args):
+        return os_time.gmtime(*args)
+
+
+import time as os_time  # noqa: E402
+
+
+class Radar:
+    """Une passe par minute. ``still`` : marché immobile, la passe ne publie rien."""
+
+    def __init__(self, folder: Path, still=False):
+        self.live, self.ranking, self.still, self.published, self.next = folder / "live", folder / "radar.json", still, 0, 0.0
+        self.live.mkdir(parents=True)
+        self.ranked = [*ALWAYS, LEAVES]
+        self.rank()
+        for symbol in self.ranked:
+            self.put(symbol, BEGIN - 30)
+        self.published, self.next = 0, BEGIN + 30
+
+    def rank(self):
+        new = self.ranking.with_suffix(".t")
+        new.write_text(json.dumps({"rows": [{"symbol": s, "status": "RANKED"} for s in self.ranked] + [{"symbol": "X_USDT", "status": "NO"}]}))
+        os.replace(new, self.ranking)
+
+    def put(self, symbol, at):
+        venue = "OKX" if symbol == MOVES and at > BEGIN + 36_000 else "MEXC"
+        bars = {n: [[int(at // s - i) * s * 1000, "1.5", "2"] for i in range(k, -1, -1)] for n, s, k in (("1m", 60, 30), ("5m", 300, 6), ("15m", 900, 4), ("1h", 3600, 2))}
+        doc = {"schema": "market-candles/2", "venue": venue, "symbol": symbol, "read_ms": int(at * 1000), "series": bars}
+        new = self.live / ".t"
+        new.write_bytes(json.dumps(doc, separators=(",", ":")).encode() + b"\n")
+        os.utime(new, (at, at))
+        os.replace(new, self.live / f"{symbol}.json")
+        self.published += 1
+
+    def __call__(self, now):
+        if now < self.next or self.still:
+            return
+        self.next += 60
+        hour = (now - BEGIN) / 3600
+        if hour > 5 and LEAVES in self.ranked:
+            self.ranked.remove(LEAVES)
+            self.ranked.append(COMES)
+            self.rank()
+        for symbol in self.ranked:
+            if symbol != QUIET:
+                self.put(symbol, now)
+        left = self.live / f"{LEAVES}.json"
+        if left.exists() and now - left.stat().st_mtime > 7200 and LEAVES not in self.ranked:
+            left.unlink()
+
+
+def record(folder: Path, hours=26, still=False, limits=True) -> int:
+    """Lance le vrai outil. Rend le nombre de publications, compté par le faux Radar."""
+    radar = Radar(folder, still)
+    (folder / "capture").mkdir()
+    fixed = {"/proc/self/status": 80_000, "/proc/meminfo": 4_000_000}
+    with (
+        mock.patch.object(watch, "time", Clock(radar)), mock.patch.object(watch.os, "nice"), mock.patch.object(watch.os, "fsync"),
+        mock.patch.object(watch, "memory", lambda path, key: fixed[path]), mock.patch.object(watch, "FREE_BYTES", 0),
+    ):  # fmt: skip
+        assert watch.Watch(radar.live, folder / "capture", hours, 20, radar.ranking).run() == "durée"
+    return radar.published
+
+
+def read(folder: Path) -> list:
+    return [json.loads(raw) for path in sorted(folder.glob("capture-*")) for raw in gzip.decompress(path.read_bytes()).split(b"\n") if raw]
+
+
+def seal(rows: list, numbers=True) -> list:
+    """Refait numéros et chaîne : il ne reste que le défaut voulu, jamais un défaut de forme qui le trahirait."""
+    last, out = "", []
+    for number, row in enumerate(rows):
+        row = {**row, "prev": last, **({"passe": number} if numbers else {})}
+        raw = json.dumps(row, separators=(",", ":"), ensure_ascii=False).encode()
+        last = hashlib.sha256(raw).hexdigest()
+        out.append(raw)
+    return out
+
+
+def save(folder: Path, raws: list) -> Path:
+    """Un membre gzip par ligne, un fichier pour 180 lignes."""
+    folder.mkdir(parents=True)
+    for i in range(0, max(len(raws), 1), 180):
+        name = os_time.strftime("capture-%Y%m%d-%H.jsonl.gz", os_time.gmtime(BEGIN + i * 20))
+        (folder / name).write_bytes(b"".join(gzip.compress(raw + b"\n", 1) for raw in raws[i : i + 180]))
+    return folder

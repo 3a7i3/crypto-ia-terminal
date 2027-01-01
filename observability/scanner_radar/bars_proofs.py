@@ -16,6 +16,7 @@ import json
 import os
 import threading
 import time
+from fnmatch import fnmatch
 from pathlib import Path
 
 SCHEMA = "radar-incremental/2"
@@ -108,15 +109,35 @@ def pass_verdict(line: dict) -> str:
 # ── Verdict d'une période ───────────────────────────────────────────────────
 
 
+def _inventory(folder: Path) -> tuple[list, list, list]:
+    """Noms des preuves de divergence, lignes des journaux, doutes. Un journal illisible n'enlève rien aux autres."""
+    raws, doubts = [], []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError as exc:
+        return [], [], [f"dossier du journal illisible : {type(exc).__name__}"]
+    for name in names:
+        if fnmatch(name, "incremental-*.jsonl"):
+            try:
+                raws += [(name, line) for line in _lines((folder / name).read_bytes())]
+            except OSError as exc:
+                doubts.append(f"journal illisible : {name} ({type(exc).__name__})")
+    return [name for name in names if name.startswith("divergence-")], raws, doubts
+
+
+def _tells_divergence(raw: bytes) -> bool:
+    """Ce qu'une ligne dit d'une divergence, avant tout contrôle de sa forme ; même coupée, le début suffit."""
+    try:
+        line = json.loads(raw)
+    except (ValueError, RecursionError):
+        return b'"kind":"divergence"' in raw or b'"divergent":["' in raw
+    return isinstance(line, dict) and (line.get("kind") == "divergence" or bool(line.get("divergent")) or line.get("verdict") == FAIL)
+
+
 def judge(folder: Path, candles: Path | None = None, passes: int | None = None, rules: str | None = None) -> dict:
     """Relit tout. Le doute ne cache jamais une divergence, et n'est jamais effacé par une bonne nouvelle."""
-    fails, doubts, totals, seen = [], [], dict.fromkeys(LISTS, 0), {"passes": 0, "unproven_passes": 0, "shortcut": 0}
-    try:
-        proofs = sorted(path.name for path in folder.glob("divergence-*"))
-        raws = [(path.name, line) for path in journals(folder) for line in _lines(path.read_bytes())]
-    except OSError as exc:
-        proofs, raws = [], []
-        doubts.append(f"journal illisible : {type(exc).__name__}")
+    fails, totals, seen = [], dict.fromkeys(LISTS, 0), {"passes": 0, "unproven_passes": 0, "shortcut": 0}
+    proofs, raws, doubts = _inventory(folder)
     if proofs:
         fails.append(f"{len(proofs)} fichier(s) de preuve de divergence")
     if candles is None:
@@ -132,12 +153,12 @@ def judge(folder: Path, candles: Path | None = None, passes: int | None = None, 
     last, number, opened, codes, times = "", None, False, set(), []
     for place, (name, raw) in enumerate(raws, 1):
         where = f"{name}, ligne {place}"
+        if _tells_divergence(raw):
+            fails.append(f"divergence : {where}")
         try:
             line = json.loads(raw)
             kind, n = line["kind"], line["n"]
-            if kind == "divergence" or kind == "end" and line["divergent"]:
-                fails.append(f"divergence, passe {n}")
-            if line["schema"] != SCHEMA or kind not in ("start", "divergence", "end") or type(n) is not int:
+            if line["schema"] != SCHEMA or kind not in ("start", "divergence", "end") or type(n) is not int or kind == "start" and type(line["at_ms"]) is not int:
                 raise ValueError("forme")
             if line["prev"] != last:
                 doubts.append(f"chaîne rompue : {where}")
@@ -161,16 +182,14 @@ def judge(folder: Path, candles: Path | None = None, passes: int | None = None, 
                 for key in LISTS:
                     totals[key] += len(line[key])
                 seen["shortcut"] += line["shortcut"]
-                if line["verdict"] == FAIL:
-                    fails.append(f"divergence, passe {n}")
-                elif line["verdict"] != pass_verdict(line):
+                if line["verdict"] != pass_verdict(line):
                     doubts.append(f"passe {n} : verdict écrit et listes en désaccord")
                 elif line["shortcut"] and not line["compared"]:
                     doubts.append(f"passe {n} : raccourcis sans aucune comparaison")
                 seen["unproven_passes"] += line["verdict"] == UNSURE
                 if line["max_unproven"] > LIMIT:
                     doubts.append(f"passe {n} : {line['max_unproven']} publications sans preuve")
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
             doubts.append(f"ligne illisible : {where} ({type(exc).__name__})")
         last = _digest(raw)
     if opened:
@@ -192,7 +211,7 @@ def judge(folder: Path, candles: Path | None = None, passes: int | None = None, 
         doubts.append(f"{passes} passes attendues, {seen['passes']} au journal")
     return {
         "verdict": FAIL if fails else UNSURE if doubts else OK, "from_ms": min(times, default=None), "to_ms": max(times, default=None),
-        **seen, **totals, "fail": sorted(set(fails)), "doubt": list(dict.fromkeys(doubts)),
+        **seen, **totals, "fail": list(dict.fromkeys(fails)), "doubt": list(dict.fromkeys(doubts)),
     }  # fmt: skip
 
 
