@@ -2,10 +2,18 @@
 
 Première ligne : ``{"schema", "symbol", "hour_ms", "unit", ...}``. Ensuite, dans l'ordre d'écriture :
 
-- ``["b", lu, exchange, heure_exchange, achat, achat_usdt, vente, vente_usdt, pression, messages, premier, achats, ventes]`` :
-  un carnet par seconde ; ``premier`` × ``unit`` est le bas de la première tranche, montants en USDT ;
-- ``["t", heure_exchange, exchange, prix, usdt, achat, nombre]`` : transactions ;
+- ``["b", lu, exchange, heure_exchange, achat, achat_usdt, vente, vente_usdt, pression, messages, premier, achats, ventes, reçu]`` :
+  un carnet par seconde ; ``premier`` × ``unit`` est le bas de la première tranche, montants en USDT ; ``reçu`` est l'heure où la
+  machine a lu le dernier message appliqué ;
+- ``["t", heure_exchange, exchange, prix, usdt, achat, nombre, reçu, id, dernier_id]`` : transactions ; ``dernier_id`` : nul sauf si
+  plusieurs exécutions sont réunies ;
 - ``["o", lu, exchange, quoi]`` et ``["x", lu, exchange, quoi, raison]`` : lecture ouverte, lecture fermée (``carnet`` ou ``transactions``).
+  Une fermeture des transactions ajoute ``dernière_heure_exchange, dernière_réception`` ;
+- ``["m", lu, exchange, quoi, raison, nombre]`` : relevés manqués avant cette heure, ou doublons écartés ;
+- ``["c", lu, exchange, bas, haut]`` : horloge de l'exchange moins celle de la machine, en ms, entre ces deux bornes.
+
+``market-books/1`` n'a ni ``m``, ni ``c``, ni ``reçu``, ni numéros : ses lignes ``b`` ont 13 champs, ses ``t`` 7, ses ``x`` 5. Les deux
+formats se lisent, et les champs communs gardent leur place.
 
 Entre ``x`` et ``o``, rien n'est connu : ce n'est pas un marché calme.
 """
@@ -21,7 +29,8 @@ from pathlib import Path
 
 HOUR_MS = 3_600_000
 LATE_MS = 60_000
-SCHEMA = "market-books/1"
+SCHEMA = "market-books/2"
+READABLE = ("market-books/1", SCHEMA)
 
 
 class Journal:
@@ -105,7 +114,7 @@ def read(root: Path, symbol: str, start_ms: int, end_ms: int) -> Iterator[dict |
                 except ValueError:
                     continue
                 if isinstance(row, dict):
-                    if row.get("schema") != SCHEMA:
+                    if row.get("schema") not in READABLE:
                         raise ValueError("schéma inconnu")
                     if hour < end_ms:
                         yield row
