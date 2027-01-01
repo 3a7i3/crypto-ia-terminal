@@ -1316,7 +1316,7 @@ export function mountStudies(host) {
         })
         .join("") || '<p class="note">Aucun indicateur dans cette sélection.</p>');
     $("cards").scrollTop = before;
-    const n = [...active].filter(usable).length;
+    const n = [...active].filter(usable).length + extras.filter((x) => x.on).length;
     $("count").textContent = n + " actif" + (n === 1 ? "" : "s");
   }
   function toggle(id) {

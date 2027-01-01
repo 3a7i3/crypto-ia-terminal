@@ -62,7 +62,7 @@ const Levers: React.FC<{ doc: DerivDoc; layers: Layers; frame: Frame; height: nu
   return <g data-testid="leviers">{[...drawn].sort((a, b) => b[5] - a[5]).map(([side, lever, low, high, at, force]) => {
     const x = Math.max(0, from(at)), top = y(high), middle = y((low + high) / 2);
     return <g key={`${side}|${lever}|${low}`} className="mk-dv-zone"><rect x={x} y={top} width={Math.max(0, plot - x)} height={Math.max(2, y(low) - top)} opacity={0.12 + 0.3 * force} /><path d={`M${x} ${middle}H${plot}`} opacity={0.45 + 0.55 * force} />
-      {free(left, middle + 4) && <text x={x + 5} y={middle + 4}>×{lever} {who(side)}</text>}</g>;
+      {free(left, middle + 4) && <text x={plot - x > 82 ? x + 5 : x - 4} y={middle + 4} textAnchor={plot - x > 82 ? undefined : "end"}>×{lever} {who(side)}</text>}</g>;
   })}{bars.map(([side, low, high, amount, count, lever]) => {
     const wide = Math.max(3, room * amount / most), top = y(high), middle = y((low + high) / 2);
     return <g key={`${side}|${low}`} className="mk-dv-real"><rect x={plot - wide} y={top} width={wide} height={Math.max(3, y(low) - top - 1)}><title>{`${usd(amount)} $ de ${who(side)}, ${count} adresse${count > 1 ? "s" : ""}, levier moyen ×${num(lever)}`}</title></rect>

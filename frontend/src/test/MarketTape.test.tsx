@@ -71,7 +71,7 @@ describe("Footprint", () => {
     expect(screen.getAllByTestId("graphique-derives")).toHaveLength(1); expect(screen.getByTestId("footprint").querySelectorAll("table")).toHaveLength(1);
     await library();
     const on = () => studies().all("[data-extra]").filter(item => item.getAttribute("aria-pressed") === "true").map(item => item.dataset.extra), first = on();
-    expect(first).toEqual(["imbalance", "candle", "totals", "pane"]);
+    expect(first).toEqual(["imbalance", "candle", "totals", "pane"]); expect(studies().read("count")).toBe("4 actifs");
     for (const item of studies().all('[data-extra][aria-pressed="false"]').map(node => node.dataset.extra!)) await click(extra(item));
     await frame();
     expect(on()).toHaveLength(10); expect(screen.getByTestId("footprint").querySelectorAll("table")).toHaveLength(1);
@@ -334,12 +334,12 @@ describe("Dérivés et exchanges", () => {
   const key = (key: string, more = {}) => act(async () => { fireEvent.keyDown(chart(), { key, ...more }); });
   const stampOf = (ms: number) => { const iso = new Date(ms).toISOString(); return `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}`; };
   it("donne la date et l'heure de chaque bougie, et remonte tout l'historique", async () => {
-    const from = withPast(300), step = docs.derivatives.step_ms, bars = docs.derivatives.bars, end = bars[bars.length - 1].at;
+    const from = withPast(40), step = docs.derivatives.step_ms, bars = docs.derivatives.bars, end = bars[bars.length - 1].at;
     await open("derives/LINK_USDT"); await frame();
     expect(read()).toContain(stampOf(end));
     await key("ArrowLeft"); await key("ArrowLeft"); // la dernière choisie, puis celle d'avant
     expect(read()).toContain(stampOf(end - 2 * step));
-    for (let i = 0; i < 400; i++) fireEvent.keyDown(chart(), { key: "ArrowLeft" }); await frame();
+    for (let i = 0; i < docs.derivatives.bars.length + 45; i++) fireEvent.keyDown(chart(), { key: "ArrowLeft" }); await frame();
     expect(read()).toContain(stampOf(from)); expect(read()).toContain("OKX et Gate");
     expect(read()).toContain("Paris −1 M $ fermés"); await press("Sorties"); expect(read()).toContain("longs 1,5 k $, shorts 0 $");
     clean();
