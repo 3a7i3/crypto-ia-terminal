@@ -52,4 +52,4 @@ s'arrête à 24 h. Le volume du panier et la profondeur d'une seule source ne di
 
 ## Ajouts aux vues de transactions
 
-`market/tape/*` accepte `interval=30m`. `market/tape/footprint` accepte `end` (ms) : même fenêtre, finissant dans le passé gardé.
+`market/candles` accepte `interval=30m` : deux quarts d’heure publiés réunis ; s’il en manque un, la demi-heure manque. `market/tape/*` accepte `interval=30m`. `market/tape/footprint` accepte `end` (ms) : même fenêtre, finissant dans le passé gardé.

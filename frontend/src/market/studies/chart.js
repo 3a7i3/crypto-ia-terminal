@@ -1107,7 +1107,7 @@ export function mountStudies(host) {
   }
   function remember() {
     if (settings.memory && bars.length)
-      kept.set(settings.memory, { span: view.span, rightT: view.right === null ? null : bars[0].t + view.right * step * 60000, scale, sel: sel === null ? null : bars[sel].t });
+      kept.set(settings.memory, { span: view.span, rightT: view.right === null ? null : bars[0].t + view.right * step * 60000, scale, keep: held && !scale ? auto : null, sel: sel === null ? null : bars[sel].t });
   }
   /** Dernière bougie visible qui a une valeur : celle qu'on lit quand rien n'est choisi. */
   const resting = () => {
@@ -1558,7 +1558,10 @@ export function mountStudies(host) {
     clearTimeout(from?.timer);
     flush();
     // Un doigt levé sur deux : l'autre ne déplace rien avant un vrai mouvement. L'échelle atteinte est gardée.
-    if (from?.keep) held = { view };
+    if (from?.keep) {
+      held = { view };
+      remember();
+    }
     begin(null, true);
     if (e.type !== "pointerup" || !from || from.moved || from.aim) return;
     const twice = tapped && e.timeStamp - tapped.at < TWICE_MS && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) < 32;
@@ -1655,7 +1658,10 @@ export function mountStudies(host) {
         seen = settle(view, bars.length),
         rightT = saved ? saved.rightT : first || seen.following || !bars.length ? null : bars[0].t + seen.right * oldStep * 60000,
         moved = first || data.step !== step || data.source !== src || data.reference !== ref;
-      if (saved) ({ span: view.span, scale } = saved);
+      if (saved) {
+        ({ span: view.span, scale } = saved);
+        if (saved.keep) ((auto = saved.keep), (held = { view }));
+      }
       else if (moved) scale = held = null;
       bars = data.bars;
       step = data.step;

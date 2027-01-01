@@ -69,8 +69,8 @@ export const AssetPulse: React.FC<{ symbol: string }> = ({ symbol }) => {
         settings={{ steps: [1, 5, 15, 30, 60], styles: ["candles", "line"], style, onStyle: setStyle, memory: `pulse|${symbol}`, at: instantOf(params), onCursor: cursor.set }}
         onInterval={next => scope.set(INTERVAL_PARAM, next)} onSource={next => { setOpened(null); scope.set(VENUE_PARAM, next === "ALL" ? null : next); }} onTrades={(from, step) => setOpened({ from, step })} />
       {line && <p className="mk-note" data-warn={line.warn} role="status">{line.text}</p>}
-      {tape.kind === "unavailable" && <p className="mk-missing">{tape.detail}</p>}
-      {!collected && !assets.loading && <p className="mk-note">Transactions pas lues en ce moment. {NOT_READ}</p>}</section>}
+      {tape.kind === "unavailable" && <p className="mk-missing">{tape.detail}</p>}</section>}
+    {!collected && !assets.loading && <p className="mk-note">Transactions pas lues en ce moment. {NOT_READ}</p>}
     {opened && <CandleTrades key={opened.from} scope={scope} from={opened.from} to={opened.from + opened.step} onClose={() => setOpened(null)} />}
     <Onward symbol={symbol} cursor={cursor} />
     <Diagnostics symbol={symbol} scope={scope} tape={tape} read={read} collected={collected} />

@@ -56,14 +56,14 @@ describe("Scanner Radar, démonstration", () => {
     }
   });
 
-  it("déplie une ligne au toucher, une seule à la fois, et mène à sa microstructure", async () => {
+  it("déplie une ligne au toucher, une seule à la fois, et mène à Market Pulse", async () => {
     show(demo());
     expect(opened()).toEqual([]);
     tap("ETH_USDT");
     expect(window.location.pathname + window.location.search).toBe(`${MARKET}?paire=ETH_USDT`);
     expect(opened()).toEqual(["ETH_USDT"]);
-    fireEvent.click(screen.getByRole("link", { name: /Voir ETH en microstructure/ }));
-    await waitFor(() => expect(window.location.pathname).toBe(`${MARKET}/microstructure/ETH_USDT`));
+    fireEvent.click(screen.getByRole("link", { name: /Voir ETH dans Market Pulse/ }));
+    await waitFor(() => expect(window.location.pathname).toBe(`${MARKET}/pulse/ETH_USDT`));
     act(() => window.history.back());
     await screen.findByTestId("scanner-radar");
     expect(opened()).toEqual(["ETH_USDT"]);
@@ -77,7 +77,7 @@ describe("Scanner Radar, démonstration", () => {
     Object.defineProperty(window, "scrollY", { value: 240, configurable: true });
     fireEvent.scroll(window);
     tap("DOGE_USDT");
-    fireEvent.click(screen.getByRole("link", { name: /Voir DOGE en microstructure/ }));
+    fireEvent.click(screen.getByRole("link", { name: /Voir DOGE dans Market Pulse/ }));
     await screen.findByTestId("microstructure");
     expect(scrollTo).toHaveBeenLastCalledWith(0, 0);
     act(() => window.history.back());
@@ -91,7 +91,7 @@ describe("Scanner Radar, démonstration", () => {
     show(demoSources("missing"));
     expect(screen.getByText("Source simulée indisponible")).toBeInTheDocument();
     expect(screen.queryAllByTestId(/^radar-card-/)).toHaveLength(0);
-    expect(screen.queryByRole("link", { name: /en microstructure/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /dans Market Pulse/ })).toBeNull();
   });
 });
 
@@ -448,7 +448,7 @@ describe("Scanner Radar, améliorations validées le 24/12", () => {
 
 describe("Microstructure, fondations", () => {
   it("reprend les blocs de la référence, chacun avec sa durée", () => {
-    show(demo(), `${MARKET}/microstructure/BTC_USDT`);
+    show(demo(), `${MARKET}/pulse/BTC_USDT`);
     const text = screen.getByTestId("microstructure").textContent!;
     for (const expected of [`50${S}250,0`, `+1,24${S}%`, "Flux exécuté · 15 min", `10${S}M USDT`, `60${S}% achats`, `35${S}% ventes`, `5${S}% inconnu`, `+2,5${S}M USDT`,
       "Zones de fort volume · 1 h", `50${S}380 – 50${S}420`, `8,2${S}M USDT`, `2,4${S}M`, `1,2${S}M`, "Données simulées"]) expect(text).toContain(expected);
@@ -457,12 +457,12 @@ describe("Microstructure, fondations", () => {
     expect(screen.getByText("Indisponible : l’application est en lecture seule.")).toBeInTheDocument();
   });
   it("change d'intervalle et de paire dans l'adresse, sans inventer les blocs absents", async () => {
-    show(demo(), `${MARKET}/microstructure/BTC_USDT`);
+    show(demo(), `${MARKET}/pulse/BTC_USDT`);
     fireEvent.click(screen.getByRole("button", { name: "1 h" }));
     expect(window.location.search).toBe("?intervalle=1h");
     fireEvent.click(screen.getByRole("button", { name: "Paire : BTC/USDT" }));
     fireEvent.click(screen.getByRole("button", { name: "SOL/USDT" }));
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`${MARKET}/microstructure/SOL_USDT?intervalle=1h`));
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`${MARKET}/pulse/SOL_USDT?intervalle=1h`));
     expect(screen.getAllByText(/^Indisponible · /)).toHaveLength(3); // flux, zones, positions ouvertes
   });
 });

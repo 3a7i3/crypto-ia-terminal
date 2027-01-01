@@ -108,7 +108,7 @@ describe("Historique du classement, dans le bloc du Radar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Afficher la suite (5)" }));
     expect(listed()).toHaveLength(15);
     act(() => { fireEvent.click(listed()[2].querySelector("a")!); });
-    expect(window.location.pathname).toBe("/paper-live/market/microstructure/T2_USDT");
+    expect(window.location.pathname).toBe("/paper-live/market/pulse/T2_USDT");
   });
   it("montre l'entrée d'une crypto classée dans son détail, avec le prix exact et son exchange", async () => {
     show(RADAR + "?paire=BTC_USDT", ready({ entries: [entry(0, { symbol: "BTC_USDT" })] }));

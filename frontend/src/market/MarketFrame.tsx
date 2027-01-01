@@ -22,9 +22,9 @@ export const MarketFrame: React.FC<{ children: React.ReactNode }> = ({ children 
     kept.current = { pulse: carried(shared, { [WEIGHTS_PARAM]: domain === "pulse" ? query.get(WEIGHTS_PARAM) : before("pulse", WEIGHTS_PARAM) }),
       derives: carried(shared, { [STYLE_PARAM]: domain === "derives" ? query.get(STYLE_PARAM) : before("derives", STYLE_PARAM) }) };
   }
-  // Market Pulse s'ouvre sur tout le marché et retient l'actif ; depuis le global sans actif, Dérivés demande lequel.
+  // Market Pulse s'ouvre sur tout le marché et retient l'actif ; sans actif choisi, Dérivés demande lequel au lieu d'ouvrir BTC.
   const pulse = PULSE_PATH + carried(kept.current.pulse, { [WEIGHTS_PARAM]: new URLSearchParams(kept.current.pulse).get(WEIGHTS_PARAM), [PAIR_PARAM]: validPair(asked) ? asked : null });
-  const derives = derivativesPath(domain === "pulse" && !pair ? null : go) + kept.current.derives;
+  const derives = derivativesPath(pair ?? (demo ? go : null)) + kept.current.derives;
   const tabs: [string, string, string][] = [["radar", "Radar", scannerPath(pair)], ["pulse", "Market Pulse", demo ? pulsePath(go) : pulse], ["derives", "Dérivés", derives],
     ["traders", "Traders", `${TRADERS_PATH}?${PAIR_PARAM}=${go}`], ["exchanges", "Exchanges", exchangesPath(go)]];
   return <div className="mk-frame" data-testid="market-frame">
