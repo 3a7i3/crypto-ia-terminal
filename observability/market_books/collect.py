@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from observability.market_tape.collect import Client, Pace
+from observability.market_tape.collect import Client, Pace, Wire
 from observability.scanner_radar.venues import VENUES, Listing
 
 from . import record
@@ -39,6 +39,8 @@ STEADY_S = 120.0
 PHOTO_TRIES = 5
 WAITING = 20_000  # messages gardés en attendant une photo
 STATE_EVERY_S = 5.0
+CLOCK_EVERY_S = 600.0
+SEEN = 2_000  # dernières transactions gardées par contrat pour écarter celles qu'un exchange renvoie après une reconnexion
 FAILURES = (OSError, ValueError, ArithmeticError, http.client.HTTPException, KeyError, TypeError, AttributeError, IndexError)
 
 
@@ -56,6 +58,9 @@ class Line:
         self.book_heard = time.monotonic()
         self.gaps = 0
         self.last_gap: list | None = None
+        self.last_fill: tuple = (None, None)  # heure de l'exchange la plus récente, puis heure de lecture
+        self.seen: dict = {}
+        self.repeats = 0
 
 
 class Reader:
@@ -68,6 +73,7 @@ class Reader:
         self.lines: dict[str, Line] = {}
         self.rows: dict[str, list[list]] = {asset: [] for asset in assets}
         self.connected, self.error, self.messages = False, None, 0
+        self.clock: list | None = None
 
     # ── Fil de lecture ───────────────────────────────────────────────────────
     def run(self) -> None:
@@ -138,15 +144,29 @@ class Reader:
                 self.take_fills(line, what)
 
     def take_fills(self, line: Line, fills: list) -> None:
-        per, rows = line.item.per, []
+        per, rows, at, repeats = line.item.per, [], now_ms(), 0
         for fill in fills:
             if fill.price <= 0 or fill.size <= 0:
                 raise ValueError("transaction")
+        for fill in fills:
+            if fill.id is not None:  # la même en tout point ; un numéro repris avec un autre contenu est gardé
+                if fill in line.seen:
+                    repeats += 1
+                    continue
+                line.seen[fill] = None
+                if len(line.seen) > SEEN:
+                    del line.seen[next(iter(line.seen))]
             price = float(f"{fill.price / per:.10g}")
             if rows and (last := rows[-1])[1] == fill.at_ms and last[3] == price and last[5] == int(fill.buy):
                 last[4], last[6] = round(last[4] + fill.price * fill.size, 2), last[6] + 1
+                last[9] = fill.id
             else:
-                rows.append(["t", fill.at_ms, self.name, price, round(fill.price * fill.size, 2), int(fill.buy), 1])
+                rows.append(["t", fill.at_ms, self.name, price, round(fill.price * fill.size, 2), int(fill.buy), 1, at, fill.id, None])
+        if repeats:
+            line.repeats += repeats
+            rows.append(["m", at, self.name, "transactions", "doublon", repeats])
+        if fills:
+            line.last_fill = (max(line.last_fill[0] or 0, *(fill.at_ms for fill in fills)), at)
         with self.lock:
             self.rows[line.asset].extend(rows)
 
@@ -174,6 +194,7 @@ class Reader:
         waiting, line.waiting = line.waiting, []
         with self.lock:
             line.depth.load(photo.bids, photo.asks, photo.last, photo.at_ms, fixed_reach=True)
+            line.depth.heard_ms = now_ms()
             self.opened(line)
         for change in waiting:
             self.follow(line, change)
@@ -183,6 +204,7 @@ class Reader:
         with self.lock:
             if change.first is None:
                 depth.load(change.bids, change.asks, change.last, change.at_ms)
+                depth.heard_ms = now_ms()
                 self.opened(line)
                 return
             if not depth.ready:
@@ -196,6 +218,7 @@ class Reader:
                 if change.first > depth.last + 1:
                     raise Gap("message manquant")
             depth.apply(change.bids, change.asks, change.last, change.at_ms)
+            depth.heard_ms = now_ms()
 
     def opened(self, line: Line) -> None:
         if not line.book_open:
@@ -216,7 +239,21 @@ class Reader:
             with self.lock:
                 if line.trades_open:
                     line.trades_open = False
-                    self.rows[line.asset].append(["x", now_ms(), self.name, "transactions", reason])
+                    self.rows[line.asset].append(["x", now_ms(), self.name, "transactions", reason, *line.last_fill])
+
+    # ── Fil des horloges ─────────────────────────────────────────────────────
+    def probe(self, get) -> None:
+        """Écart d'horloge, en bornes : l'exchange a répondu à un instant inconnu entre l'envoi et la réception.
+
+        Le serveur HTTPS interrogé n'est pas forcément la machine qui date les transactions."""
+        get(self.feed.clock_url)  # ouvre la connexion, pour que la seconde demande soit courte
+        sent, began = now_ms(), time.monotonic()
+        there = self.feed.clock(get(self.feed.clock_url))
+        spent = int((time.monotonic() - began) * 1000) + 1
+        self.clock = [now_ms(), there - sent - spent, there + 1 - sent]
+        with self.lock:
+            for line in self.lines.values():
+                self.rows[line.asset].append(["c", self.clock[0], self.name, *self.clock[1:]])
 
     # ── Fil d'écriture ───────────────────────────────────────────────────────
     def drain(self, at_ms: int) -> dict[str, list[list]]:
@@ -228,6 +265,8 @@ class Reader:
                 try:
                     if frame := line.depth.frame(at_ms, self.name):
                         out[line.asset].append(frame)
+                    elif line.depth.ready:
+                        out[line.asset].append(["m", at_ms, self.name, "carnet", "carnet croisé", 1])
                 except Gap as exc:
                     broken.append((line, str(exc)))
         for line, reason in broken:
@@ -237,10 +276,10 @@ class Reader:
     def state(self) -> dict:
         with self.lock:
             books = {
-                line.asset: {"open": line.book_open, "source_ms": line.depth.source_ms or None, "gaps": line.gaps, "last_gap": line.last_gap}
+                line.asset: {"open": line.book_open, "source_ms": line.depth.source_ms or None, "gaps": line.gaps, "last_gap": line.last_gap, "repeats": line.repeats}
                 for line in self.lines.values()
             }  # fmt: skip
-        return {"connected": self.connected, "messages": self.messages, "error": self.error, "books": books}
+        return {"connected": self.connected, "messages": self.messages, "error": self.error, "clock": self.clock, "books": books}
 
 
 class Recorder:
@@ -250,13 +289,48 @@ class Recorder:
         self.readers = [Reader(name, self.stop) for name in names]
         self.journals = {a: record.Journal(self.root / f"{a}_USDT", {"symbol": f"{a}_USDT", "unit": u, "slices": SLICES}) for a, u in UNITS.items()}
         self.started_ms, self.written, self.full = now_ms(), 0, False
+        self.last_ms: int | None = None  # dernier relevé
+        self.lost = False  # des lignes n'ont pas été écrites, faute de place
         self.pack_error: list | None = None
 
     def write(self, at_ms: int) -> None:
+        skipped = at_ms // 1000 - self.last_ms // 1000 - 1 if self.last_ms else 0
+        self.last_ms, back = at_ms, self.lost and not self.full
         for reader in self.readers:
             for asset, rows in reader.drain(at_ms).items():
+                known = any(line.asset == asset for line in reader.lines.values())
+                if skipped > 0 and known:
+                    rows.insert(0, ["m", at_ms, reader.name, "carnet", "relevé sauté", skipped])
+                if back and known:
+                    rows[:0] = self.after_loss(reader, asset, at_ms)
                 if rows and not self.full:
                     self.written += self.journals[asset].write(at_ms, rows)
+        self.lost = self.full
+
+    @staticmethod
+    def after_loss(reader: Reader, asset: str, at_ms: int) -> list[list]:
+        """Ce qui n'a pas été écrit est une coupure, même si la connexion n'a jamais cessé."""
+        out = []
+        for line in reader.lines.values():
+            if line.asset == asset:
+                for what, opened, more in (("transactions", line.trades_open, [None, None]), ("carnet", line.book_open, [])):
+                    out.append(["x", at_ms, reader.name, what, "disque plein", *more])
+                    if opened:
+                        out.append(["o", at_ms, reader.name, what])
+        return out
+
+    def clocks(self) -> None:
+        get = Wire().get
+        while True:
+            for reader in self.readers:
+                if self.stop.is_set():
+                    return
+                try:
+                    reader.probe(get)
+                except FAILURES:
+                    reader.clock = None  # inconnu, jamais zéro
+            if self.stop.wait(CLOCK_EVERY_S):
+                return
 
     def check_space(self) -> None:
         full = shutil.disk_usage(self.root).free < FREE_BYTES
@@ -288,6 +362,7 @@ class Recorder:
     def run(self) -> None:
         threads = [threading.Thread(target=reader.run, name=reader.name, daemon=True) for reader in self.readers]
         threads.append(threading.Thread(target=self.tidy, name="rangement", daemon=True))
+        threads.append(threading.Thread(target=self.clocks, name="horloges", daemon=True))
         self.check_space()
         for thread in threads:
             thread.start()

@@ -135,6 +135,26 @@ def test_a_cut_of_the_trades_makes_minimums(place):
     assert ask(source="OKX")["trades_partial"] == []
 
 
+def test_the_newer_lines_give_the_same_answer(place):
+    fill = ["t", NOW - 900, "OKX", 110.5, 5, 1, 1]
+    place.write(NOW - 500, [book(NOW - 500), fill])
+    first = ask(source="OKX")
+    dom._tails.clear()
+    place.close()
+    (Path(place.folder) / f"{HOUR}.jsonl").unlink()
+    more = [["m", NOW - 600, "OKX", "carnet", "relevé sauté", 3], ["c", NOW - 600, "OKX", -20, 40]]
+    place.write(NOW - 500, [[*book(NOW - 500), NOW - 510], [*fill, NOW - 800, "7", None], *more])
+    assert ask(source="OKX") == first
+
+
+def test_a_book_read_late_is_missing_and_its_trades_are_minimums(place):
+    late = book(NOW - 500)
+    late[3] = NOW - 33_000
+    place.write(NOW - 500, [late, book(NOW - 500, "GATE")])
+    doc = ask()
+    assert "OKX" in doc["missing"] and doc["trades_partial"] == ["OKX"] and "GATE" not in doc["missing"]
+
+
 def test_only_new_lines_are_read_and_a_cut_line_waits(place):
     place.write(NOW - 500, [book(NOW - 500, push=7)])
     path = Path(place.folder) / f"{HOUR}.jsonl"
