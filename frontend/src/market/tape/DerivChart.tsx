@@ -168,12 +168,14 @@ export const FrontLayer: React.FC<Common & { doc: DerivDoc; layers: Layers; pane
   const named = doc.levers !== null && (layers.levers || layers.real), radius = (amount: number) => 2.5 + 9 * Math.sqrt(amount / widest);
   const taken: Box[] = !named ? [] : [...bars.slice(view.from, view.to).flatMap((bar): Box[] => bar.h === null || bar.l === null ? [] : [[x(bar.at), frame.y(bar.h), x(bar.at) + view.slot, frame.y(bar.l)]]),
     ...exits.map((row): Box => { const r = radius(row[4]); return [x(row[0]) - r, frame.y(row[3]) - r, x(row[0]) + r, frame.y(row[3]) + r]; })];
+  // Un déplacement ne change que le décalage du groupe ; chaque sortie garde son élément.
+  const same = (row: (typeof exits)[number], until: number) => exits.slice(Math.max(0, until - 8), until).filter(other => other[0] === row[0] && other[3] === row[3] && other[4] === row[4] && other[1] === row[1]).length;
   const shown = bars.slice(view.from, view.to), left = 6 + (view.from - view.left) * view.slot;
   return <svg className="mk-invert mk-dv-front" width={view.width} height={view.height} role="img" aria-label="Leviers, sorties de force et petit graphique">
     {narrow !== null && narrow > since && narrow < until && <path d={`M${x(narrow)} 0V${view.height - 23}`} className="mk-deriv-edge" data-testid="debut-large" />}
     <svg x="0" y={TOP} width={view.plot} height={height}>
       {named && <Levers doc={doc} layers={layers} frame={frame} height={height} from={x} taken={taken} />}
-      {exits.map((row, i) => <circle key={i} className="mk-dv-exit" data-long={row[2] || undefined} cx={x(row[0])} cy={frame.y(row[3])} r={radius(row[4])}><title>{`${row[2] ? "Long" : "Short"} sorti de force : ${usd(row[4])} $ sur ${VENUE_LABEL[row[1]]}`}</title></circle>)}</svg>
+      <g transform={`translate(${x(view.first).toFixed(2)} 0)`}>{exits.map((row, i) => <circle key={`${row[0]}|${row[1]}|${row[3]}|${row[4]}|${row[2]}|${same(row, i)}`} className="mk-dv-exit" data-long={row[2] || undefined} cx={(row[0] - view.first) / step * view.slot} cy={frame.y(row[3])} r={radius(row[4])}><title>{`${row[2] ? "Long" : "Short"} sorti de force : ${usd(row[4])} $ sur ${VENUE_LABEL[row[1]]}`}</title></circle>)}</g></svg>
     {view.pane && <PaneChart pane={pane} bars={shown} funding={funding} slot={view.slot} left={left} plot={view.plot} width={view.width} top={view.pane.top + G} height={view.pane.height - G} />}</svg>;
 };
 /** Ligne de lecture : la bougie choisie, sinon la dernière. */

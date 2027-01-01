@@ -166,6 +166,16 @@ export function mountStudies(host) {
       written.set(id, html);
       $(id).innerHTML = html;
     },
+    /** Le dessin en parties : seule une partie qui change est refaite. */
+    draw = (w, h, parts) => {
+      const size = w + "|" + h + "|" + Object.keys(parts).join();
+      if (written.get("base") !== size) {
+        written.set("base", size);
+        for (const name of Object.keys(parts)) written.delete("part-" + name);
+        $("base").innerHTML = svg(w, h, Object.keys(parts).map((name) => '<g id="part-' + name + '"></g>').join(""));
+      }
+      for (const [name, html] of Object.entries(parts)) put("part-" + name, html);
+    },
     say = (id, text) => {
       if ($(id).textContent !== text) $(id).textContent = text;
     },
@@ -945,6 +955,7 @@ export function mountStudies(host) {
     let Y = (v) => 5 + ((hi - v) / (hi - lo)) * (ph - 15),
       back = (y) => hi - ((y - 5) * (hi - lo)) / (ph - 15);
     geom = { from, to, w, R, dx, ph, sub, height, X, Y, back, axis, left: seen.left, lo, hi, scales: [], pane: paneH ? { top: height - 23 - paneH, height: paneH } : null };
+    const parts = {};
     let s = '<defs><clipPath id="clip"><rect width="' + R + '" height="' + ph + '"/></clipPath></defs>';
     const last = visible.findLast((r) => r.c) ?? visible.at(-1),
       tagged = last.c ? clamp(Y(last.c), 10, ph - 10) : -99;
@@ -954,6 +965,8 @@ export function mountStudies(host) {
       // Illisible sous l'étiquette du dernier prix : caché.
       s += Math.abs(y - tagged) < 14 ? label.replace("<text ", '<text visibility="hidden" ') : label;
     }
+    parts.scale = s;
+    s = "";
     // Repères UTC : un trait discret et la date à chaque minuit ; sans minuit, la date est au début.
     const first = bars[0].t + (seen.left * step) * 60000,
       end = bars[0].t + seen.right * step * 60000,
@@ -963,7 +976,8 @@ export function mountStudies(host) {
       if (tick.midnight) s += '<g data-midnight="' + tick.at + '">' + line(x, 0, x, height - 20, mut, "1 4", 0.8) + "</g>";
       if (tick.label && x < R - 12) s += txt(clamp(x, tick.midnight ? 16 : 4, R - 16), height - 6, tick.label, tick.midnight ? ink : mut, tick.midnight || x > 20 ? "middle" : "start", tick.midnight ? 11 : 10);
     }
-    s += '<g clip-path="url(#clip)">';
+    parts.time = s;
+    s = '<g clip-path="url(#clip)">';
     for (let z of zones) {
       if (z.j < from || z.i >= to) continue;
       let a = X(Math.max(from, z.i)) - dx / 2,
@@ -1055,6 +1069,8 @@ export function mountStudies(host) {
         rect(R, y - 8, axis, 16, c) +
         txt(w - 4, y + 3, fmt(last.c, dec), dark ? "white" : "#090b13", "end");
     }
+    parts.plot = s;
+    s = parts.names = "";
     panels.forEach((p, j) => {
       let top = ph + j * sub,
         bottom = top + sub - 6;
@@ -1073,7 +1089,7 @@ export function mountStudies(host) {
       const tint = paneTint(p),
         name = nameOf(p.id),
         chip = Math.round(name.length * 6.4 + 16);
-      s +=
+      parts.names +=
         rect(0, top + 3, w, sub - 5, tint, dark ? 0.1 : 0.07) +
         rect(0, top + 3, 3, sub - 5, tint, 0.85) +
         rect(8, top + 6, chip, 17, tint, dark ? 0.28 : 0.18) +
@@ -1095,7 +1111,7 @@ export function mountStudies(host) {
         return;
       }
       let lab = (x) => (Math.abs(x) < 1 && x !== 0 ? fmt(x, Math.min(dec + 1, 7)) : abbr(x));
-      s += txt(w - 4, top + 26, lab(b), mut, "end") + txt(w - 4, bottom, lab(a), mut, "end");
+      parts.names += txt(w - 4, top + 26, lab(b), mut, "end") + txt(w - 4, bottom, lab(a), mut, "end");
       const columns = solids(p.id);
       for (let i = from; i < to; i++) {
         let whole = ok(p.hist?.[i]),
@@ -1112,7 +1128,8 @@ export function mountStudies(host) {
       if (p.id === "ttm") for (let i = from; i < to; i++) if (summary.squeeze[i]) s += dot(X(i), Z(0), 1.8, amber);
       for (let [a, c] of p.lines) s += trace(a, Z, c);
     });
-    put("base", svg(w, height, s));
+    parts.panels = s;
+    draw(w, height, parts);
     say("range", spanText(bars[from].t, bars[to - 1].t + step * 60000));
     settings.onView?.({ left: seen.left, span: seen.span, from, to, slot: dx, plot: R, width: w, price: ph, height, high: hi, low: lo, pane: geom.pane, following: seen.following, first: bars[0].t, step: step * 60000 });
     remember();
