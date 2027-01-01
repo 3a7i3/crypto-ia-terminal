@@ -8,7 +8,7 @@ import { amountOf, AUTO, holdZoom, lookOf, ROWS, rowOf, rowsOf, startOf } from "
 import type { FootBar, FootDoc, OrdersDoc } from "../market/tape/contract";
 import { px, usd } from "../market/tape/ui";
 import { forgetViews } from "../market/studies/chart";
-import { click, finger, frame, inside, slide, tap } from "./studio";
+import { click, finger, frame, inside, slide, solidsOf, tap } from "./studio";
 import raw from "./fixtures/marketTape.json";
 
 type Docs = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -291,7 +291,7 @@ describe("Dérivés et exchanges", () => {
   it("dit que la bookmap manque, sans perdre le graphique", async () => {
     status.bookmap = [503, "TAPE_ORDERS_MISSING"];
     await open("derives/LINK_USDT");
-    expect(text()).toContain("Bookmap indisponible"); expect(studies().all("#base rect").length).toBeGreaterThan(5); clean();
+    expect(text()).toContain("Bookmap indisponible"); expect(solidsOf(studies().root)).toBeGreaterThan(5); clean();
   });
   it("ne conclut rien sans relevé, et n'affiche pas zéro à la place", async () => {
     Object.assign(docs.derivatives, { reading: null, levers: null }); docs.derivatives.oi.window_pct = null; docs.derivatives.oi.changes_pct["24"] = null; docs.derivatives.oi.usdt = null;
@@ -369,7 +369,7 @@ describe("Dérivés et exchanges", () => {
   });
   it("garde le graphique de la période quand l'historique manque", async () => {
     await open("derives/LINK_USDT");
-    expect(text()).toContain("L’historique de cette crypto n’est pas encore lu."); expect(studies().all("#base rect").length).toBeGreaterThan(5); clean();
+    expect(text()).toContain("L’historique de cette crypto n’est pas encore lu."); expect(solidsOf(studies().root)).toBeGreaterThan(5); clean();
   });
   it("dit qu'un volume incomplet est un minimum, et recalcule l'arbitrage côté serveur", async () => {
     docs.venues.rows[0].complete = false; docs.venues.rows[0].share_pct = null;

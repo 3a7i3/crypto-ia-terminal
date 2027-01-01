@@ -1,15 +1,16 @@
 /** Market Pulse, un seul actif : son graphique, et les diagnostics repliés. */
 import React, { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { AssetLogo } from "../AssetLogo";
 import { candlesFreshness } from "../candlesClient";
 import { baseOf, nativeDecimal, pairLabel, signedPct, utcTime } from "../format";
 import { LiveStudies, type ChartStyle, type Cursor } from "../LiveStudies";
 import { isInterval, type CandleBlock } from "../microContract";
-import { carried, derivativesPath, INSTANT_PARAM, instantOf, INTERVAL_PARAM, VENUE_PARAM } from "../paths";
+import { carried, derivativesPath, INSTANT_PARAM, instantOf, INTERVAL_PARAM, PULSE_PATH, RETURN_KEY, VENUE_PARAM } from "../paths";
 import { PositionsBlock } from "../PositionsBlock";
 import { Quality } from "../Quality";
 import { VENUE_LABEL } from "../radarContract";
+import { session } from "../session";
 import { useMarketSources } from "../sources";
 import { useNewSpot, useSpot, type Spot } from "../studies/spot";
 import { useTape, useTapeAssets, type TapeState } from "../tape/client";
@@ -38,8 +39,8 @@ const Diagnostics: React.FC<{ symbol: string; scope: ReturnType<typeof useScope>
 
 /** Même bougie dans Dérivés : celle qu'on a choisie, sinon le direct. */
 const Onward: React.FC<{ symbol: string; cursor: Spot<Cursor | null> }> = ({ symbol, cursor }) => {
-  const at = useSpot(cursor), [params] = useSearchParams(), search = carried(params.toString(), { [INSTANT_PARAM]: at?.picked ? String(at.at) : null });
-  return <Link className="mk-cta" to={derivativesPath(symbol) + search}>{at?.picked ? `Ouvrir cette bougie dans Dérivés` : `Voir ${baseOf(symbol)} dans Dérivés`}</Link>;
+  const at = useSpot(cursor), { pathname } = useLocation(), [params] = useSearchParams(), search = carried(params.toString(), { [INSTANT_PARAM]: at?.picked ? String(at.at) : null });
+  return <Link className="mk-cta" to={derivativesPath(symbol) + search} onClick={() => session.set(RETURN_KEY, pathname.slice(PULSE_PATH.length) + (params.size ? `?${params}` : ""))}>{at?.picked ? `Ouvrir cette bougie dans Dérivés` : `Voir ${baseOf(symbol)} dans Dérivés`}</Link>;
 };
 
 export const AssetPulse: React.FC<{ symbol: string }> = ({ symbol }) => {

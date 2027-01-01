@@ -43,31 +43,53 @@ const said = (pane: Pane, bar: PastBar, funding: FundingPoint | null | undefined
   return !funding ? <>Coût estimé <b>non lu</b></> : <>Coût estimé <b>{signed(dollars(funding[0]))}{NBSP}$/jour</b> ({VENUE_LABEL[funding[2]]} {signed(dollars(funding[1]))}, {VENUE_LABEL[funding[4]]} {signed(dollars(funding[3]))})</>;
 };
 
+/** Colonnes d'une même couleur en un seul tracé : une image de déplacement ne refait qu'un attribut. */
+const Columns: React.FC<{ of: [x: number, y: number, width: number, height: number][]; fill: string; opacity?: string }> = ({ of, fill, opacity }) => of.length === 0 ? null
+  : <path d={of.map(([x, y, width, height]) => `M${x.toFixed(2)} ${y.toFixed(2)}h${width.toFixed(2)}v${height.toFixed(2)}h${(-width).toFixed(2)}z`).join("")} fill={fill} opacity={opacity} />;
+
 /** Bougie lue : celle du réticule, sinon la dernière visible. Puis le carnet au prix pointé. */
 const Readout: React.FC<{ bar: PastBar; pane: Pane; funding: FundingPoint | null | undefined; venues: string; step: number; level: { price: number; buy: number; sell: number; exchanges: number } | null }> = ({ bar, pane, funding, venues, step, level }) =>
   <p className="mk-dv-read" data-testid="bougie-derives"><b>{spanText(bar.at, bar.at + step)}</b><span>{px(bar.c)} {bar.o !== null && bar.c !== null && <Pct value={(bar.c / bar.o - 1) * 100} />}</span>
     {level ? <span>Carnet à {px(level.price)} : {level.exchanges ? <>{level.buy > 0 && <>achats <b>{usd(level.buy)}{NBSP}$</b> </>}{level.sell > 0 && <>ventes <b>{usd(level.sell)}{NBSP}$</b> </>}{level.buy + level.sell === 0 && "vide "}({level.exchanges} exchange{level.exchanges > 1 ? "s" : ""})</> : "non publié"}</span> : <span>{said(pane, bar, funding)}</span>}
     {!bar.wide && <small>{venues}</small>}</p>;
 
-/** Leviers : bandes pointillées estimées, barres pleines réelles au bord droit. */
-const Levers: React.FC<{ doc: DerivDoc; layers: Layers; frame: Frame; height: number; from: (at: number) => number }> = ({ doc, layers, frame, height, from }) => {
+/** Place prise sur le graphique : bougie, sortie de force, barre ou nom déjà écrit. */
+export type Box = [left: number, top: number, right: number, bottom: number];
+const LETTER = 6.9, LINE = 13;
+/** Place libre pour un nom, de droite à gauche : juste au-dessus de son trait, sinon juste dessous. `null` : aucune, et rien n'est écrit. */
+export function placeName(text: string, from: number, plot: number, middle: number, height: number, taken: Box[]): { x: number; y: number; box: Box } | null {
+  const wide = text.length * LETTER, least = Math.min(from + wide + 4, plot - 4);
+  for (const y of [middle - 4, middle + LINE]) {
+    if (y - LINE < 0 || y > height - 2) continue;
+    for (let x = plot - 4; x >= least; x -= 12) {
+      const box: Box = [x - wide, y - LINE + 2, x, y + 3];
+      if (box[0] >= 0 && !taken.some(other => other[0] < box[2] && other[2] > box[0] && other[1] < box[3] && other[3] > box[1])) return { x, y, box };
+    }
+  }
+  return null;
+}
+
+/** Leviers : bandes pointillées estimées, barres pleines réelles au bord droit. `taken` : bougies et sorties de force visibles, jamais couvertes par un nom. */
+const Levers: React.FC<{ doc: DerivDoc; layers: Layers; frame: Frame; height: number; from: (at: number) => number; taken: Box[] }> = ({ doc, layers, frame, height, from, taken }) => {
   const { zones, real } = doc.levers!, { plot, y } = frame, inside = (low: number, high: number) => low < frame.high && high > frame.low;
   const most = Math.max(1, ...real.map(row => row[3])), room = Math.min(150, plot * 0.3);
-  const drawn = layers.levers ? zones.filter(zone => inside(zone[2], zone[3])) : [], bars = layers.real ? real.filter(row => inside(row[1], row[2])) : [];
-  // Les noms les plus forts d'abord ; un nom qui en toucherait un autre n'est pas écrit.
-  const free = (held: number[], at: number) => at > 12 && at < height - 4 && held.every(other => Math.abs(other - at) > 15) && held.push(at) > 0;
+  const drawn = layers.levers ? zones.filter(zone => inside(zone[2], zone[3])) : [], bars = (layers.real ? real.filter(row => inside(row[1], row[2])) : []).map(row => ({ row, wide: Math.max(3, room * row[3] / most), top: y(row[2]), bottom: y(row[1]) }));
   const who = (side: Camp) => side === "long" ? "longs" : "shorts";
   const away = (above: boolean) => layers.levers ? [...new Set(zones.filter(zone => above ? zone[2] >= frame.high : zone[3] <= frame.low).map(zone => zone[1]))].sort((a, b) => b - a) : [];
-  const edges = [...away(true).length ? [13] : [], ...away(false).length ? [height - 5] : []], left = [...edges], right: number[] = [];
+  const edges = ([[true, 13], [false, height - 5]] as const).map(([above, at]) => ({ above, at, list: away(above).map(lever => `×${lever}`).join(" ") })).filter(edge => edge.list);
+  // Les noms les plus forts d'abord ; un nom sans place libre n'est pas écrit.
+  const held: Box[] = [...taken, ...edges.map((edge): Box => [0, edge.at - LINE, 12 + (edge.list.length + 2) * LETTER, edge.at + 4]), ...bars.map((bar): Box => [plot - bar.wide, bar.top, plot, bar.bottom])];
+  const name = (text: string, start: number, end: number, middle: number) => { const found = placeName(text, start, end, middle, height, held); if (found) held.push(found.box); return found && <text x={found.x} y={found.y} textAnchor="end">{text}</text>; };
+  // Le nom d'une barre réelle reste contre elle : plus loin, on ne saurait plus à laquelle il appartient.
+  const beside = (text: string, end: number, middle: number) => name(text, end - text.length * LETTER - 20, end, middle);
   return <g data-testid="leviers">{[...drawn].sort((a, b) => b[5] - a[5]).map(([side, lever, low, high, at, force]) => {
     const x = Math.max(0, from(at)), top = y(high), middle = y((low + high) / 2);
-    return <g key={`${side}|${lever}|${low}`} className="mk-dv-zone"><rect x={x} y={top} width={Math.max(0, plot - x)} height={Math.max(2, y(low) - top)} opacity={0.12 + 0.3 * force} /><path d={`M${x} ${middle}H${plot}`} opacity={0.45 + 0.55 * force} />
-      {free(left, middle + 4) && <text x={plot - x > 82 ? x + 5 : x - 4} y={middle + 4} textAnchor={plot - x > 82 ? undefined : "end"}>×{lever} {who(side)}</text>}</g>;
-  })}{bars.map(([side, low, high, amount, count, lever]) => {
-    const wide = Math.max(3, room * amount / most), top = y(high), middle = y((low + high) / 2);
-    return <g key={`${side}|${low}`} className="mk-dv-real"><rect x={plot - wide} y={top} width={wide} height={Math.max(3, y(low) - top - 1)}><title>{`${usd(amount)} $ de ${who(side)}, ${count} adresse${count > 1 ? "s" : ""}, levier moyen ×${num(lever)}`}</title></rect>
-      {amount >= most / 6 && free(right, middle + 4) && <text x={plot - wide - 4} y={middle + 4} textAnchor="end">{usd(amount)}{NBSP}$ ×{Math.round(lever)}</text>}</g>;
-  })}{([[true, 13], [false, height - 5]] as const).map(([above, at]) => away(above).length > 0 && <text key={at} x="5" y={at} className="mk-dv-away">{above ? "↑" : "↓"} {away(above).map(lever => `×${lever}`).join(" ")}</text>)}</g>;
+    return <g key={`${side}|${lever}|${low}`} className="mk-dv-zone"><rect x={x} y={top} width={Math.max(0, plot - x)} height={Math.max(2, y(low) - top)} opacity={0.12 + 0.3 * force}><title>{`×${lever} ${who(side)}, estimation`}</title></rect><path d={`M${x} ${middle}H${plot}`} opacity={0.45 + 0.55 * force} />
+      {name(`×${lever} ${who(side)}`, x, plot, middle)}</g>;
+  })}{bars.map(({ row: [side, low, , amount, count, lever], wide, top, bottom }) =>
+    <g key={`${side}|${low}`} className="mk-dv-real"><rect x={plot - wide} y={top} width={wide} height={Math.max(3, bottom - top - 1)}><title>{`${usd(amount)} $ de ${who(side)}, ${count} adresse${count > 1 ? "s" : ""}, levier moyen ×${num(lever)}`}</title></rect>
+      {amount >= most / 6 && beside(`${usd(amount)}${NBSP}$ ×${Math.round(lever)}`, plot - wide, (top + bottom) / 2 + 8)}</g>)}
+    {edges.map(({ above, at, list }) => <text key={at} x="5" y={at} className="mk-dv-away">{above ? "↑" : "↓"} {list}</text>)}</g>;
 };
 
 const PaneChart: React.FC<{ pane: Pane; bars: PastBar[]; funding: Map<number, FundingPoint>; slot: number; /** place de la première bougie */ left: number; plot: number; width: number; top: number; height: number }> = ({ pane, bars, funding, slot, left, plot, width, top, height }) => {
@@ -76,20 +98,23 @@ const PaneChart: React.FC<{ pane: Pane; bars: PastBar[]; funding: Map<number, Fu
   const band = <rect x="0" y={top - G / 2 + 1} width={width} height={height + G / 2 - 1} className="mk-pane-band" />;
   const label = (y: number, text: string, fill?: string) => <text x={width - 3} y={y} textAnchor="end" className="mk-tick" style={fill ? { fill } : undefined}>{text}</text>;
   const nothing = <>{band}<text x="4" y={top + height / 2} className="mk-tick">aucun relevé sur cette période</text></>;
+  /** Une colonne par bougie, au-dessus ou au-dessous du milieu. */
+  const column = (size: (bar: PastBar) => number, above: boolean, fill: string, opacity?: string) =>
+    <Columns of={bars.flatMap((bar, i) => { const tall = size(bar); return tall > 0 ? [[left + (i + 0.15) * slot, top + height / 2 - (above ? tall : 0), slot * 0.7, tall] as [number, number, number, number]] : []; })} fill={fill} opacity={opacity} />;
   /** Courbe par morceaux : elle s'interrompt là où une valeur manque. */
   const line = (values: (number | null)[], y: (value: number) => number) => { let pen = false; return values.map((value, i) => { if (value === null) { pen = false; return ""; } const mark = `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(value).toFixed(1)}`; pen = true; return mark; }).join(""); };
   if (pane === "funding") {
     const points = bars.map(bar => funding.get(bar.at) ?? null), known = points.filter((point): point is FundingPoint => point !== null);
     if (!known.length) return nothing;
     const high = Math.max(0, ...known.map(point => point[3])), low = Math.min(0, ...known.map(point => point[1])), y = (rate: number) => top + 4 + (height - 8) * (high - rate) / (high - low || 1);
-    return <>{band}{points.map((point, i) => point && <rect key={bars[i].at} x={left + i * slot} width={slot + 0.5} y={y(point[3])} height={Math.max(1, y(point[1]) - y(point[3]))} fill="var(--mk-accent)" opacity=".2" />)}
+    return <>{band}<Columns of={points.flatMap((point, i) => point ? [[left + i * slot, y(point[3]), slot, Math.max(1, y(point[1]) - y(point[3]))] as [number, number, number, number]] : [])} fill="var(--mk-accent)" opacity=".2" />
       <path d={`M0 ${y(0)}H${plot}`} className="mk-axis" opacity=".6" /><path d={line(points.map(point => point && point[0]), y)} className="mk-dv-line" />{label(top + 12, `${signed(dollars(high))} $`)}{low < 0 && label(top + height - 3, `${signed(dollars(low))} $`)}</>;
   }
   if (pane === "cvd") {
     const values = bars.map(bar => bar.cvd), known = values.filter((value): value is number => value !== null);
     if (!known.length) return nothing;
     const high = Math.max(0, ...known), low = Math.min(0, ...known), y = (value: number) => top + 4 + (height - 8) * (high - value) / (high - low || 1), most = Math.max(1, ...bars.map(bar => Math.abs(bar.delta ?? 0)));
-    return <>{band}{bars.map((bar, i) => bar.delta ? <rect key={bar.at} x={left + (i + 0.15) * slot} width={slot * 0.7} y={bar.delta > 0 ? top + height / 2 - (height / 2 - 3) * bar.delta / most : top + height / 2} height={(height / 2 - 3) * Math.abs(bar.delta) / most} fill={bar.delta > 0 ? "var(--mk-up)" : "var(--mk-down)"} opacity=".45" /> : null)}
+    return <>{band}{column(bar => (height / 2 - 3) * Math.max(0, bar.delta ?? 0) / most, true, "var(--mk-up)", ".45")}{column(bar => (height / 2 - 3) * Math.max(0, -(bar.delta ?? 0)) / most, false, "var(--mk-down)", ".45")}
       <path d={line(values, y)} className="mk-dv-line" />{label(top + 12, usd(high))}{low < 0 && label(top + height - 3, usd(low))}</>;
   }
   const flow = pane === "flow", up = (bar: PastBar) => flow ? Math.max(0, bar.oi_flow ?? 0) : bar.short_liq ?? 0, down = (bar: PastBar) => flow ? Math.max(0, -(bar.oi_flow ?? 0)) : bar.long_liq ?? 0;
@@ -97,7 +122,7 @@ const PaneChart: React.FC<{ pane: Pane; bars: PastBar[]; funding: Map<number, Fu
   const most = Math.max(1, ...bars.flatMap(bar => [up(bar), down(bar)])), middle = top + height / 2, size = (value: number) => (height / 2 - 3) * value / most;
   const [high, low] = flow ? ["var(--mk-accent)", "var(--mk-amber)"] : ["var(--mk-up)", "var(--mk-down)"];
   return <>{band}<path d={`M0 ${middle}H${plot}`} className="mk-axis" opacity=".5" />
-    {bars.map((bar, i) => <g key={bar.at}>{up(bar) > 0 && <rect x={left + (i + 0.15) * slot} width={slot * 0.7} y={middle - size(up(bar))} height={size(up(bar))} fill={high} />}{down(bar) > 0 && <rect x={left + (i + 0.15) * slot} width={slot * 0.7} y={middle} height={size(down(bar))} fill={low} />}</g>)}
+    {column(bar => size(up(bar)), true, high)}{column(bar => size(down(bar)), false, low)}
     {label(top + 13, flow ? "ouverts" : "shorts", high)}{label(top + height - 4, flow ? "fermés" : "longs", low)}</>;
 };
 
@@ -140,13 +165,16 @@ export const FrontLayer: React.FC<Common & { doc: DerivDoc; layers: Layers; pane
   if (!view || view.step !== step) return null;
   const frame = frameOf(view), height = view.price - ROOM, x = (at: number) => 6 + ((at - view.first) / step - view.left) * view.slot, since = view.first + view.left * step, until = since + view.span * step;
   const exits = !layers.exits ? [] : (book?.exits ?? doc.liquidations.largest).filter(row => row[0] >= since && row[0] < until && row[3] < frame.high && row[3] > frame.low), widest = Math.max(1, ...exits.map(row => row[4]));
+  const named = doc.levers !== null && (layers.levers || layers.real), radius = (amount: number) => 2.5 + 9 * Math.sqrt(amount / widest);
+  const taken: Box[] = !named ? [] : [...bars.slice(view.from, view.to).flatMap((bar): Box[] => bar.h === null || bar.l === null ? [] : [[x(bar.at), frame.y(bar.h), x(bar.at) + view.slot, frame.y(bar.l)]]),
+    ...exits.map((row): Box => { const r = radius(row[4]); return [x(row[0]) - r, frame.y(row[3]) - r, x(row[0]) + r, frame.y(row[3]) + r]; })];
   const shown = bars.slice(view.from, view.to), left = 6 + (view.from - view.left) * view.slot;
   return <svg className="mk-invert mk-dv-front" width={view.width} height={view.height} role="img" aria-label="Leviers, sorties de force et petit graphique">
+    {narrow !== null && narrow > since && narrow < until && <path d={`M${x(narrow)} 0V${view.height - 23}`} className="mk-deriv-edge" data-testid="debut-large" />}
     <svg x="0" y={TOP} width={view.plot} height={height}>
-      {doc.levers && (layers.levers || layers.real) && <Levers doc={doc} layers={layers} frame={frame} height={height} from={x} />}
-      {exits.map((row, i) => <circle key={i} className="mk-dv-exit" data-long={row[2] || undefined} cx={x(row[0])} cy={frame.y(row[3])} r={2.5 + 9 * Math.sqrt(row[4] / widest)}><title>{`${row[2] ? "Long" : "Short"} sorti de force : ${usd(row[4])} $ sur ${VENUE_LABEL[row[1]]}`}</title></circle>)}</svg>
-    {view.pane && <PaneChart pane={pane} bars={shown} funding={funding} slot={view.slot} left={left} plot={view.plot} width={view.width} top={view.pane.top + G} height={view.pane.height - G} />}
-    {narrow !== null && narrow > since && narrow < until && <path d={`M${x(narrow)} 0V${view.height - 23}`} className="mk-deriv-edge" data-testid="debut-large" />}</svg>;
+      {named && <Levers doc={doc} layers={layers} frame={frame} height={height} from={x} taken={taken} />}
+      {exits.map((row, i) => <circle key={i} className="mk-dv-exit" data-long={row[2] || undefined} cx={x(row[0])} cy={frame.y(row[3])} r={radius(row[4])}><title>{`${row[2] ? "Long" : "Short"} sorti de force : ${usd(row[4])} $ sur ${VENUE_LABEL[row[1]]}`}</title></circle>)}</svg>
+    {view.pane && <PaneChart pane={pane} bars={shown} funding={funding} slot={view.slot} left={left} plot={view.plot} width={view.width} top={view.pane.top + G} height={view.pane.height - G} />}</svg>;
 };
 /** Ligne de lecture : la bougie choisie, sinon la dernière. */
 export const DerivReadout: React.FC<{ doc: DerivDoc; history: HistoryDoc | null; bars: PastBar[]; book: BookmapDoc | null; layers: Layers; pane: Pane; cursor: Spot<Cursor | null> }> = ({ doc, history, bars, book, layers, pane, cursor }) => {

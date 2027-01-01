@@ -21,7 +21,7 @@ export const WEIGHTS_PARAM = "ponderation";
 /** Market Pulse : le panier entier, ou un seul actif. */
 export const PULSE_PATH = MARKET_BASE + "/pulse";
 export const pulsePath = (pair?: string | null) => pair ? `${PULSE_PATH}/${pair}` : PULSE_PATH;
-/** Mémoire de la visite : adresse de Market Pulse à retrouver depuis Dérivés (durée et pondération). Position et zoom sont gardés par le graphique. */
+/** Mémoire de la visite : fin de l'adresse de Market Pulse à retrouver depuis Dérivés (actif, durée, pondération). Position et zoom sont gardés par le graphique. */
 export const RETURN_KEY = "cat.market.pulse.retour";
 /** Sans actif : la page demande lequel, elle n'en choisit pas un. */
 export const derivativesPath = (pair?: string | null) => `${MARKET_BASE}/derives${pair ? `/${pair}` : ""}`;

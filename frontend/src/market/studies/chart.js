@@ -104,11 +104,29 @@ export const CATALOGUE = [
   ],
 ];
 const catalog = CATALOGUE;
+/** Un format par nombre de décimales : en créer un à chaque nombre était la première dépense d'un geste. */
+const formats = new Map();
+const formatOf = (n) => {
+  if (!formats.has(n)) formats.set(n, new Intl.NumberFormat("fr-FR", { maximumFractionDigits: n, minimumFractionDigits: n }));
+  return formats.get(n);
+};
 /** Nom, intervalle demandé. */
 const STEP_KEY = { 1: "1m", 5: "5m", 15: "15m", 30: "30m", 60: "1h", 240: "4h" };
 export const STYLES = [["candles", "Bougies"], ["line", "Ligne"], ["footprint", "Footprint"], ["imbalance", "Déséquilibres"]];
 /** Calculs qui dépendent de la fenêtre visible ; les autres ne sont refaits que si les données changent. */
 const BY_VIEW = ["sr", "vp", "zones", "reg", "sessions", "big", "alpha", "daily", "ichi"];
+/** Rectangles de même couleur réunis en un seul tracé : mêmes pixels, trois fois moins d'éléments à refaire par image. */
+const solids = (name) => {
+  const held = new Map(),
+    n = (v) => Math.round(v * 100) / 100;
+  return {
+    add(x, y, w, h, c, o = 1) {
+      const key = '" fill="' + c + '" opacity="' + o;
+      held.set(key, (held.get(key) ?? "") + "M" + n(x) + " " + n(y) + "h" + n(w) + "v" + n(h) + "h" + n(-w) + "z");
+    },
+    out: () => [...held].map(([key, d]) => '<path data-bars="' + name + '" d="' + d + key + '"/>').join(""),
+  };
+};
 /** Position, zoom et bougie choisie de chaque graphique, le temps de la visite. */
 const kept = new Map();
 export const forgetViews = (name) => (name ? kept.delete(name) : kept.clear());
@@ -138,9 +156,19 @@ export function mountStudies(host) {
   const root = host.shadowRoot || host.attachShadow({ mode: "open" });
   root.innerHTML = layout;
   let callbacks, previous;
+  const written = new Map();
   const $ = (id) => root.getElementById(id),
     fmt = (x, n = 2) =>
-      Number.isFinite(x) ? x.toLocaleString("fr-FR", { maximumFractionDigits: n, minimumFractionDigits: n }) : "—",
+      Number.isFinite(x) ? formatOf(n).format(x) : "—",
+    /** N'écrit que ce qui a changé : pendant un geste, presque aucun texte ne change. */
+    put = (id, html) => {
+      if (written.get(id) === html) return;
+      written.set(id, html);
+      $(id).innerHTML = html;
+    },
+    say = (id, text) => {
+      if ($(id).textContent !== text) $(id).textContent = text;
+    },
     sign = (x, n = 2) => (x == null ? "—" : (x > 0 ? "+" : "") + fmt(x, n)),
     tone = (x) => (x > 0 ? "up" : x < 0 ? "down" : ""),
     abbr = (x) =>
@@ -860,11 +888,12 @@ export function mountStudies(host) {
     if (!bars.some((r) => r.c != null)) {
       geom = {};
       $("ref").textContent = "Prix indisponibles · " + ref;
-      $("base").replaceChildren();
-      $("overlay").replaceChildren();
+      put("base", "");
+      put("overlay", "");
       $("sum").hidden = true;
       $("inspectTrades").hidden = true;
-      for (const id of ["price", "diff", "range", "ohlc", "legend"]) $(id).replaceChildren();
+      for (const id of ["price", "diff", "range", "legend"]) $(id).replaceChildren();
+      put("ohlc", "");
       return;
     }
     $("sum").hidden = false;
@@ -917,9 +946,13 @@ export function mountStudies(host) {
       back = (y) => hi - ((y - 5) * (hi - lo)) / (ph - 15);
     geom = { from, to, w, R, dx, ph, sub, height, X, Y, back, axis, left: seen.left, lo, hi, scales: [], pane: paneH ? { top: height - 23 - paneH, height: paneH } : null };
     let s = '<defs><clipPath id="clip"><rect width="' + R + '" height="' + ph + '"/></clipPath></defs>';
+    const last = visible.findLast((r) => r.c) ?? visible.at(-1),
+      tagged = last.c ? clamp(Y(last.c), 10, ph - 10) : -99;
     for (let n = 0; n <= 5; n++) {
       let y = 15 + ((ph - 33) * n) / 5;
-      s += txt(w - 5, y + 3, fmt(back(y), dec), mut, "end");
+      const label = txt(w - 5, y + 3, fmt(back(y), dec), mut, "end");
+      // Illisible sous l'étiquette du dernier prix : caché.
+      s += Math.abs(y - tagged) < 14 ? label.replace("<text ", '<text visibility="hidden" ') : label;
     }
     // Repères UTC : un trait discret et la date à chaque minuit ; sans minuit, la date est au début.
     const first = bars[0].t + (seen.left * step) * 60000,
@@ -973,6 +1006,7 @@ export function mountStudies(host) {
       }
       s += '<path data-line d="' + d + '" fill="none" stroke="#5795ff" stroke-width="1.9" stroke-linejoin="round"/>';
     }
+    const candles = solids("prix");
     for (let i = from; i < to; i++) {
       let r = bars[i],
         x = X(i),
@@ -981,12 +1015,12 @@ export function mountStudies(host) {
       // Bougie sans valeur : sa place reste vide, et se voit.
       if (settings.gaps && !r.c) s += rect(x - dx / 2, 0, dx, ph, amber, 0.09);
       if (r.c && style !== "line") {
-        s +=
-          line(x, Y(r.h), x, Y(r.l), c) +
-          rect(x - bw / 2, Math.min(Y(r.c), Y(r.o)), bw, Math.max(1, Math.abs(Y(r.c) - Y(r.o))), c, r.approx ? 0.6 : 1);
+        candles.add(x - 0.5, Y(r.h), 1, Y(r.l) - Y(r.h), c);
+        candles.add(x - bw / 2, Math.min(Y(r.c), Y(r.o)), bw, Math.max(1, Math.abs(Y(r.c) - Y(r.o))), c, r.approx ? 0.6 : 1);
       }
-      if (r.gaps.length) s += rect(x - bw / 2, ph - 4, bw, 2.4, amber);
+      if (r.gaps.length) candles.add(x - bw / 2, ph - 4, bw, 2.4, amber);
     }
+    s += candles.out();
     let prevLabel = -50;
     for (let m of marks) {
       if (m.i < from || m.i >= to) continue;
@@ -1013,9 +1047,8 @@ export function mountStudies(host) {
         if (t.text) s += '<g data-tag="' + t.text + '">' + rect(t.x, t.y, t.w, t.h, dark ? "#dfe8f7" : "#1f3350") + txt(t.x + t.w / 2, t.y + 12.5, t.text, dark ? "#1f3350" : "#ffd28a", "middle", 11.5) + "</g>";
     s += "</g>";
     if (!visible.some((r) => r.c && Y(r.l) > 0 && Y(r.h) < ph)) s += txt(R / 2, ph / 2, visible.some((r) => r.c) ? "Prix hors de la vue · double appui pour recentrer" : "Aucun prix sur cette période", mut, "middle", 12);
-    let last = visible.findLast((r) => r.c) ?? visible.at(-1);
     if (last.c && Y(last.c) >= 0 && Y(last.c) <= ph) {
-      let y = clamp(Y(last.c), 10, ph - 10),
+      let y = tagged,
         c = last.c >= last.o ? up : down;
       s +=
         line(0, y, R, y, c, "3 4", 0.7) +
@@ -1046,13 +1079,15 @@ export function mountStudies(host) {
         rect(8, top + 6, chip, 17, tint, dark ? 0.28 : 0.18) +
         txt(16, top + 18, name, tint, "start", 11).replace("<text ", '<text font-weight="700" ');
       if (p.kind === "stack") {
+        const stack = solids(p.id);
         for (let i = from; i < to; i++) {
           const r = bars[i],
             total = r.up + r.down + r.flat + r.unknown;
           let y = top + 26;
           const full = bottom - y;
-          if (total) for (const [n, c, o] of [[r.up, up, 0.9], [r.flat, mut, 0.7], [r.unknown, amber, 0.35], [r.down, down, 0.9]]) if (n) { s += rect(X(i) - bw / 2, y, bw, (full * n) / total, c, o); y += (full * n) / total; }
+          if (total) for (const [n, c, o] of [[r.up, up, 0.9], [r.flat, mut, 0.7], [r.unknown, amber, 0.35], [r.down, down, 0.9]]) if (n) { stack.add(X(i) - bw / 2, y, bw, (full * n) / total, c, o); y += (full * n) / total; }
         }
+        s += stack.out();
         return;
       }
       if (!vals.length) {
@@ -1061,6 +1096,7 @@ export function mountStudies(host) {
       }
       let lab = (x) => (Math.abs(x) < 1 && x !== 0 ? fmt(x, Math.min(dec + 1, 7)) : abbr(x));
       s += txt(w - 4, top + 26, lab(b), mut, "end") + txt(w - 4, bottom, lab(a), mut, "end");
+      const columns = solids(p.id);
       for (let i = from; i < to; i++) {
         let whole = ok(p.hist?.[i]),
           v = whole ? p.hist[i] : p.part?.[i],
@@ -1068,15 +1104,16 @@ export function mountStudies(host) {
           r = bars[i];
         if (ok(v) && v) {
           let c = p.kind === "vol" ? (r.c >= r.o ? up : down) : p.kind === "count" ? "#5285ed" : v > 0 ? up : down;
-          s += rect(x - bw / 2, Math.min(Z(v), Z(0)), bw, Math.abs(Z(v) - Z(0)), c, p.kind === "vol" ? (whole ? 0.55 : 0.28) : whole ? 0.9 : 0.42);
+          columns.add(x - bw / 2, Math.min(Z(v), Z(0)), bw, Math.abs(Z(v) - Z(0)), c, p.kind === "vol" ? (whole ? 0.55 : 0.28) : whole ? 0.9 : 0.42);
         }
-        if (!ok(v) && ok(p.single?.[i]) && p.single[i]) s += rect(x - bw / 2, Math.min(Z(p.single[i]), Z(0)), bw, Math.abs(Z(p.single[i]) - Z(0)), mut, 0.5);
-        if (p.id === "ttm" && summary.squeeze[i]) s += dot(x, Z(0), 1.8, amber);
+        if (!ok(v) && ok(p.single?.[i]) && p.single[i]) columns.add(x - bw / 2, Math.min(Z(p.single[i]), Z(0)), bw, Math.abs(Z(p.single[i]) - Z(0)), mut, 0.5);
       }
+      s += columns.out();
+      if (p.id === "ttm") for (let i = from; i < to; i++) if (summary.squeeze[i]) s += dot(X(i), Z(0), 1.8, amber);
       for (let [a, c] of p.lines) s += trace(a, Z, c);
     });
-    $("base").innerHTML = svg(w, height, s);
-    $("range").textContent = spanText(bars[from].t, bars[to - 1].t + step * 60000);
+    put("base", svg(w, height, s));
+    say("range", spanText(bars[from].t, bars[to - 1].t + step * 60000));
     settings.onView?.({ left: seen.left, span: seen.span, from, to, slot: dx, plot: R, width: w, price: ph, height, high: hi, low: lo, pane: geom.pane, following: seen.following, first: bars[0].t, step: step * 60000 });
     remember();
     inspect();
@@ -1155,17 +1192,20 @@ export function mountStudies(host) {
       else if (!ok(p.hist?.[i]) && ok(p.single?.[i])) value = abbr(p.single[i]) + " · " + (VENUE_LABEL[ref] ?? ref) + " seul";
       s += txt(w - 5, top + 14, value, ink, "end");
     });
-    $("overlay").innerHTML = svg(w, height, s);
+    put("overlay", s && svg(w, height, s));
     settings.onCursor?.({ at: r.t, picked: sel !== null, price: sel !== null && cursorY !== null && cursorY >= 0 && cursorY <= ph ? back(cursorY) : null });
     let change = r.o ? (r.c / r.o - 1) * 100 : null;
-    $("price").textContent = fmt(price, dec);
+    say("price", fmt(price, dec));
     $("diff").className = tone(change);
-    $("diff").textContent = change == null ? "—" : sign(change, 3) + " %";
+    say("diff", change == null ? "—" : sign(change, 3) + " %");
     $("inspectTrades").hidden = !r.hasTrades || !callbacks.onTrades;
-    $("ref").textContent = settings.label ?? (r.approx ? "Prix partiel · " : "Prix · ") + ref;
-    $("ohlc").innerHTML = ["O", "H", "B", "C"]
-      .map((k, j) => "<span>" + k + " <b>" + fmt([r.o, r.h, r.l, r.c][j], dec) + "</b></span>")
-      .join("");
+    say("ref", settings.label ?? (r.approx ? "Prix partiel · " : "Prix · ") + ref);
+    put(
+      "ohlc",
+      ["O", "H", "B", "C"].map((k, j) => "<span>" + k + " <b>" + fmt([r.o, r.h, r.l, r.c][j], dec) + "</b></span>").join(""),
+    );
+    // Bloc masqué par la page (Market Pulse, Dérivés) : rien à calculer.
+    if (settings.sum === false) return;
     $("when").textContent = spanText(r.t, r.t + step * 60000);
     $("status").textContent = r.pending
       ? "En cours"

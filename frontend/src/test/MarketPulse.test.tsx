@@ -11,7 +11,7 @@ import { pulseBlocked, pulseInput } from "../market/pulse/Pulse";
 import { forgetViews } from "../market/studies/chart";
 import { MarketView } from "../views/MarketView";
 import tapeRaw from "./fixtures/marketTape.json";
-import { click, finger, frame, inside, slide, tap } from "./studio";
+import { click, finger, frame, inside, slide, solidsOf, tap } from "./studio";
 
 const model = example as unknown as PulseDoc, MIN = 60_000;
 /** `count` bougies contiguës finissant à `end`. */
@@ -114,7 +114,7 @@ describe("Écran Market Pulse", () => {
   });
   it("une moyenne trop courte n'est pas tracée au lieu d'être inventée", async () => {
     localStorage.setItem("cat.market.pulse.indicateurs", JSON.stringify(["ema50"])); served.pulse = () => pulse(20, END); await open("pulse");
-    expect(graph().all("#base path").filter(item => !item.hasAttribute("data-line") && (item.getAttribute("d") ?? "").length > 4)).toHaveLength(0);
+    expect(graph().all("#base path").filter(item => !item.hasAttribute("data-line") && !item.hasAttribute("data-bars") && (item.getAttribute("d") ?? "").length > 4)).toHaveLength(0);
   });
 });
 
@@ -184,6 +184,29 @@ describe("Parcours global → contribution → Dérivés → Footprint → retou
     vi.useFakeTimers({ shouldAdvanceTime: true }); await open("derives/LINK_USDT"); await act(async () => { go("/paper-live/market/derives/ETH_USDT"); }); await act(async () => { go("/paper-live/market/traders?paire=LINK_USDT"); }); await frame();
     const left = asked.length; await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(asked.slice(left).filter(url => /derivatives|bookmap|micro|footprint|pulse/.test(url))).toEqual([]); expect(document.querySelector('[data-testid="graphique-derives"]')).toBeNull();
+  });
+  describe("actif dont les dérivés ne sont pas lus", () => {
+    const end = last + 5 * MIN, candles = () => ({ schema: "market-candles/2", venue: "GATE", product: "PERP", symbol: "AVAX_USDT", interval: "5m", step_ms: 5 * MIN, read_ms: end + 90_000, served_ms: end + 95_000, late: false, price_minute_ms: end + 30_000 - 30_000,
+      price_until_ms: end + 60_000, price_late: false, price: "5.505", change_24h_pct: -0.7, rows: Array.from({ length: 200 }, (_, i) => [end - (200 - i) * 5 * MIN, "5.50", "5.60", "5.40", i % 2 ? "5.55" : "5.45", "1000", true]) });
+    const missing = ["derivatives", "history", "bookmap", "micro", "live", "footprint"];
+    beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => { const url = String(input), name = url.replace(/^.*\/market\/(tape\/)?/, "").split("?")[0]; asked.push(url);
+      return name === "pulse" ? answer(served.pulse()) : name === "candles" ? answer(served.candles()) : missing.includes(name) ? answer({ error_code: "TAPE_ASSET_NOT_COLLECTED" }, 404) : answer({ error_code: "TEST" }, 503); })); served.candles = candles; });
+    it("garde les prix, dit pourquoi, et rend Market Pulse là où on l'a quitté", async () => {
+      await open("pulse?intervalle=5m"); await two([100, 150, 200, 150], [60, 150, 240, 150]); await lift(1, 2); await tap(graph().chart, 210); const picked = detail().match(/\d\d\/\d\d \d\d:\d\d – [\d:]+/)![0], view = range(), picture = drawn();
+      await click(screen.getByRole("link", { name: /^AVAX .*Dérivés/ })); await frame(); await frame();
+      const alone = screen.getByTestId("prix-seuls"), said = alone.textContent!.replace(/\s/g, " "); expect(said).toContain("Dérivés indisponibles pour AVAX"); expect(said).toContain("ne sont pas lues en ce moment"); expect(said).toContain("Prix de Gate seulement"); expect(said).not.toMatch(/0 \$|NaN/);
+      expect(solidsOf(inside("micro-v3").root)).toBeGreaterThan(30); expect(inside("micro-v3").read("when") + inside("micro-v3").read("overlay")).toContain(picked.slice(6, 11)); // même bougie, montrée par la croix
+      expect(screen.queryByRole("region", { name: "À la demande" })).toBeNull(); expect(screen.queryByText("Lecture…")).toBeNull();
+      await click(screen.getByRole("link", { name: "← Market Pulse" })); await frame(); await frame(); expect(where).toBe("/pulse?intervalle=5m"); expect(range()).toBe(view); expect(drawn()).toBe(picture); expect(detail()).toContain(picked);
+    });
+    it("ne demande plus que l'état et les prix : aucune lecture de plus pour un actif absent", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true }); await open("derives/AVAX_USDT"); await frame(); const from = asked.length; await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+      expect([...new Set(asked.slice(from).map(url => url.replace(/^.*\/market\//, "").split("?")[0]))].filter(name => /history|bookmap|micro|footprint|profile/.test(name))).toEqual([]);
+    });
+    it("sans prix non plus, dit les deux raisons et laisse repartir vers l'actif", async () => {
+      served.candles = () => ({}); await open("derives/AVAX_USDT?intervalle=5m"); await waitFor(() => expect(screen.getByTestId("prix-seuls")).toHaveTextContent("Prix indisponibles aussi"));
+      expect(document.querySelector('[data-testid="micro-v3"]')).toBeNull(); await click(screen.getByRole("link", { name: "← Market Pulse" })); expect(where).toBe("/pulse/AVAX_USDT?intervalle=5m");
+    });
   });
   it("une réponse d'un autre actif est refusée", async () => { await open("derives/ETH_USDT"); await waitFor(() => expect(document.body.textContent).toContain("ne respectent pas leur contrat")); expect(document.querySelector('[data-testid="graphique-derives"]')).toBeNull(); });
 });

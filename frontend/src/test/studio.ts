@@ -3,6 +3,8 @@ import { act, fireEvent } from "@testing-library/react";
 
 export const host = (testId: string) => { const node = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`); if (!node?.shadowRoot) throw new Error(`graphique absent : ${testId}`); return node; };
 export const inside = (testId: string) => { const root = host(testId).shadowRoot!; return { root, chart: root.getElementById("chart")!, read: (id: string) => root.getElementById(id)!.textContent!.replace(/\s/g, " "), all: (query: string) => [...root.querySelectorAll<HTMLElement>(query)] }; };
+/** Rectangles dessinés : ceux d'une même couleur partagent un tracé. */
+export const solidsOf = (root: ParentNode, query = "") => [...root.querySelectorAll(`#base path[data-bars]${query}`)].reduce((sum, path) => sum + path.getAttribute("d")!.split("M").length - 1, 0);
 type Kind = "pointerdown" | "pointermove" | "pointerup" | "pointercancel";
 export const finger = (node: Element, type: Kind, id: number, x: number, y = 100, pointerType = "touch") =>
   node.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId: id, clientX: x, clientY: y, pointerType, button: 0 }));

@@ -3,7 +3,7 @@ import React, { useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { baseOf, signedPct } from "../format";
 import { isStage, stepMinutes, StudyChart, type ChartSettings, type ChartStyle, type ChartView, type Cursor } from "../LiveStudies";
-import { derivativesPath, INSTANT_PARAM, instantOf, INTERVAL_PARAM, PULSE_PATH, RETURN_KEY, STYLE_PARAM } from "../paths";
+import { derivativesPath, INSTANT_PARAM, instantOf, INTERVAL_PARAM, RETURN_KEY, STYLE_PARAM } from "../paths";
 import { session } from "../session";
 import { forgetViews } from "../studies/chart";
 import { useNewSpot } from "../studies/spot";
@@ -14,6 +14,7 @@ import { BookLayer, derivInput, DerivReadout, dollars, FrontLayer, joined, LAYER
 import { CandleTrades } from "./FlowViews";
 import { FootStage, startOf, TOOLS, type Tools } from "./Footprint";
 import { Dom, Profile, Tape } from "./Instruments";
+import { BackToPulse, PricesOnly } from "./PricesOnly";
 import { Gaps, names, NBSP, num, Ready, ScopeBar, Segments, stamp, usd, useScope, useSetting, useWidth, type Scope } from "./ui";
 import { isShared, SHARED, VENUE_LABEL } from "./venues";
 
@@ -92,22 +93,22 @@ export const Derivatives: React.FC<{ symbol: string }> = ({ symbol }) => {
   const [wide, setWide] = useState(false), [opened, setOpened] = useState<{ from: number; step: number } | null>(null);
   const view = useNewSpot<ChartView | null>(null), cursor = useNewSpot<Cursor | null>(null), subject = `${symbol}|${source}`, memory = `derives|${subject}`;
   // Chaque lecture n'est demandée que pour ce qui est montré.
-  const ask = { symbol, source, interval }, drawn = stage ? null : ask, state = useSteady(useTape("derivatives", ask), subject), past = useSteady(useTape("history", drawn), subject);
+  const ask = { symbol, source, interval }, state = useSteady(useTape("derivatives", ask), subject), absent = state.kind === "unavailable", drawn = stage || absent ? null : ask, past = useSteady(useTape("history", drawn), subject);
   const book = useSteady(useTape("bookmap", drawn && (layers.bookmap || layers.exits || (layers.pane && pane === "funding")) ? ask : null), subject), flow = useSteady(useTape("micro", drawn && active.some(id => FLOWS.includes(id)) ? ask : null), subject);
   const doc = state.kind === "ready" ? state.doc : null, same = <T extends { step_ms: number }>(found: TapeState<T>): T | null => found.kind === "ready" && found.doc.step_ms === doc?.step_ms ? found.doc : null;
   const history = same(past), heat = same(book), trades = same(flow), bars = useMemo(() => doc && joined(doc, history), [doc, history]), data = useMemo(() => doc && bars && derivInput(doc, bars, history, trades), [doc, bars, history, trades]);
   const levels = useMemo(() => doc?.levers ? [...layers.levers ? doc.levers.zones.map(zone => (zone[2] + zone[3]) / 2) : [], ...layers.real ? doc.levers.real.slice(0, 6).map(row => (row[1] + row[2]) / 2) : []] : [], [doc, layers.levers, layers.real]);
   // Le Footprint s'ouvre sur la bougie choisie ; revenir aux bougies garde le même instant.
   const restyle = (next: ChartStyle) => { const at = cursor.get(); if (isStage(next) && !stage && at?.picked) scope.set(INSTANT_PARAM, String(at.at)); scope.set(STYLE_PARAM, next === "candles" ? null : next); };
-  const live = () => { forgetViews(memory); scope.set(INSTANT_PARAM, null); }, back = session.get(RETURN_KEY), lost = instant !== null && !stage && !!data && !data.bars.some(bar => bar.t <= instant && instant < bar.t + doc!.step_ms);
+  const live = () => { forgetViews(memory); scope.set(INSTANT_PARAM, null); }, back = session.get(RETURN_KEY), lost = instant !== null && !stage && !absent && !!data && !data.bars.some(bar => bar.t <= instant && instant < bar.t + doc!.step_ms);
   const settings: ChartSettings = { steps: [1, 5, 15, 30, 60, 240], styles: STYLES, style, onStyle: restyle, memory, at: instant, onActive: setActive, onView: view.set, onCursor: cursor.set, onWide: setWide, pane: layers.pane, levels, sum: false, head: false, venue: false,
     blocked: stage ? () => INSIDE : undefined, why: stage ? "stage" : "", label: doc ? `Prix de ${VENUE_LABEL[doc.reference]}` : "", extrasTitle: stage ? "Dans le Footprint" : "Dérivés, sur le graphique",
     extras: stage ? TOOLS.map(([id, title]) => ({ id, title, on: tools[id] })) : LAYERS.map(([id, title, description]) => ({ id, title, description, on: layers[id] })),
     onExtra: id => stage ? setChosen({ ...chosen, [id]: !tools[id as keyof Tools] }) : flip(id as keyof Layers) };
   return <div data-testid="derivatives"><ScopeBar scope={scope} path={pair => derivativesPath(pair)} interval={false} />
     {instant !== null && <p className="mk-pl-when mk-dv-when" role="status"><span>{lost ? "Cette bougie n’est plus dans l’historique lu : " : "Bougie du "}{spanText(instant, instant + stepMinutes[interval] * 60_000)}</span>
-      {back !== null && <Link className="mk-tool" to={PULSE_PATH + back}>← Market Pulse</Link>}<button type="button" className="mk-tool" onClick={live}>Revenir au direct</button></p>}
-    <section className="mk-block fp-one-block" aria-label="Dérivés"><div ref={width.ref}>
+      {(back !== null || absent) && <BackToPulse symbol={symbol} />}<button type="button" className="mk-tool" onClick={live}>Revenir au direct</button></p>}
+    {state.kind === "unavailable" ? <>{instant === null && <p className="mk-pl-when mk-dv-when"><BackToPulse symbol={symbol} /></p>}<PricesOnly scope={scope} why={state} memory={memory} at={instant} flows={FLOWS} /></> : <><section className="mk-block fp-one-block" aria-label="Dérivés"><div ref={width.ref}>
       {doc && <Summary doc={doc} />}
       {!stage && <div className="fp-bar"><button type="button" className="mk-dv-switch" aria-pressed={layers.bookmap} onClick={() => flip("bookmap")}>Bookmap</button>
         <button type="button" className="mk-dv-switch" aria-pressed={leverOn} onClick={() => setSaved({ ...saved, levers: !leverOn, real: !leverOn })}>Leviers</button></div>}
@@ -121,6 +122,6 @@ export const Derivatives: React.FC<{ symbol: string }> = ({ symbol }) => {
         {layers.bookmap && book.kind === "unavailable" && <p className="mk-gap" role="note">Bookmap indisponible : {book.detail}</p>}
         {layers.bookmap && heat && !heat.columns.some(Boolean) && <p className="mk-note">Carnet pas encore lu sur cette période.</p>}</>}
       {opened && <CandleTrades key={opened.from} scope={scope} from={opened.from} to={opened.from + opened.step} onClose={() => setOpened(null)} />}</div></section>
-    <OnDemand scope={scope} doc={doc} />
+    <OnDemand scope={scope} doc={doc} /></>}
     <Lesson /></div>;
 };

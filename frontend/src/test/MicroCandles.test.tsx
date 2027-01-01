@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { forgetViews } from "../market/studies/chart";
-import { finger, frame, inside, slide, tap } from "./studio";
+import { finger, frame, inside, slide, solidsOf, tap } from "./studio";
 import { candlesFreshness, CANDLES_REFRESH_MS, createCandlesStore, parseCandles } from "../market/candlesClient";
 import { hourTicks } from "../market/CandleChart";
 import { pan, resolve, reveal, zoom, type View } from "../market/chartView";
@@ -221,7 +221,7 @@ describe("Market Pulse d'un actif, bougies réelles", () => {
     expect(text()).toContain("Lues à 09:41 UTC · prix de 09:39");
     expect(text()).not.toContain("prix de 09:41");
     expect(text()).not.toContain("sur 24 h");
-    expect(studies().all("#base rect").length).toBeGreaterThan(30);
+    expect(solidsOf(studies().root)).toBeGreaterThan(30);
     served = () => answer(body({ read_ms: READ + 60_000, price_until_ms: READ + 60_000, price_minute_ms: END + 120_000 }));
     await act(async () => { await vi.advanceTimersByTimeAsync(CANDLES_REFRESH_MS + 100); });
     expect(text()).toContain("sur 24 h");
