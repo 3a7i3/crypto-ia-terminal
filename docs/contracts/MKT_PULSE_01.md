@@ -1,0 +1,55 @@
+# MKT-PULSE-01 · contrat `market-pulse/1`
+
+Indice, volume et participation d'un panier fixe de contrats perpétuels. Observation seulement : `decision_allowed` vaut
+toujours `false`. **Source seulement : rien n'est installé.**
+
+`GET /api/operator/v1/market/pulse?interval=15m&weights=equal` · intervalles `1m 5m 15m 30m 1h` · poids `equal` ou `volume`.
+Exemple lisible par un agent : [`examples/market_pulse_1.json`](examples/market_pulse_1.json).
+
+## Source
+
+Les fichiers [`market-candles/2`](EX_MKT_04_BOUGIES.md) déjà publiés par le Radar, minutes closes seulement. Aucun appel aux
+exchanges. Un seul calcul en mémoire dans l'API : un fichier n'est relu que s'il a changé, une bougie n'est refaite que si une
+de ses minutes change. Aucun cache sur disque, aucune écriture.
+
+## Calcul
+
+| Élément | Règle |
+| --- | --- |
+| Panier | `CAT-PULSE-8` version 1, fixé dans `observability/market_pulse/index.py` : BTC, ETH, DOGE, ADA sur OKX, SOL sur MEXC, LINK, XRP, AVAX sur Gate. Indépendant du classement et des choix de collecte |
+| Source d'un actif | exchange **et** contrat fixés par le panier. Si le Radar change d'exchange, l'actif devient `SOURCE_CHANGED`, jamais remplacé |
+| Indice | `I(t) = 100 × Σ w × P(t) / P(t0)` ; `P(t)` = clôture de la minute qui finit à `t` |
+| Ancrage `t0` | chaque lundi 00:00 UTC, avec la clôture qui le précède |
+| Poids `equal` | 1/8 chacun |
+| Poids `volume` | part du montant USDT des 24 h **avant** `t0`, figée jusqu'au lundi suivant ; un quart d'heure absent rend les poids inconnus |
+| Changement de base | bougies d'avant et d'après ont des `base_ms` différents : leurs niveaux ne se comparent pas, et l'écran coupe le tracé |
+| Nouveau panier | nouvelle version, effective à un ancrage seulement |
+| Bougie de 15 min | 16 clôtures synchrones, borne initiale comprise, et 15 volumes neufs |
+| Haut, bas | extrêmes des instants synchrones (`resolution_s` = 60). À 1 min, seules les deux bornes sont connues. Ce ne sont pas des mèches de transactions |
+| Contribution | `100 × w × (P(fin) − P(début)) / P(t0)`, en points. Leur somme vaut clôture − ouverture avant arrondi |
+| `leader` | plus forte contribution en valeur absolue ; `null` si une seule manque. Ni cause, ni premier à bouger |
+| Participation | actifs en hausse, en baisse, stables, et `unknown` |
+| `top3_share_pct` | trois plus forts volumes de la période ; `null` si le volume est nul ou incomplet |
+
+## Absences
+
+| Cas | Effet |
+| --- | --- |
+| Une clôture manque | `ohlc` nul, `state` `INCOMPLETE`, motif par actif dans `reasons`. Ni interpolation, ni poids redistribués |
+| Une minute de volume manque | `volume_usdt` nul ; `volume_read_usdt` est un minimum |
+| Source en retard | la dernière bougie attend 240 s au plus, puis paraît incomplète |
+| Motifs | `FILE_MISSING`, `FILE_INVALID`, `SOURCE_CHANGED`, `LATE`, `MINUTE_MISSING`, `ANCHOR_MISSING`, `WEIGHT_UNKNOWN` |
+| `known_at_ms` | première lecture par ce serveur ; `null` si la bougie a été lue au démarrage |
+| `revised` | une minute publiée a changé de valeur ; `known_at_ms` prend l'heure de la correction |
+| `retrospective` | base ancrée avant la définition du panier (`defined_ms`) : description du passé, pas un résultat hors échantillon |
+
+Erreurs : `PULSE_BAD_REQUEST` (400), `PULSE_NOT_CONFIGURED`, `PULSE_MISSING`, `PULSE_TOO_OLD` (503).
+
+## Limites
+
+Un seul exchange par actif : le volume n'est pas celui du marché entier. Huit grandes cryptos, pas « le marché ». L'historique
+s'arrête à 24 h. Le volume du panier et la profondeur d'une seule source ne disent rien sur la cause d'un mouvement.
+
+## Ajouts aux vues de transactions
+
+`market/tape/*` accepte `interval=30m`. `market/tape/footprint` accepte `end` (ms) : même fenêtre, finissant dans le passé gardé.

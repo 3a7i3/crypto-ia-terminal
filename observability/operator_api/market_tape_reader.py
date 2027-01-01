@@ -23,10 +23,12 @@ from observability.market_tape import shared
 from observability.market_tape import traders as wallets
 from observability.market_tape.cells import HOUR_MS, MINUTE_MS, SCHEMA, validate
 from observability.market_tape.more import READERS
-from observability.market_tape.views import DAY_MS, INTERVALS, RATIOS, VENUES
+from observability.market_tape.views import DAY_MS, RATIOS, VENUES
+from observability.market_tape.views import INTERVALS as COLLECTED
 from observability.operator_api.bounded_file import read_regular_file
 from observability.scanner_radar.contract import SYMBOL
 
+INTERVALS = {**COLLECTED, "30m": (30, 48)}  # minutes, bougies ; 30 min : même contrat que Market Pulse
 STATE_ENV, LIVE_ENV = "OPERATOR_MARKET_TAPE_DIR", "OPERATOR_MARKET_TAPE_LIVE_DIR"
 _MINUTE = re.compile(rb'"minute":(\d+)')
 COIN = re.compile(r"(xyz:)?[A-Za-z0-9]{1,16}")
@@ -44,7 +46,7 @@ SAMPLE_TOLERANCE_MS = 10 * MINUTE_MS
 SHARED_FRESH_MS = 10 * MINUTE_MS  # Binance et Bybit : un tour complet de Coinalyze dure quelques minutes
 ZONE_SHARE = 0.0015  # hauteur d'une zone de levier, en part du prix
 REAL_WITHIN_PCT = 15.0  # liquidations réelles montrées de chaque côté du prix
-BOOK_BARS = {"1m": 120, "5m": 96, "15m": 96, "1h": 72, "4h": 36}  # colonnes de la carte du carnet
+BOOK_BARS = {"1m": 120, "5m": 96, "15m": 96, "30m": 72, "1h": 72, "4h": 36}  # colonnes de la carte du carnet
 BOOK_MINUTES = 12  # relevés lus par colonne, répartis dans la bougie
 BOOK_ROWS = 130
 EXITS = 150  # sorties de force montrées, les plus grosses
@@ -402,6 +404,10 @@ def footprint(ask: Request) -> dict:
         raise _bad()
     # ``fit`` : l'écran dit combien de bougies il montre ; elles tiennent alors ensemble en ``rows`` prix.
     fit = int(ask.number("fit", 0, 0, 48))
+    # ``end`` : même instant qu'une autre vue, dans le passé gardé. Sans lui, la fenêtre finit à la dernière minute close.
+    end = int(ask.number("end", 0, 0, 1e14))
+    if end:
+        ask.minute = min(ask.minute, end // MINUTE_MS * MINUTE_MS)
     window = Window(ask, day=True, rows=int(ask.number("rows", 12, 6, 120)) if fit else 8, fit=fit)
     bars, step = window.bars, window.price_step
     views.with_cumulative(window.all, bars, window.step)
@@ -1261,7 +1267,7 @@ VIEWS = {
     "derivatives": derivatives, "bookmap": bookmap, "history": history, "venues": venues,
 }  # fmt: skip
 PARAMS = ("symbol", "source", "interval", "ratio", "kind", "range", "from", "to", "capital", "fee", "slip", "days",
-          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows", "levels")  # fmt: skip
+          "step", "strength", "side", "event", "who", "address", "coin", "min_usd", "min_quantity", "min_leverage", "min_pnl", "max_pnl", "max_distance", "fit", "rows", "levels", "end")  # fmt: skip
 _cache: OrderedDict = OrderedDict()
 _lock = threading.Lock()  # un calcul à la fois : l'API partage deux processeurs avec le reste du serveur
 

@@ -991,6 +991,18 @@ def get_market_candles(symbol: str = "", interval: str = ""):
         return JSONResponse({"error_code": exc.code, "read_ms": exc.read_ms}, status_code=exc.status, headers=headers)
 
 
+@app.get("/api/operator/v1/market/pulse")
+def get_market_pulse(interval: str = "", weights: str = ""):
+    """MKT-PULSE-01 : indice, volume et participation d'un panier fixe, depuis les bougies publiées. GET seul."""
+    from observability.operator_api.market_pulse_reader import PulseUnavailable, read
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        return JSONResponse(read(interval, weights), headers=headers)
+    except PulseUnavailable as exc:
+        return JSONResponse({"error_code": exc.code}, status_code=exc.status, headers=headers)
+
+
 @app.get("/api/operator/v1/market/signals")
 def get_market_signals():
     """EX-MKT-14 : volume en plus, propagation et cycle de vie du classement. GET seul, sans calcul."""

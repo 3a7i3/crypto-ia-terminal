@@ -471,6 +471,27 @@ def test_footprint_fits_the_bars_on_screen(served):
         assert served("footprint", 400, **bad)["error_code"] == "TAPE_BAD_REQUEST"
 
 
+def test_footprint_can_end_at_a_past_instant(served):
+    now = served("footprint", interval="15m")
+    end = now["end_ms"] - 20 * now["step_ms"]
+    past = served("footprint", interval="15m", end=end)
+    assert past["end_ms"] == end and len(past["bars"]) == len(now["bars"])
+    held = {bar["at"]: bar for bar in now["bars"]}
+    shared = [bar for bar in past["bars"] if bar["at"] in held]
+    assert len(shared) == len(now["bars"]) - 20
+    assert all(bar[key] == held[bar["at"]][key] for bar in shared for key in ("o", "h", "l", "c", "buy", "sell", "gaps"))
+    assert served("footprint", interval="15m", end=now["end_ms"] + 10 * now["step_ms"])["end_ms"] == now["end_ms"]  # jamais le futur
+
+
+def test_thirty_minutes_everywhere(served):
+    for view in ("footprint", "micro", "derivatives", "bookmap", "history"):
+        doc = served(view, interval="30m")
+        assert doc["step_ms"] == 1_800_000 and all(row is None or (row["at"] if isinstance(row, dict) else row[0]) % 1_800_000 == 0 for row in doc.get("bars", []))
+    half, quarter = served("micro", interval="30m")["bars"][-1], served("micro", interval="15m")["bars"]
+    parts = [bar for bar in quarter if half["at"] <= bar["at"] < half["at"] + 1_800_000]
+    assert len(parts) == 2 and half["buy"] == pytest.approx(sum(bar["buy"] for bar in parts), abs=2)
+
+
 def test_footprint_profile_and_positions(served):
     doc = served("footprint")
     assert doc["liq_sources"] == ["OKX", "HTX"] and all(bar["liq_known"] for bar in doc["bars"])
