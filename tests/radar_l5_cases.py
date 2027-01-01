@@ -30,17 +30,29 @@ CASES = {
     "ligne JSON invalide": (12, U, "ligne illisible"),
     "champ files absent": (13, U, "ligne illisible"),
     "champ state absent": (13, U, "champ absent ou de forme inattendue"),
+    "champ mono absent": (13, U, "champ absent ou de forme inattendue"),
+    "champ cpu_s absent": (13, U, "champ absent ou de forme inattendue"),
+    "heure en toutes lettres": (13, U, "ligne illisible"),
     "aucun instrument": (14, U, "aucun instrument observé"),
     "état initial sans un fichier du disque": (15, U, "actif non observé"),
     "état initial sans un actif classé": (15, U, "état initial incomplet"),
     "actif disparu sans un mot": (16, U, "état différent de celui que la capture a vu"),
     "actif classé déclaré parti": (16, U, "disparition sans explication"),
+    "actif jamais vu déclaré parti": (16, U, "disparition d'un actif jamais vu"),
     "fichier non lu pendant dix minutes": (16, U, "actif non observé trop longtemps"),
     "écart impossible à reconstruire": (17, U, "fichier impossible à reconstruire"),
+    "version manquée, vue par la copie entière": (17, U, "version manquée"),
     "version retirée d'un tour": (17, U, "état différent de celui que la capture a vu"),
     "mémoire dépassée, fin annoncée durée": (19, U, "mémoire dépassée"),
+    "mémoire dépassée en cours de route": (19, U, "mémoire dépassée"),
     "processeur dépassé, fin annoncée durée": (20, U, "processeur dépassé"),
     "plusieurs erreurs": (22, U, "chaîne rompue"),
+    "ligne après la fin": (22, U, "ligne après la fin"),
+    "deux débuts": (22, U, "début mal placé"),
+    "premier tour non déclaré": (22, U, "premier tour mal placé"),
+    "ancien format": (22, U, "format de capture inattendu"),
+    "capture prévue pour 3 h": (22, U, "capture prévue autrement"),
+    "classement illisible en route": (22, U, "classement illisible"),
     "publications manquantes": (24, U, "versions vues et publications de la production en désaccord"),
     "complète": (24, OK, ""),
 }
@@ -154,6 +166,30 @@ def build(name: str, rows: list, folder):
     elif name == "processeur dépassé, fin annoncée durée":
         for i, row in enumerate(rows[_turn(rows, 2000) :]):
             row["cpu_s"] += min(i, 60)
+    elif name == "champ mono absent":
+        del rows[2000]["mono"]
+    elif name == "champ cpu_s absent":
+        del rows[_turn(rows, 2000)]["cpu_s"]
+    elif name == "heure en toutes lettres":
+        rows[2000]["at"] = "midi"
+    elif name == "version manquée, vue par la copie entière":
+        next(f for r in rows[2000:] for f in r["files"].values() if "series" in f)["again"] = True
+    elif name == "actif jamais vu déclaré parti":
+        rows[_turn(rows, 2000)]["gone"]["INCONNU_USDT"] = 99_999
+    elif name == "mémoire dépassée en cours de route":
+        rows[_turn(rows, 2000)]["rss_kb"] = 250_000
+    elif name == "ligne après la fin":
+        rows.append({**rows[-2], "files": {}, "turn": 4681})
+    elif name == "deux débuts":
+        rows.insert(2000, {**rows[0], **{k: rows[1999][k] for k in ("at", "mono")}})
+    elif name == "premier tour non déclaré":
+        rows[_turn(rows, 0)]["first"] = False
+    elif name == "ancien format":
+        rows[0]["format"] = "radar-l5-capture/1"
+    elif name == "capture prévue pour 3 h":
+        rows[0]["hours"] = 3
+    elif name == "classement illisible en route":
+        rows[_turn(rows, 2000)]["ranking_error"] = "ValueError"
     elif name == "plusieurs erreurs":
         _late(rows, _turn(rows, 1000), 900)
         rows[_turn(rows, 3000)]["gone"]["A_USDT"] = 1
