@@ -8,7 +8,7 @@ date a changé, mais dit combien il en a vu et l'empreinte de l'état entier : u
 Une ligne au moins par tour, avec l'empreinte de la ligne d'avant ; un fichier par heure ; une copie entière de chaque actif toutes les
 deux heures, étalées. Arrêt seul : durée, état initial incomplet, processeur, mémoire, disque, erreur d'écriture, fichier ``STOP``.
 
-``check`` : code 0 pour OK, 3 pour NON_CONCLUANT. Règles et seuils : docs/research/radar_opt01/RADAR_L5_PROTOCOLE_V2.md.
+``check`` : code 0 pour OK, 3 pour NON_CONCLUANT. Règles et seuils : docs/research/radar_opt01/RADAR_L5_PROTOCOLE_V2.md et RADAR_L5_PROTOCOLE_V2_S6.md.
 """
 
 import argparse
@@ -219,7 +219,11 @@ class Check:
     def __init__(self, hours: float, every: float, published: int | None, output: Path | None):
         self.hours, self.every, self.published, self.output = hours, every, published, output
         self.watched, self.matter = {}, {}  # doute -> exemples
-        self.truth, self.shas, self.venue, self.at, self.broken = {}, {}, {}, {}, {}
+        self.truth, self.shas, self.venue, self.read_ms, self.broken = {}, {}, {}, {}, {}
+        self.at = {}  # actif -> (horloges, tour) de la dernière observation valide, ou du dernier tour sans ce fichier
+        self.failing, self.holes, self.out = {}, [], {}  # interruptions en cours, interruptions closes, actifs hors classement
+        self.asset_longest, self.asset_over, self.affected = 0.0, 0, set()
+        self.out_longest = self.oldest = 0.0
         self.ranked, self.pending = None, None
         self.seen = dict.fromkeys(("rows", "turns", "initial", "versions", "entries", "exits", "venue_changes", "assets_most"), 0)
         self.seen["assets_least"] = None
@@ -235,6 +239,29 @@ class Check:
         told[0] += 1
         if example != "" and len(told[1]) < 3:
             told[1].append(str(example))
+
+    def observed(self, symbol: str, clock, turn, how="lecture valide") -> None:
+        """Ferme l'intervalle de l'actif. Le délai est mesuré avant que la dernière observation soit remplacée."""
+        if symbol in self.at:
+            self.interval(symbol, clock, turn, how)
+        self.at[symbol] = clock, turn
+
+    def interval(self, symbol: str, clock, turn, how) -> None:
+        since, known = self.at[symbol]
+        seconds = round(max(b - a for a, b in zip(since, clock)), 3)
+        self.asset_longest = max(self.asset_longest, seconds)
+        if seconds > GAP_S:
+            self.asset_over += 1
+            self.affected.add(symbol)
+            self.doubt("actif non observé trop longtemps", f"{symbol}, {seconds} s jusqu'au tour {turn}")
+        failed = self.failing.pop(symbol, None)
+        if failed or seconds > GAP_S or how == "fin sans reprise":
+            last = None if failed and failed["entered"] else {"turn": known, "at": since[0]}
+            first = failed and {k: failed[k] for k in ("turn", "at", "reason")}
+            self.holes.append({
+                "asset": symbol, "seconds": seconds, "last_valid_observation": last, "first_failed_observation": first,
+                "recovery_observation": {"turn": turn, "at": clock[0]} if how == "lecture valide" else None, "closed_by": how,
+            })  # fmt: skip
 
     def files(self, row: dict, clock) -> dict:
         good = {}
@@ -259,7 +286,10 @@ class Check:
                 self.seen["initial" if row.get("first") else "versions"] += 1
                 self.seen["entries"] += new and not row.get("first") and symbol not in self.broken
                 self.seen["venue_changes"] += self.venue.get(symbol, venue) != venue
-            self.truth[symbol], self.shas[symbol], self.venue[symbol], self.at[symbol] = whole, sha, venue, clock
+            self.truth[symbol], self.shas[symbol], self.venue[symbol] = whole, sha, venue
+            told = re.search(rb'"read_ms":(\d+)', whole[:300])
+            self.read_ms[symbol] = int(told[1]) if told else None
+            self.observed(symbol, clock, row.get("turn"))
         return good
 
     def line(self, raw: bytes, row: dict | None) -> None:
@@ -314,7 +344,9 @@ class Check:
                 self.doubt("disparition sans explication", f"{symbol}, fichier vieux de {age} s")
             if symbol not in self.truth and symbol not in self.broken:
                 self.doubt("disparition d'un actif jamais vu", symbol)
-            for kept in (self.truth, self.shas, self.venue, self.at):
+            if symbol in self.at:
+                self.interval(symbol, clock, number, "disparition")
+            for kept in (self.truth, self.shas, self.venue, self.read_ms, self.at):
                 kept.pop(symbol, None)
         if row.get("last") is not True:
             self.open = True
@@ -334,17 +366,25 @@ class Check:
         self.seen["assets_most"] = max(self.seen["assets_most"], len(self.shas))
         if not self.shas:
             self.doubt("aucun instrument observé", f"tour {number}")
-        for symbol in missed:
-            if clock[0] - self.at.get(symbol, self.first or clock)[0] > GAP_S:
-                self.doubt("actif non observé trop longtemps", symbol)
-        for symbol in self.shas.keys() - missed.keys():
-            self.at[symbol] = clock
+        for symbol, reason in missed.items():
+            entered = symbol not in self.at
+            if entered:  # jamais lu : le fichier a pu apparaître juste après le tour précédent
+                self.at[symbol] = self.previous or clock, self.seen["turns"] - 2
+            elif self.at[symbol][1] == number:
+                self.doubt("actif lu et non lu au même tour", f"{symbol}, tour {number}")
+            self.failing.setdefault(symbol, {"turn": number, "at": clock[0], "reason": str(reason), "entered": entered})
+        for symbol in sorted(self.shas.keys() - missed.keys()):
+            self.observed(symbol, clock, number)
+        for symbol in sorted(self.failing.keys() - missed.keys() - self.shas.keys()):  # parti avant d'avoir été lu
+            self.interval(symbol, clock, number, "disparition")
+            self.at.pop(symbol)
+        self.describe(clock)
         if self.first is None:
             self.first = clock
             if missed or self.ranked is None or self.ranked - self.shas.keys():
                 self.doubt("état initial incomplet", sorted((self.ranked or set()) - self.shas.keys())[:3] or "classement absent ou fichier non lu")
         else:
-            steps = [b - a for a, b in zip(self.previous, clock)]
+            steps = [round(b - a, 3) for a, b in zip(self.previous, clock)]
             step = max(steps)
             if min(steps) <= 0:
                 self.doubt("horodatages identiques ou en recul", f"tour {number}")
@@ -356,8 +396,20 @@ class Check:
             if self.ranked:
                 self.ranked_s += step * len(self.ranked)
                 self.covered_s += step * len(self.ranked & self.shas.keys())
-        self.previous = clock
+        self.previous, self.final = clock, number
         self.resources(row, clock)
+
+    def describe(self, clock) -> None:
+        """Âge du contenu et absence du classement : décrits à part, ce ne sont pas des trous d'observation."""
+        for symbol in self.shas:
+            if self.ranked is not None and symbol not in self.ranked:
+                self.out_longest = max(self.out_longest, clock[1] - self.out.setdefault(symbol, clock[1]))
+            else:
+                self.out.pop(symbol, None)
+        for symbol in self.out.keys() - self.shas.keys():
+            del self.out[symbol]
+        read = [at for symbol in self.shas if (at := self.read_ms.get(symbol)) is not None]
+        self.oldest = max(self.oldest, clock[0] - min(read) / 1000) if read else self.oldest
 
     def resources(self, row: dict, clock) -> None:
         if not _number(row.get("cpu_s")) or not _number(row.get("rss_kb"), 1):
@@ -384,6 +436,12 @@ class Check:
     def close(self) -> dict:
         wanted = 3600 * self.hours
         lasted = min(b - a for a, b in zip(self.first, self.previous)) if self.first else 0.0
+        left = sorted(symbol for symbol, (_, turn) in self.at.items() if turn != self.final)
+        for symbol in left:  # durée réelle inconnue : mesurée jusqu'au dernier tour, jamais déclarée conforme
+            self.interval(symbol, self.previous or self.clock, self.final, "fin sans reprise")
+            self.doubt("actif non observé à la fin", symbol)
+        self.holes.sort(key=lambda hole: -hole["seconds"])
+        worst = self.holes[0] if self.holes else {}
         if not self.begun:
             self.doubt("sans début")
         if self.open:
@@ -427,11 +485,16 @@ class Check:
             "verdict": UNSURE if any(told) else OK, "surveillance": "NON PROUVÉE" if told[0] else "PROUVÉE", "matiere": "INSUFFISANTE" if told[1] else "SUFFISANTE",
             "surveillance_doubts": told[0], "matter_doubts": told[1], "tool": (self.begun or {}).get("tool"), "end": self.ended,
             "observed_h": round(lasted / 3600, 3), "longest_gap_s": round(self.longest, 1), "gaps_over_60s_total_s": round(self.long, 1),
+            "longest_asset_observation_gap_s": self.asset_longest, "asset_observation_gaps_over_120s": self.asset_over, "assets_affected": sorted(self.affected | set(left)),
+            **{key: worst.get(key) for key in ("first_failed_observation", "last_valid_observation", "recovery_observation")},
+            "unresolved_gaps_at_end": [hole for hole in self.holes if hole["closed_by"] == "fin sans reprise"],
+            "asset_interruptions": len(self.holes), "asset_interruptions_longest": self.holes[:20], "asset_unobserved_total_s": round(sum(h["seconds"] for h in self.holes if h["first_failed_observation"]), 3),
+            "longest_out_of_ranking_s": round(self.out_longest, 1), "oldest_content_age_s": round(self.oldest, 1),
             "ranked_covered": covered and round(covered, 5), "cpu_share_max": round(self.share, 5), **self.seen, "assets_broken": self.broken,
         }  # fmt: skip
 
     def run(self, folder: Path) -> dict:
-        self.last, self.number, self.clock, self.open, self.end_row = "", 0, None, False, None
+        self.last, self.number, self.clock, self.open, self.end_row, self.final = "", 0, None, False, None, None
         if self.output:
             (self.output / "depart").mkdir(parents=True)
             self.kept = gzip.open(self.output / "capture.jsonl.gz", "wt")

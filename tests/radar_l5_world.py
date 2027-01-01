@@ -53,7 +53,8 @@ import time as os_time  # noqa: E402
 class Radar:
     """Une passe par minute. ``still`` : marché immobile, la passe ne publie rien."""
 
-    def __init__(self, folder: Path, still=False):
+    def __init__(self, folder: Path, still=False, back=None, same=None):
+        self.back, self.same = back, same  # heure où l'actif sorti revient ; heure où un fichier est réécrit à l'identique
         self.live, self.ranking, self.still, self.published, self.next = folder / "live", folder / "radar.json", still, 0, 0.0
         self.live.mkdir(parents=True)
         self.ranked = [*ALWAYS, LEAVES]
@@ -82,25 +83,44 @@ class Radar:
             return
         self.next += 60
         hour = (now - BEGIN) / 3600
-        if hour > 5 and LEAVES in self.ranked:
+        if hour > 5 and COMES not in self.ranked:
             self.ranked.remove(LEAVES)
             self.ranked.append(COMES)
             self.rank()
         for symbol in self.ranked:
             if symbol != QUIET:
                 self.put(symbol, now)
+        if self.same and hour > self.same:
+            self.same, path = None, self.live / f"{QUIET}.json"
+            new = self.live / ".t"
+            new.write_bytes(path.read_bytes())
+            os.utime(new, (now, now))
+            os.replace(new, path)
+        if self.back and hour > self.back:
+            self.back = None
+            self.ranked.append(LEAVES)
+            self.rank()
         left = self.live / f"{LEAVES}.json"
         if left.exists() and now - left.stat().st_mtime > 7200 and LEAVES not in self.ranked:
             left.unlink()
 
 
-def record(folder: Path, hours=26, still=False, limits=True) -> int:
-    """Lance le vrai outil. Rend le nombre de publications, compté par le faux Radar."""
-    radar = Radar(folder, still)
+def record(folder: Path, hours=26, still=False, unreadable=(), **more) -> int:
+    """Lance le vrai outil. Rend le nombre de publications, compté par le faux Radar.
+
+    ``unreadable`` : ``(actif, début, fin)`` en secondes depuis le départ ; la lecture du fichier y est refusée à l'outil."""
+    radar = Radar(folder, still, **more)
+    clock, plain = Clock(radar), Path.read_bytes
+
+    def read_bytes(path):
+        if sys._getframe(1).f_code.co_name == "turn" and any(path.stem == s and a <= clock.now - BEGIN < b for s, a, b in unreadable):
+            raise PermissionError(13, "refusé")
+        return plain(path)
+
     (folder / "capture").mkdir()
     fixed = {"/proc/self/status": 80_000, "/proc/meminfo": 4_000_000}
     with (
-        mock.patch.object(watch, "time", Clock(radar)), mock.patch.object(watch.os, "nice"), mock.patch.object(watch.os, "fsync"),
+        mock.patch.object(watch, "time", clock), mock.patch.object(Path, "read_bytes", read_bytes), mock.patch.object(watch.os, "nice"), mock.patch.object(watch.os, "fsync"),
         mock.patch.object(watch, "memory", lambda path, key: fixed[path]), mock.patch.object(watch, "FREE_BYTES", 0),
     ):  # fmt: skip
         assert watch.Watch(radar.live, folder / "capture", hours, 20, radar.ranking).run() == "durée"

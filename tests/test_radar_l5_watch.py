@@ -1,6 +1,7 @@
 """Capture L5 : aucune anomalie technique ne donne OK, et la capture complète le donne. Aucun réseau, aucune production."""
 
 import json
+import random
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.append(str(Path(__file__).parent))
-from radar_l5_cases import CASES, build  # noqa: E402
+from radar_l5_cases import CASES, EDGES, WORLDS, build, world  # noqa: E402
 from radar_l5_world import LEAVES, QUIET, Clock, Radar, read, record, save, seal, watch  # noqa: E402
 
 
@@ -38,6 +39,71 @@ def test_falsification(rows, whole, tmp_path, name):
     found = watch.check(build(name, rows, tmp_path / "x"), published=published)
     assert found["verdict"] == expected, found
     assert not why or why in {**found["surveillance_doubts"], **found["matter_doubts"]}, found
+
+
+@pytest.mark.parametrize("name", EDGES)
+def test_the_gap_of_one_asset_is_measured_to_the_millisecond(rows, whole, tmp_path, name):
+    _, expected, _, count, late, seconds = EDGES[name]
+    found = watch.check(build(name, rows, tmp_path / "x"), published=whole[1])
+    hole = found["asset_interruptions_longest"][0]
+    assert found["longest_asset_observation_gap_s"] == seconds == found["asset_unobserved_total_s"] and found["longest_gap_s"] == 20.0
+    assert found["asset_observation_gaps_over_120s"] == (expected != "OK") and found["assets_affected"] == (["CALME_USDT"] if expected != "OK" else [])
+    assert found["first_failed_observation"]["turn"] - 1 == found["last_valid_observation"]["turn"] == found["recovery_observation"]["turn"] - count - 1
+    assert found["recovery_observation"]["at"] - found["last_valid_observation"]["at"] == pytest.approx(seconds, abs=1e-5)
+    assert hole["closed_by"] == "lecture valide" and found["unresolved_gaps_at_end"] == []
+
+
+@pytest.mark.parametrize("name", WORLDS)
+def test_the_real_tool_refused_a_reading(rows, tmp_path, name):
+    _, expected, why, settings = WORLDS[name]
+    published = world(tmp_path, settings, rows)
+    found = watch.check(tmp_path / "capture", published=published)
+    assert found["verdict"] == expected, found
+    assert set(found["surveillance_doubts"]) <= {why, "actif non observé trop longtemps", *(["univers attendu mal couvert"] if "jamais lu" in name else [])} and (not why or why in found["surveillance_doubts"]), found
+    assert found["longest_gap_s"] == 20.0 and bool(found["asset_interruptions"]) == ("unreadable" in settings)
+    if "jamais lu" in name:
+        assert found["last_valid_observation"] is None and found["recovery_observation"] is None
+        assert [hole["asset"] for hole in found["unresolved_gaps_at_end"]] == ["ENTRE_USDT"]
+    if "trois actifs" in name:
+        assert found["assets_affected"] == ["A_USDT", "B_USDT", "CHANGE_USDT"] and found["asset_observation_gaps_over_120s"] == 3
+
+
+def test_an_old_content_or_an_asset_out_of_the_ranking_is_not_a_gap(whole):
+    found = watch.check(whole[0], published=whole[1])
+    assert found["oldest_content_age_s"] > 93_000 and found["longest_out_of_ranking_s"] > 7000
+    assert found["longest_asset_observation_gap_s"] == 20.0 and found["asset_interruptions"] == found["asset_unobserved_total_s"] == 0
+
+
+def test_every_interval_against_a_plain_recount(rows, tmp_path):
+    """Lectures manquées au hasard : le plus long intervalle et le nombre de violations, recomptés autrement."""
+    draw = random.Random(6)
+    start = next(i for i, r in enumerate(rows) if r.get("turn") == 0 and r.get("last"))
+    for case in range(40):
+        kept = json.loads(json.dumps(rows[: start + 150]))
+        turns = [r for r in kept if r.get("last")]
+        times, seen = {}, {s: [] for s in ("A_USDT", "B_USDT", QUIET, LEAVES)}
+        for number, row in enumerate(turns):
+            _shift = draw.choice([0, 0, 0, 5, 15])
+            for later in kept[kept.index(row) :]:
+                later["at"], later["mono"] = round(later["at"] + _shift, 3), round(later["mono"] + _shift, 3)
+            times[number] = row["at"]
+        lost = {s: draw.random() for s in seen}
+        down = dict.fromkeys(seen, False)
+        for number, row in enumerate(turns):
+            for symbol in seen:
+                down[symbol] = number > 0 and symbol not in row["files"] and draw.random() < (0.85 if down[symbol] else lost[symbol] * 0.2)
+                if down[symbol]:
+                    row["missed"][symbol] = "x"
+                else:
+                    seen[symbol].append(times[number])
+        gaps = [round(b - a, 3) for at in seen.values() for a, b in zip(at, at[1:])]
+        open_ = {s: round(times[len(turns) - 1] - at[-1], 3) for s, at in seen.items() if at[-1] != times[len(turns) - 1]}
+        gaps += [*open_.values(), *(round(b - a, 3) for a, b in zip(times.values(), list(times.values())[1:]))]
+        found = watch.check(save(tmp_path / str(case), seal(kept)), published=1)
+        assert found["longest_asset_observation_gap_s"] == max(gaps), case
+        assert {h["asset"] for h in found["unresolved_gaps_at_end"]} == set(open_)
+        over = {s for s, at in seen.items() if any(round(b - a, 3) > 120 for a, b in zip(at, at[1:]))} | set(open_)
+        assert set(found["assets_affected"]) == over
 
 
 def test_no_line_can_vanish(rows, whole, tmp_path):

@@ -65,6 +65,53 @@ CASES = {
     "complète": (24, OK, ""),
 }
 
+# Frontières de S6 : nom -> (numéro, attendu, défaut à nommer, lectures manquées de suite, décalage ajouté à la reprise, durée attendue).
+LONG, LEFT = "actif non observé trop longtemps", "actif non observé à la fin"
+EDGES = {
+    "S6, 100 s entre deux lectures": (31, OK, "", 4, 0, 100.0),
+    "S6, 120 s exactement": (32, OK, "", 5, 0, 120.0),
+    "S6, 120 s plus une milliseconde": (33, U, LONG, 5, 0.001, 120.001),
+    "S6, 140 s, cas de la contre-revue": (34, U, LONG, 6, 0, 140.0),
+    "S6, 180 s": (35, U, LONG, 8, 0, 180.0),
+}
+CASES |= {name: case[:3] for name, case in EDGES.items()}
+CASES |= {
+    "S6, parti après 80 s sans lecture": (39, OK, ""),
+    "S6, parti après 180 s sans lecture": (39, U, LONG),
+    "S6, dernier tour non lu": (41, U, LEFT),
+    "S6, 100 s non lues à la fin": (42, U, LEFT),
+    "S6, 400 s non lues à la fin": (42, U, LONG),
+    "S6, 120 s à la murale et 121 à la monotone": (46, U, LONG),
+    "S6, 121 s à la murale et 120 à la monotone": (46, U, LONG),
+    "S6, lu et non lu au même tour": (47, U, "actif lu et non lu au même tour"),
+}
+# Le vrai outil, à qui la lecture est refusée : nom -> (numéro, attendu, défaut à nommer, réglages de ``record``).
+WORLDS = {
+    "S6 outil, trois actifs non lus ensemble": (36, U, LONG, {"unreadable": [(s, 36_020, 36_220) for s in ("A_USDT", "B_USDT", "CHANGE_USDT")]}),
+    "S6 outil, nouvel actif lu après une minute": (37, OK, "", {"unreadable": [("ENTRE_USDT", 18_000, 18_090)]}),
+    "S6 outil, nouvel actif lu après quatre minutes": (37, U, LONG, {"unreadable": [("ENTRE_USDT", 18_000, 18_290)]}),
+    "S6 outil, nouvel actif jamais lu": (38, U, LEFT, {"unreadable": [("ENTRE_USDT", 0, 1e9)]}),
+    "S6 outil, actif revenu après dix heures d'absence": (40, OK, "", {"back": 17}),
+    "S6 outil, actif revenu mais non lu quatre minutes": (40, U, LONG, {"back": 17, "unreadable": [("SORT_USDT", 61_000, 61_490)]}),
+    "S6 outil, copie de contrôle refusée 60 s": (43, OK, "", {"unreadable": [("CALME_USDT", "copie", 60)]}),
+    "S6 outil, copie de contrôle refusée 200 s": (43, U, LONG, {"unreadable": [("CALME_USDT", "copie", 200)]}),
+    "S6 outil, fichier inchangé toujours lisible": (44, OK, "", {}),
+    "S6 outil, échec de 60 s puis contenu identique": (45, OK, "", {"same": 3, "unreadable": [("CALME_USDT", 10_800, 10_890)]}),
+    "S6 outil, échec de 200 s puis contenu identique": (45, U, LONG, {"same": 3, "unreadable": [("CALME_USDT", 10_800, 11_030)]}),
+}
+
+
+def world(folder, settings: dict, rows: list) -> int:
+    """``"copie"`` : à l'heure de la prochaine copie de contrôle de l'actif après six heures, lue dans la capture complète."""
+    from radar_l5_world import BEGIN, record
+
+    settings = json.loads(json.dumps(settings))
+    for item in settings.get("unreadable", []):
+        if item[1] == "copie":
+            due = next(r["at"] - BEGIN for r in rows if item[0] in r["files"] and r["at"] > BEGIN + 21_600)
+            item[1:] = [due - 5, due - 5 + item[2]]
+    return record(folder, **settings)
+
 
 def _copy(rows):
     return json.loads(json.dumps(rows))
@@ -72,6 +119,17 @@ def _copy(rows):
 
 def _turn(rows, number):
     return next(i for i, r in enumerate(rows) if r.get("turn") == number and r.get("last"))
+
+
+def _calm(rows, symbol, count):
+    """Premier tour, après le 2000e, suivi de ``count`` tours sans aucune version de l'actif."""
+    busy = [r["turn"] for r in rows if symbol in r["files"] and "turn" in r]
+    return next(n for n in range(2000, 4000) if not any(n - 1 <= b <= n + count for b in busy))
+
+
+def _miss(rows, symbol, start, count):
+    for number in range(start, start + count):
+        rows[_turn(rows, number)]["missed"] = {symbol: "PermissionError"}
 
 
 def _late(rows, start, seconds, keys=("at", "mono")):
@@ -94,6 +152,12 @@ def build(name: str, rows: list, folder):
     if name == "vide":
         folder.mkdir(parents=True)
         return folder
+    if name in EDGES:
+        _, _, _, count, late, _ = EDGES[name]
+        start = _calm(rows, "CALME_USDT", count)
+        _miss(rows, "CALME_USDT", start, count)
+        _late(rows, _turn(rows, start + count), late)
+        return save(folder, seal(rows))
     if name == "fichier vide":
         return save(folder, [])
     if name == "deux lignes, cas de la contre-revue":
@@ -197,6 +261,22 @@ def build(name: str, rows: list, folder):
     elif name == "actif classé sans fichier pendant des heures":
         row = rows[_turn(rows, 2000)]
         row["ranking"] = ["A_USDT", "B_USDT", "CHANGE_USDT", "CALME_USDT", "ENTRE_USDT", "ABSENT_USDT"]
+    elif name.startswith("S6, parti après"):
+        count = 3 if "80 s " in name and "180" not in name else 8
+        gone = next(r["turn"] for r in rows if "SORT_USDT" in r["gone"])
+        _miss(rows, "SORT_USDT", gone - count, count)
+    elif name == "S6, dernier tour non lu":
+        _miss(rows, "CALME_USDT", 4680, 1)
+    elif name in ("S6, 100 s non lues à la fin", "S6, 400 s non lues à la fin"):
+        count = 5 if "100" in name else 20
+        _miss(rows, "CALME_USDT", 4681 - count, count)
+    elif name in ("S6, 120 s à la murale et 121 à la monotone", "S6, 121 s à la murale et 120 à la monotone"):
+        start = _calm(rows, "CALME_USDT", 5)
+        _miss(rows, "CALME_USDT", start, 5)
+        _late(rows, _turn(rows, start + 2), 1, ("mono",) if "121 à" in name else ("at",))
+    elif name == "S6, lu et non lu au même tour":
+        row = next(r for r in rows[2000:] if "A_USDT" in r["files"] and r.get("last"))
+        row["missed"] = {"A_USDT": "PermissionError"}
     elif name == "champ mono absent":
         del rows[2000]["mono"]
     elif name == "champ cpu_s absent":

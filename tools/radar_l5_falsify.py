@@ -22,7 +22,7 @@ import json,sys
 sys.path.insert(0,sys.argv[1])
 import radar_l5_watch as w
 from pathlib import Path
-more={"published":int(sys.argv[3])} if len(sys.argv)>3 else {}
+more={"published":int(sys.argv[3])} if "published" in w.check.__code__.co_varnames else {}
 try:
     found=w.check(Path(sys.argv[2]),None,**more)
 except Exception as exc:
@@ -75,21 +75,27 @@ def main() -> int:
 
     def judge(number, name, expected, why, folder, published, old_folder=None):
         nonlocal good
-        old = json.loads(run(JUDGE, args.old, old_folder or folder))
+        old = json.loads(run(JUDGE, args.old, old_folder or folder, published))
         found = json.loads(run(JUDGE, new, folder, published))
         told = {**found.get("surveillance_doubts", {}), **found.get("matter_doubts", {})}
         fine = found["verdict"] == expected and (not why or why in told)
         good &= fine
         lines.append([
-            number, name, expected, old["verdict"], "; ".join(map(str, old.get("doubts", [])[:2])), found["verdict"], found.get("surveillance", ""), why, "; ".join(told),
-            "oui" if fine else "NON", prints(folder), sum(p.stat().st_size for p in folder.glob("capture-*")),
+            number, name, expected, old["verdict"], "; ".join(map(str, old.get("doubts", [*old.get("surveillance_doubts", {}), *old.get("matter_doubts", {})])[:3])), found["verdict"], found.get("surveillance", ""), why, "; ".join(told),
+            "oui" if fine else "NON", found.get("longest_gap_s"), found.get("longest_asset_observation_gap_s"), found.get("asset_observation_gaps_over_120s"),
+            " ".join(found.get("assets_affected", [])), len(found.get("unresolved_gaps_at_end", [])), prints(folder), sum(p.stat().st_size for p in folder.glob("capture-*")),
         ])  # fmt: skip
-        print(*lines[-1][:7], lines[-1][9], sep=" | ", flush=True)
+        print(*lines[-1][:7], *lines[-1][9:12], sep=" | ", flush=True)
 
     published = world.record(args.work / "complete")
     rows = world.read(args.work / "complete" / "capture")
     for name, (number, expected, why) in cases.CASES.items():
         judge(number, name, expected, why, cases.build(name, rows, args.work / f"essai-{len(lines):02}"), published * (2 if name == "publications manquantes" else 1))
+
+    for name, (number, expected, why, settings) in cases.WORLDS.items():
+        base = args.work / f"outil-{len(lines):02}"
+        count = cases.world(base, settings, rows)
+        judge(number, name, expected, why, base / "capture", count)
 
     for name, (number, limits, why) in REALS.items():
         folders = []
@@ -117,7 +123,7 @@ def main() -> int:
     lines.sort(key=lambda line: line[0])
     with args.output.open("w", newline="") as stream:
         table = csv.writer(stream, delimiter="\t", lineterminator="\n")
-        table.writerow(["essai", "situation", "attendu", "avant", "raisons avant", "après", "surveillance", "défaut à nommer", "raisons après", "conforme", "sha256 de la capture", "octets"])
+        table.writerow(["essai", "situation", "attendu", "avant", "raisons avant", "après", "surveillance", "défaut à nommer", "raisons après", "conforme", "plus long intervalle entre tours, s", "plus long intervalle d'un actif, s", "intervalles d'actif au-delà de 120 s", "actifs touchés", "intervalles ouverts à la fin", "sha256 de la capture", "octets"])
         table.writerows(lines)
     print("TOUT CONFORME" if good else "ÉCART")
     return 0 if good else 1
