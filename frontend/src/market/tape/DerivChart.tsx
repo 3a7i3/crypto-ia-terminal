@@ -1,50 +1,42 @@
-import React, { useMemo, useRef } from "react";
+/** Dérivés : ce qui se pose sur le graphique commun (carnet, leviers, sorties de force, petit graphique). */
+import React, { useMemo } from "react";
 import { signedAmount } from "../format";
-import { useChartView } from "../useChartView";
+import type { ChartBar as StudyBar, ChartData, ChartView, Cursor } from "../LiveStudies";
+import { useSpot, type Spot } from "../studies/spot";
+import { spanText } from "../studies/view";
 import { BookHeat } from "./BookHeat";
-import { day, Reticle, Ticks, time } from "./ChartParts";
-import type { TapeState } from "./client";
-import type { BookColumn, BookmapDoc, Camp, DerivBar, DerivDoc, FundingPoint, HistoryDoc } from "./contract";
-import { frameOf, PriceFrame, type Frame } from "./PriceFrame";
-import { Gaps, names, NBSP, num, Pct, px, stamp, usd } from "./ui";
+import type { BookColumn, BookmapDoc, Camp, DerivBar, DerivDoc, FundingPoint, HistoryDoc, MicroTape } from "./contract";
+import type { Frame } from "./PriceFrame";
+import { names, NBSP, num, Pct, px, usd } from "./ui";
 import { VENUE_LABEL } from "./venues";
 
-/** Ce que l'on pose sur le graphique, au choix par « fx ». */
-export const LAYERS = [["bookmap", "Bookmap, tous les exchanges"], ["levers", "Leviers estimés"], ["real", "Leviers réels (Hyperliquid)"], ["exits", "Sorties de force"], ["pane", "Petit graphique"]] as const;
+/** Ce que l'on pose sur le graphique, au choix par « ƒx ». */
+export const LAYERS = [["bookmap", "Bookmap, tous les exchanges", "Ordres en attente, à chaque prix. Un prix que personne ne publie reste vide."], ["levers", "Leviers estimés", "Prix où des paris ×10 à ×100 seraient sortis de force. Estimation, pas une mesure."],
+  ["real", "Leviers réels (Hyperliquid)", "Prix de liquidation publiés des adresses lues."], ["exits", "Sorties de force", "Liquidations lues, à leur heure et à leur prix."], ["pane", "Petit graphique", "Paris, coût, CVD ou sorties, sous les prix."]] as const;
 export type Layers = Record<(typeof LAYERS)[number][0], boolean>;
 /** Petit graphique sous les bougies : un seul à la fois. */
 export const PANES = [["flow", "Paris"], ["funding", "Coût"], ["cvd", "CVD"], ["exits", "Sorties"]] as const;
 export type Pane = (typeof PANES)[number][0];
 
 /** `wide` : tous les exchanges choisis ; sinon seuls ceux qui publient leur passé. */
-type ChartBar = Omit<DerivBar, "long_liq" | "short_liq"> & { long_liq: number | null; short_liq: number | null; wide: boolean };
+type PastBar = Omit<DerivBar, "long_liq" | "short_liq"> & { long_liq: number | null; short_liq: number | null; wide: boolean };
 const EMPTY = { o: null, h: null, l: null, c: null, gaps: [], oi_usdt: null, oi_flow: null, long_liq: null, short_liq: null, liq_known: false, delta: null, cvd: null, wide: true };
-const DAY = 86_400_000, G = 6, FOOT = 20;
+const G = 6;
 /** % par jour → dollars par jour pour 10 000 $ de position. */
 export const dollars = (rate: number) => rate * 100;
 const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${num(Math.abs(value), 2)}`;
 
 /** Bougies du passé puis de la période lue ; une bougie manquante reste vide, à sa place. */
-export function joined(doc: DerivDoc, history: HistoryDoc | null): ChartBar[] {
-  const held = new Map<number, ChartBar>();
+export function joined(doc: DerivDoc, history: HistoryDoc | null): PastBar[] {
+  const held = new Map<number, PastBar>();
   for (const [at, o, h, l, c, oi_usdt, oi_flow, long_liq, short_liq, wide] of history?.bars ?? [])
     held.set(at, { ...EMPTY, at, o, h, l, c, oi_usdt, oi_flow, long_liq, short_liq, liq_known: long_liq !== null, wide });
   for (const bar of doc.bars) if (!held.has(bar.at) || (bar.o !== null && bar.oi_usdt !== null)) held.set(bar.at, { ...bar, wide: true });
   const first = Math.min(...held.keys()), last = doc.bars[doc.bars.length - 1].at;
   return Array.from({ length: (last - first) / doc.step_ms + 1 }, (_, i) => held.get(first + i * doc.step_ms) ?? { at: first + i * doc.step_ms, ...EMPTY });
 }
-type Limits = { high: number; low: number };
-/** Échelle des prix : les bougies, puis les niveaux de levier proches ; un niveau lointain n'écrase pas les bougies. */
-export function limitsOf(bars: ChartBar[], levels: number[]): Limits | undefined {
-  const drawn = bars.filter(bar => bar.h !== null);
-  if (!drawn.length) return undefined;
-  const high = Math.max(...drawn.map(bar => bar.h!)), low = Math.min(...drawn.map(bar => bar.l!)), size = high - low || high * 0.001;
-  const near = levels.filter(price => price < high + size && price > low - size);
-  return { high: Math.max(high, ...near) + size * 0.08, low: Math.max(0, Math.min(low, ...near) - size * 0.08) };
-}
-
 const forced = (value: number | null, known: boolean) => value === null || (!known && !value) ? "non lu" : `${known ? "" : "≥ "}${usd(value)}${NBSP}$`;
-const said = (pane: Pane, bar: ChartBar, funding: FundingPoint | null | undefined): React.ReactNode => {
+const said = (pane: Pane, bar: PastBar, funding: FundingPoint | null | undefined): React.ReactNode => {
   if (pane === "flow") return <>Paris <b>{bar.oi_flow === null ? "non lus" : bar.oi_flow === 0 ? "stables" : `${signedAmount(bar.oi_flow)}${NBSP}$ ${bar.oi_flow > 0 ? "ouverts" : "fermés"}`}</b></>;
   if (pane === "exits") return <>Sorties : longs <b>{forced(bar.long_liq, bar.liq_known)}</b>, shorts <b>{forced(bar.short_liq, bar.liq_known)}</b></>;
   if (pane === "cvd") return <>Delta <b>{bar.delta === null ? "non lu" : `${signedAmount(bar.delta)}${NBSP}$`}</b> CVD <b>{bar.cvd === null ? "non lu" : `${signedAmount(bar.cvd)}${NBSP}$`}</b></>;
@@ -52,8 +44,8 @@ const said = (pane: Pane, bar: ChartBar, funding: FundingPoint | null | undefine
 };
 
 /** Bougie lue : celle du réticule, sinon la dernière visible. Puis le carnet au prix pointé. */
-const Readout: React.FC<{ bar: ChartBar; pane: Pane; funding: FundingPoint | null | undefined; venues: string; level: { price: number; buy: number; sell: number; exchanges: number } | null }> = ({ bar, pane, funding, venues, level }) =>
-  <p className="mk-dv-read" data-testid="bougie-derives"><b>{day(bar.at)} {time(bar.at)} UTC</b><span>{px(bar.c)} {bar.o !== null && bar.c !== null && <Pct value={(bar.c / bar.o - 1) * 100} />}</span>
+const Readout: React.FC<{ bar: PastBar; pane: Pane; funding: FundingPoint | null | undefined; venues: string; step: number; level: { price: number; buy: number; sell: number; exchanges: number } | null }> = ({ bar, pane, funding, venues, step, level }) =>
+  <p className="mk-dv-read" data-testid="bougie-derives"><b>{spanText(bar.at, bar.at + step)}</b><span>{px(bar.c)} {bar.o !== null && bar.c !== null && <Pct value={(bar.c / bar.o - 1) * 100} />}</span>
     {level ? <span>Carnet à {px(level.price)} : {level.exchanges ? <>{level.buy > 0 && <>achats <b>{usd(level.buy)}{NBSP}$</b> </>}{level.sell > 0 && <>ventes <b>{usd(level.sell)}{NBSP}$</b> </>}{level.buy + level.sell === 0 && "vide "}({level.exchanges} exchange{level.exchanges > 1 ? "s" : ""})</> : "non publié"}</span> : <span>{said(pane, bar, funding)}</span>}
     {!bar.wide && <small>{venues}</small>}</p>;
 
@@ -78,8 +70,8 @@ const Levers: React.FC<{ doc: DerivDoc; layers: Layers; frame: Frame; height: nu
   })}{([[true, 13], [false, height - 5]] as const).map(([above, at]) => away(above).length > 0 && <text key={at} x="5" y={at} className="mk-dv-away">{above ? "↑" : "↓"} {away(above).map(lever => `×${lever}`).join(" ")}</text>)}</g>;
 };
 
-const PaneChart: React.FC<{ pane: Pane; bars: ChartBar[]; funding: Map<number, FundingPoint>; slot: number; plot: number; width: number; top: number; height: number }> = ({ pane, bars, funding, slot, plot, width, top, height }) => {
-  const x = (i: number) => (i + 0.5) * slot;
+const PaneChart: React.FC<{ pane: Pane; bars: PastBar[]; funding: Map<number, FundingPoint>; slot: number; /** place de la première bougie */ left: number; plot: number; width: number; top: number; height: number }> = ({ pane, bars, funding, slot, left, plot, width, top, height }) => {
+  const x = (i: number) => left + (i + 0.5) * slot;
   // 2026-12-28 (Mathieu) : le petit graphique a sa bande teintée au lieu d'une ligne de séparation.
   const band = <rect x="0" y={top - G / 2 + 1} width={width} height={height + G / 2 - 1} className="mk-pane-band" />;
   const label = (y: number, text: string, fill?: string) => <text x={width - 3} y={y} textAnchor="end" className="mk-tick" style={fill ? { fill } : undefined}>{text}</text>;
@@ -90,63 +82,77 @@ const PaneChart: React.FC<{ pane: Pane; bars: ChartBar[]; funding: Map<number, F
     const points = bars.map(bar => funding.get(bar.at) ?? null), known = points.filter((point): point is FundingPoint => point !== null);
     if (!known.length) return nothing;
     const high = Math.max(0, ...known.map(point => point[3])), low = Math.min(0, ...known.map(point => point[1])), y = (rate: number) => top + 4 + (height - 8) * (high - rate) / (high - low || 1);
-    return <>{band}{points.map((point, i) => point && <rect key={bars[i].at} x={i * slot} width={slot + 0.5} y={y(point[3])} height={Math.max(1, y(point[1]) - y(point[3]))} fill="var(--mk-accent)" opacity=".2" />)}
+    return <>{band}{points.map((point, i) => point && <rect key={bars[i].at} x={left + i * slot} width={slot + 0.5} y={y(point[3])} height={Math.max(1, y(point[1]) - y(point[3]))} fill="var(--mk-accent)" opacity=".2" />)}
       <path d={`M0 ${y(0)}H${plot}`} className="mk-axis" opacity=".6" /><path d={line(points.map(point => point && point[0]), y)} className="mk-dv-line" />{label(top + 12, `${signed(dollars(high))} $`)}{low < 0 && label(top + height - 3, `${signed(dollars(low))} $`)}</>;
   }
   if (pane === "cvd") {
     const values = bars.map(bar => bar.cvd), known = values.filter((value): value is number => value !== null);
     if (!known.length) return nothing;
     const high = Math.max(0, ...known), low = Math.min(0, ...known), y = (value: number) => top + 4 + (height - 8) * (high - value) / (high - low || 1), most = Math.max(1, ...bars.map(bar => Math.abs(bar.delta ?? 0)));
-    return <>{band}{bars.map((bar, i) => bar.delta ? <rect key={bar.at} x={(i + 0.15) * slot} width={slot * 0.7} y={bar.delta > 0 ? top + height / 2 - (height / 2 - 3) * bar.delta / most : top + height / 2} height={(height / 2 - 3) * Math.abs(bar.delta) / most} fill={bar.delta > 0 ? "var(--mk-up)" : "var(--mk-down)"} opacity=".45" /> : null)}
+    return <>{band}{bars.map((bar, i) => bar.delta ? <rect key={bar.at} x={left + (i + 0.15) * slot} width={slot * 0.7} y={bar.delta > 0 ? top + height / 2 - (height / 2 - 3) * bar.delta / most : top + height / 2} height={(height / 2 - 3) * Math.abs(bar.delta) / most} fill={bar.delta > 0 ? "var(--mk-up)" : "var(--mk-down)"} opacity=".45" /> : null)}
       <path d={line(values, y)} className="mk-dv-line" />{label(top + 12, usd(high))}{low < 0 && label(top + height - 3, usd(low))}</>;
   }
-  const flow = pane === "flow", up = (bar: ChartBar) => flow ? Math.max(0, bar.oi_flow ?? 0) : bar.short_liq ?? 0, down = (bar: ChartBar) => flow ? Math.max(0, -(bar.oi_flow ?? 0)) : bar.long_liq ?? 0;
+  const flow = pane === "flow", up = (bar: PastBar) => flow ? Math.max(0, bar.oi_flow ?? 0) : bar.short_liq ?? 0, down = (bar: PastBar) => flow ? Math.max(0, -(bar.oi_flow ?? 0)) : bar.long_liq ?? 0;
   if (bars.every(bar => flow ? bar.oi_flow === null : bar.long_liq === null)) return nothing;
   const most = Math.max(1, ...bars.flatMap(bar => [up(bar), down(bar)])), middle = top + height / 2, size = (value: number) => (height / 2 - 3) * value / most;
   const [high, low] = flow ? ["var(--mk-accent)", "var(--mk-amber)"] : ["var(--mk-up)", "var(--mk-down)"];
   return <>{band}<path d={`M0 ${middle}H${plot}`} className="mk-axis" opacity=".5" />
-    {bars.map((bar, i) => <g key={bar.at}>{up(bar) > 0 && <rect x={(i + 0.15) * slot} width={slot * 0.7} y={middle - size(up(bar))} height={size(up(bar))} fill={high} />}{down(bar) > 0 && <rect x={(i + 0.15) * slot} width={slot * 0.7} y={middle} height={size(down(bar))} fill={low} />}</g>)}
+    {bars.map((bar, i) => <g key={bar.at}>{up(bar) > 0 && <rect x={left + (i + 0.15) * slot} width={slot * 0.7} y={middle - size(up(bar))} height={size(up(bar))} fill={high} />}{down(bar) > 0 && <rect x={left + (i + 0.15) * slot} width={slot * 0.7} y={middle} height={size(down(bar))} fill={low} />}</g>)}
     {label(top + 13, flow ? "ouverts" : "shorts", high)}{label(top + height - 4, flow ? "fermés" : "longs", low)}</>;
 };
 
-interface Props { doc: DerivDoc; past: TapeState<HistoryDoc>; book: BookmapDoc | null; layers: Layers; pane: Pane; onPane: (pane: Pane) => void; width: number; /** Hauteur imposée en plein écran. */ height: number | null; chart: React.MutableRefObject<ChartControls | null> }
-export type ChartControls = { scale: (factor: number) => void; latest: () => void };
+/** Bougies du graphique commun : prix et paris lus par le serveur, achats et ventes seulement sur la même période et le même exchange. */
+export function derivInput(doc: DerivDoc, all: PastBar[], history: HistoryDoc | null, flow: MicroTape | null): ChartData {
+  const read = new Map((flow && !flow.late && flow.symbol === doc.symbol && flow.source === doc.source && flow.step_ms === doc.step_ms ? flow.bars : []).map(bar => [bar.at, bar]));
+  const volumes = new Map(history && history.price_venue === doc.reference ? history.bars.map(row => [row[0], row[10] ?? null]) : []);
+  const bars = all.map((bar): StudyBar => {
+    const row = read.get(bar.at), known = row && row.buy !== null && row.sell !== null ? row as typeof row & { buy: number; sell: number } : null, whole = known && !known.gaps.length ? known : null;
+    return { t: bar.at, o: bar.o, h: bar.h, l: bar.l, c: bar.c, pv: whole ? null : volumes.get(bar.at) ?? null, a: whole?.buy ?? null, b: whole?.sell ?? null, v: whole ? whole.buy + whole.sell : null, d: whole ? whole.buy - whole.sell : null,
+      partial: known && !whole && known.count ? { a: known.buy, v: known.buy + known.sell, d: known.buy - known.sell } : null, n: whole?.count ?? null, big: whole?.big && whole.big[0] >= bar.at && whole.big[0] < bar.at + doc.step_ms ? [whole.big[1], whole.big[2], whole.big[3]] : null,
+      gaps: [...new Set([...bar.gaps, ...row?.gaps ?? []])], pending: false, approx: bar.gaps.includes(doc.reference), archive: !row, hasTrades: !!row };
+  });
+  return { bars, step: doc.step_ms / 60_000, reference: doc.reference, source: doc.source };
+}
 
-export const DerivChart: React.FC<Props> = ({ doc, past, book, layers, pane, onPane, width, height: whole, chart: controls }) => {
-  const ref = useRef<HTMLDivElement>(null), narrow = width < 600, F = layers.pane ? narrow ? 76 : 96 : 0, P = whole === null ? narrow ? 340 : 440 : Math.max(120, whole - F - FOOT - 104);
-  const history = past.kind === "ready" ? past.doc : null, all = useMemo(() => joined(doc, history), [doc, history]), step = doc.step_ms, first = all[0].at / step;
-  const chart = useChartView(ref, { first, end: first + all.length }, Math.min(doc.bars.length, narrow ? 48 : 96), true), { seen, cursor, following } = chart;
-  controls.current = { scale: chart.scale, latest: chart.latest };
-  const bars = all.slice(seen.start - first, seen.end - first), levels = doc.levers ? [...layers.levers ? doc.levers.zones.map(zone => (zone[2] + zone[3]) / 2) : [], ...layers.real ? doc.levers.real.slice(0, 6).map(row => (row[1] + row[2]) / 2) : []] : [];
-  const frame = frameOf(bars, width, P, 0.08, limitsOf(bars, following ? levels : []), chart.fit), flowTop = P + G, bottom = P + (F ? G + F : 0), height = bottom + FOOT;
-  const plot = frame?.plot ?? width - 54, slot = plot / bars.length, x = (at: number) => (at / step - seen.start) * slot;
-  const { down, move, up } = chart.bind({ left: 0, right: plot, slot, lead: 0.5, top: 0, bottom: P });
+/** Le graphique commun garde 5 px en haut et 10 en bas de la zone des prix : les couches suivent la même échelle. */
+const TOP = 5, ROOM = 15;
+const frameOf = (view: ChartView): Frame => { const { plot, slot, high, low } = view, height = view.price - ROOM; return { plot, slot, high, low, axis: view.width - plot, y: price => height * (high - price) / (high - low) }; };
+const columnsOf = (book: BookmapDoc | null, step: number) => {
   // La colonne du moment prend la place de la bougie en cours, si elle est affichée.
-  const books = useMemo(() => { const held = new Map<number, BookColumn>(); for (const column of book ? [...book.columns, book.now && [Math.floor(book.now[0] / step) * step, ...book.now.slice(1)] as BookColumn] : []) if (column) held.set(column[0], column); return held; }, [book, step]);
-  const funding = useMemo(() => new Map((book?.columns ?? []).flatMap((_, i) => { const point = book!.funding[i]; return point ? [[book!.start_ms + i * step, point] as [number, FundingPoint]] : []; })), [book, step]);
-  const shown = useMemo(() => all.slice(seen.start - first, seen.end - first).flatMap((bar, i) => { const held = books.get(bar.at); return held ? [{ x: i * slot, book: held }] : []; }), [all, books, seen.start, seen.end, first, slot]);
-  const exits = !layers.exits || !frame ? [] : (book?.exits ?? doc.liquidations.largest).filter(row => row[0] / step >= seen.start && row[0] / step < seen.end && row[3] < frame.high && row[3] > frame.low), widest = Math.max(1, ...exits.map(row => row[4]));
-  const bar = all[(cursor ?? seen.end - 1) - first], aimed = cursor !== null && chart.level !== null && chart.level >= 0 && chart.level <= P && frame ? frame.high - chart.level / P * (frame.high - frame.low) : null, column = books.get(bar.at);
-  const rank = aimed !== null && column && layers.bookmap ? Math.floor(aimed / book!.price_step) - column[1] : null;
+  const held = new Map<number, BookColumn>();
+  for (const column of book ? [...book.columns, book.now && [Math.floor(book.now[0] / step) * step, ...book.now.slice(1)] as BookColumn] : []) if (column) held.set(column[0], column);
+  return held;
+};
+const pointsOf = (book: BookmapDoc | null, step: number) => new Map((book?.columns ?? []).flatMap((_, i) => { const point = book!.funding[i]; return point ? [[book!.start_ms + i * step, point] as [number, FundingPoint]] : []; }));
+
+interface Common { bars: PastBar[]; view: Spot<ChartView | null>; book: BookmapDoc | null }
+/** Derrière les bougies : les ordres en attente. */
+export const BookLayer: React.FC<Common> = ({ bars, view: spot, book }) => {
+  const view = useSpot(spot), step = view?.step ?? 0, held = useMemo(() => columnsOf(book, step), [book, step]);
+  const shown = useMemo(() => view ? bars.slice(view.from, view.to).flatMap((bar, i) => { const column = held.get(bar.at); return column ? [{ x: 6 + (view.from + i - view.left) * view.slot, book: column }] : []; }) : [], [bars, held, view]);
+  if (!view || !book || !shown.length || book.step_ms !== step) return null;
+  return <div className="mk-heat mk-dv-heat" style={{ top: TOP }}><BookHeat columns={shown} step={book.price_step} frame={frameOf(view)} height={view.price - ROOM} /></div>;
+};
+/** Devant les bougies : leviers, sorties de force, petit graphique. Rien n'est dessiné sur l'échelle des prix. */
+export const FrontLayer: React.FC<Common & { doc: DerivDoc; layers: Layers; pane: Pane }> = ({ bars, view: spot, book, doc, layers, pane }) => {
+  const view = useSpot(spot), step = doc.step_ms, funding = useMemo(() => pointsOf(book, step), [book, step]);
+  const narrow = useMemo(() => { const last = bars.reduce((found, item, i) => item.wide ? found : i, -1); return last >= 0 && last + 1 < bars.length ? bars[last + 1].at : null; }, [bars]);
+  if (!view || view.step !== step) return null;
+  const frame = frameOf(view), height = view.price - ROOM, x = (at: number) => 6 + ((at - view.first) / step - view.left) * view.slot, since = view.first + view.left * step, until = since + view.span * step;
+  const exits = !layers.exits ? [] : (book?.exits ?? doc.liquidations.largest).filter(row => row[0] >= since && row[0] < until && row[3] < frame.high && row[3] > frame.low), widest = Math.max(1, ...exits.map(row => row[4]));
+  const shown = bars.slice(view.from, view.to), left = 6 + (view.from - view.left) * view.slot;
+  return <svg className="mk-invert mk-dv-front" width={view.width} height={view.height} role="img" aria-label="Leviers, sorties de force et petit graphique">
+    <svg x="0" y={TOP} width={view.plot} height={height}>
+      {doc.levers && (layers.levers || layers.real) && <Levers doc={doc} layers={layers} frame={frame} height={height} from={x} />}
+      {exits.map((row, i) => <circle key={i} className="mk-dv-exit" data-long={row[2] || undefined} cx={x(row[0])} cy={frame.y(row[3])} r={2.5 + 9 * Math.sqrt(row[4] / widest)}><title>{`${row[2] ? "Long" : "Short"} sorti de force : ${usd(row[4])} $ sur ${VENUE_LABEL[row[1]]}`}</title></circle>)}</svg>
+    {view.pane && <PaneChart pane={pane} bars={shown} funding={funding} slot={view.slot} left={left} plot={view.plot} width={view.width} top={view.pane.top + G} height={view.pane.height - G} />}
+    {narrow !== null && narrow > since && narrow < until && <path d={`M${x(narrow)} 0V${view.height - 23}`} className="mk-deriv-edge" data-testid="debut-large" />}</svg>;
+};
+/** Ligne de lecture : la bougie choisie, sinon la dernière. */
+export const DerivReadout: React.FC<{ doc: DerivDoc; history: HistoryDoc | null; bars: PastBar[]; book: BookmapDoc | null; layers: Layers; pane: Pane; cursor: Spot<Cursor | null> }> = ({ doc, history, bars, book, layers, pane, cursor }) => {
+  const at = useSpot(cursor), step = doc.step_ms, held = useMemo(() => columnsOf(book, step), [book, step]), funding = useMemo(() => pointsOf(book, step), [book, step]);
+  const bar = (at && bars.find(item => item.at === at.at)) ?? bars[bars.length - 1], column = held.get(bar.at), price = at?.at === bar.at ? at.price : null;
+  const rank = price !== null && column && layers.bookmap ? Math.floor(price / book!.price_step) - column[1] : null;
   const level = rank === null ? null : { price: (rank + column![1]) * book!.price_step, buy: column![2][rank] ?? 0, sell: column![3][rank] ?? 0, exchanges: column![4][rank] ?? 0 };
-  const narrowPast = all.reduce((found, item, i) => item.wide ? found : i, -1), since = narrowPast >= 0 && narrowPast + 1 < all.length ? all[narrowPast + 1].at : null;
-  const oldest = all.find(item => item.o !== null), venues = names(history?.past_sources ?? []).replace(", ", " et ");
-  return <><Readout bar={bar} pane={pane} funding={funding.get(bar.at)} venues={venues} level={level} />
-    <div ref={ref} className="mk-chart mk-invert mk-heat" role="group" tabIndex={0} aria-label="Graphique : flèches pour lire une bougie, plus et moins pour zoomer, Majuscule et flèches haut ou bas pour l’échelle des prix, Début et Fin pour la première et la dernière"
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={chart.leave} onKeyDown={chart.key}>
-      {frame && layers.bookmap && shown.length > 0 && <BookHeat columns={shown} step={book!.price_step} frame={frame} height={P} />}
-      <svg width={width} height={height} role="img" aria-label="Prix, carnet, leviers et sorties de force">
-        <Ticks bars={bars} slot={slot} plot={plot} bottom={bottom} height={height} />
-        {frame ? <PriceFrame bars={bars} frame={frame} width={width} height={P} live={following} /> : <text x="4" y={P / 2} className="mk-tick">aucun prix lu sur cette période</text>}
-        {frame && doc.levers && (layers.levers || layers.real) && <Levers doc={doc} layers={layers} frame={frame} height={P} from={x} />}
-        {frame && exits.map((row, i) => <circle key={i} className="mk-dv-exit" data-long={row[2] || undefined} cx={x(row[0])} cy={frame.y(row[3])} r={2.5 + 9 * Math.sqrt(row[4] / widest)}><title>{`${row[2] ? "Long" : "Short"} sorti de force : ${usd(row[4])} $ sur ${VENUE_LABEL[row[1]]}`}</title></circle>)}
-        {F > 0 && <PaneChart pane={pane} bars={bars} funding={funding} slot={slot} plot={plot} width={width} top={flowTop} height={F} />}
-        {since !== null && since / step > seen.start && since / step < seen.end && <path d={`M${x(since)} 0V${bottom}`} className="mk-deriv-edge" data-testid="debut-large" />}
-        {cursor !== null && <Reticle bar={bar} x={(cursor - seen.start + 0.5) * slot} frame={frame} level={chart.level} width={width} plot={plot} price={P} bottom={bottom} />}
-      </svg></div>
-    <div className="mk-dv-foot">{F > 0 && <div className="mk-seg" role="group" aria-label="Petit graphique">{PANES.map(([key, name]) => <button type="button" className="mk-seg-item" key={key} aria-pressed={key === pane} onClick={() => onPane(key)}>{name}</button>)}</div>}
-      <button type="button" className="mk-tool" disabled={following && chart.auto} onClick={chart.latest}>Dernières</button></div>
-    {whole === null && <><p className="mk-dv-key">{layers.bookmap && <span className="mk-scale"><i />ordres en attente</span>}{layers.levers && <span><i className="mk-dv-dash" />levier estimé</span>}{layers.real && <span><i className="mk-dv-solid" />levier réel, adresses Hyperliquid</span>}{layers.exits && <span><i className="mk-dv-dots" />sorties de force</span>}</p>
-      <p className="mk-note">{layers.bookmap && !shown.length && "Carnet pas encore lu sur cette période. "}{past.kind === "loading" ? "Lecture de l’historique…" : !oldest || !history?.bars.length ? "L’historique de cette crypto n’est pas encore lu." : <>Depuis le {stamp(oldest.at, oldest.at + 2 * DAY)} UTC{since !== null && venues && `, ${venues} seulement avant le ${stamp(since, since + 2 * DAY)}`}.</>}</p>
-      <Gaps venues={[...new Set(bars.flatMap(item => item.gaps))].filter(venue => venue === doc.reference)} what="Prix" /></>}</>;
+  return <Readout bar={bar} pane={pane} funding={funding.get(bar.at)} venues={names(history?.past_sources ?? []).replace(", ", " et ")} step={step} level={level} />;
 };

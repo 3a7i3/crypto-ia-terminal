@@ -32,7 +32,7 @@ export interface ChartSettings {
   /** Nom sous lequel la position, le zoom et la bougie choisie sont gardés pendant la visite. */ memory?: string; at?: number | null;
   onView?: (view: ChartView) => void; onCursor?: (cursor: Cursor) => void; onWide?: (wide: boolean) => void;
   /** Place réservée au petit graphique de la page. */ pane?: boolean; levels?: number[]; fixed?: string[]; tags?: boolean; gaps?: boolean; pick?: boolean;
-  label?: string; decimals?: number; sum?: boolean; head?: boolean; venue?: boolean;
+  label?: string; decimals?: number; sum?: boolean; ohlc?: boolean; head?: boolean; venue?: boolean;
 }
 export interface ChartProps { onInterval: (value: string) => void; onSource?: (value: string) => void; onTrades?: (at: number, step: number) => void; chart?: ChartSettings }
 

@@ -2,10 +2,10 @@
 import React, { useEffect, useState } from "react";
 import { VENUE_LABEL } from "./venues";
 import { useSteady, useTape } from "./client";
-import type { Execution, FootDoc, OrdersDoc, ProfileColumn, ProfileDoc } from "./contract";
-import { Amount, clock, Gaps, num, px, Ready, Segments, stamp, usd, useSetting, useWidth, type Scope } from "./ui";
+import type { Execution, OrdersDoc, ProfileColumn, ProfileDoc } from "./contract";
+import { Amount, clock, Gaps, num, px, Ready, Segments, stamp, usd, useSetting, type Scope } from "./ui";
 
-const HOUR = 3_600_000, WIDE = 640;
+const HOUR = 3_600_000;
 
 /* ── DOM + Tape ─────────────────────────────────────────────────────────── */
 const LEVELS = 7, STEPS = [1, 2, 5, 10, 20, 50, 100];
@@ -57,10 +57,6 @@ export const Tape: React.FC<{ scope: Scope }> = ({ scope }) => {
       <th scope="row">{px(row[2])}</th><td>{usd(row[3])}</td><td>{VENUE_LABEL[row[1]]}</td><td>{clock(row[0])}</td></tr>)}</tbody></table></div> : <p className="mk-state">{min ? hour.kind === "ready" ? `Aucune transaction de ${usd(min)} $ ou plus depuis une heure.` : hour.kind === "loading" ? "Lecture…" : "Dernière heure indisponible." : "Aucune transaction lue."}</p>}</Ready></div>;
 };
 
-const DomTape: React.FC<{ scope: Scope }> = ({ scope }) => {
-  const { ref, width } = useWidth();
-  return <div ref={ref} className="in-pair" data-wide={width >= WIDE || undefined}><Dom scope={scope} /><Tape scope={scope} /></div>;
-};
 
 /* ── Profils ────────────────────────────────────────────────────────────── */
 const RANGES: [string, string][] = [["bars", "Composite"], ["sessions", "Séances"], ["fixed", "Plage fixe"]];
@@ -92,7 +88,8 @@ const ProfileChart: React.FC<{ doc: ProfileDoc; price: number | null }> = ({ doc
     <Gaps venues={[...new Set(columns.flatMap(column => column.gaps))]} what="Profil" unit={kind === "tpo" ? "temps" : "montants"} /></>;
 };
 
-const Profile: React.FC<{ scope: Scope; tpo: boolean; price: number | null }> = ({ scope, tpo, price }) => {
+/** Profil de volume ou TPO, ouvert à la demande depuis Dérivés. */
+export const Profile: React.FC<{ scope: Scope; tpo: boolean; price: number | null }> = ({ scope, tpo, price }) => {
   const [range, setRange] = useSetting("profil.plage", "bars"), [delta, setDelta] = useSetting("profil.delta", false), [hours, setHours] = useSetting<[number, number]>("profil.heures", [8, 12]);
   const fixed = !tpo && range === "fixed", valid = hours[1] > hours[0], kind = tpo ? "tpo" : delta ? "delta" : "volume";
   const params = { symbol: scope.symbol, source: scope.source, kind, range: tpo ? "sessions" : range, rows: 22, ...(!tpo && range === "bars" ? { interval: scope.interval } : {}), ...(fixed ? { from: hours[0], to: hours[1] } : {}) };
@@ -102,11 +99,4 @@ const Profile: React.FC<{ scope: Scope; tpo: boolean; price: number | null }> = 
   return <>{!tpo && <div className="in-choices"><Segments label="Plage du profil" value={range} options={RANGES} onChange={setRange} /><Segments label="Mesure du profil" value={delta ? "delta" : "volume"} options={[["volume", "Volume"], ["delta", "Delta"]]} onChange={value => setDelta(value === "delta")} />
     {fixed && <span>{pick(0, "De", 0, 23)}{pick(1, "à", 1, 24)} UTC</span>}</div>}
     {fixed && !valid ? <p className="mk-state">Choisis une heure de fin après le début.</p> : <Ready state={state}>{doc => <ProfileChart doc={doc} price={price} />}</Ready>}</>;
-};
-
-export const Instruments: React.FC<{ scope: Scope; doc: FootDoc | null }> = ({ scope, doc }) => {
-  const { ref, width } = useWidth(), price = doc ? [...doc.bars].reverse().find(bar => bar.c !== null)?.c ?? null : null;
-  return <section className="mk-block in-block" aria-label="Instruments"><DomTape scope={scope} />
-    <div ref={ref} className="in-pair" data-wide={width >= WIDE || undefined}>{(["Profil volume", "Profil TPO"] as const).map(name =>
-      <section key={name} className="in-half" aria-label={name}><h3>{name}</h3><Profile scope={scope} tpo={name === "Profil TPO"} price={price} /></section>)}</div></section>;
 };
