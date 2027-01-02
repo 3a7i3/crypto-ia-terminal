@@ -33,7 +33,7 @@ class _Rows:
 
 
 class Samples(_Rows):
-    """``[heure, {exchange: [prix, dollars, taux]}]``, un texte par relevé."""
+    """``[heure, {exchange: [mesures]}]``, un texte par relevé : prix, dollars et taux, ou les mesures à part de F06 (``marks``)."""
 
     def __init__(self, rows=()):
         self.at, self._texts = array("q"), []
@@ -138,9 +138,9 @@ class Liquidations(_Rows):
 
 
 class Derivatives(dict):
-    """Le document gardé d'un actif. ``samples`` et ``liquidations`` y sont toujours compacts, d'où qu'ils viennent."""
+    """Le document gardé d'un actif. Relevés, mesures à part et liquidations y sont toujours compacts, d'où qu'ils viennent."""
 
-    KINDS = {"samples": Samples, "liquidations": Liquidations}
+    KINDS = {"samples": Samples, "marks": Samples, "liquidations": Liquidations}
 
     def __init__(self, **values):
         super().__init__()
@@ -150,6 +150,11 @@ class Derivatives(dict):
     def __setitem__(self, name: str, value) -> None:
         kind = self.KINDS.get(name)
         super().__setitem__(name, value if kind is None or isinstance(value, kind) else kind(value))
+
+    def setdefault(self, name: str, value):
+        if name not in self:
+            self[name] = value
+        return self[name]
 
     def update(self, **values) -> None:
         for name, value in values.items():

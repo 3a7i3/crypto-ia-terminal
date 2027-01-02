@@ -31,14 +31,17 @@ class Depth:
         self.fixed_reach = False
         self.best: tuple[float, float, float, float] | None = None
         self.source_ms, self.push, self.changes, self.crossed = 0, 0.0, 0, 0
+        self.heard_ms: int | None = None  # heure de la machine quand le dernier message a été lu
 
     @property
     def ready(self) -> bool:
         return self.last is not None
 
     def load(self, bids, asks, last: int, source_ms: int, fixed_reach: bool = False) -> None:
-        """Photo complète. ``fixed_reach`` : les messages suivants ne complètent pas le carnet plus loin que la photo."""
-        pressure, changes = self.push, self.changes
+        """Photo complète. ``fixed_reach`` : les messages suivants ne complètent pas le carnet plus loin que la photo.
+
+        Rechargée sur un carnet encore ouvert, elle compte dans la pression comme un message ; après une coupure, non."""
+        push, changes, before = self.push, self.changes, self.best if self.ready else None
         self.clear()
         self.bids = {price: size for price, size in bids if size > 0}
         self.asks = {price: size for price, size in asks if size > 0}
@@ -46,9 +49,11 @@ class Depth:
             self.clear()
             raise Gap("photo vide")
         self.last, self.source_ms, self.fixed_reach = last, source_ms, fixed_reach
-        self.push, self.changes = pressure, changes
+        self.push, self.changes = push, changes
         self.low, self.high = min(self.bids), max(self.asks)
         self.best = self._top()
+        if before is not None:
+            self.push += pressure(before, self.best)
 
     def _top(self) -> tuple[float, float, float, float] | None:
         if not self.bids or not self.asks:
@@ -104,7 +109,7 @@ class Depth:
         push, changes, self.push, self.changes = self.push, self.changes, 0.0, 0
         return [
             "b", at_ms, venue, self.source_ms, _price(bid / self.per), round(bid * bid_size), _price(ask / self.per),
-            round(ask * ask_size), round(push), changes, first, buy, sell,
+            round(ask * ask_size), round(push), changes, first, buy, sell, self.heard_ms,
         ]  # fmt: skip
 
     def slices(self) -> tuple[int, list[int], list[int]]:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from observability.market_books import collect, minutes, record
+from observability.market_books import collect, minutes, quality, record
 from observability.market_books.depth import CROSSED_FRAMES, Depth, Gap, pressure
 from observability.market_books.socket_client import Closed, _inflate
 from observability.market_books.venues import FEEDS, Change, Fill
@@ -44,12 +44,12 @@ BOOKS = {
              Change(783, 784, 1798306699959, [], [(49396.1, 33.1341)])),
 }  # fmt: skip
 TRADES = {
-    "OKX": ({"arg": {"channel": "trades", "instId": "BTC-USDT-SWAP"}, "data": [{"instId": "BTC-USDT-SWAP", "tradeId": "3356461349", "px": "49392.8", "sz": "4.62", "side": "sell", "ts": "1798306699055", "count": "5"}]}, Fill(1798306699055, 49392.8, 0.0462, False)),
-    "BITGET": ({"action": "update", "arg": {"instType": "USDT-FUTURES", "channel": "trade", "instId": "BTCUSDT"}, "data": [{"ts": "1798306700090", "price": "49389.5", "size": "0.0013", "side": "buy", "tradeId": "1"}]}, Fill(1798306700090, 49389.5, 0.0013, True)),
-    "GATE": ({"channel": "futures.trades", "event": "update", "result": [{"id": 958907518, "size": -4, "create_time": 1798306700, "create_time_ms": 1798306700804, "price": "49395.3", "contract": "BTC_USDT"}]}, Fill(1798306700804, 49395.3, 0.0004, False)),
-    "HTX": ({"ch": "market.BTC-USDT.trade.detail", "tick": {"data": [{"amount": 24, "ts": 1798306689057, "price": 49390.2, "direction": "buy"}, {"amount": 2, "ts": 1, "price": 1, "direction": "cancel"}]}}, Fill(1798306689057, 49390.2, 0.012, True)),
-    "KUCOIN": ({"topic": "/contractMarket/execution:XBTUSDTM", "type": "message", "data": {"symbol": "XBTUSDTM", "side": "sell", "size": 1, "price": "49440.6", "ts": 1798306704031000000}}, Fill(1798306704031, 49440.6, 0.001, False)),
-    "MEXC": ({"symbol": "BTC_USDT", "data": [{"p": 49396, "v": 4, "T": 2, "O": 3, "M": 1, "t": 1798306698690, "i": "17545611781"}], "channel": "push.deal"}, Fill(1798306698690, 49396.0, 0.0004, False)),
+    "OKX": ({"arg": {"channel": "trades", "instId": "BTC-USDT-SWAP"}, "data": [{"instId": "BTC-USDT-SWAP", "tradeId": "3356461349", "px": "49392.8", "sz": "4.62", "side": "sell", "ts": "1798306699055", "count": "5"}]}, Fill(1798306699055, 49392.8, 0.0462, False, "3356461349")),
+    "BITGET": ({"action": "update", "arg": {"instType": "USDT-FUTURES", "channel": "trade", "instId": "BTCUSDT"}, "data": [{"ts": "1798306700090", "price": "49389.5", "size": "0.0013", "side": "buy", "tradeId": "1"}]}, Fill(1798306700090, 49389.5, 0.0013, True, "1")),
+    "GATE": ({"channel": "futures.trades", "event": "update", "result": [{"id": 958907518, "size": -4, "create_time": 1798306700, "create_time_ms": 1798306700804, "price": "49395.3", "contract": "BTC_USDT"}]}, Fill(1798306700804, 49395.3, 0.0004, False, "958907518")),
+    "HTX": ({"ch": "market.BTC-USDT.trade.detail", "tick": {"data": [{"id": 1001389680752360000, "amount": 24, "ts": 1798306689057, "price": 49390.2, "direction": "buy"}, {"amount": 2, "ts": 1, "price": 1, "direction": "cancel"}]}}, Fill(1798306689057, 49390.2, 0.012, True, "1001389680752360000")),
+    "KUCOIN": ({"topic": "/contractMarket/execution:XBTUSDTM", "type": "message", "data": {"symbol": "XBTUSDTM", "tradeId": "1963463071054", "side": "sell", "size": 1, "price": "49440.6", "ts": 1798306704031000000}}, Fill(1798306704031, 49440.6, 0.001, False, "1963463071054")),
+    "MEXC": ({"symbol": "BTC_USDT", "data": [{"p": 49396, "v": 4, "T": 2, "O": 3, "M": 1, "t": 1798306698690, "i": "17545611781"}], "channel": "push.deal"}, Fill(1798306698690, 49396.0, 0.0004, False, "17545611781")),
 }  # fmt: skip
 
 
@@ -62,8 +62,15 @@ def test_real_messages_take_one_shape(venue):
     assert change.bids == [pytest.approx(row) for row in wanted.bids] and change.asks == [pytest.approx(row) for row in wanted.asks]
     (doc, fill) = TRADES[venue]
     [(_, [got])] = feed.read(doc, items)
-    assert got == pytest.approx(fill)
+    assert got[:3] == pytest.approx(fill[:3]) and got[3:] == fill[3:]
     assert feed.read(doc, {}) == []  # contrat jamais demandé
+
+
+@pytest.mark.parametrize("price, size", [("-5", "1"), ("0", "1"), ("nan", "1"), ("inf", "1"), ("100", "-1"), ("100", "nan")])
+def test_an_impossible_level_refuses_the_whole_message(price, size):
+    with pytest.raises(ValueError):
+        FEEDS["OKX"].rows([("100", "1"), (price, size)], 1.0)
+    assert FEEDS["OKX"].rows([("0", "0"), ("100", "0")], 1.0) == [(0.0, 0.0), (100.0, 0.0)]  # KuCoin : numéro sans changement
 
 
 def test_service_messages_and_refusals():
@@ -87,10 +94,10 @@ def book(unit=1.0, fixed=False):
 def test_frame_holds_the_top_and_only_covered_slices():
     depth = Depth(1.0)
     depth.load([(99.5, 1.0), (97.2, 2.0)], [(100.5, 3.0), (103.0, 1.0)], 1, 5)
-    kind, at, venue, source, bid, bid_usdt, ask, ask_usdt, push, changes, first, buy, sell = depth.frame(9, "OKX")
+    kind, at, venue, source, bid, bid_usdt, ask, ask_usdt, push, changes, first, buy, sell, heard = depth.frame(9, "OKX")
     assert (kind, at, venue, source, bid, bid_usdt, ask, ask_usdt) == ("b", 9, "OKX", 5, 99.5, 100, 100.5, 302)
     assert first == 98 and buy == [0, 100, 0, 0, 0] and sell == [0, 0, 302, 0, 103]  # 97,2 : tranche lue en partie, donc absente
-    assert push == 0 and changes == 0
+    assert push == 0 and changes == 0 and heard is None
 
 
 def test_slices_equal_a_direct_sum():
@@ -115,6 +122,17 @@ def test_best_price_survives_removal_and_pressure_adds_up():
     assert depth.push == pytest.approx(total)
     row = depth.frame(3_000, "OKX")
     assert row[8] == round(total) and row[9] == len(steps) and depth.push == 0 and depth.changes == 0
+
+
+def test_a_photo_reloaded_on_an_open_book_counts_like_a_message():
+    """KuCoin et MEXC rechargent leur photo quand le prix s'approche du bord : la pression de cet instant était perdue."""
+    depth = Depth(1.0)
+    depth.load([(100.0, 1.0)], [(101.0, 1.0)], 1, 5)
+    depth.load([(100.0, 3.0)], [(101.0, 1.0)], 2, 6, fixed_reach=True)
+    assert depth.push == 200
+    depth.clear()  # coupure : ce qui a changé entre-temps est inconnu
+    depth.load([(100.0, 9.0)], [(101.0, 1.0)], 3, 7)
+    assert depth.push == 0
 
 
 def test_pressure_signs():
@@ -187,7 +205,7 @@ def test_photo_joins_the_messages_already_received(monkeypatch):
 def test_fills_of_one_order_at_one_price_are_joined(monkeypatch):
     one, _ = reader("GATE", monkeypatch)
     one.take([(NAMES["GATE"], [Fill(5, 100.0, 1.0, True), Fill(5, 100.0, 2.0, True), Fill(5, 100.5, 1.0, True), Fill(5, 100.5, 1.0, False)])])
-    assert [row[3:] for row in one.drain(9)["BTC"][1:]] == [[100.0, 300.0, 1, 2], [100.5, 100.5, 1, 1], [100.5, 100.5, 0, 1]]
+    assert [row[3:7] for row in one.drain(9)["BTC"][1:]] == [[100.0, 300.0, 1, 2], [100.5, 100.5, 1, 1], [100.5, 100.5, 0, 1]]
 
 
 def test_a_stopped_link_says_so(monkeypatch):
@@ -279,6 +297,167 @@ def test_minutes_name_what_is_missing(tmp_path):
     assert not cut["trades_known"] and cut["relative_volume"] is None and cut["spread_bps"] is None and cut["bought_usdt"] == 100
     [early] = minutes.table(tmp_path, "BTC_USDT", HOUR, HOUR + 60_000)
     assert early["relative_volume"] is None  # vingt minutes d'avant exigées
+
+
+# ── Ce qui est vraiment lu ───────────────────────────────────────────────────
+def test_fills_keep_their_reading_time_and_numbers(monkeypatch):
+    one, line = reader("GATE", monkeypatch)
+    monkeypatch.setattr(collect, "now_ms", lambda: 77)
+    one.take([(NAMES["GATE"], [Fill(5, 100.0, 1.0, True, "a"), Fill(5, 100.0, 2.0, True, "b"), Fill(4, 100.0, 1.0, True)])])
+    joined, alone = one.drain(9)["BTC"][1:]
+    assert joined[6:] == [2, 77, "a", "b"] and alone[6:] == [1, 77, None, None]  # numéro absent : inconnu, jamais inventé
+    one.shut("connexion muette")
+    assert one.drain(9)["BTC"] == [["x", 77, "GATE", "transactions", "connexion muette", 5, 77]]  # la plus récente, pas la dernière venue
+
+
+def test_a_repeat_is_dropped_and_said_but_a_reused_number_is_kept(monkeypatch):
+    one, line = reader("GATE", monkeypatch)
+    name, fill = NAMES["GATE"], Fill(5, 100.0, 1.0, True, "a")
+    one.take([(name, [fill])])
+    one.shut("coupure")
+    one.take([(name, [fill, fill._replace(price=101.0), Fill(5, 100.0, 1.0, True), Fill(5, 100.0, 1.0, True)])])
+    rows = one.drain(9)["BTC"]
+    assert [row[3:7] for row in rows if row[0] == "t"] == [[100.0, 100.0, 1, 1], [101.0, 101.0, 1, 1], [100.0, 200.0, 1, 2]]
+    assert [row[3:] for row in rows if row[0] == "m"] == [["transactions", "doublon", 1]] and line.repeats == 1
+    monkeypatch.setattr(collect, "SEEN", 3)
+    one.take([(name, [Fill(n, 1.0, 1.0, True, str(n)) for n in range(10, 50)])])
+    assert len(line.seen) <= 4  # mémoire bornée
+
+
+def test_a_late_book_is_written_with_its_age_and_is_not_fresh(monkeypatch):
+    one, _ = reader("OKX", monkeypatch)
+    monkeypatch.setattr(collect, "now_ms", lambda: HOUR + 40_000)
+    one.take([(NAMES["OKX"], Change(None, 5, HOUR, *SIDES, True))])
+    row = one.drain(HOUR + 40_000)["BTC"][-1]
+    assert row[0] == "b" and row[3] == HOUR and row[13] == HOUR + 40_000 and quality.stale(row)
+    assert not quality.stale(["b", 2_000, "OKX", 1_000]) and quality.stale(["b", 2_001, "OKX", 1_000])
+
+
+def test_a_crossed_second_is_named(monkeypatch):
+    one, _ = reader("OKX", monkeypatch)
+    one.take([(NAMES["OKX"], Change(None, 5, 1, [(101.0, 1.0)], [(100.5, 1.0)], True))])
+    seen = [row for n in range(CROSSED_FRAMES) for row in one.drain(n)["BTC"] if row[0] in "mx"]
+    assert seen == [["m", n, "OKX", "carnet", "carnet croisé", 1] for n in range(CROSSED_FRAMES - 1)]
+    assert one.drain(9)["BTC"][0][3:5] == ["carnet", "carnet croisé"]
+
+
+def recorder_for(tmp_path):
+    for name in ("s", "l"):
+        (tmp_path / name).mkdir()
+    recorder = collect.Recorder(tmp_path / "s", tmp_path / "l", ("OKX",))
+    recorder.readers[0].lines = {NAMES["OKX"]: collect.Line("BTC", item("OKX"))}
+    return recorder, recorder.readers[0]
+
+
+def test_skipped_seconds_are_counted(tmp_path):
+    recorder, _ = recorder_for(tmp_path)
+    for at in (HOUR + 1, HOUR + 1_002, HOUR + 15_003):
+        recorder.write(at)
+    rows = [row for row in record.read(tmp_path / "s" / "carnets", "BTC_USDT", HOUR, HOUR + 60_000) if isinstance(row, list)]
+    assert rows == [["m", HOUR + 15_003, "OKX", "carnet", "relevé sauté", 13]]
+
+
+def test_what_a_full_disk_lost_becomes_a_gap(tmp_path, monkeypatch):
+    recorder, one = recorder_for(tmp_path)
+    fill = lambda second: (NAMES["OKX"], [Fill(HOUR + second * 1000, 100.0, 1.0, True, str(second))])  # noqa: E731
+    one.take([fill(30)])
+    recorder.write(HOUR + 31_000)
+    recorder.full = True
+    one.take([fill(90)])
+    recorder.write(HOUR + 91_000)
+    recorder.full = False
+    one.take([fill(150)])
+    recorder.write(HOUR + 151_000)
+    one.take([fill(200), fill(250)])
+    recorder.write(HOUR + 251_000)
+    rows = minutes.table(tmp_path / "s" / "carnets", "BTC_USDT", HOUR, HOUR + 4 * 60_000)
+    assert [row["trades_known"] for row in rows] == [False, False, False, True]
+
+
+def test_the_clock_is_bounded_never_guessed(monkeypatch):
+    one, line = reader("OKX", monkeypatch)
+    monkeypatch.setattr(collect, "now_ms", iter((1_000, 1_080)).__next__)
+    monkeypatch.setattr(collect.time, "monotonic", iter((5.0, 5.08)).__next__)
+    one.probe(lambda url: {"data": [{"ts": "1050"}]})
+    [row] = one.drain(9)["BTC"]
+    assert row[:3] == ["c", 1_080, "OKX"] and row[3] <= -30 and row[4] == 51 and row[4] - row[3] <= 83
+
+
+@pytest.mark.parametrize("venue, doc", [
+    ("MEXC", {"success": True, "code": 0, "data": 1798450912185}), ("OKX", {"code": "0", "data": [{"ts": "1798450912185"}]}),
+    ("BITGET", {"code": "00000", "data": {"serverTime": "1798450912185"}}), ("GATE", {"server_time": 1798450912185}),
+    ("KUCOIN", {"code": "200000", "data": 1798450912185}), ("HTX", {"status": "ok", "ts": 1798450912185}),
+])  # fmt: skip
+def test_real_clock_answers(venue, doc):
+    assert FEEDS[venue].clock(doc) == 1798450912185 and FEEDS[venue].clock_url.startswith("https://")
+
+
+def trade(second):
+    return ["t", HOUR + int(second * 1000), "OKX", 100.0, 10.0, 1, 1]
+
+
+def known(rows, minute):
+    flow = quality.Trades()
+    for row in rows:
+        flow.take(row)
+    return flow.known(HOUR + minute * 60_000, HOUR + (minute + 1) * 60_000)
+
+
+def test_a_cut_with_33_seconds_waiting_spoils_the_minute_it_really_lost():
+    # Cas réel : lue avec 33 s de retard, la connexion tombe à 11:23. Ce qui manque commence à 10:50, pas à 11:23.
+    cut = [["x", HOUR + 683_000, "OKX", "transactions", "fermée"], ["o", HOUR + 684_000, "OKX", "transactions"]]
+    rows = [trade(590), trade(650), *cut, trade(684.5), trade(730), trade(800)]
+    assert [known(rows, minute) for minute in (9, 10, 11, 12)] == [True, False, False, True]
+
+
+def test_what_is_known_of_the_trades():
+    x, o = ["x", HOUR, "OKX", "transactions", "r"], ["o", HOUR, "OKX", "transactions"]
+    assert known([trade(5), trade(61)], 0) and not known([trade(5), trade(59)], 0)  # minute pas encore lue jusqu'au bout
+    assert known([trade(50), trade(61), trade(40)], 0)  # désordre
+    assert not known([trade(5), x, trade(61)], 0) and not known([trade(5), trade(59), x], 0)
+    assert not known([trade(5), o, trade(61)], 0)  # arrêt brutal : reprise sans fermeture écrite
+    assert not known([o, trade(5), trade(61)], 0) and known([o, trade(5), trade(61), trade(121)], 1)
+    lost = ["x", HOUR, "OKX", "carnet", "message manquant"]
+    assert not known([trade(5), lost, trade(61)], 0) and known([trade(5), ["x", HOUR, "OKX", "carnet", "carnet croisé"], trade(61)], 0)
+
+
+def test_a_date_in_the_future_never_proves_anything():
+    later = [*trade(600)[:7], HOUR + 30_000, "1", None]  # reçue à la seconde 30, datée dix minutes plus tard
+    cut = [["x", HOUR + 70_000, "OKX", "transactions", "r"], ["o", HOUR + 71_000, "OKX", "transactions"]]
+    rows = [trade(5), later, trade(65), *cut, trade(90), trade(130)]
+    assert known(rows, 0) and not known(rows, 1) and not known(rows, 5)
+    ahead = frame(HOUR)
+    ahead[3] = HOUR + 600_000
+    assert quality.stale(ahead) and not quality.stale(frame(HOUR))
+
+
+def test_an_old_trade_sent_again_after_a_cut_does_not_close_the_gap():
+    x, o = ["x", HOUR, "OKX", "transactions", "r"], ["o", HOUR, "OKX", "transactions"]
+    assert not known([trade(5), trade(30), x, o, trade(20), trade(50), trade(61)], 0)
+
+
+def test_a_minute_never_uses_a_stale_book_nor_the_future(tmp_path):
+    rows = [frame(HOUR + s * 1000) for s in range(60)]
+    for row in rows[:10]:
+        row[3] -= 40_000
+    more = [trade(1), trade(61), trade(119), trade(125)]
+    record.Journal(tmp_path / "a" / "BTC_USDT", {"symbol": "BTC_USDT", "unit": 1.0}).write(HOUR, [*rows, *more])
+    [first] = minutes.table(tmp_path / "a", "BTC_USDT", HOUR, HOUR + 60_000)
+    assert first["book_seconds"] == 60 and first["book_fresh_seconds"] == 50 and first["spread_bps"] is None and first["trades_known"]
+    assert first["trades"] == 1  # la suite sert à savoir ce qui manque, jamais à compter
+    # Plus d'histoire ensuite ne change pas une minute déjà connue ; deux relectures donnent les mêmes octets.
+    record.Journal(tmp_path / "b" / "BTC_USDT", {"symbol": "BTC_USDT", "unit": 1.0}).write(HOUR, [*rows, *more, trade(300), trade(3000)])
+    texts = [json.dumps(list(minutes.table(tmp_path / side, "BTC_USDT", HOUR, HOUR + 60_000))) for side in "aab"]
+    assert len(set(texts)) == 1
+
+
+def test_the_former_format_is_still_read(tmp_path):
+    folder = tmp_path / "BTC_USDT"
+    folder.mkdir()
+    old = [{"schema": "market-books/1", "symbol": "BTC_USDT", "unit": 1.0}, frame(HOUR), trade(1)]
+    (folder / f"{HOUR}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in old))
+    record.Journal(folder, {"symbol": "BTC_USDT", "unit": 1.0}).write(HOUR + 2000, [[*trade(2), HOUR + 2100, "9", None]])
+    assert len([row for row in record.read(tmp_path, "BTC_USDT", HOUR, HOUR + 60_000) if isinstance(row, list)]) == 3
 
 
 # ── Installation ─────────────────────────────────────────────────────────────

@@ -19,6 +19,11 @@ class Fill(NamedTuple):
     price: float  # prix de l'exchange, avant division par ``per``
     size: float  # crypto cotée
     buy: bool  # l'agresseur achète
+    id: str | None = None  # numéro donné par l'exchange ; ``None`` : absent du message
+
+
+def _id(value) -> str | None:
+    return None if value is None or value == "" else str(value)
 
 
 class Change(NamedTuple):
@@ -32,6 +37,9 @@ class Change(NamedTuple):
     after: bool = False
 
 
+_INF = float("inf")
+
+
 def _side(value, buy, sell) -> bool:
     if value not in (buy, sell):
         raise ValueError("sens")
@@ -42,6 +50,10 @@ class Feed:
     name = host = path = ""
     ping_s = 15.0
     photo_by_https = False
+    clock_url = ""  # heure publique de l'exchange, en millisecondes
+
+    def clock(self, doc: dict) -> int:
+        raise NotImplementedError
 
     def address(self) -> tuple[str, str]:
         return self.host, self.path
@@ -66,11 +78,20 @@ class Feed:
 
     @staticmethod
     def rows(rows, size: float) -> list[tuple[float, float]]:
-        return [(float(row[0]), float(row[1]) * size) for row in rows]
+        """Une quantité nulle retire un prix. Un prix ou une quantité impossibles refusent le message entier."""
+        out = [(float(row[0]), float(row[1]) * size) for row in rows]
+        for price, held in out:
+            if not (0 <= held < _INF and (0 < price < _INF or held == 0)):
+                raise ValueError("carnet")
+        return out
 
 
 class Okx(Feed):
     name, host, path = "OKX", "ws.okx.com:443", "/ws/v5/public"
+    clock_url = "https://www.okx.com/api/v5/public/time"
+
+    def clock(self, doc):
+        return int(doc["data"][0]["ts"])
 
     def subscriptions(self, contracts):
         return [{"op": "subscribe", "args": [{"channel": c, "instId": i} for i in contracts for c in ("books", "trades")]}]
@@ -87,7 +108,7 @@ class Okx(Feed):
             return []
         size = float(item.size)
         if arg["channel"] == "trades":
-            return [(item.contract, [Fill(int(t["ts"]), float(t["px"]), float(t["sz"]) * size, _side(t["side"], "buy", "sell")) for t in data])]
+            return [(item.contract, [Fill(int(t["ts"]), float(t["px"]), float(t["sz"]) * size, _side(t["side"], "buy", "sell"), _id(t.get("tradeId"))) for t in data])]
         return [
             (item.contract, Change(None if doc["action"] == "snapshot" else int(b["prevSeqId"]), int(b["seqId"]), int(b["ts"]),
                                    self.rows(b["bids"], size), self.rows(b["asks"], size), after=True))
@@ -97,6 +118,10 @@ class Okx(Feed):
 
 class Bitget(Feed):
     name, host, path = "BITGET", "ws.bitget.com", "/v2/ws/public"
+    clock_url = "https://api.bitget.com/api/v2/public/time"
+
+    def clock(self, doc):
+        return int(doc["data"]["serverTime"])
 
     def subscriptions(self, contracts):
         return [{"op": "subscribe", "args": [{"instType": "USDT-FUTURES", "channel": c, "instId": i} for i in contracts for c in ("books", "trade")]}]
@@ -115,7 +140,7 @@ class Bitget(Feed):
         if arg["channel"] == "trade":
             if doc["action"] == "snapshot":
                 return []  # transactions d'avant l'abonnement
-            return [(item.contract, [Fill(int(t["ts"]), float(t["price"]), float(t["size"]) * size, _side(t["side"].lower(), "buy", "sell")) for t in data])]
+            return [(item.contract, [Fill(int(t["ts"]), float(t["price"]), float(t["size"]) * size, _side(t["side"].lower(), "buy", "sell"), _id(t.get("tradeId"))) for t in data])]
         return [
             (item.contract, Change(None if doc["action"] == "snapshot" else int(b["pseq"]), int(b["seq"]), int(b["ts"]),
                                    self.rows(b["bids"], size), self.rows(b["asks"], size), after=True))
@@ -127,6 +152,10 @@ class Gate(Feed):
     name, host, path = "GATE", "fx-ws.gateio.ws", "/v4/ws/usdt"
     # Sans cet en-tête, Gate arrondit à zéro les quantités inférieures à un contrat.
     headers = {"X-Gate-Size-Decimal": "1"}
+    clock_url = "https://api.gateio.ws/api/v4/spot/time"
+
+    def clock(self, doc):
+        return int(doc["server_time"])
 
     def subscriptions(self, contracts):
         now = int(time.time())
@@ -145,7 +174,7 @@ class Gate(Feed):
             out: dict[str, list[Fill]] = {}
             for t in found:
                 if (item := items.get(t["contract"])) and (quantity := float(t["size"])):
-                    fill = Fill(int(float(t["create_time_ms"])), float(t["price"]), abs(quantity) * float(item.size), quantity > 0)
+                    fill = Fill(int(float(t["create_time_ms"])), float(t["price"]), abs(quantity) * float(item.size), quantity > 0, _id(t.get("id")))
                     out.setdefault(item.contract, []).append(fill)
             return list(out.items())
         if (item := items.get(found["s"].split(".")[1])) is None:
@@ -157,6 +186,10 @@ class Gate(Feed):
 
 class Htx(Feed):
     name, host, path = "HTX", "api.hbdm.com", "/linear-swap-ws"
+    clock_url = "https://api.hbdm.com/api/v1/timestamp"
+
+    def clock(self, doc):
+        return int(doc["ts"])
 
     def subscriptions(self, contracts):
         books = [{"sub": f"market.{i}.depth.size_150.high_freq", "data_type": "incremental", "id": f"b{i}"} for i in contracts]
@@ -175,7 +208,7 @@ class Htx(Feed):
         if doc["ch"].endswith("trade.detail"):
             # HTX compte l'achat et la vente de chaque échange : la moitié est gardée. ``cancel`` : échange annulé.
             fills = [
-                Fill(int(t["ts"]), float(t["price"]), float(t["amount"]) * size / 2, _side(t["direction"], "buy", "sell"))
+                Fill(int(t["ts"]), float(t["price"]), float(t["amount"]) * size / 2, _side(t["direction"], "buy", "sell"), _id(t.get("id")))
                 for t in tick["data"] if t["direction"] != "cancel"
             ]  # fmt: skip
             return [(item.contract, fills)] if fills else []
@@ -186,6 +219,10 @@ class Htx(Feed):
 
 class Kucoin(Feed):
     name, photo_by_https = "KUCOIN", True
+    clock_url = "https://api-futures.kucoin.com/api/v1/timestamp"
+
+    def clock(self, doc):
+        return int(doc["data"])
 
     def address(self):
         ask = urllib.request.Request("https://api-futures.kucoin.com/api/v1/bullet-public", data=b"", headers={"User-Agent": "market-books"})
@@ -211,9 +248,9 @@ class Kucoin(Feed):
             return []
         data, size = doc["data"], float(item.size)
         if doc["topic"].startswith("/contractMarket/execution:"):
-            return [(item.contract, [Fill(int(data["ts"]) // 1_000_000, float(data["price"]), float(data["size"]) * size, _side(data["side"], "buy", "sell"))])]
+            return [(item.contract, [Fill(int(data["ts"]) // 1_000_000, float(data["price"]), float(data["size"]) * size, _side(data["side"], "buy", "sell"), _id(data.get("tradeId")))])]
         price, side, quantity = data["change"].split(",")
-        row = [(float(price), float(quantity) * size)]
+        row = self.rows([(price, quantity)], size)
         bids, asks = (row, []) if _side(side, "buy", "sell") else ([], row)
         at = int(data["sequence"])
         return [(item.contract, Change(at, at, int(data["timestamp"]), bids, asks))]
@@ -225,6 +262,10 @@ class Kucoin(Feed):
 
 class Mexc(Feed):
     name, host, path, photo_by_https = "MEXC", "contract.mexc.com", "/edge", True
+    clock_url = "https://contract.mexc.com/api/v1/contract/ping"
+
+    def clock(self, doc):
+        return int(doc["data"])
 
     def subscriptions(self, contracts):
         return [{"method": method, "param": {"symbol": i}} for i in contracts for method in ("sub.depth", "sub.deal")]
@@ -241,7 +282,7 @@ class Mexc(Feed):
             return []
         size = float(item.size)
         if channel == "push.deal":
-            return [(item.contract, [Fill(int(t["t"]), float(t["p"]), float(t["v"]) * size, _side(t["T"], 1, 2)) for t in data])]
+            return [(item.contract, [Fill(int(t["t"]), float(t["p"]), float(t["v"]) * size, _side(t["T"], 1, 2), _id(t.get("i"))) for t in data])]
         at = int(data.get("cts") or doc["ts"])
         return [(item.contract, Change(int(data["begin"]), int(data["end"]), at, self.rows(data["bids"], size), self.rows(data["asks"], size)))]
 

@@ -1,0 +1,34 @@
+{
+ "id": "F05-E01",
+ "famille": "F05",
+ "mesures": [
+  "F05-M03"
+ ],
+ "hypothese": "Le coût d'un ordre calculé sur les tranches encadre le coût calculé sur le carnet complet.",
+ "protocole": "Carnets complets publics lus en direct, réduits au format de CAT, montants de 1 000 à 1 000 000 USDT.",
+ "parametres": {},
+ "marche": [
+  "BTC_USDT",
+  "ETH_USDT",
+  "SOL_USDT"
+ ],
+ "commande": "voir PREUVES/f05_reel.py",
+ "enregistree_le": "2026-12-28",
+ "avant_lecture": false,
+ "version": "dfd8c580",
+ "entrees": [
+  {
+   "nom": "Carnets complets publics de cinq exchanges, non conservés en entier",
+   "usage": "calibration",
+   "sha256": null
+  }
+ ],
+ "periode": "2026-12-28",
+ "resultats": {
+  "coûts encadrés": "452 sur 452",
+  "refus": 28,
+  "largeur maximale": "1,7 pb"
+ },
+ "limites": "exploratoire : hypothèse écrite après lecture des données, même échantillon pour trouver et pour juger. Bitget non contrôlable. Coût d'un ordre immédiat sur un carnet immobile ; aucune exécution réelle.",
+ "verdict": "NON RÉFUTÉE SUR CET ÉCHANTILLON"
+}
