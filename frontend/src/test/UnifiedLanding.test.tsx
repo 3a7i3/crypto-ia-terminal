@@ -17,6 +17,7 @@ it('opens the register without fabricating progress when offline', async()=>{
  render(<App/>);
  expect(await screen.findByTestId('trial-register')).toBeTruthy();
  expect(window.location.pathname).toBe('/accueil');
- expect(await screen.findByText(/Progression suspendue/)).toBeTruthy();
+ expect(await screen.findByText(/Réseau indisponible.*Aucun état connu/)).toBeTruthy();
+ expect(screen.queryByText('En cours')).toBeNull();
  expect(screen.queryByText('Réussi')).toBeNull();
 });
