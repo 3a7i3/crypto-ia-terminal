@@ -188,6 +188,26 @@ def get_host_capacities() -> Any:
     return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/operator/v1/host-vitals")
+def get_host_vitals() -> Any:
+    """SYS-TRIALS-02 : processeur, attente, réseau, services et 24 h de points publiés par la machine. GET seul."""
+    from observability.operator_api.host_vitals_reader import read_vitals
+
+    doc, error = read_vitals()
+    if doc is None:
+        return JSONResponse(status_code=503, content={"error_code": error}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(content=doc, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/operator/v1/data-freshness")
+def get_data_freshness() -> Any:
+    """SYS-TRIALS-02 : âge des dernières lectures par exchange et cause prouvée, ou inconnue, des anomalies. GET seul."""
+    from observability.operator_api.data_freshness_reader import read_freshness
+    from observability.operator_api.host_vitals_reader import read_vitals
+
+    return JSONResponse(content=read_freshness(vitals=read_vitals()[0]), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/operator/v1/keys")
 def get_key_vault() -> Any:
     """État du coffre des clés : présence, droits et dernière lecture. Aucune clé n'est lue ni servie."""

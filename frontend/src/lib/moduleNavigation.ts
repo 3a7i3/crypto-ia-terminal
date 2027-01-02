@@ -16,7 +16,7 @@ export const MODULES: {
   icon: IconName;
   testId: string;
 }[] = [
-  { to: "/accueil", label: "Accueil", description: "Suivi des essais", icon: "home", testId: "tab-home" },
+  { to: "/accueil", label: "Accueil", description: "État de la machine, fraîcheur des données et essais", icon: "home", testId: "tab-home" },
   {
     to: "/paper-live/market",
     label: "Marché",
