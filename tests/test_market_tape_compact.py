@@ -146,7 +146,8 @@ def test_collector_keeps_eight_days_and_restarts_from_its_file(tmp_path, monkeyp
     assert tape.books["BTC"].derivatives["samples"] == expected
     raw = next(folder for folder in folders if (folder / "derives").glob("*.json") and list((folder / "derives").glob("*.json")))
     raw = (raw / "derives" / "BTC_USDT.json").read_bytes()
-    assert raw == plain({"schema": "market-tape-derivatives/1", "symbol": "BTC_USDT", "samples": expected, "liquidations": [], "liquidations_since": {}})
+    before = {"schema": "market-tape-derivatives/1", "symbol": "BTC_USDT", "samples": expected, "liquidations": [], "liquidations_since": {}}
+    assert raw == plain({**before, "marks": [[T0, {}]]})  # F06 ajoute sa liste à la fin ; tout ce qui précède garde ses octets
     again = collect.Tape(*folders, assets=("BTC",)).books["BTC"].derivatives
     assert isinstance(again["samples"], Samples) and again["samples"] == expected
 
@@ -256,3 +257,81 @@ def test_a_damaged_derivatives_file_does_not_cost_the_open_hour(tmp_path, monkey
     (tmp_path / "state/derives/BTC_USDT.json").write_bytes(b'{"samples":[[17990')
     book = collect.Tape(tmp_path / "state", tmp_path / "live", assets=("BTC",)).books["BTC"]
     assert book.hours[hour.hour_ms].text() == hour.text() and book.derivatives == Derivatives()
+
+
+def mark_rows(count, start=T0 - KEEP):
+    """Mesures de F06 : heure de lecture à la milliseconde, marque, indice, taux réglé, durée de la période ; certaines absentes."""
+    return [
+        [start + n * SLOT, {"OKX": [start + n * SLOT + 75_000 + n % 997, 100.1 + n / 7, None if n % 5 == 0 else 99.9 + n / 9, -0.0018, 8], "HTX": [start + n * SLOT + 61_003, None, 3e-07 * (n + 1), None, None]}]
+        for n in range(count)
+    ]
+
+
+def test_marks_go_through_eight_days_and_restarts_without_losing_a_digit(tmp_path, monkeypatch):
+    """La référence est l'écriture d'origine de F06 : des listes ordinaires, filtrées à huit jours."""
+    count = KEEP // SLOT
+    marks = mark_rows(count)
+    samples = [[at, {"OKX": [1.0, 2.0, None]}] for at, _ in marks]
+    clock = [T0]
+    monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
+    live, state = tmp_path / "live", tmp_path / "state"
+    for folder in (live, state / "derives"):
+        folder.mkdir(parents=True)
+    head = {"schema": "market-tape-derivatives/1", "symbol": "BTC_USDT"}
+    rest = {"liquidations": [[T0 - 5, "OKX", 1, 5.0, 9.0]], "liquidations_since": {"OKX": T0 - 5}, "liquidations_holes": [], "heard": {}}
+    path = state / "derives/BTC_USDT.json"
+    doc = {**head, "samples": samples, **rest, "marks": marks, "refused": [[T0 - 9, "HTX", "positions", 800, 1000]], "liquidations_until": {}}
+    path.write_bytes(plain(doc))  # fichier laissé par la première version de F06
+    tape = collect.Tape(state, live, assets=("BTC",))
+    for n in range(40):
+        clock[0] = T0 + n * SLOT + 76_000 + n
+        value = [100.0 + n, 5.0, 0.01, 8, None, 7 / (n + 3), None if n % 4 == 0 else 1e-07 * (n + 1), 0.1 + 0.2]
+        tape.latest["BTC"] = {"OKX": [clock[0] - 3, *value], "GATE": [clock[0] - 400_000, *value], "BINANCE": [clock[0], 1.0, 2.0, 0.01, 8, None]}
+        tape.sample(clock[0])
+        oldest = clock[0] - KEEP
+        slot = T0 + n * SLOT
+        doc["samples"] = [row for row in [*doc["samples"], [slot, {"OKX": value[:3]}]] if row[0] >= oldest]
+        doc["marks"] = [row for row in [*doc["marks"], [slot, {"OKX": [clock[0] - 3, *value[5:8], 8]}]] if row[0] >= oldest]
+        assert path.read_bytes() == plain(doc)
+        if n % 8 == 7:  # arrêt et reprise
+            tape.flush(everything=True)
+            tape = collect.Tape(state, live, assets=("BTC",))
+            assert isinstance(tape.books["BTC"].derivatives["marks"], Samples)
+    held = tape.books["BTC"].derivatives["marks"]
+    assert len(held) == count and held.at[0] == T0 + 40 * SLOT - KEEP  # huit jours pleins, ni plus ni moins
+    assert list(held)[: count - 40] == marks[40:]  # aucune ligne d'origine perdue ni modifiée
+
+
+def test_a_file_written_before_f06_gets_its_marks_without_touching_the_rest(tmp_path, monkeypatch):
+    clock = [T0]
+    monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
+    for name in ("live", "state/derives"):
+        (tmp_path / name).mkdir(parents=True)
+    path = tmp_path / "state/derives/BTC_USDT.json"
+    doc = {"schema": "market-tape-derivatives/1", "symbol": "BTC_USDT", "samples": [[T0 - SLOT, {"OKX": [1.0, 2.0, None]}]], "liquidations": [], "liquidations_since": {}}
+    path.write_bytes(plain(doc))
+    tape = collect.Tape(tmp_path / "state", tmp_path / "live", assets=("BTC",))
+    clock[0] += 76_000
+    tape.latest["BTC"] = {"OKX": [clock[0], 3.0, 4.0, 0.01, 8, None, 3.5, 3.6, None]}
+    tape.sample(clock[0])
+    found = json.loads(path.read_bytes())
+    assert found["samples"] == [*doc["samples"], [T0, {"OKX": [3.0, 4.0, 0.01]}]]
+    assert found["marks"] == [[T0, {"OKX": [clock[0], 3.5, 3.6, None, 8]}]]  # rien n'est inventé pour le passé
+
+
+@pytest.mark.parametrize("wrong", [[[]], [[2**70, {}]], [{}], 5, None])
+def test_damaged_marks_cost_only_the_marks(tmp_path, monkeypatch, wrong):
+    monkeypatch.setattr(collect, "now_ms", lambda: T0)
+    for name in ("live", "state/derives"):
+        (tmp_path / name).mkdir(parents=True)
+    rows, until = [[T0 - SLOT, {"OKX": [1.0, 2.0, None]}]], {"BINANCE": T0 - MIN}
+    doc = {"samples": rows, "liquidations": [[T0, "OKX", 1, 5.0, 9.0]], "liquidations_since": {"OKX": 1}, "marks": wrong, "refused": [[1, "HTX", "positions", 8, 9]], "liquidations_until": until}
+    (tmp_path / "state/derives/BTC_USDT.json").write_text(json.dumps(doc))
+    held = collect.Tape(tmp_path / "state", tmp_path / "live", assets=("BTC",)).books["BTC"].derivatives
+    assert held["marks"] == [] and held["samples"] == rows and held["liquidations"] == doc["liquidations"]
+    assert held["refused"] == doc["refused"] and held["liquidations_until"] == until
+
+
+def test_marks_take_a_third_of_the_room():
+    rows = Samples(mark_rows(500))
+    assert rows.at.itemsize + sum(len(text) + 33 + 8 for text in rows._texts) / len(rows) < 250  # deux exchanges

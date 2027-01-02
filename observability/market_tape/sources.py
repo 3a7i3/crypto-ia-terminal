@@ -8,6 +8,7 @@ Le sens publié par MEXC (``T``) n'est pas documenté comme celui de l'agresseur
 
 from __future__ import annotations
 
+import http.client
 from typing import NamedTuple
 
 from observability.scanner_radar.compute import SourceInvalid
@@ -33,9 +34,41 @@ class Liquidation(NamedTuple):
 class Snapshot(NamedTuple):
     price: float | None
     oi_usdt: float | None
-    rate_pct: float | None  # taux de la période en cours, en %
+    rate_pct: float | None  # taux prévu : celui de la période en cours, qui bouge jusqu'au règlement, en %
     hours: int | None  # durée de la période
     next_ms: int | None
+    mark: float | None = None  # prix de marque
+    index: float | None = None  # indice de l'exchange, tiré de marchés comptant
+    settled_pct: float | None = None  # dernier taux réglé, en % ; ``None`` : non publié avec le reste
+
+
+class Doubt:
+    """Refuse une quantité de positions qui saute d'un relevé à l'autre, tant qu'elle ne dure pas.
+
+    HTX publie par moments, autour de l'heure et de la demie, une quantité fausse d'environ 20 % (44 relevés de BTC sur 643,
+    du 26 au 28 décembre 2026). La valeur refusée devient inconnue, avec son motif ; elle n'est ni corrigée ni remplacée. Un
+    vrai saut est donc admis avec ``HOLD_MS`` de retard. Bornes techniques, pas des seuils validés."""
+
+    JUMP, SAME, HOLD_MS, FORGET_MS = 0.05, 0.02, 10 * 60_000, 60 * 60_000
+
+    def __init__(self):
+        self.good: tuple[int, float] | None = None
+        self.odd: tuple[int, float] | None = None
+
+    def check(self, at_ms: int, found: Snapshot) -> tuple[Snapshot, list | None]:
+        """Le relevé à garder, et ``[quantité refusée, dernière admise]`` s'il y a refus."""
+        if not found.price or found.oi_usdt is None:
+            return found, None
+        quantity = found.oi_usdt / found.price
+        if self.good is None or at_ms - self.good[0] > self.FORGET_MS or abs(quantity / self.good[1] - 1) <= self.JUMP:
+            self.good, self.odd = (at_ms, quantity) if quantity > 0 else None, None
+            return found, None
+        if self.odd is None or abs(quantity / self.odd[1] - 1) > self.SAME:
+            self.odd = (at_ms, quantity) if quantity > 0 else None
+        elif at_ms - self.odd[0] >= self.HOLD_MS:
+            self.good, self.odd = (at_ms, quantity), None
+            return found, None
+        return found._replace(oi_usdt=None), [round(quantity, 6), round(self.good[1], 6)]
 
 
 def _side(value, buy, sell) -> bool:
@@ -60,11 +93,20 @@ def _rows(data) -> list:
     return data
 
 
+def _extra(client, path: str) -> list:
+    """Lecture facultative : si elle échoue, ses valeurs sont inconnues et les positions restent lues."""
+    try:
+        return _rows(client.data(path))
+    except (OSError, ValueError, http.client.HTTPException):
+        return []
+
+
 class Reader:
     limit = 100  # transactions par appel
     pages = 1  # appels au plus pour rejoindre la dernière transaction connue
     liquidations_published = False
     liquidations_traded = False  # marquées dans les transactions, sans adresse à part
+    doubtful = False  # positions parfois fausses, à contrôler d'un relevé à l'autre
     streamed = False  # transactions reçues par une connexion continue
     numbered = False  # numéros de transaction qui se suivent : une transaction absente se voit
 
@@ -141,6 +183,7 @@ class Mexc(Reader):
             out[asset] = Snapshot(
                 _price(last, item), _held(row.get("holdVol"), item, last), _pct(rate.get("fundingRate")),
                 _int(rate.get("collectCycle")), _int(rate.get("nextSettleTime")),
+                _price(row.get("fairPrice"), item), _price(row.get("indexPrice"), item),
             )  # fmt: skip
         return out
 
@@ -163,6 +206,8 @@ class Okx(Reader):
         held = {row.get("instId"): row for row in _rows(client.data("public/open-interest?instType=SWAP"))}
         rates = {row.get("instId"): row for row in _rows(client.data("public/funding-rate?instId=ANY"))}
         prices = {row.get("instId"): row for row in _rows(client.data("market/tickers?instType=SWAP"))}
+        marks = {row.get("instId"): row for row in _extra(client, "public/mark-price?instType=SWAP")}
+        indexes = {row.get("instId"): row for row in _extra(client, "market/index-tickers?quoteCcy=USDT")}
         out = {}
         for asset, item in items.items():
             rate, last = rates.get(item.contract, {}), prices.get(item.contract, {}).get("last")
@@ -170,8 +215,10 @@ class Okx(Reader):
             hours = round((after - due) / 3_600_000) if due and after and after > due else None
             quantity = held.get(item.contract, {}).get("oi")
             out[asset] = Snapshot(
-                _price(last, item), _held(quantity, item, last), _pct(rate.get("fundingRate")), hours, due
-            )
+                _price(last, item), _held(quantity, item, last), _pct(rate.get("fundingRate")), hours, due,
+                _price(marks.get(item.contract, {}).get("markPx"), item),
+                _price(indexes.get(item.contract.removesuffix("-SWAP"), {}).get("idxPx"), item), _pct(rate.get("settFundingRate")),
+            )  # fmt: skip
         return out
 
     def liquidations(self, client, item):
@@ -229,6 +276,7 @@ class Bitget(Reader):
             out[asset] = Snapshot(
                 _price(last, item), _held(row.get("holdingAmount"), item, last), _pct(rate.get("fundingRate")),
                 _int(rate.get("fundingRateInterval")), _int(rate.get("nextUpdate")),
+                _price(row.get("markPrice"), item), _price(row.get("indexPrice"), item),
             )  # fmt: skip
         return out
 
@@ -258,6 +306,7 @@ class Gate(Reader):
             out[asset] = Snapshot(
                 _price(last, item), _held(row.get("position_size"), item, last), _pct(row.get("funding_rate")),
                 seconds // 3600 if seconds else None, due * 1000 if due else None,
+                _price(row.get("mark_price"), item), _price(row.get("index_price"), item),
             )  # fmt: skip
         return out
 
@@ -293,12 +342,13 @@ class Kucoin(Reader):
             out[asset] = Snapshot(
                 _price(last, item), _held(row.get("openInterest"), item, last), _pct(row.get("fundingFeeRate")),
                 span // 3_600_000 if span else None, due,
+                _price(row.get("markPrice"), item), _price(row.get("indexPrice"), item), _pct(row.get("lastTimeFundingRate")),
             )  # fmt: skip
         return out
 
 
 class Htx(Reader):
-    limit, liquidations_published = 2000, True
+    limit, liquidations_published, doubtful = 2000, True, True
 
     def orders(self, client, item, unit):
         return client.data(f"linear-swap-ex/market/depth?contract_code={item.contract}&type=step0", plain=True)["tick"]
@@ -317,12 +367,14 @@ class Htx(Reader):
         held = {row.get("contract_code"): row for row in _rows(client.data("linear-swap-api/v1/swap_open_interest"))}
         rates = {row.get("contract_code"): row for row in _rows(client.data("linear-swap-api/v1/swap_batch_funding_rate"))}
         prices = {row.get("contract_code"): row for row in _rows(client.data("linear-swap-ex/market/detail/batch_merged?business_type=swap"))}
+        indexes = {row.get("contract_code"): row for row in _extra(client, "linear-swap-api/v1/swap_index")}
         out = {}
         for asset, item in items.items():
             rate, last = rates.get(item.contract, {}), prices.get(item.contract, {}).get("close")
             out[asset] = Snapshot(
                 _price(last, item), _held(held.get(item.contract, {}).get("volume"), item, last),
                 _pct(rate.get("funding_rate")), None, _int(rate.get("funding_time")),
+                None, _price(indexes.get(item.contract, {}).get("index_price"), item),  # marque : seulement contrat par contrat
             )  # fmt: skip
         return out
 
