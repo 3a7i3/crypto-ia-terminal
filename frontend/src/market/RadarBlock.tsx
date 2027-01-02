@@ -9,7 +9,7 @@ import { baseOf, multiple, nativeDecimal, plural, shortAmount, signedPct, utcTim
 import { Freshness, incomplete, priceFreshness, PRICE_FRESH_MS, rankingFreshness } from "./Freshness";
 import { Icon } from "./icons";
 import { Measures } from "./Measures";
-import { MACHINE_PARAM, microPath, PAIR_PARAM, validPair, VENUE_PARAM } from "./paths";
+import { MACHINE_PARAM, pulsePath, PAIR_PARAM, validPair, VENUE_PARAM } from "./paths";
 import { isVenue, VENUE_LABEL, VENUES, type RadarRow, type Venue } from "./radarContract";
 import { Excess, MarketState, SignalDetail, SignalLine } from "./RadarSignals";
 import { observationText, onVenue, Volume, Where } from "./radarParts";
@@ -67,7 +67,7 @@ const Row: React.FC<{ row: RadarRow; demo: boolean; rank: number | null; signals
       <p className="mk-rb-facts">{row.volume_usdt !== null && <Volume usdt={row.volume_usdt} />}<span>{observationText(row.observation)}</span><Where row={row} venue={venue} /></p>
       {signal && <SignalDetail signal={signal} signals={signals!} />}
       {entries.map(entry => <Passage key={entry.window_end_ms} entry={entry} />)}
-      <Link className="mk-cta" to={microPath(row.symbol)}>Voir {row.base} en microstructure <Icon name="arrow" size={16} stroke={2.4} /></Link>
+      <Link className="mk-cta" to={pulsePath(row.symbol)}>Voir {row.base} dans Market Pulse <Icon name="arrow" size={16} stroke={2.4} /></Link>
     </div>}
   </li>;
 };
@@ -168,7 +168,7 @@ export const RadarBlock: React.FC = () => {
       {past && <div id="mk-rb-past">
         <p className="mk-rb-note">{plural(history.history.day_read, "quart d’heure relevé", "quarts d’heure relevés")} sur {history.history.day_expected} en 24 h{context.kind === "ready" && context.late && " · relevé en retard"}</p>
         <ul>{earlier.slice(0, pastLimit).map(entry => <li key={entry.symbol}>
-          <Link to={microPath(entry.symbol)}><AssetLogo base={baseOf(entry.symbol)} /><b>{baseOf(entry.symbol)}</b>
+          <Link to={pulsePath(entry.symbol)}><AssetLogo base={baseOf(entry.symbol)} /><b>{baseOf(entry.symbol)}</b>
             <small>{utcTime(entry.window_end_ms)} UTC · n°&nbsp;{entry.rank} · {multiple(entry.multiple)}{entry.partial && " · partiel"}</small></Link>
           <Measures values={entry.after} label="Variation du prix depuis l’entrée" tone /></li>)}</ul>
         {earlier.length > pastLimit && <button type="button" className="mk-rb-fold" onClick={() => setPastLimit(pastLimit + PAST_PAGE)}>Afficher la suite ({earlier.length - pastLimit})<Icon name="down" size={18} /></button>}</div>}

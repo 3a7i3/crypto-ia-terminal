@@ -1,13 +1,15 @@
 // EX-MKT-04, PR D : bougies réelles de Microstructure, du contrat de l'API au geste.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { forgetViews } from "../market/studies/chart";
+import { finger, frame, inside, slide, solidsOf, tap } from "./studio";
 import { candlesFreshness, CANDLES_REFRESH_MS, createCandlesStore, parseCandles } from "../market/candlesClient";
 import { hourTicks } from "../market/CandleChart";
 import { pan, resolve, reveal, zoom, type View } from "../market/chartView";
 
 const S = "\u00a0", STEP = 300_000, END = 1_798_105_200_000, READ = END + 90_000;
-const PATH = "/paper-live/market/microstructure/BTC_USDT";
+const PATH = "/paper-live/market/pulse/BTC_USDT";
 type Row = [number, string, string, string, string, string, boolean];
 const row = (i: number): Row => [END - (199 - i) * STEP, `${100 + i}.10`, `${101 + i}.50`, `${99 + i}.00`, `${101 + i}.00`, `${1000 + i}.12345`, i < 199];
 const body = (over: object = {}) => ({
@@ -70,7 +72,7 @@ describe("Contrat des bougies", () => {
 
 const fetchMock = vi.fn<(url: string) => Promise<Response>>();
 beforeEach(() => {
-  sessionStorage.clear();
+  sessionStorage.clear(); localStorage.clear(); forgetViews();
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
   // jsdom n'a pas de PointerEvent complet.
@@ -131,143 +133,110 @@ describe("Lecture répétée", () => {
   });
 });
 
-describe("Écran Microstructure réel", () => {
+// 2027-01-01 (mandat Marché V3) : Market Pulse d'un actif, sur le graphique commun.
+describe("Market Pulse d'un actif, bougies réelles", () => {
   let served: (url: string) => Response;
   const open = async (path = `${PATH}?intervalle=5m`) => {
     fetchMock.mockImplementation(async url => String(url).includes("/market/candles") ? served(String(url)) : answer({}, 503));
     window.history.replaceState({}, "", path);
     render(<App />);
-    await screen.findByTestId("bougie-lue");
+    await screen.findByTestId("micro-v3"); await frame();
   };
-  const chart = () => screen.getByRole("group", { name: /^Graphique/ });
-  const bars = () => chart().querySelectorAll("title").length;
-  const readout = () => screen.getByTestId("bougie-lue").textContent!;
-  const touch = (type: "pointerDown" | "pointerMove" | "pointerUp" | "pointerCancel", x: number, id = 1) => fireEvent[type](chart(), { pointerId: id, clientX: x, pointerType: "touch" });
-  /** Même géométrie que le composant : largeur 366, marge des prix 45 ou plus. */
-  const first = () => /\d\d-\d\d \d\d:\d\d/.exec(chart().querySelector("title")!.textContent!)![0];
+  const studies = () => inside("micro-v3"), chart = () => studies().chart, range = () => studies().read("range"), when = () => studies().read("when"), lines = () => studies().all("#overlay line").length;
+  const drawn = () => studies().root.getElementById("base")!.innerHTML, text = () => screen.getByTestId("pulse-actif").textContent!;
+  const key = (name: string, more = {}) => act(async () => { fireEvent.keyDown(chart(), { key: name, ...more }); });
+  const pause = () => act(async () => { await new Promise(done => setTimeout(done, 340)); });
   beforeEach(() => { served = () => answer(body()); });
 
-  it("montre 60 bougies, la dernière lue en entier, et l'heure de lecture", async () => {
+  it("montre la dernière bougie close et l'heure de lecture, sans les cinq boutons", async () => {
     await open();
-    expect(bars()).toBe(60);
-    expect(readout()).toContain("24/12 09:40 UTC");
-    expect(readout()).toContain("en cours");
-    expect(readout()).toContain(`Volume 1${S}199,12345 USDT`.replace("Volume ", ""));
-    expect(readout()).toContain("300,50");
-    const text = screen.getByTestId("microstructure").textContent!;
-    for (const part of ["300,00", `+2,50${S}%`, "Lues à 09:41 UTC", "Bougie en hausse"]) expect(text).toContain(part);
-    expect(text).not.toMatch(/Achats agressifs|Données simulées/);
-    expect(within(screen.getByRole("heading", { name: "Flux, zones et transactions" }).closest("section")!).getByText(/Indisponible · /)).toBeInTheDocument();
+    expect(when()).toBe("24/12 09:35 – 09:40 UTC"); expect(studies().read("price")).toBe("299,00"); // celle en cours se lit en la touchant
+    await key("ArrowLeft"); await key("ArrowRight"); expect(when()).toBe("24/12 09:40 – 09:45 UTC"); expect(studies().read("price")).toBe("300,00"); await key("Escape");
+    for (const part of ["300,00", `+2,50${S}%`, "Lues à 09:41 UTC"]) expect(text()).toContain(part);
+    expect(text()).not.toMatch(/Données simulées/);
+    const names = studies().all("button").map(item => item.textContent);
+    for (const gone of ["‹", "−", "+", "›", "↻"]) expect(names).not.toContain(gone);
+    expect(names).toEqual(expect.arrayContaining(["1 min", "5 min", "15 min", "30 min", "1 h"]));
   });
 
   it("toucher lit une bougie, toucher encore la quitte, glisser remonte le temps sans réticule", async () => {
     await open();
-    touch("pointerDown", 100); touch("pointerUp", 100);
-    expect(screen.getByTestId("reticule")).toBeInTheDocument();
-    expect(readout()).toContain("close");
-    touch("pointerDown", 100); touch("pointerUp", 100);
-    expect(screen.queryByTestId("reticule")).toBeNull();
-    const before = first();
-    expect(screen.queryByRole("button", { name: "Dernières" })).toBeNull();
-    touch("pointerDown", 100); touch("pointerMove", 105);
-    expect(first()).toBe(before);
-    touch("pointerMove", 200); touch("pointerUp", 200);
-    expect(first() < before).toBe(true);
-    expect(screen.queryByTestId("reticule")).toBeNull();
-    expect(readout()).not.toContain("en cours");
-    fireEvent.click(screen.getByRole("button", { name: "Dernières" }));
-    expect(first()).toBe(before);
+    await tap(chart(), 100); expect(lines()).toBe(2); await pause();
+    await tap(chart(), 100); expect(lines()).toBe(0);
+    const before = range(); await pause();
+    finger(chart(), "pointerdown", 1, 100); finger(chart(), "pointermove", 1, 105); await frame(); expect(range()).toBe(before); // tremblement
+    finger(chart(), "pointerup", 1, 105); await pause();
+    await tap(chart(), 100); await pause(); await tap(chart(), 100); await pause(); // pose puis retire la croix
+    await slide(chart(), [100, 100], [200, 100]); expect(range()).not.toBe(before); expect(lines()).toBe(0);
+    await key("End"); expect(range()).toBe(before);
   });
 
-  it("deux doigts zooment, un défilement repris par la page ne choisit rien", async () => {
-    await open();
-    touch("pointerDown", 150, 1); touch("pointerDown", 200, 2);
-    touch("pointerMove", 100, 1); touch("pointerMove", 250, 2);
-    expect(bars()).toBe(20);
-    touch("pointerUp", 100, 1); touch("pointerUp", 250, 2);
-    expect(screen.queryByTestId("reticule")).toBeNull();
-    touch("pointerDown", 100); touch("pointerCancel", 100);
-    expect(screen.queryByTestId("reticule")).toBeNull();
+  it("deux doigts élargissent les bougies ; un geste repris par la page ne choisit rien", async () => {
+    await open(); const before = range();
+    finger(chart(), "pointerdown", 1, 150); finger(chart(), "pointerdown", 2, 200); finger(chart(), "pointermove", 1, 100); finger(chart(), "pointermove", 2, 250); await frame();
+    const wide = range(), picture = drawn(); expect(wide).not.toBe(before);
+    finger(chart(), "pointerup", 1, 100); finger(chart(), "pointerup", 2, 250); await frame();
+    expect(range()).toBe(wide); expect(drawn()).toBe(picture); expect(lines()).toBe(0);
+    finger(chart(), "pointerdown", 1, 100); finger(chart(), "pointercancel", 1, 100); await frame(); expect(lines()).toBe(0);
   });
 
-  it("sans boutons de zoom : clavier et molette avec Ctrl", async () => {
-    await open();
-    expect(screen.queryByRole("button", { name: /Zoom/ })).toBeNull();
-    fireEvent.keyDown(chart(), { key: "+" });
-    expect(bars()).toBe(42);
-    fireEvent.keyDown(chart(), { key: "-" });
-    expect(bars()).toBe(59);
-    expect(fireEvent.wheel(chart(), { deltaY: -50 })).toBe(true); // la page défile
-    expect(bars()).toBe(59);
-    expect(fireEvent.wheel(chart(), { deltaY: -50, ctrlKey: true })).toBe(false);
-    expect(bars()).toBeLessThan(42);
-    for (let i = 0; i < 8; i++) fireEvent.keyDown(chart(), { key: "-" });
-    expect(bars()).toBe(200);
-    fireEvent.keyDown(chart(), { key: "ArrowLeft" }); fireEvent.keyDown(chart(), { key: "ArrowLeft" });
-    expect(readout()).toContain("24/12 09:35 UTC");
-    fireEvent.keyDown(chart(), { key: "Escape" });
-    expect(readout()).toContain("24/12 09:40 UTC");
+  it("clavier et molette avec Ctrl", async () => {
+    await open(); const before = range();
+    await key("+"); expect(range()).not.toBe(before); await key("End"); const closer = range();
+    expect(fireEvent.wheel(chart(), { deltaY: -50 })).toBe(true); expect(range()).toBe(closer); // la page défile
+    expect(fireEvent.wheel(chart(), { deltaY: -50, ctrlKey: true })).toBe(false); await frame(); await key("End");
+    await key("ArrowLeft"); expect(when()).toBe("24/12 09:35 – 09:40 UTC"); await key("ArrowLeft"); expect(when()).toBe("24/12 09:30 – 09:35 UTC");
+    await key("Escape"); expect(when()).toBe("24/12 09:35 – 09:40 UTC");
   });
 
   it("une bougie absente laisse un vide lisible", async () => {
     served = () => answer(body({ rows: body().rows.filter((_, i) => i !== 197) }));
     await open();
-    expect(bars()).toBe(59);
-    for (let i = 0; i < 3; i++) fireEvent.keyDown(chart(), { key: "ArrowLeft" });
-    expect(readout()).toBe("24/12 09:30 UTCaucune bougie publiée");
+    for (let i = 0; i < 2; i++) await key("ArrowLeft");
+    expect(when()).toBe("24/12 09:30 – 09:35 UTC"); expect(studies().read("ohlc")).toContain("—"); expect(studies().read("price")).toBe("—");
   });
 
   it("change d'unité de temps par une nouvelle lecture", async () => {
     await open();
     served = () => answer(body({ interval: "1h", step_ms: 3_600_000, rows: [[END - END % 3_600_000, "1", "3", "1", "2", "5", false]] }));
-    fireEvent.click(screen.getByRole("button", { name: `1 h` }));
-    await waitFor(() => expect(readout()).toContain("24/12 09:00 UTC"));
+    await act(async () => { studies().all("[data-step='60']")[0].click(); });
+    await waitFor(() => expect(when()).toContain("09:00"));
     expect(fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes("candles")).at(-1)).toBe("/api/operator/v1/market/candles?symbol=BTC_USDT&interval=1h");
   });
 
   it("retard : l'heure du prix remplace la variation", async () => {
     served = () => answer(body({ late: true, price_late: true }));
     await open();
-    const text = screen.getByTestId("microstructure").textContent!;
-    expect(text).toContain("prix de 09:41 UTC");
-    expect(text).toContain("En retard · lues à 09:41 UTC");
-    expect(text).not.toContain("sur 24 h");
+    expect(text()).toContain("prix de 09:41 UTC");
+    expect(text()).toContain("En retard · lues à 09:41 UTC");
+    expect(text()).not.toContain("sur 24 h");
   });
 
   it("lecture récente mais prix ancien : la minute du prix remplace la variation, le graphique reste, puis tout revient", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     served = () => answer(body({ ...oldPrice(), served_ms: READ + 120_000, price_late: true }));
     await open();
-    const text = () => screen.getByTestId("microstructure").textContent!;
     expect(text()).toContain("300,00");
     expect(text()).toContain("prix de 09:39 UTC");
     expect(text()).toContain("Lues à 09:41 UTC · prix de 09:39");
     expect(text()).not.toContain("prix de 09:41");
     expect(text()).not.toContain("sur 24 h");
-    expect(bars()).toBe(60);
+    expect(solidsOf(studies().root)).toBeGreaterThan(30);
     served = () => answer(body({ read_ms: READ + 60_000, price_until_ms: READ + 60_000, price_minute_ms: END + 120_000 }));
     await act(async () => { await vi.advanceTimersByTimeAsync(CANDLES_REFRESH_MS + 100); });
     expect(text()).toContain("sur 24 h");
     expect(text()).not.toContain("prix de");
   });
 
-  it("dézoome l'échelle des prix quand le doigt descend, et la rend avec « Dernières »", async () => {
-    await open();
-    const lines = () => [...chart().querySelectorAll("g > title + line")].map(line => Math.abs(Number(line.getAttribute("y1")) - Number(line.getAttribute("y2")))), start = Math.max(...lines());
-    fireEvent.pointerDown(chart(), { pointerId: 1, clientX: 150, clientY: 60, pointerType: "touch" });
-    for (const send of [fireEvent.pointerMove, fireEvent.pointerUp]) send(chart(), { pointerId: 1, clientX: 153, clientY: 200, pointerType: "touch" });
-    expect(Math.max(...lines())).toBeLessThan(start * 0.6);
-    fireEvent.click(screen.getByRole("button", { name: "Dernières" })); expect(Math.max(...lines())).toBeCloseTo(start, 3);
-  });
   it("une vue déplacée ne bouge pas quand une bougie arrive", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await open();
-    touch("pointerDown", 100); touch("pointerMove", 200); touch("pointerUp", 200);
-    const before = first();
+    await slide(chart(), [100, 100], [200, 100]);
+    const before = range();
     served = () => answer(body({ read_ms: READ + STEP, price_until_ms: READ + STEP, price_minute_ms: END + STEP + 60_000, rows: [...body().rows.slice(1), [END + STEP, "300", "301", "299", "300", "1", false]] }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(CANDLES_REFRESH_MS + 100); });
-    expect(screen.getByTestId("microstructure").textContent).toContain("Lues à 09:46 UTC");
-    expect(first()).toBe(before);
+    await act(async () => { await vi.advanceTimersByTimeAsync(CANDLES_REFRESH_MS + 100); }); await frame();
+    expect(text()).toContain("Lues à 09:46 UTC");
+    expect(range()).toBe(before);
   });
 });
 

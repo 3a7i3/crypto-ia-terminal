@@ -1,24 +1,22 @@
-/** EX-MKT-23 · footprint en un seul graphique : indicateurs au choix (fx), zoom et plein écran. Les agents lisent l'API, pas cet écran. */
+/** Footprint et déséquilibres : deux styles du graphique des Dérivés (MARCHÉ V3). Les agents lisent l'API, pas cet écran. */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { baseOf, nativeDecimal } from "../format";
-import { Icon } from "../icons";
-import { footprintPath } from "../paths";
+import { nativeDecimal } from "../format";
+import { stepMinutes as MINUTES } from "../LiveStudies";
 import { VENUE_LABEL } from "./venues";
 import { useSteady, useTape } from "./client";
-import { TAPE_INTERVAL_LABEL, type BookRow, type FootBar, type FootDoc, type LiveDoc, type OiKind, type OrdersDoc } from "./contract";
+import { type BookRow, type FootBar, type FootDoc, type LiveDoc, type OiKind, type OrdersDoc } from "./contract";
 import { CandleTrades } from "./FlowViews";
-import { Instruments } from "./Instruments";
-import { clock, names, num, px, Ready, ScopeBar, stamp, usd, useScope, useSetting, useWidth } from "./ui";
+import { clock, names, num, px, Ready, stamp, usd, useSetting, type Scope } from "./ui";
 
 /** Indicateurs posés sur le graphique : aucun n'ajoute de tableau en dessous. */
-const TOOLS = [["imbalance", "Déséquilibres ×3"], ["candle", "Bougies"], ["profile", "Profil de volume"], ["totals", "Delta et volume"], ["flow", "Max / min et CVD"], ["pane", "Longs / shorts, CVD, liquidations"],
+export const TOOLS = [["imbalance", "Déséquilibres ×3"], ["candle", "Bougies"], ["profile", "Profil de volume"], ["totals", "Delta et volume"], ["flow", "Max / min et CVD"], ["pane", "Longs / shorts, CVD, liquidations"],
   ["book", "Carnet d’ordres"], ["trades", "Transactions"], ["vwap", "VWAP"], ["absorption", "Absorption"]] as const;
 type Tool = (typeof TOOLS)[number][0];
 export type Tools = Record<Tool, boolean>;
-const RATIO = 3, WIDE = 700, LARGE = 900, BAR = 48;
+const RATIO = 3, WIDE = 700, LARGE = 900;
 export const ROWS = 24;
-/** Au départ, un écran étroit garde la place pour les bougies. */
-export const startOf = (width: number): Tools => ({ imbalance: true, candle: true, profile: true, totals: true, flow: width >= WIDE - 40, pane: true, book: true, trades: width >= WIDE - 40, vwap: false, absorption: false });
+/** Au départ : les bougies, leurs volumes et le petit graphique. Profil, carnet et transactions s'ajoutent par « ƒx ». */
+export const startOf = (width: number): Tools => ({ imbalance: true, candle: true, profile: false, totals: true, flow: width >= WIDE - 40, pane: true, book: false, trades: false, vwap: false, absorption: false });
 const exact = (value: number) => `${nativeDecimal(value.toFixed(0))} $`;
 const signed = (value: number | null) => value === null ? "—" : `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${exact(Math.abs(value))}`;
 
@@ -64,16 +62,16 @@ export function rowsOf(bars: FootBar[], first: number, columns: number, step: nu
   return Array.from({ length: high - low + 1 + more }, (_, i) => top - i);
 }
 
-const Cell: React.FC<{ bar: FootBar; y: number; step: number; most: number; tools: Tools; absorbed: boolean; text: ((value: number) => string) | null; onPick: () => void }> = ({ bar, y, step, most, tools, absorbed, text, onPick }) => {
-  const level = bar.levels.find(item => item[0] === y), mark = tools.imbalance ? bar.imbalance.find(item => item[0] === y) : undefined, top = (y + 1) * step;
+const Cell: React.FC<{ bar: FootBar; y: number; step: number; most: number; tools: Tools; absorbed: boolean; /** seulement les déséquilibres */ only: boolean; text: ((value: number) => string) | null; onPick: () => void }> = ({ bar, y, step, most, tools, absorbed, only, text, onPick }) => {
+  const level = bar.levels.find(item => item[0] === y), mark = tools.imbalance || only ? bar.imbalance.find(item => item[0] === y) : undefined, top = (y + 1) * step;
   const part = (a: number | null, b: number | null) => { if (a === null || b === null) return null; const h = Math.min(Math.max(a, b), top), l = Math.max(Math.min(a, b), top - step); return h > l ? { top: `${(top - h) / step * 100}%`, height: `calc(${(h - l) / step * 100}% + ${l <= top - step ? 1 : 0}px)` } : null; }; // 1 px de plus : la bougie traverse le filet entre deux prix
   const wick = tools.candle ? part(bar.h, bar.l) : null, body = tools.candle ? part(bar.o, bar.c) : null, way = bar.o !== null && bar.c !== null && bar.c >= bar.o ? "up" : "down";
   const delta = level ? level[2] - level[1] : 0, vwap = tools.vwap && bar.vwap !== null && bar.vwap <= top && bar.vwap > top - step;
-  return <td data-side={level ? delta > 0 ? "buy" : delta < 0 ? "sell" : "even" : undefined} data-poc={level && bar.poc === y || undefined} onClick={level ? onPick : undefined}
+  return <td data-side={level && (!only || mark) ? delta > 0 ? "buy" : delta < 0 ? "sell" : "even" : undefined} data-poc={level && bar.poc === y || undefined} onClick={level ? onPick : undefined}
     style={level && { "--force": `${Math.round(6 + 34 * Math.min(1, Math.abs(delta) / most))}%` } as React.CSSProperties}>
     {wick && <i className="fp-wick" data-way={way} style={wick} />}{body && <i className="fp-body" data-way={way} style={body} />}
     {vwap && <i className="fp-vwap" style={{ top: `${(top - bar.vwap!) / step * 100}%` }} />}{absorbed && <em title="Absorption">A</em>}
-    {level && text && <div><span className="fp-sell" data-imb={mark?.[1] === 1 || undefined}>{text(level[1])}</span><span className="fp-buy" data-imb={mark?.[2] === 1 || undefined}>{text(level[2])}</span></div>}</td>;
+    {level && text && (!only || mark) && <div><span className="fp-sell" data-imb={mark?.[1] === 1 || undefined}>{(!only || mark?.[1] === 1) && text(level[1])}</span><span className="fp-buy" data-imb={mark?.[2] === 1 || undefined}>{(!only || mark?.[2] === 1) && text(level[2])}</span></div>}</td>;
 };
 
 const tight = (value: number) => usd(value).replace(/\s/g, "");
@@ -105,10 +103,10 @@ const PaneCell: React.FC<{ bars: FootBar[]; i: number; pane: Pane; most: number;
 const LEGEND: Record<Pane, [string, string][]> = { positions: [["new_longs", "Nouveaux longs"], ["new_shorts", "Nouveaux shorts"], ["short_cover", "Shorts rachetés"], ["long_exit", "Longs sortis"]], cvd: [["up", "Achats"], ["down", "Ventes"], ["cvd", "CVD"]], liquidations: [["up", "Shorts"], ["down", "Longs"]] };
 
 type Hold = { price: number; y: number };
-interface TableProps { doc: FootDoc; orders: OrdersDoc | null; look: Look; tools: Tools; pane: Pane; onPane: (pane: Pane) => void; short: boolean; zoom: Zoom; /** réglage en cours, doigts posés */ moving: Zoom | null; onZoom: (zoom: Zoom, done: boolean) => void; onCell: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void; onPanel: (bar: FootBar) => void }
-const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPane, short, zoom, moving, onZoom, onCell, onBar, onPanel }) => {
+interface TableProps { doc: FootDoc; orders: OrdersDoc | null; look: Look; tools: Tools; pane: Pane; onPane: (pane: Pane) => void; short: boolean; only: boolean; /** bougie demandée */ aimed: number | null; zoom: Zoom; /** réglage en cours, doigts posés */ moving: Zoom | null; onZoom: (zoom: Zoom, done: boolean) => void; onCell: (bar: FootBar, level: number) => void; onBar: (bar: FootBar) => void; onPanel: (bar: FootBar) => void }
+const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPane, short, only, aimed, zoom, moving, onZoom, onCell, onBar, onPanel }) => {
   const { bars, price_step: step } = doc, { columns, price, line } = look, end = Math.max(0, bars.length - columns), left = price + look.profile;
-  const box = useRef<HTMLDivElement>(null), scale = moving ?? zoom, cell = moving ? Math.round(between(9, look.plot * moving.x / look.base, look.plot)) : look.cell;
+  const box = useRef<HTMLDivElement>(null), scale = moving ?? zoom, cell = scale.x === 1 ? look.cell : Math.round(between(9, look.plot * scale.x / look.base, look.plot));
   /** Première bougie visible ; `null` suit la dernière bougie close. */
   const [from, setFrom] = useState<number | null>(null);
   const found = from === null ? -1 : bars.findIndex(bar => bar.at === from), first = found < 0 ? end : Math.min(found, end);
@@ -120,20 +118,20 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
   const last = [...bars].reverse().find(bar => bar.c !== null)?.c ?? null, now = last === null ? null : Math.floor(last / step + 1e-9);
 
   // Position : ce qui est sous les doigts y reste ; sinon la bougie et le prix suivis.
-  const placed = useRef({ x: -1, y: -1 }), under = useRef<{ index: number; x: number } | null>(null), hold = useRef<Hold | null>(null);
+  const placed = useRef({ x: -1, y: -1 }), part = useRef(0), under = useRef<{ index: number; x: number } | null>(null), hold = useRef<Hold | null>(null);
   useLayoutEffect(() => {
     const node = box.current; if (!node || !rows.length) return;
-    if (under.current) node.scrollLeft = under.current.index * cell + left - under.current.x; else node.scrollLeft = first * cell;
+    if (under.current) node.scrollLeft = under.current.index * cell + left - under.current.x; else node.scrollLeft = (first + (first < end ? part.current : 0)) * cell;
     const at = hold.current ?? { price: last ?? (rows[0] + rows[rows.length - 1]) / 2 * step, y: line + look.room / 2 };
     node.scrollTop = line + (rows[0] + 1 - at.price / step) * row - at.y;
-    if (under.current && !moving) { const index = between(0, Math.round(node.scrollLeft / cell), end); under.current = null; node.scrollLeft = index * cell; setFrom(index >= end ? null : bars[index].at); }
+    if (under.current && !moving) { const at = node.scrollLeft / cell, index = between(0, Math.round(at), end); under.current = null; part.current = at - index; setFrom(index >= end ? null : bars[index].at); }
     placed.current = { x: node.scrollLeft, y: node.scrollTop };
   }, [doc.end_ms, step, look, bars.length, cell, row, rows[0], moving === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const priceAt = (y: number) => (rows[0] + 1 - (box.current!.scrollTop + y - line) / row) * step;
   const onScroll = () => {
     const node = box.current!; if (moving || Math.abs(node.clientWidth - (look.width - look.trades)) > 1) return;
     if (Math.abs(node.scrollTop - placed.current.y) >= 2) { placed.current.y = -9; const y = line + look.room / 2; hold.current = { price: priceAt(y), y }; }
-    if (Math.abs(node.scrollLeft - placed.current.x) >= 2) { placed.current.x = -9; const at = Math.round(node.scrollLeft / cell); setFrom(at >= end ? null : bars[Math.max(0, at)].at); }
+    if (Math.abs(node.scrollLeft - placed.current.x) >= 2) { placed.current.x = -9; const at = Math.round(node.scrollLeft / cell); part.current = node.scrollLeft / cell - at; setFrom(at >= end ? null : bars[Math.max(0, at)].at); }
   };
 
   // Colonne des prix, tirée d'un doigt ou à la souris : vers le bas condense les prix, vers le haut les agrandit.
@@ -187,8 +185,8 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     const deepest = Math.max(1, ...rows.map(y => held.get(y)).map(item => item ? Math.max(item[1], item[2]) : 0));
     return <tbody>{rows.map((y, k) => <tr key={y} data-now={y === now || undefined}><th scope="row" data-zone={tools.profile ? zoneOf(doc, y) : undefined}>{tools.profile && !look.profile && <i style={{ width: `${88 * (volumes.get(y)?.[1] ?? 0) / widest}%` }} />}<span>{(k % each === 0 || y === now) && px(y * step, step)}</span></th>
       {look.profile > 0 && <ProfileCell doc={doc} y={y} row={volumes.get(y)} most={widest} text={each === 1} />}
-      {bars.map((bar, i) => <Cell key={bar.at} bar={bar} y={y} step={step} most={most} tools={tools} absorbed={absorbed.has(`${i}|${y}`)} text={numbers ? text : null} onPick={() => onCell(bar, y)} />)}{look.book > 0 && <BookCell row={held.get(y)} depth={depth.get(y)} most={deepest} text={each === 1} />}</tr>)}</tbody>;
-  }, [doc, orders, tools, rows, first, columns, numbers, each, look.profile, look.book, look.cumulative]); // eslint-disable-line react-hooks/exhaustive-deps
+      {bars.map((bar, i) => <Cell key={bar.at} bar={bar} y={y} step={step} most={most} tools={tools} absorbed={absorbed.has(`${i}|${y}`)} only={only} text={numbers ? text : null} onPick={() => onCell(bar, y)} />)}{look.book > 0 && <BookCell row={held.get(y)} depth={depth.get(y)} most={deepest} text={each === 1} />}</tr>)}</tbody>;
+  }, [doc, orders, tools, rows, first, columns, numbers, each, look.profile, look.book, look.cumulative, only]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const foot = useMemo(() => {
     const amounts: [string, (bar: FootBar) => React.ReactNode, ((bar: FootBar) => number | null)?][] = [
@@ -217,7 +215,7 @@ const FootTable: React.FC<TableProps> = ({ doc, orders, look, tools, pane, onPan
     style={{ "--row": `${row}px`, "--line": `${line}px`, "--panel": `${look.panel}px`, "--tabs": `${look.tabs}px`, "--price": `${price}px`, "--size": `${between(7.5, row * 0.62, Math.min(14, (cell - 15) / 2 / signs / 0.66))}px`, height: look.height } as React.CSSProperties}>
     <table style={{ width: left + cell * bars.length + look.book }}>
       <colgroup><col style={{ width: price }} />{look.profile > 0 && <col style={{ width: look.profile }} />}{bars.map(bar => <col key={bar.at} style={{ width: cell }} />)}{look.book > 0 && <col style={{ width: look.book }} />}</colgroup>
-      <thead><tr><th scope="col">{UNIT[unit][0]}</th>{look.profile > 0 && <th scope="col" className="fp-prof">Profil</th>}{bars.map((bar, i) => { const label = (bars.length - 1 - i) % every === Math.floor(every / 2); return <th scope="col" key={bar.at} data-label={label || undefined}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{label && stamp(bar.at, bar.at)}{bar.gaps.length > 0 && cell >= 60 && <em title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>; })}{look.book > 0 && <th scope="col" className="fp-book">{look.cumulative ? <div><span>Carnet</span><small>Cumul</small></div> : "Carnet"}</th>}</tr></thead>
+      <thead><tr><th scope="col">{UNIT[unit][0]}</th>{look.profile > 0 && <th scope="col" className="fp-prof">Profil</th>}{bars.map((bar, i) => { const label = (bars.length - 1 - i) % every === Math.floor(every / 2); return <th scope="col" key={bar.at} data-label={label || undefined} data-aimed={bar.at === aimed || undefined}><button type="button" className="fp-hour" onClick={() => onBar(bar)} aria-label={`Transactions de ${stamp(bar.at, doc.served_ms)} UTC`}>{label && stamp(bar.at, bar.at)}{bar.gaps.length > 0 && cell >= 52 && <em title={`Lecture incomplète : ${names(bar.gaps)}`}>!</em>}</button></th>; })}{look.book > 0 && <th scope="col" className="fp-book">{look.cumulative ? <div><span>Carnet</span><small>Cumul</small></div> : "Carnet"}</th>}</tr></thead>
       {body}{foot}
     </table></div>;
 };
@@ -232,59 +230,30 @@ const Trades: React.FC<{ live: LiveDoc | null; look: Look }> = ({ live, look }) 
       <li key={`${row[0]}|${row[1]}|${i}`} title={`${clock(row[0])} UTC · ${VENUE_LABEL[row[1]]} · ${px(row[2])} $`}>{wide && <><small>{clock(row[0])}</small><small>{px(row[2])}</small></>}<b data-way={row[4] ? "up" : "down"}>{row[4] ? "+" : "\u2212"}{usd(row[3])}</b></li>)}{!rows.length && <li>—</li>}</ol></div>;
 };
 
-/** Plein écran : la page reste derrière, figée. Retour d'Android, Échap ou le même bouton : tout redevient normal. */
-export function useFull(): { full: boolean; height: number; toggle: () => void; root: React.RefObject<HTMLElement> } {
-  const root = useRef<HTMLElement>(null), [full, setFull] = useState(false), [height, setHeight] = useState(() => window.innerHeight);
-  useEffect(() => {
-    if (!full) return;
-    const node = root.current, page = document.documentElement, before = page.style.overflow;
-    let entered = false;
-    const size = () => setHeight(window.innerHeight), key = (event: KeyboardEvent) => { if (event.key === "Escape") setFull(false); };
-    const change = () => { if (document.fullscreenElement) entered = true; else if (entered) setFull(false); size(); };
-    page.style.overflow = "hidden"; size();
-    window.addEventListener("resize", size); document.addEventListener("keydown", key); document.addEventListener("fullscreenchange", change);
-    // Refusé ou absent (iPhone) : le graphique couvre quand même toute la page.
-    node?.requestFullscreen?.().catch(() => undefined);
-    return () => {
-      page.style.overflow = before;
-      window.removeEventListener("resize", size); document.removeEventListener("keydown", key); document.removeEventListener("fullscreenchange", change);
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    };
-  }, [full]);
-  return { full, height, toggle: () => setFull(value => !value), root };
-}
-
-export const Footprint: React.FC<{ symbol: string }> = ({ symbol }) => {
-  const scope = useScope(symbol, ["footprint"]), { ref, width } = useWidth(), { full, height, toggle, root } = useFull();
-  const [pane, setPane] = useSetting<Pane>("footprint.panneau", "positions");
-  const [saved, setSaved] = useSetting<Partial<Tools>>("footprint.fx", {}), [zoom, setZoom] = useSetting<Zoom>("footprint.vue", AUTO), [moving, setMoving] = useState<Zoom | null>(null), [centered, setCentered] = useState(0), [menu, setMenu] = useState(false);
-  const tools = useMemo(() => ({ ...startOf(width), ...saved }), [saved, width]), active = TOOLS.filter(([key]) => tools[key]).length;
-  const look = useMemo(() => lookOf(width, tools, zoom, full ? height - BAR - 28 : null), [width, tools, zoom, full, height]);
-  const auto = zoom.x === 1 && zoom.y === 1, by = (factor: number) => setZoom(holdZoom({ ...zoom, x: zoom.x * factor }, look));
-  const key = `${symbol}|${scope.source}|${scope.interval}`;
-  const state = useSteady(useTape("footprint", { symbol, source: scope.source, interval: scope.interval, ratio: RATIO, fit: look.columns, rows: look.rows }), key);
+interface StageProps { scope: Scope; /** style « Déséquilibres » */ only: boolean; tools: Tools; /** hauteur en plein écran */ height: number | null; /** début de la bougie demandée ; nul : en direct */ instant: number | null; width: number }
+/** Le moteur du Footprint, à la place des bougies : mêmes durée, exchange et instant que le reste de l'écran. */
+export const FootStage: React.FC<StageProps> = ({ scope, only, tools, height, instant, width }) => {
+  const { symbol, source, interval } = scope, [pane, setPane] = useSetting<Pane>("footprint.panneau", "positions");
+  const [zoom, setZoom] = useSetting<Zoom>("footprint.vue", AUTO), [moving, setMoving] = useState<Zoom | null>(null), [centered, setCentered] = useState(0);
+  const look = useMemo(() => lookOf(width, tools, zoom, height), [width, tools, zoom, height]), auto = zoom.x === 1 && zoom.y === 1, recentre = () => { setMoving(null); setZoom(AUTO); setCentered(centered + 1); };
+  const key = `${symbol}|${source}|${interval}|${instant}`, length = MINUTES[interval] * 60_000, end = instant === null ? undefined : instant - instant % length + length;
+  const state = useSteady(useTape("footprint", { symbol, source, interval, ratio: RATIO, fit: look.columns, rows: look.rows, end }), key);
   const group = state.kind === "ready" ? state.doc.group : null;
-  const orders = useSteady(useTape("orders", tools.book && group ? { symbol, source: scope.source, step: group } : null), key), live = useTape("live", tools.trades ? { symbol, source: scope.source } : null);
+  const orders = useSteady(useTape("orders", tools.book && group && instant === null ? { symbol, source, step: group } : null), key), live = useTape("live", tools.trades ? { symbol, source } : null);
   const [picked, setPicked] = useState<{ key: string; at: number; price: number | null; panel?: boolean } | null>(null), open = picked?.key === key ? picked : null;
-  return <div data-testid="footprint-reel"><ScopeBar scope={scope} path={footprintPath} />
-    <section className="mk-block fp-one-block" aria-label="Footprint" ref={root} data-full={full || undefined}>
-      <div className="fp-bar"><button type="button" className="fp-fx" aria-expanded={menu} aria-label={`Indicateurs : ${active} affichés`} onClick={() => setMenu(!menu)}><i>fx</i><b>{active}</b></button>
-        {full && <strong>{baseOf(symbol)} · {TAPE_INTERVAL_LABEL[scope.interval]}</strong>}
-        <span>{!auto && <button type="button" className="fp-auto" onClick={() => { setZoom(AUTO); setCentered(centered + 1); }}>Auto</button>}<button type="button" className="fp-key" aria-label="Dézoomer" disabled={look.columns >= Math.min(48, Math.floor(look.plot / 9))} onClick={() => by(1 / 1.5)}><Icon name="minus" /></button><button type="button" className="fp-key" aria-label="Zoomer" disabled={look.columns <= 1} onClick={() => by(1.5)}><Icon name="plus" /></button>
-          <button type="button" className="fp-key" aria-label={full ? "Réduire" : "Plein écran"} aria-pressed={full} onClick={toggle}><Icon name={full ? "shrink" : "expand"} /></button></span></div>
-      {menu && <><div className="fp-veil" onClick={() => setMenu(false)} /><div className="fp-tools" role="group" aria-label="Indicateurs">{TOOLS.map(([name, label]) => <label key={name}><input type="checkbox" checked={tools[name]} onChange={() => setSaved({ ...saved, [name]: !tools[name] })} />{label}</label>)}</div></>}
-      <div ref={ref} className="fp-stage"><Ready state={state}>{doc => {
+  return <div className="fp-stage" data-testid="footprint" onDoubleClick={recentre}><Ready state={state}>{doc => {
         const missing = [...new Set(doc.bars.slice(-look.columns).flatMap(bar => bar.gaps))];
         const bar = open && doc.bars.find(item => item.at === open.at), y = open?.price == null ? null : Math.floor(open.price / doc.price_step), level = bar?.levels.find(item => item[0] === y);
         return <><div className="fp-frame mk-invert">
-          <FootTable key={`${key}|${centered}`} doc={doc} orders={orders.kind === "ready" ? orders.doc : null} look={look} tools={tools} pane={pane} onPane={setPane} short={scope.interval === "1m"} zoom={zoom} moving={moving} onZoom={(next, done) => { if (done) setZoom(next); setMoving(done ? null : next); }} onPanel={item => setPicked({ key, at: item.at, price: null, panel: true })} onCell={(item, rank) => setPicked({ key, at: item.at, price: (rank + 0.5) * doc.price_step })} onBar={item => setPicked({ key, at: item.at, price: null })} />
+          <FootTable key={`${key}|${centered}`} doc={doc} orders={orders.kind === "ready" ? orders.doc : null} look={look} tools={tools} pane={pane} onPane={setPane} short={interval === "1m"} only={only} aimed={instant === null ? null : instant - instant % length} zoom={zoom} moving={moving} onZoom={(next, done) => { if (done) setZoom(next); setMoving(done ? null : next); }} onPanel={item => setPicked({ key, at: item.at, price: null, panel: true })} onCell={(item, rank) => setPicked({ key, at: item.at, price: (rank + 0.5) * doc.price_step })} onBar={item => setPicked({ key, at: item.at, price: null })} />
           {tools.trades && <Trades live={live.kind === "ready" ? live.doc : null} look={look} />}</div>
           {bar && level && <p className="fp-sheet fp-exact" role="status" aria-label="Détail du prix"><b>{stamp(bar.at, bar.at)} · {px(level[0] * doc.price_step, doc.price_step)}</b><span data-way="down">Ventes {exact(level[1])}</span><span data-way="up">Achats {exact(level[2])}</span><button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
           {bar && open?.panel && <p className="fp-sheet fp-exact" role="status" aria-label="Détail du petit graphique"><b>{stamp(bar.at, bar.at)}</b>
             {pane === "positions" ? <><span className="fp-kind" data-kind={bar.oi_kind ?? undefined}>{bar.oi_kind ? KIND[bar.oi_kind] : "Positions"} {signed(bar.oi_delta)}</span><span data-way="up">Longs nets {signed(bar.net_longs)}</span><span data-way="down">Shorts nets {signed(bar.net_shorts)}</span></>
               : pane === "cvd" ? <><span>Delta {signed(bar.delta)}</span><span>CVD {signed(bar.cvd)}</span></> : !doc.liq_sources.length ? <span>Cet exchange ne publie pas ses liquidations</span> : <><span data-way="up">Shorts liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.short_liq)}</span><span data-way="down">Longs liquidés {bar.liq_known ? "" : "≥ "}{exact(bar.long_liq)}</span><small>{names(doc.liq_sources)}</small></>}<button type="button" className="fp-key" aria-label="Fermer" onClick={() => setPicked(null)}>×</button></p>}
           {open && open.price === null && !open.panel && <div className="fp-sheet"><CandleTrades scope={scope} from={open.at} to={open.at + doc.step_ms} count={5} onClose={() => setPicked(null)} /></div>}
+          {!auto && <button type="button" className="fp-auto mk-tool" onClick={recentre}>Recentrer</button>}
+          {tools.book && instant !== null && <p className="fp-partial" role="note">Le carnet n’est montré qu’en direct.</p>}
           {missing.length > 0 && <p className="fp-partial" role="note"><em>!</em> {names(missing)} incomplet : montants minimums</p>}</>;
-      }}</Ready></div></section>
-    <Instruments scope={scope} doc={state.kind === "ready" ? state.doc : null} /></div>;
+      }}</Ready></div>;
 };

@@ -56,12 +56,12 @@ try {
         await view.getByText(expectedError, { exact: true }).waitFor();
         assert((await view.innerText()).includes("INCONNU"), "Failure not explicit");
         assert(await page.getByTestId("microstructure-coverage").count() === 0, "Error fabricated coverage");
-        // Retirement: the old application address leads to the EX-MKT-04 Microstructure screen,
+        // Retirement: the old application address leads to Market Pulse (Marché V3),
         // which never reads the LMI source (an LMI failure cannot reach the Market domain).
         const before = pageRequests.length;
         await page.goto(`${base}/paper-live/market/lmi`, { waitUntil: "networkidle" });
-        await page.waitForURL(/\/paper-live\/market\/microstructure\/BTC_USDT$/);
-        const market = page.getByTestId("microstructure");
+        await page.waitForURL(/\/paper-live\/market\/pulse$/);
+        const market = page.getByTestId("pulse");
         await market.waitFor();
         assert(await page.getByTestId("microstructure-view").count() === 0, "Retired LMI view still in the application");
         assert(!pageRequests.slice(before).includes("GET /api/operator/v1/market-microstructure"), "Market read the retired LMI source");

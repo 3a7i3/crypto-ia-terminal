@@ -36,7 +36,7 @@ const SHAPE = `331 300 349 272 17|302 316 319 285 11|317 338 371 314 13|338 292 
 219 203 230 169 20|206 247 255 191 36|250 236 288 223 19|236 216 239 206 13|217 239 270 212 16|239 255 281 233 29|254 280 287 248 18|281 264 308 256 17|264 242 282 218 12|243 250 253 225 12`;
 const candle = (open_ms: number, o: number, c: number, h: number, l: number, amount: number): PerpCandle =>
   ({ open_ms, open: o, close: c, high: Math.max(h, o, c), low: Math.min(l, o, c), amount_usdt: amount, closed: true });
-const MINUTES: Record<Interval, number> = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
+const MINUTES: Record<Interval, number> = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60 };
 const REFERENCE = SHAPE.split(/[|\n]/).map((part, i, all) => {
   const [o, c, h, l, v] = part.split(" ").map(Number);
   return candle(END - (all.length - i) * 5 * 60_000, 50_000 + o, 50_000 + c, 50_000 + h, 50_000 + l, v * 60_000);

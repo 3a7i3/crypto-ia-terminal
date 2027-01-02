@@ -2,9 +2,9 @@
 import type { AnyVenue, Venue } from "./venues";
 
 export const TAPE_URL = "/api/operator/v1/market/tape/";
-export const TAPE_INTERVALS = ["1m", "5m", "15m", "1h", "4h"] as const;
+export const TAPE_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h"] as const;
 export type TapeInterval = (typeof TAPE_INTERVALS)[number];
-export const TAPE_INTERVAL_LABEL: Record<TapeInterval, string> = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "1h": "1 h", "4h": "4 h" };
+export const TAPE_INTERVAL_LABEL: Record<TapeInterval, string> = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "30m": "30 min", "1h": "1 h", "4h": "4 h" };
 /** Actifs toujours lus ; `assets` publie la liste du moment, avec ceux que le Radar a fait entrer. */
 export const TAPE_ASSETS = ["BTC", "ETH", "SOL", "XRP", "DOGE", "SUI", "ADA", "TAO", "HYPE", "LINK"].map(asset => `${asset}_USDT`);
 export type Source = "ALL" | Venue;

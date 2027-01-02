@@ -11,7 +11,7 @@ export function swipeOf(from: Point, to: Point, width: number): "left" | "right"
 /** Le doigt sert déjà à autre chose ici : graphique qui se déplace, tableau plus large que l'écran, curseur, saisie. */
 export function ownsHorizontal(target: EventTarget | null): boolean {
   for (let node = target instanceof Element ? target : null; node && node !== document.body; node = node.parentElement) {
-    if (node.matches("input, select, textarea, [contenteditable], .mk-chart")) return true;
+    if (node.matches("input, select, textarea, [contenteditable], .mk-chart, .mk-studies")) return true;
     if (node.scrollWidth > node.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return true;
   }
   return false;

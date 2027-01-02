@@ -50,6 +50,6 @@ def test_only_code_from_main_is_installed():
 def test_collector_uses_the_standard_library_only():
     for path in Path("observability/market_tape").glob("*.py"):
         for name in re.findall(r"(?m)^(?:from|import) ([a-z_0-9]+)", path.read_text(encoding="utf-8")):
-            assert name in {"__future__", "argparse", "base64", "calendar", "collections", "decimal", "email", "fcntl", "gzip", "hashlib", "http", "itertools", "json", "math", "observability",
+            assert name in {"__future__", "argparse", "array", "base64", "bisect", "calendar", "collections", "decimal", "email", "fcntl", "gzip", "hashlib", "http", "itertools", "json", "math", "observability",
                             "os", "pathlib", "re", "signal", "socket", "ssl", "statistics", "struct", "sys", "tempfile", "threading", "time", "typing",
                             "urllib"}, name  # fmt: skip

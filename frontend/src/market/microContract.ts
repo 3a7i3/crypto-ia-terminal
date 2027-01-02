@@ -1,8 +1,8 @@
 /** EX-MKT-04 · contrat de lecture de Microstructure. Chaque bloc a sa source, sa durée et son motif d'absence. */
 import type { Venue } from "./radarContract";
-export const INTERVALS = ["1m", "5m", "15m", "1h"] as const;
+export const INTERVALS = ["1m", "5m", "15m", "30m", "1h"] as const;
 export type Interval = (typeof INTERVALS)[number];
-export const INTERVAL_LABEL: Record<Interval, string> = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
+export const INTERVAL_LABEL: Record<Interval, string> = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "30m": "30 min", "1h": "1 h" };
 export const isInterval = (value: string | null): value is Interval => INTERVALS.includes(value as Interval);
 
 /** Bougie du contrat perpétuel. `amount_usdt` = montant exécuté en USDT (jamais des milieux de carnet). */
