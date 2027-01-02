@@ -3,6 +3,7 @@
 .trial-register header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
 .trial-register h1{font-size:24px;letter-spacing:-.5px;margin:0;color:var(--heading)}
 .trial-register p,.trial-register small{color:var(--text-muted);font-size:12px;margin:4px 0 9px}
+.trial-register [role=status][data-cause],.trial-register .trial-clock{color:var(--warn)}
 .trial-register .trial-filters{display:flex;justify-content:flex-end;margin:4px 0 8px}
 .trial-register .trial-filters label{display:flex;align-items:center;gap:8px;color:var(--text-sec);font-size:12px}
 .trial-register .trial-filters select{min-height:40px;padding:0 10px;color:var(--text-pri);background:var(--bg-dark,transparent);font:inherit;font-size:13px;font-weight:600;border:1px solid var(--bg-border);border-radius:10px;cursor:pointer}
