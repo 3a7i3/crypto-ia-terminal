@@ -19,6 +19,7 @@ import fcntl
 import gzip
 import http.client
 import json
+import math
 import os
 import signal
 import ssl
@@ -36,7 +37,8 @@ from observability.scanner_radar.compute import SourceInvalid
 from observability.scanner_radar.venues import Listing
 
 from . import follow, orders, past, shared
-from .cells import HOUR_MS, MINUTE_MS, Hour, nice_tick, validate
+from .cells import HOUR_MS, MINUTE_MS, Hour, encode, nice_tick, validate
+from .compact import Derivatives, encode_document
 from .more import MORE, RADAR, READERS, VENUES, BitgetForced, HyperStream, agree
 from .sources import Doubt, Liquidation, Trade
 from .traders import CHART_SCHEMA, Traders, journal
@@ -72,6 +74,7 @@ HEADERS = {"User-Agent": "market-tape", "Accept": "application/json", "X-Gate-Si
 MAX_RESPONSE = 24_000_000
 FAILURES = (OSError, ValueError, ArithmeticError, http.client.HTTPException, KeyError, TypeError, AttributeError)
 
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError)  # dont une ligne vide, un nombre qui ne tient pas
 
 STREAMS = {"hyperliquid": HyperStream(), "bitget-sorties": BitgetForced()}
 
@@ -116,7 +119,7 @@ class Wire:
             raise
         if answer.status != 200 or len(raw) > MAX_RESPONSE:
             self.close(parts.netloc)
-            raise Refused(answer.status)
+            raise Refused(answer.status, answer.getheader("Retry-After"))
         return json.loads(raw, parse_float=Decimal)
 
     def close(self, host: str) -> None:
@@ -126,9 +129,10 @@ class Wire:
 
 
 class Refused(OSError):
-    def __init__(self, status: int):
+    def __init__(self, status: int, retry_after: str | None = None):
         super().__init__(f"HTTP {status}")
         self.code = status
+        self.retry_s = shared.retry_after(retry_after, time.time())
 
 
 class Pace:
@@ -256,7 +260,7 @@ class Book:
         self.hours: dict[int, Hour] = {}
         self.tick: float | None = None
         self.recent: list[list] = []
-        self.derivatives: dict = {"samples": [], "liquidations": [], "liquidations_since": {}}
+        self.derivatives = Derivatives()
         self.changed = False
 
     def _hour(self, at_ms: int) -> Hour:
@@ -322,7 +326,13 @@ class Tape:
         self.orders: dict[str, dict] = {asset: {"unit": None, "venues": {}, "minutes": []} for asset in assets}
         self._get, self.wire = get, Socket
         self.key = shared.key()
-        self.shared: dict[str, dict] = {name: {"contracts": {}, "read_ms": None, "error": None} for name in shared.VENUES} if self.key else {}
+        self.shared: dict[str, dict] = {
+            name: {"contracts": {}, "read_ms": None, "error": None, "resume_ms": 0, "resume_saved": True} for name in shared.VENUES if self.key
+        }
+        self.hold_path = state / "coinalyze-delai.json"
+        self._shared_from_ms, self._hold_saved = 0, True  # aucun appel à Coinalyze avant cette heure
+        if self.key and (until := self.held_back()) > now_ms():
+            self.hold_back(until)
         self._units: dict[tuple[str, str], int] = {}  # unités publiées de Binance et Bybit ; 0 : contrat écarté
         self._rates: dict[tuple[str, str], tuple] = {}
         self._rates_at: dict[tuple[str, str], float] = {}
@@ -365,10 +375,11 @@ class Tape:
 
     def _leave(self, book: Book) -> None:
         with book.lock:
-            docs = {start: hour.document() for start, hour in book.hours.items()}
-        for start, doc in docs.items():
-            self.write(self.state / "heures" / book.symbol / f"{start}.json", doc)
-        if book.derivatives["samples"] or book.derivatives["liquidations"]:
+            texts = {start: hour.text() for start, hour in book.hours.items()}
+            held = bool(book.derivatives["samples"] or book.derivatives["liquidations"])  # vides un instant pendant un remplacement
+        for start, text in texts.items():
+            self.write_text(self.state / "heures" / book.symbol / f"{start}.json", text)
+        if held:
             self.write_derivatives(book)
         for path in (*self.live.glob(f"{book.symbol}.*json"), *self.live.glob(f"carnet*-{book.symbol}.json")):
             path.unlink(missing_ok=True)
@@ -694,23 +705,84 @@ class Tape:
             return
         with book.lock:
             held, since = book.derivatives, now_ms() - KEEP_DAYS * 24 * HOUR_MS
-            known = {tuple(row) for row in held["liquidations"]}
             rows = {(x.at_ms, name, int(x.long), x.price, round(x.usdt, 2)) for x in found if x.at_ms >= since}
-            held["liquidations"].extend(list(row) for row in rows - known)
-            held["liquidations"] = sorted(row for row in held["liquidations"] if row[0] >= since)
+            held["liquidations"].add(rows, since)
             first = min((x.at_ms for x in found), default=now_ms())
             held["liquidations_since"].setdefault(name, first)
 
     # ── Binance et Bybit, par Coinalyze ──────────────────────────────────────
+    def held_back(self) -> int:
+        """Heure avant laquelle Coinalyze a refusé tout appel, telle qu'enregistrée avant ce démarrage.
+
+        Deux copies : le fichier écrit dès le refus, qui fait foi, et l'état publié, qui le remplace s'il n'a pas pu être
+        écrit. La plus tardive l'emporte. Une copie illisible n'est pas une absence : le délai est inconnu, et une heure est
+        attendue. Aucune copie : aucun délai."""
+        found, unknown = [], False
+        for path, read in ((self.hold_path, shared.held_until), (self.live / "etat.json", shared.published_until)):
+            try:
+                found.append(read(json.loads(path.read_bytes())))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError, RecursionError):  # ``SourceInvalid`` est une ``ValueError``
+                # L'état publié ne compte comme inconnu que si le fichier qui fait foi n'a rien dit.
+                unknown = unknown or path == self.hold_path or not found
+        return max([0, *found, *([now_ms() + shared.HOLD_UNKNOWN_MS] if unknown else [])])
+
+    def hold_back(self, until_ms: int) -> None:
+        """Aucun appel à Coinalyze avant cette heure : retenu, puis enregistré aussitôt. Jamais raccourci."""
+        self._shared_from_ms = max(self._shared_from_ms, until_ms)
+        for row in self.shared.values():
+            row["resume_ms"] = self._shared_from_ms
+        self.save_hold()
+
+    def save_hold(self) -> None:
+        """Un échec n'arrête rien : le délai tient en mémoire, passe dans l'état publié, et l'écriture est retentée."""
+        try:
+            self.write(self.hold_path, {"schema": shared.HOLD_SCHEMA, "until_ms": self._shared_from_ms}, durable=True)
+            self._hold_saved = True
+        except OSError as exc:
+            self._hold_saved = False
+            print(f"délai de Coinalyze non enregistré : {type(exc).__name__}", file=sys.stderr, flush=True)
+        for row in self.shared.values():
+            row["resume_saved"] = self._hold_saved
+
+    def wait_shared(self, cost: int) -> bool:
+        """Attend la fin du délai demandé, puis le rythme de la clé ; vrai si le service s'arrête."""
+        while (left := (self._shared_from_ms - now_ms()) / 1000) > 0:
+            if self.stop.wait(min(left, 3_600.0 if self._hold_saved else shared.SAVE_AGAIN_S)):
+                return True
+            if not self._hold_saved:
+                self.save_hold()
+        return self.stop.wait(shared.CALL_S * cost)
+
     def follow_shared(self) -> None:
         """Un tour de toutes les cryptos lues, au rythme permis par la clé ; un échec laisse la valeur vieillir."""
         ask = self._get or Wire({"api_key": self.key}).get
         known, listed_at = {}, -CONTRACTS_EVERY_S
 
         def call(path: str, cost: int = 1, **params):
-            if self.stop.wait(shared.CALL_S * cost):  # attendu avant l'appel : la limite tient aussi après un redémarrage
-                raise OSError("arrêt")
-            return ask(shared.address(path, **params))
+            while True:  # attendu avant l'appel : la limite tient aussi après un redémarrage
+                if self.wait_shared(cost):
+                    raise OSError("arrêt")
+                try:
+                    return ask(shared.address(path, **params))
+                except Refused as exc:
+                    if exc.code != 429:
+                        raise
+                    # Limite atteinte : la même demande est refaite après tout le délai demandé, et le tour continue.
+                    self.hold_back(now_ms() + math.ceil(exc.retry_s * 1000))
+                    note(exc)
+
+        def note(exc: Exception) -> None:
+            for row in self.shared.values():
+                row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
+
+        def failed(exc: Exception) -> bool:
+            """Note l'échec et attend une minute ; vrai si le service s'arrête."""
+            if not self.stop.is_set():
+                note(exc)
+                self.stop.wait(60.0)
+            return self.stop.is_set()
 
         while not self.stop.wait(1.0):
             try:
@@ -719,15 +791,17 @@ class Tape:
                     self._units = {pair: many for pair, many in self._units.items() if many}  # les refusés sont comparés à nouveau
                 self._filled = {pair for pair in self._filled if pair[1] in self.books}
                 self.confirm_shared(call, known)
-                items = self.shared_items(known)
-                for start in range(0, len(items), shared.BATCH):
-                    self.take_shared(call, items[start : start + shared.BATCH])
             except FAILURES as exc:
-                if self.stop.is_set():
+                if failed(exc):
                     return
-                for row in self.shared.values():
-                    row["error"] = [now_ms(), f"{type(exc).__name__}: {exc}"[:160]]
-                self.stop.wait(60.0)  # le quota est compté par minute
+                continue
+            items = self.shared_items(known)
+            for start in range(0, len(items), shared.BATCH):
+                try:
+                    self.take_shared(call, items[start : start + shared.BATCH])
+                except FAILURES as exc:  # un lot en échec n'empêche pas de lire les suivants
+                    if failed(exc):
+                        return
 
     def shared_items(self, known: dict) -> list[shared.Contract]:
         out = [
@@ -792,14 +866,14 @@ class Tape:
             latest[item.venue] = [asked, price, last * item.per * price, rate, hours, None]
             self.shared[item.venue]["read_ms"] = asked
         with book.lock:
-            shared.fill(book.derivatives["samples"], item.venue, shared.openings(held), item.per, rate, asked - 2 * SAMPLE_MS)
+            book.derivatives["samples"].fill(item.venue, shared.openings(held), item.per, rate, asked - 2 * SAMPLE_MS)
             doc = book.derivatives
             before = doc.setdefault("liquidations_until", {}).get(item.venue)
             if lost is None and before is None:
                 return  # aucune liquidation jamais reçue pour ce contrat : on ne sait pas si elles sont publiées
-            rows = [row for row in doc["liquidations"] if row[1] != item.venue or row[0] < forced_from]
-            oldest = now_ms() - KEEP_DAYS * 24 * HOUR_MS
-            doc["liquidations"] = sorted(rows + [row for row in shared.forced(lost or [], item.venue, until) if row[0] >= max(oldest, forced_from)])
+            oldest = max(now_ms() - KEEP_DAYS * 24 * HOUR_MS, forced_from)
+            rows = [row for row in shared.forced(lost or [], item.venue, until) if row[0] >= oldest]
+            doc["liquidations"].replace(item.venue, forced_from, rows)
             doc["liquidations_since"].setdefault(item.venue, forced_from)
             doc["liquidations_until"][item.venue] = until
         if before is not None and before < forced_from:
@@ -813,17 +887,20 @@ class Tape:
             return
         for asset, book in self.books.items():
             rows = book.derivatives["samples"]
-            if rows and rows[-1][0] >= slot:
+            if len(rows) and rows.at[-1] >= slot:
                 continue
-            fresh = {name: row[1:4] for name, row in dict(self.latest[asset]).items() if row[0] >= slot and name in VENUES}
+            latest = dict(self.latest[asset])  # une seule lecture : les deux parties d'un relevé ont la même origine
+            fresh = {name: row[1:4] for name, row in latest.items() if row[0] >= slot and name in VENUES}
             if fresh:
-                rows.append([slot, fresh])
                 oldest = at_ms - KEEP_DAYS * 24 * HOUR_MS
-                book.derivatives["samples"] = [row for row in rows if row[0] >= oldest]
                 # ``[heure de lecture, prix de marque, indice, taux réglé, durée de la période]`` : à part, pour ne pas changer ``samples``.
-                more = {name: [row[0], *row[6:9], row[4]] for name, row in dict(self.latest[asset]).items() if name in fresh and len(row) >= 9}
-                marks = [row for row in book.derivatives.get("marks", []) if row[0] >= oldest]
-                book.derivatives["marks"] = [*marks, [slot, more]]
+                more = {name: [row[0], *row[6:9], row[4]] for name, row in latest.items() if name in fresh and len(row) >= 9}
+                with book.lock:  # « fill » peut récrire un relevé au même moment
+                    rows.append([slot, fresh])
+                    rows.forget(oldest)
+                    marks = book.derivatives.setdefault("marks", [])
+                    marks.append([slot, more])
+                    marks.forget(oldest)
                 self.write_derivatives(book)
 
     def write_orders(self, asset: str, at_ms: int) -> None:
@@ -894,7 +971,7 @@ class Tape:
     def write_derivatives(self, book: Book) -> None:
         with book.lock:
             doc = {"schema": "market-tape-derivatives/1", "symbol": book.symbol, **book.derivatives}
-            self.write(self.state / "derives" / f"{book.symbol}.json", doc)
+            self.write_text(self.state / "derives" / f"{book.symbol}.json", encode_document(doc))
 
     def flush(self, everything: bool = False) -> None:
         at_ms = now_ms()
@@ -905,16 +982,16 @@ class Tape:
                     continue
                 book.changed = False
                 current = max(book.hours, default=0)
-                docs = {start: hour.document() for start, hour in book.hours.items()}
+                texts = {start: hour.text() for start, hour in book.hours.items()}
                 recent = [list(row) for row in book.recent]
             if everything:
                 self.write_derivatives(book)
-            for start, doc in docs.items():
+            for start, text in texts.items():
                 old = at_ms >= start + HOUR_MS + LATE_MS + MINUTE_MS
                 if old or everything:
-                    self.write(self.state / "heures" / book.symbol / f"{start}.json", doc)
+                    self.write_text(self.state / "heures" / book.symbol / f"{start}.json", text)
                 if not old:
-                    self.write(self.live / f"{book.symbol}.{start}.json", doc)
+                    self.write_text(self.live / f"{book.symbol}.{start}.json", text)
                 else:
                     (self.live / f"{book.symbol}.{start}.json").unlink(missing_ok=True)
                     if start < current and not book.filling(at_ms - MINUTE_MS):
@@ -949,15 +1026,26 @@ class Tape:
             "traders": {"read_ms": self.traders.read_ms, "accounts": len(self.traders.accounts), "error": self.traders.error},
         })  # fmt: skip
 
-    def write(self, path: Path, doc: dict) -> None:
+    def write(self, path: Path, doc: dict, durable: bool = False) -> None:
+        self.write_text(path, encode(doc), durable)
+
+    def write_text(self, path: Path, raw: bytes, durable: bool = False) -> None:
         path.parent.mkdir(exist_ok=True)
-        raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
         handle, name = tempfile.mkstemp(prefix=".", dir=path.parent)
         try:
             with os.fdopen(handle, "wb") as stream:
                 stream.write(raw)
+                if durable:  # tient aussi une coupure de courant
+                    stream.flush()
+                    os.fsync(stream.fileno())
             os.chmod(name, 0o644)
             os.replace(name, path)
+            if durable:
+                folder = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(folder)
+                finally:
+                    os.close(folder)
         except BaseException:
             Path(name).unlink(missing_ok=True)
             raise
@@ -1003,12 +1091,16 @@ class Tape:
                 book.hours.setdefault(hour.hour_ms, hour)
         try:
             held = json.loads((self.state / "derives" / f"{book.symbol}.json").read_bytes())
-            book.derivatives = {name: held[name] for name in ("samples", "liquidations", "liquidations_since")}
+            book.derivatives = Derivatives(**{name: held[name] for name in ("samples", "liquidations", "liquidations_since")})
             book.derivatives["liquidations_holes"] = held.get("liquidations_holes", [])
             book.derivatives["heard"] = held.get("heard", {})
-            book.derivatives["marks"], book.derivatives["refused"] = held.get("marks", []), held.get("refused", [])
+            try:
+                book.derivatives["marks"] = held.get("marks", [])
+            except UNREADABLE:  # ces mesures seules sont abandonnées, le reste du fichier est gardé
+                book.derivatives["marks"] = []
+            book.derivatives["refused"] = held.get("refused", [])
             book.derivatives["liquidations_until"] = held.get("liquidations_until", {})
-        except (OSError, ValueError, KeyError, TypeError):
+        except UNREADABLE:
             pass
 
     def _restore_orders(self, book: Book) -> None:

@@ -138,7 +138,7 @@ export const ScopeBar: React.FC<{ scope: ReturnType<typeof useScope>; path: (sym
     </div>
     <div className="mk-scope-row mk-scope-live">
       <strong>{doc?.price ? `${px(doc.price.value)}${NBSP}$` : "—"}</strong>
-      <small>{doc?.price ? `${VENUE_LABEL[doc.price.venue]} · ${clock(doc.price.at_ms)} UTC` : live.kind === "loading" ? "Lecture…" : "Prix indisponible"}</small>
+      <small>{doc?.price ? `${VENUE_LABEL[doc.price.venue]} · ${clock(doc.price.at_ms)} UTC` : live.kind === "loading" ? "Lecture…" : "pas de prix en direct"}</small>
       {doc && <button type="button" className="mk-sources" data-warn={warn || undefined} aria-expanded={open} onClick={() => setOpen(!open)}>
         {live.kind === "ready" && live.interrupted ? "Coupure" : doc.late ? "Arrêté" : `${recent.length}/${listed.length} sources`}</button>}
     </div>

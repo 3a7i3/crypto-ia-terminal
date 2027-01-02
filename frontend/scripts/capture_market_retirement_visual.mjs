@@ -8,13 +8,16 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist");
 const out = path.resolve(root, "../artifacts/market-retirement");
 const RADAR_API = "/api/operator/v1/market/scanner-radar";
-// Lectures exactes de chaque écran : ni source en plus, ni source oubliée. Les bougies restent propres à Microstructure.
+// Lectures exactes de chaque écran : ni source en plus, ni source oubliée.
+// 2027-01-01 (Marché V3) : Microstructure devient Market Pulse, le Footprint un style de Dérivés ; sans actif, Dérivés demande lequel.
+// Ici tout répond 503 : Dérivés lit alors les prix du Radar (bougies) à la place de ses vues.
 const CONTEXT_API = "/api/operator/v1/market/context";
 // RADAR_API est lu partout par le bandeau des gros mouvements. EX-MKT-10 : transactions des six exchanges ; Traders ne lit rien tant que sa source n'est pas branchée.
 const TAPE = "/api/operator/v1/market/tape/";
 const CHAIN = "/api/operator/v1/chain-health", PILOTE = "/api/operator/v1/pilote/state", DEPTH = "/api/operator/v1/meo/perp-depth";
-const READS = { scanner: [CHAIN, CONTEXT_API, RADAR_API, PILOTE], machine: [CHAIN, CONTEXT_API, RADAR_API, DEPTH, PILOTE], books: [RADAR_API, TAPE + "assets", TAPE + "live", DEPTH], microstructure: ["/api/operator/v1/market/candles", CONTEXT_API, RADAR_API, TAPE + "assets", TAPE + "micro"],
-  footprint: [RADAR_API, TAPE + "assets", TAPE + "footprint", TAPE + "live", TAPE + "orders", TAPE + "profile"], derives: [RADAR_API, TAPE + "assets", TAPE + "bookmap", TAPE + "derivatives", TAPE + "history", TAPE + "live", TAPE + "orders"], exchanges: [RADAR_API, TAPE + "assets", TAPE + "live", TAPE + "venues"], traders: [RADAR_API, TAPE + "live", TAPE + "traders"] };
+const CANDLES = "/api/operator/v1/market/candles";
+const READS = { scanner: [CHAIN, CONTEXT_API, RADAR_API, PILOTE], machine: [CHAIN, CONTEXT_API, RADAR_API, DEPTH, PILOTE], books: [RADAR_API, TAPE + "assets", TAPE + "live", DEPTH], pulse: ["/api/operator/v1/market/pulse", RADAR_API], actif: [CANDLES, RADAR_API, TAPE + "assets", TAPE + "history", TAPE + "micro"], choix: [RADAR_API, TAPE + "assets"],
+  footprint: [CANDLES, RADAR_API, TAPE + "assets", TAPE + "derivatives", TAPE + "live"], derives: [CANDLES, RADAR_API, TAPE + "assets", TAPE + "bookmap", TAPE + "derivatives", TAPE + "history", TAPE + "live", TAPE + "micro"], exchanges: [RADAR_API, TAPE + "assets", TAPE + "live", TAPE + "venues"], traders: [RADAR_API, TAPE + "live", TAPE + "traders"] };
 // Fond de page et fond de carte de l'application (appearance.css) ; Marché n'a pas de couleurs à lui (décision du 2026-12-25).
 const PAGE = { light: "rgb(237, 241, 245)", dark: "rgb(0, 0, 0)" }, CARD = { light: "rgb(255, 255, 255)", dark: "rgb(18, 18, 20)" };
 const origin = "http://127.0.0.1:4173";
@@ -42,8 +45,8 @@ try {
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(String(e)));
     for (const [old, target, view, reads = view] of [...["flow", "venues", "meo"].map(old => [old, "/exchanges/BTC_USDT?vue=carnets", "exchanges", "books"]), ["machine", "?machine=1", "scanner", "machine"],
-      ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/microstructure/BTC_USDT", "microstructure"], ["historique", "", "scanner"],
-      ["footprint", "/footprint/BTC_USDT", "footprint"], ["derives", "/derives/BTC_USDT", "derives"], ["exchanges", "/exchanges/BTC_USDT", "exchanges"], ["traders", "/traders", "traders"]]) {
+      ["radar", "", "scanner"], ["", "", "scanner"], ["lmi", "/pulse", "pulse"], ["microstructure", "/pulse", "pulse"], ["microstructure/BTC_USDT", "/pulse/BTC_USDT", "pulse", "actif"], ["historique", "", "scanner"],
+      ["footprint", "/derives?style=footprint", "derives", "choix"], ["derives", "/derives", "derives", "choix"], ["footprint/BTC_USDT", "/derives/BTC_USDT?style=footprint", "derives", "footprint"], ["derives/BTC_USDT", "/derives/BTC_USDT", "derives"], ["exchanges", "/exchanges/BTC_USDT", "exchanges"], ["traders", "/traders", "traders"]]) {
       requests.length = 0;
       await page.goto(`${origin}/paper-live/market${old && "/" + old}`);
       await page.waitForURL(`${origin}/paper-live/market${target}`);
@@ -52,6 +55,8 @@ try {
       {
         await page.waitForTimeout(150);
         assert(await page.locator(".app-topbar").count() === 1 && await page.getByRole("button", { name: "Paramètres de l’application" }).count() === 1, "Market lost the application header or its settings");
+        const tabs = await page.locator(".mk-tabs a").evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return [Math.round(r.top), r.height]; }));
+        assert(tabs.length === 5 && tabs.every(([top, height]) => top === tabs[0][0] && height >= 44), "the five Market tabs must stay on one 44 px line");
         assert(await page.getByText("DÉMO", { exact: true }).count() === 0, "demo badge in production");
         assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");
         assert([...new Set(requests)].sort().join(" ") === READS[reads].join(" "), `${reads}: Market screen read ${requests.join(" ")}`);

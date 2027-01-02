@@ -478,3 +478,21 @@ def test_a_damaged_file_is_only_a_full_reading(tmp_path, damage):
     mexc = Mexc(NOW + 60_000)
     assert publish(mexc, tmp_path, {SYMBOL})["written"] == 1 and len(mexc.paths) == 3
     assert json.loads(path.read_text()) == read(Mexc(mexc.now))
+
+
+def test_thirty_minutes_join_two_published_quarters():
+    from observability.operator_api.market_candles_reader import half_hours
+
+    half = 1_800_000
+    quarters = [
+        [0, "10", "12", "9", "11", "1.10", True],
+        [900_000, "11", "15", "10.5", "14", "2.25", True],
+        [half, "14", "14", "13", "13", "3", True],  # le second quart manque : un trou, pas une demi-bougie
+        [2 * half + 900_000, "13", "13", "12", "12", "1", True],  # le premier manque
+        [3 * half, "12", "12.5", "9.5", "10", "4", False],  # en cours
+    ]
+    assert half_hours(quarters) == [
+        [0, "10", "15", "9", "14", "3.35", True],
+        [3 * half, "12", "12.5", "9.5", "10", "4", False],
+    ]
+    assert half_hours([]) == []

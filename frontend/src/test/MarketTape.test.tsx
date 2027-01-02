@@ -7,14 +7,15 @@ import { MarketView } from "../views/MarketView";
 import { amountOf, AUTO, holdZoom, lookOf, ROWS, rowOf, rowsOf, startOf } from "../market/tape/Footprint";
 import type { FootBar, FootDoc, OrdersDoc } from "../market/tape/contract";
 import { px, usd } from "../market/tape/ui";
-import { bubblesOf } from "../market/Microstructure";
+import { forgetViews } from "../market/studies/chart";
+import { click, finger, frame, inside, slide, solidsOf, tap } from "./studio";
 import raw from "./fixtures/marketTape.json";
 
 type Docs = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 let docs: Docs, status: Record<string, [number, string]>, asked: string[];
 const BASE = "/api/operator/v1/market/tape/";
 beforeEach(() => {
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear(); forgetViews();
   docs = structuredClone(raw) as Docs; status = {}; asked = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input); asked.push(url);
@@ -24,6 +25,9 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const studies = () => inside("graphique-derives");
+const extra = (id: string) => studies().all(`[data-extra="${id}"]`)[0];
+const library = async () => { const dialog = studies().root.getElementById("library") as HTMLDialogElement; dialog.showModal ??= () => dialog.setAttribute("open", ""); dialog.close ??= () => dialog.removeAttribute("open"); await click(studies().root.getElementById("open")!); };
 const open = async (path: string) => {
   render(<MemoryRouter initialEntries={["/paper-live/market/" + path]}><Routes><Route path="/paper-live/market/*" element={<MarketView />} /></Routes></MemoryRouter>);
   await act(async () => { await new Promise(done => setTimeout(done, 20)); });
@@ -31,6 +35,8 @@ const open = async (path: string) => {
 const last = (view: string) => new URLSearchParams([...asked].reverse().find(url => url.startsWith(BASE + view + "?"))!.split("?")[1]);
 const text = () => document.body.textContent!.replace(/\s/g, " ");
 const clean = () => expect(text()).not.toMatch(/undefined|NaN|\bnull\b|Infinity|\[object/);
+/** Repliés au départ : rien n'est lu pour eux avant l'ouverture. */
+const diagnostics = async () => { const box = screen.getByText("Diagnostics").closest("details")!; await act(async () => { box.open = true; fireEvent(box, new Event("toggle")); await new Promise(done => setTimeout(done, 20)); }); };
 const tab = (name: string) => fireEvent.click(screen.getByRole("link", { name }));
 
 describe("Footprint", () => {
@@ -61,41 +67,39 @@ describe("Footprint", () => {
     expect([0, 4_999, 5_000, 994_000, 995_000, 2_548_000, 99_400_000, 145_000_000].map(value => amountOf(value, 1e6))).toEqual(["0", "0", "0,01", "0,99", "1,0", "2,5", "99,4", "145"]);
   });
   it("reste un seul graphique : les indicateurs s'ajoutent dedans, jamais en dessous", async () => {
-    await open("footprint/LINK_USDT");
-    const root = screen.getByTestId("footprint-reel"), chart = () => screen.getByRole("region", { name: "Footprint" }), fx = () => screen.getByRole("button", { name: /^Indicateurs/ });
-    expect(root.children).toHaveLength(3); // le choix de la crypto, le graphique, puis un instrument à la fois
-    expect(chart().querySelectorAll("table")).toHaveLength(1);
-    expect(fx()).toHaveTextContent("6"); expect(screen.queryByRole("checkbox")).toBeNull();
-    fireEvent.click(fx());
-    for (const box of within(screen.getByRole("group", { name: "Indicateurs" })).getAllByRole("checkbox")) if (!(box as HTMLInputElement).checked) fireEvent.click(box);
-    await act(async () => { await new Promise(done => setTimeout(done, 20)); });
-    expect(fx()).toHaveTextContent("10"); expect(chart().querySelectorAll("table")).toHaveLength(1);
+    await open("footprint/LINK_USDT"); // ancienne adresse : Dérivés, style Footprint
+    expect(screen.getAllByTestId("graphique-derives")).toHaveLength(1); expect(screen.getByTestId("footprint").querySelectorAll("table")).toHaveLength(1);
+    await library();
+    const on = () => studies().all("[data-extra]").filter(item => item.getAttribute("aria-pressed") === "true").map(item => item.dataset.extra), first = on();
+    expect(first).toEqual(["imbalance", "candle", "totals", "pane"]); expect(studies().read("count")).toBe("4 actifs");
+    for (const item of studies().all('[data-extra][aria-pressed="false"]').map(node => node.dataset.extra!)) await click(extra(item));
+    await frame();
+    expect(on()).toHaveLength(10); expect(screen.getByTestId("footprint").querySelectorAll("table")).toHaveLength(1);
     expect(screen.getByRole("list", { name: "Dernières transactions" }).children.length).toBeGreaterThan(10);
-    for (const name of ["Delta et volume", "Max / min et CVD", "Longs / shorts, CVD, liquidations"]) fireEvent.click(screen.getByRole("checkbox", { name })); fireEvent.click(screen.getByRole("checkbox", { name: "Carnet d’ordres" }));
+    for (const item of ["totals", "flow", "pane", "book"]) await click(extra(item));
     expect(table().querySelector("tfoot")).toBeNull(); expect(table().querySelector(".fp-book")).toBeNull();
-    clean(); cleanup();
-    await open("footprint/LINK_USDT"); expect(fx()).toHaveTextContent("6"); // choix gardé
+    const kept = on(); clean(); cleanup();
+    await open("footprint/LINK_USDT"); await library(); expect(on()).toEqual(kept); // choix gardé
   });
   it("pose le carnet au prix de sa ligne ; un prix non publié reste inconnu", async () => {
     const doc = docs.footprint as FootDoc, book = docs.orders as OrdersDoc, bar = doc.bars.at(-1)!, y = bar.levels[0][0];
     book.price_step = doc.price_step; book.rows = [[y, 0, 12_000, 1]];
+    localStorage.setItem("cat.market.derives.footprint", JSON.stringify({ book: true }));
     await open("footprint/LINK_USDT"); await act(async () => { await new Promise(done => setTimeout(done, 20)); });
     expect(asked.filter(url => url.startsWith(BASE + "orders?")).map(url => new URLSearchParams(url.split("?")[1]).get("step"))).toContain(String(doc.group));
     const cells = [...table().querySelectorAll("tbody .fp-book")].map(cell => cell.textContent);
     expect(cells.filter(value => value !== "—")).toEqual(["≥12k"]);
     expect(cellOf(doc, doc.bars.length, y)!.textContent).toBe("≥12k");
   });
-  it("zoome et dézoome en redemandant des prix adaptés", async () => {
+  it("sans boutons : Ctrl et la molette zooment et redemandent des prix adaptés ; un double appui recentre", async () => {
     await open("footprint/LINK_USDT");
-    const before = Number(last("footprint").get("fit"));
-    fireEvent.click(screen.getByRole("button", { name: "Dézoomer" })); fireEvent.click(screen.getByRole("button", { name: "Dézoomer" }));
-    await waitFor(() => expect(Number(last("footprint").get("fit"))).toBeGreaterThan(before));
+    for (const name of ["Zoomer", "Dézoomer", "Auto"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    const before = Number(last("footprint").get("fit")), turn = async (deltaY: number) => { fireEvent.wheel(table(), { ctrlKey: true, deltaY, clientX: 100 }); await act(async () => { await new Promise(done => setTimeout(done, 300)); }); };
+    await turn(300); expect(Number(last("footprint").get("fit"))).toBeGreaterThan(before);
     expect(table().querySelector(".fp-sell")).toBeNull(); expect(table().querySelector("td[data-side]")).not.toBeNull(); // trop étroit : la couleur reste
-    for (let i = 0; i < 5; i++) fireEvent.click(screen.getByRole("button", { name: "Zoomer" }));
-    await waitFor(() => expect(Number(last("footprint").get("fit"))).toBeLessThan(before));
-    expect(table().querySelector(".fp-sell")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
-    await waitFor(() => expect(Number(last("footprint").get("fit"))).toBe(before)); expect(screen.queryByRole("button", { name: "Auto" })).toBeNull();
+    await turn(-700); expect(Number(last("footprint").get("fit"))).toBeLessThan(before); expect(table().querySelector(".fp-sell")).not.toBeNull();
+    fireEvent.doubleClick(screen.getByTestId("footprint"));
+    await waitFor(() => expect(Number(last("footprint").get("fit"))).toBe(before)); expect(screen.queryByRole("button", { name: "Recentrer" })).toBeNull();
   });
   it("garde une taille lisible et bornée pour chaque écran et chaque zoom", () => {
     for (const width of [300, 360, 716, 980]) for (const height of [null, 300, 700, 1800]) for (const x of [0.01, 0.5, 1, 3, 99]) for (const y of [0.01, 1, 3, 99]) {
@@ -138,6 +142,7 @@ describe("Footprint", () => {
     Object.assign(bar, { oi_delta: 5_000, oi_kind: "new_shorts", net_longs: -1_000, net_shorts: 7_000 }); Object.assign(doc.bars.at(-2)!, { oi_delta: null, oi_kind: null, net_longs: null, net_shorts: null });
     book.price_step = doc.price_step; book.rows = [[y, 9_000, 0, 0]]; book.depth = [[y, 81_000, 0, 1]]; book.balance = { pct: 0.5, buy_pct: 53.2 }; book.spread = { venue: "OKX", price: 0.001, bps: 2.04 };
     docs.live.recent = [[1, "OKX", 8, 60_000, 1], [2, "OKX", 8, 22, 0]]; docs.live.per_second = 1.5;
+    localStorage.setItem("cat.market.derives.footprint", JSON.stringify({ profile: true, book: true, trades: true }));
     await open("footprint/LINK_USDT"); await act(async () => { await new Promise(done => setTimeout(done, 20)); });
     const cells = [...table().querySelectorAll("tfoot .fp-panel")];
     expect(cells.at(-1)!.querySelector("i")).toHaveAttribute("data-way", "new_shorts"); expect(cells.at(-2)).toHaveTextContent("—"); // inconnu, pas zéro
@@ -152,13 +157,10 @@ describe("Footprint", () => {
   });
   it("passe en plein écran et revient avec le même bouton, ou Échap", async () => {
     await open("footprint/LINK_USDT");
-    const chart = screen.getByRole("region", { name: "Footprint" });
-    fireEvent.click(screen.getByRole("button", { name: "Plein écran" }));
-    expect(chart).toHaveAttribute("data-full"); expect(document.documentElement.style.overflow).toBe("hidden");
-    fireEvent.click(screen.getByRole("button", { name: "Réduire" }));
-    expect(chart).not.toHaveAttribute("data-full"); expect(document.documentElement.style.overflow).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Plein écran" })); fireEvent.keyDown(document, { key: "Escape" });
-    expect(chart).not.toHaveAttribute("data-full");
+    const wide = () => studies().root.getElementById("wide")!, full = () => screen.getByTestId("graphique-derives").classList.contains("wide");
+    await click(wide()); expect(full()).toBe(true); expect(wide()).toHaveAttribute("aria-label", "Quitter le plein écran"); expect(screen.getByTestId("footprint")).toBeInTheDocument();
+    await click(wide()); expect(full()).toBe(false);
+    await click(wide()); await act(async () => { fireEvent.keyDown(document, { key: "Escape" }); }); expect(full()).toBe(false);
   });
   it("donne la valeur exacte d'une case, puis se ferme", async () => {
     await open("footprint/LINK_USDT");
@@ -205,8 +207,8 @@ describe("Un exchange à la fois", () => {
     await open("footprint/LINK_USDT"); expect(document.querySelector(".fp-box thead th")!.textContent).toBe("$"); expect(document.querySelector(".fp-box tbody")).toHaveTextContent("412");
   });
 });
-describe("Instruments du footprint", () => {
-  const block = () => screen.getByRole("region", { name: "Instruments" }), wait = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
+describe("Panneaux à la demande", () => {
+  const block = () => screen.getByRole("region", { name: "À la demande" }), wait = () => act(async () => { await new Promise(done => setTimeout(done, 20)); });
   const press = async (name: string) => { fireEvent.click(within(block()).getByRole("button", { name })); await wait(); };
   it("change le petit graphique sans en ajouter un autre", async () => {
     await open("footprint/LINK_USDT");
@@ -221,7 +223,7 @@ describe("Instruments du footprint", () => {
   it("montre le DOM autour du prix, avec le cumul publié et les murs", async () => {
     const book = docs.orders as OrdersDoc, middle = Math.floor(book.middle! / book.price_step + 1e-9);
     book.walls = [{ venue: "OKX", side: "buy", price: middle * book.price_step, usdt: 9e6, minutes: 3, distance_pct: 0 }]; book.rows = book.rows.filter(row => row[0] !== middle - 1);
-    await open("footprint/LINK_USDT");
+    await open("footprint/LINK_USDT"); expect(asked.some(url => url.includes("orders?"))).toBe(false); await press("Carnet");
     const rows = [...within(block()).getByRole("table", { name: "Carnet DOM" }).querySelectorAll("tbody[data-side] tr")]; expect(rows).toHaveLength(14);
     rows.forEach((line, i) => { const y = i < 7 ? middle + 7 - i : middle + 7 - i, sell = i < 7, row = book.rows.find(item => item[0] === y), sum = book.depth.find(item => item[0] === y)!, cells = line.querySelectorAll("td");
       expect(line.querySelector("th")!.textContent).toBe(px(y * book.price_step, book.price_step)); expect(cells[0].textContent).toBe(row ? usd(row[sell ? 2 : 1]) : "—"); expect(cells[1].textContent!.replace("≥ ", "")).toBe(usd(sum[sell ? 2 : 1])); });
@@ -231,62 +233,65 @@ describe("Instruments du footprint", () => {
   it("garde les baleines de la dernière heure, sans doublon et de la plus récente à la plus ancienne", async () => {
     docs.live.recent = [[docs.live.written_ms, "OKX", 8, 60_000.4, 1], [docs.live.written_ms - 5, "OKX", 8, 12, 0]];
     docs.executions.latest = [[docs.live.written_ms, "OKX", 8, 60_000, 1], [docs.live.written_ms - 90_000, "GATE", 8, 75_000, 0]];
-    await open("footprint/LINK_USDT"); await press("50 k$ +");
+    await open("footprint/LINK_USDT"); await press("Transactions"); await press("50 k$ +");
     expect(last("executions").get("min_usd")).toBe("50000"); expect(Number(last("executions").get("to")) - Number(last("executions").get("from"))).toBe(3_600_000);
     const rows = within(within(block()).getByRole("region", { name: "Transactions" })).getAllByRole("row");
     expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining("OKX"), expect.stringContaining("Gate")]); expect(rows.every(row => row.hasAttribute("data-whale"))).toBe(true); clean();
   });
-  it("affiche ensemble DOM + Tape, puis le profil de volume et le profil TPO dessous", async () => {
-    const [column] = docs.profile.columns.filter((item: { area: unknown }) => item.area), asks = () => asked.filter(url => url.includes("/profile?")).map(url => new URLSearchParams(url.split("?")[1])), latest = (tpo: boolean) => asks().filter(ask => (ask.get("kind") === "tpo") === tpo).at(-1)!;
-    Object.assign(docs.profile, { kind: "tpo", columns: [{ ...column, name: "", shape: "P", poc_open: true }, { ...column, name: "", shape: "D", poc_open: null }] });
+  it("n'ouvre qu'un panneau à la fois, et ne lit un profil que demandé", async () => {
+    const [column] = docs.profile.columns.filter((item: { area: unknown }) => item.area), asks = () => asked.filter(url => url.includes("/profile?")).map(url => new URLSearchParams(url.split("?")[1]));
     await open("footprint/LINK_USDT"); await wait();
-    const tables = within(block()).getAllByRole("table").map(item => item.getAttribute("aria-label")); expect(tables.filter(name => name !== null)).toEqual(["Carnet DOM", "Profil par prix", "Profil par prix"]);
-    expect([latest(false).get("kind"), latest(false).get("range")]).toEqual(["volume", "bars"]); expect([latest(true).get("kind"), latest(true).get("range")]).toEqual(["tpo", "sessions"]);
-    await press("Séances"); expect(latest(false).get("range")).toBe("sessions"); await press("Delta"); expect(latest(false).get("kind")).toBe("delta");
+    expect(within(block()).queryAllByRole("table")).toHaveLength(0); expect(asks()).toHaveLength(0); // rien n'est lu d'office
+    await press("Profil volume"); expect([asks().at(-1)!.get("kind"), asks().at(-1)!.get("range")]).toEqual(["volume", "bars"]);
+    await press("Séances"); expect(asks().at(-1)!.get("range")).toBe("sessions"); await press("Delta"); expect(asks().at(-1)!.get("kind")).toBe("delta");
+    Object.assign(docs.profile, { kind: "tpo", columns: [{ ...column, name: "", shape: "P", poc_open: true }, { ...column, name: "", shape: "D", poc_open: null }] });
+    await press("Profil TPO"); expect([asks().at(-1)!.get("kind"), asks().at(-1)!.get("range")]).toEqual(["tpo", "sessions"]);
+    expect(within(block()).getAllByRole("table")).toHaveLength(1);
     const tpo = within(block()).getByRole("region", { name: "Profil TPO" }); expect(tpo).toHaveTextContent("POC jamais revus1"); expect(tpo).toHaveTextContent("FormeD : équilibre"); clean();
+    await press("Profil TPO"); expect(within(block()).queryAllByRole("table")).toHaveLength(0);
   });
 });
 describe("Dérivés et exchanges", () => {
   const fact = (name: string) => screen.getByRole("region", { name }).textContent!.replace(/\s/g, " ");
   const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
-  it("tient en un graphique, une colonne à côté et une explication repliée", async () => {
+  it("tient en un graphique, des panneaux fermés au départ et une explication repliée", async () => {
     await open("derives/LINK_USDT?vue=liquidations"); // ancienne adresse
     expect(screen.queryByRole("navigation", { name: "Vues des dérivés" })).toBeNull();
-    expect(screen.getAllByRole("group", { name: /^Graphique/ })).toHaveLength(1); expect(document.querySelector("details")!.open).toBe(false);
+    expect(screen.getAllByTestId("graphique-derives")).toHaveLength(1); expect(document.querySelector("details")!.open).toBe(false);
+    expect(screen.queryByRole("region", { name: "Carnet DOM" })).toBeNull(); expect(asked.some(url => /\/(orders|profile|executions)\?/.test(url))).toBe(false); // ni carnet latéral ni ruban permanent
     for (const name of ["Transactions", "Exchanges"]) { await press(name); clean(); }
     expect(screen.queryByRole("region", { name: "Carnet DOM" })).toBeNull(); // un seul panneau à la fois
     const read = screen.getByRole("region", { name: "Exchanges lus" }).textContent!;
     expect(read).toContain("Binance" + "refuse notre serveur (États-Unis)"); expect(read).toContain("MEXC");
   });
   it("pose la bookmap et les leviers sur le graphique, au choix", async () => {
-    await open("derives/LINK_USDT");
-    const canvas = () => document.querySelectorAll(".mk-chart canvas").length, count = () => screen.getByRole("button", { name: /^Indicateurs/ }).textContent;
-    expect([canvas(), count()]).toEqual([1, "fx3"]); expect(screen.queryByTestId("leviers")).toBeNull();
-    await press("Bookmap"); expect([canvas(), count()]).toEqual([0, "fx2"]);
-    await press("Leviers"); expect(count()).toBe("fx4");
+    await open("derives/LINK_USDT"); await frame();
+    const canvas = () => document.querySelectorAll(".mk-dv-heat canvas").length, on = () => screen.getAllByRole("button", { pressed: true }).map(item => item.textContent);
+    expect(canvas()).toBe(1); expect(on()).toContain("Bookmap"); expect(screen.queryByTestId("leviers")).toBeNull();
+    await press("Bookmap"); expect(canvas()).toBe(0); expect(on()).not.toContain("Bookmap");
+    await press("Leviers"); expect(on()).toContain("Leviers");
     const levers = screen.getByTestId("leviers"), said = levers.textContent!.replace(/\s/g, " ");
     expect(said).toContain("×50 shorts"); expect(said).toContain("250 k $ de longs, 3 adresses, levier moyen ×18,2");
-    expect(said).toContain("↓ ×10"); // trop loin pour l'échelle : nommé, pas dessiné
-    expect(levers.querySelectorAll(".mk-dv-zone")).toHaveLength(2); clean();
+    expect(text()).toContain("levier estimé"); expect(text()).toContain("levier réel, adresses Hyperliquid"); clean();
   });
   it("lit le carnet réuni au prix pointé, et ne donne pas zéro pour un prix que personne ne publie", async () => {
     for (const column of docs.bookmap.columns) if (column) column[4] = column[4].map((held: number, i: number) => (column[1] + i) * docs.bookmap.price_step > 8.03 ? 0 : held);
-    await open("derives/LINK_USDT");
-    const box = screen.getByRole("group", { name: /^Graphique/ }), at = (clientY: number) => { fireEvent.pointerMove(box, { clientX: 285, clientY, pointerType: "mouse" }); return screen.getByTestId("bougie-derives").textContent!.replace(/\s/g, " "); };
-    const found = Array.from({ length: 34 }, (_, i) => at(5 + i * 10));
+    await open("derives/LINK_USDT"); await frame();
+    const found: string[] = [];
+    for (let y = 5; y < 345; y += 10) { await act(async () => { finger(studies().chart, "pointermove", 9, 175, y, "mouse"); }); found.push(read()); }
     expect(found.some(line => /Carnet à [\d,]+ : achats [\d,]+ k? ?\$ \(6 exchanges\)/.test(line))).toBe(true);
     expect(found.some(line => /non publié/.test(line))).toBe(true); clean();
   });
   it("change le petit graphique : paris, coût, CVD, sorties", async () => {
     await open("derives/LINK_USDT");
     const read = () => screen.getByTestId("bougie-derives").textContent!.replace(/\s/g, " ");
-    await press("Coût"); expect(read()).toContain("Coût +1,00 $/jour (KuCoin −0,50, Hyperliquid +3,00)");
+    await press("Coût"); expect(read()).toContain("Coût estimé +1,00 $/jour (KuCoin −0,50, Hyperliquid +3,00)");
     await press("CVD"); expect(read()).toMatch(/Delta .*CVD/); await press("Sorties"); expect(read()).toMatch(/Sorties : longs .*, shorts/); clean();
   });
   it("dit que la bookmap manque, sans perdre le graphique", async () => {
     status.bookmap = [503, "TAPE_ORDERS_MISSING"];
     await open("derives/LINK_USDT");
-    expect(text()).toContain("Bookmap indisponible"); expect(screen.getByRole("group", { name: /^Graphique/ })).toBeInTheDocument(); clean();
+    expect(text()).toContain("Bookmap indisponible"); expect(solidsOf(studies().root)).toBeGreaterThan(5); clean();
   });
   it("ne conclut rien sans relevé, et n'affiche pas zéro à la place", async () => {
     Object.assign(docs.derivatives, { reading: null, levers: null }); docs.derivatives.oi.window_pct = null; docs.derivatives.oi.changes_pct["24"] = null; docs.derivatives.oi.usdt = null;
@@ -302,15 +307,15 @@ describe("Dérivés et exchanges", () => {
   it("traduit le coût en dollars par jour, dans le bon sens", async () => {
     Object.assign(docs.derivatives.funding, { per_day_pct: -0.03, level: "usual" });
     await open("derives/LINK_USDT");
-    expect(fact("Coût")).toBe("Coût3,00 $/jourles shorts paient, habituel");
+    expect(fact("Coût estimé")).toBe("Coût estimé3,00 $/jourà la charge des shorts, habituel");
   });
   it("montre Binance et Bybit avec leur source, ou dit pourquoi ils manquent", async () => {
     await open("derives/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Exchanges" }));
     const table = () => screen.getByRole("region", { name: "Exchanges lus" }).textContent;
     expect(table()).toContain("Binancerefuse notre serveur"); expect(table()).not.toContain("Coinalyze"); cleanup();
-    docs.derivatives.venues.push({ ...docs.derivatives.venues[0], venue: "BINANCE", oi_usdt: 9e9, liquidations: true });
+    docs.derivatives.venues.push({ ...docs.derivatives.venues[0], venue: "BINANCE", oi_usdt: 9e9, liquidations: true, rate_kind: "SETTLED" });
     await open("derives/LINK_USDT"); fireEvent.click(screen.getByRole("button", { name: "Exchanges" }));
-    expect(table()).toContain("Binancepar Coinalyze"); expect(table()).toContain("Bybitrefuse notre serveur"); expect(screen.getByRole("link", { name: "Coinalyze" })).toHaveAttribute("href", "https://coinalyze.net");
+    expect(table()).toContain("Binancepar Coinalyze"); expect(table()).toContain("Bybitrefuse notre serveur"); expect(table()).toContain("ce n’est pas un montant payé"); expect(table()).toContain("Dernier taux réglé : Binance."); expect(screen.getByRole("link", { name: "Coinalyze" })).toHaveAttribute("href", "https://coinalyze.net");
   });
   it("dit qui ne publie pas ses sorties de force", async () => {
     Object.assign(docs.derivatives.liquidations, { venues: [], long: 0, short: 0, largest: [] });
@@ -324,58 +329,47 @@ describe("Dérivés et exchanges", () => {
       bars: Array.from({ length: count }, (_, i) => [from + i * step, 8, 8.2, 7.9, 8.1, 5e6, i % 2 ? 2e6 : -1e6, 1500, 0, false]) };
     return from;
   };
-  const chart = () => screen.getByRole("group", { name: /^Graphique/ });
+  const chart = () => studies().chart;
   const read = () => screen.getByTestId("bougie-derives").textContent!.replace(/\s/g, " ");
+  const key = (key: string, more = {}) => act(async () => { fireEvent.keyDown(chart(), { key, ...more }); });
   const stampOf = (ms: number) => { const iso = new Date(ms).toISOString(); return `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}`; };
   it("donne la date et l'heure de chaque bougie, et remonte tout l'historique", async () => {
-    const from = withPast(300), step = docs.derivatives.step_ms, bars = docs.derivatives.bars, end = bars[bars.length - 1].at;
-    await open("derives/LINK_USDT");
+    const from = withPast(40), step = docs.derivatives.step_ms, bars = docs.derivatives.bars, end = bars[bars.length - 1].at;
+    await open("derives/LINK_USDT"); await frame();
     expect(read()).toContain(stampOf(end));
-    fireEvent.keyDown(chart(), { key: "ArrowLeft" }); fireEvent.keyDown(chart(), { key: "ArrowLeft" }); // la dernière, puis celle d'avant
-    expect(read()).toContain(stampOf(end - step));
-    for (let i = 0; i < 12; i++) fireEvent.keyDown(chart(), { key: "-" });
-    expect(screen.queryByRole("button", { name: /bougies$/ })).toBeNull();
-    fireEvent.keyDown(chart(), { key: "Home" });
+    await key("ArrowLeft"); await key("ArrowLeft"); // la dernière choisie, puis celle d'avant
+    expect(read()).toContain(stampOf(end - 2 * step));
+    for (let i = 0; i < docs.derivatives.bars.length + 45; i++) fireEvent.keyDown(chart(), { key: "ArrowLeft" }); await frame();
     expect(read()).toContain(stampOf(from)); expect(read()).toContain("OKX et Gate");
-    expect(read()).toContain("Paris −1 M $ fermés"); await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sorties" })); }); expect(read()).toContain("longs 1,5 k $, shorts 0 $");
+    expect(read()).toContain("Paris −1 M $ fermés"); await press("Sorties"); expect(read()).toContain("longs 1,5 k $, shorts 0 $");
     clean();
-    fireEvent.click(screen.getByRole("button", { name: "Dernières" }));
-    expect(read()).toContain(stampOf(end)); expect(screen.getByRole("button", { name: "Dernières" })).toBeDisabled();
+    await key("End"); await key("Escape"); expect(read()).toContain(stampOf(end));
   });
   it("suit le doigt vers le passé, et zoome avec Ctrl et la molette", async () => {
     withPast(300);
-    await open("derives/LINK_USDT");
-    const before = read(), box = chart();
-    fireEvent.pointerDown(box, { pointerId: 1, button: 0, clientX: 50, pointerType: "touch" });
-    fireEvent.pointerMove(box, { pointerId: 1, clientX: 250, pointerType: "touch" });
-    fireEvent.pointerUp(box, { pointerId: 1, clientX: 250, pointerType: "touch" });
-    expect(read()).not.toBe(before);
-    const wide = box.querySelectorAll("rect").length;
-    fireEvent.wheel(box, { ctrlKey: true, deltaY: 60, clientX: 100 });
-    expect(box.querySelectorAll("rect").length).toBeGreaterThan(wide);
+    await open("derives/LINK_USDT"); await frame();
+    const range = () => studies().read("range"), before = range();
+    await slide(chart(), [50, 100], [250, 100]); const gone = range(); expect(gone).not.toBe(before);
+    await act(async () => { fireEvent.wheel(chart(), { ctrlKey: true, deltaY: 60, clientX: 100 }); }); await frame(); expect(range()).not.toBe(gone);
   });
-  it("dézoome le prix quand le doigt descend, le zoome quand il remonte, sans bouger le temps", async () => {
-    await open("derives/LINK_USDT");
-    const before = read(), box = chart(), height = () => { const line = box.querySelector("svg svg path")!.getAttribute("d")!.match(/ ([\d.]+)V([\d.]+)/)!; return Math.abs(Number(line[2]) - Number(line[1])); };
-    const slide = (from: number, to: number) => { fireEvent.pointerDown(box, { pointerId: 1, button: 0, clientX: 150, clientY: from, pointerType: "touch" }); for (const send of [fireEvent.pointerMove, fireEvent.pointerUp]) send(box, { pointerId: 1, clientX: 155, clientY: to, pointerType: "touch" }); };
-    const start = height(); slide(60, 160); const small = height();
-    expect(small).toBeLessThan(start * 0.6); expect(read()).toBe(before);
-    slide(160, 20); expect(height()).toBeGreaterThan(small);
-    fireEvent.click(screen.getByRole("button", { name: "Dernières" })); expect(height()).toBeCloseTo(start, 3); expect(screen.getByRole("button", { name: "Dernières" })).toBeDisabled(); clean();
+  it("deux doigts étirent les prix sans bouger le temps, et rien ne bouge au relâchement", async () => {
+    await open("derives/LINK_USDT"); await frame();
+    const range = () => studies().read("range"), drawn = () => studies().root.getElementById("base")!.innerHTML, before = range(), start = drawn();
+    await act(async () => { finger(chart(), "pointerdown", 1, 150, 120); finger(chart(), "pointerdown", 2, 155, 200); finger(chart(), "pointermove", 1, 150, 60); finger(chart(), "pointermove", 2, 155, 260); }); await frame();
+    const wide = drawn(); expect(wide).not.toBe(start); expect(range()).toBe(before);
+    await act(async () => { finger(chart(), "pointerup", 2, 155, 260); finger(chart(), "pointerup", 1, 150, 60); }); await frame(); expect(drawn()).toBe(wide);
+    await tap(chart(), 200, 150); await tap(chart(), 200, 150); await key("Escape"); expect(drawn()).toBe(start); clean(); // double appui
   });
-  it("croise le prix pointé et l'heure de la bougie", async () => {
-    await open("derives/LINK_USDT");
-    const box = chart(), touch = (clientY: number) => { for (const send of [fireEvent.pointerDown, fireEvent.pointerUp]) send(box, { pointerId: 1, button: 0, clientX: 280, clientY, pointerType: "touch" }); };
-    const labels = () => [...screen.getByTestId("reticule").querySelectorAll("text")].map(item => item.textContent!);
-    touch(60); const high = labels(); touch(120); const low = labels();
-    expect(high).toHaveLength(2); expect(Number(high[0].replace(",", "."))).toBeGreaterThan(Number(low[0].replace(",", ".")));
-    expect(high[1]).toMatch(/^\d\d\/\d\d \d\d:\d\d$/); expect(read()).toContain(high[1]);
-    expect(screen.getByTestId("reticule").querySelectorAll("line")).toHaveLength(2);
-    fireEvent.keyDown(box, { key: "Escape" }); expect(screen.queryByTestId("reticule")).toBeNull();
+  it("croise le prix pointé et la date entière de la bougie", async () => {
+    await open("derives/LINK_USDT"); await frame();
+    const labels = () => studies().all("#overlay text").map(item => item.textContent!), lines = () => studies().all("#overlay line").length;
+    await tap(chart(), 180, 60); const high = labels(); expect(lines()).toBe(2); await new Promise(done => setTimeout(done, 340));
+    await tap(chart(), 180, 120); expect(lines()).toBe(0); // même bougie : la croix s'en va
+    expect(high.join(" ")).toMatch(/\d\d\/\d\d\/20\d\d \d\d:\d\d/);
   });
   it("garde le graphique de la période quand l'historique manque", async () => {
     await open("derives/LINK_USDT");
-    expect(text()).toContain("L’historique de cette crypto n’est pas encore lu."); expect(chart()).toBeInTheDocument(); clean();
+    expect(text()).toContain("L’historique de cette crypto n’est pas encore lu."); expect(solidsOf(studies().root)).toBeGreaterThan(5); clean();
   });
   it("dit qu'un volume incomplet est un minimum, et recalcule l'arbitrage côté serveur", async () => {
     docs.venues.rows[0].complete = false; docs.venues.rows[0].share_pct = null;
@@ -391,7 +385,7 @@ describe("Dérivés et exchanges", () => {
   });
 });
 
-describe("Microstructure", () => {
+describe("Market Pulse, diagnostics d'un actif", () => {
   it("filtre et fige le ruban", async () => {
     await open("microstructure/LINK_USDT?vue=ruban");
     const rows = () => within(screen.getByRole("region", { name: "Exécutions" })).getAllByRole("row").length - 1;
@@ -405,24 +399,16 @@ describe("Microstructure", () => {
   it("montre achats, ventes et grosses transactions", async () => {
     docs.micro.flow[3].gaps = ["MEXC"];
     await open("microstructure/LINK_USDT?vue=cotes"); // ancienne vue séparée : réunie à la vue d'ensemble
-    const flows = screen.getByRole("region", { name: "Achats et ventes" });
+    await diagnostics(); const flows = screen.getByRole("region", { name: "Achats et ventes" });
     expect(within(flows).getAllByRole("listitem", { name: /^Achats et ventes sur/ }).map(item => item.querySelector("b")!.textContent)).toEqual(["1 min", "5 min", "15 min", "1 h"]);
     expect(flows).toHaveTextContent("Flux sur 1 h incomplet : MEXC");
-    expect(screen.queryByRole("link", { name: "Achats / ventes" })).toBeNull();
-    tab("Grosses transactions");
+    fireEvent.click(screen.getByRole("button", { name: "Grosses transactions" }));
     expect(within(screen.getByRole("region", { name: "Plus grosses transactions" })).getAllByRole("row")).toHaveLength(41);
     fireEvent.click(screen.getByRole("button", { name: "Afficher la suite" }));
     expect(within(screen.getByRole("region", { name: "Plus grosses transactions" })).getAllByRole("row")).toHaveLength(46);
     clean();
   });
-  it("pose chaque bulle sur la bougie de son heure, cinq au plus", () => {
-    const tape = structuredClone(raw.micro) as never as Parameters<typeof bubblesOf>[1] & object;
-    const rows = tape.bars.map(bar => ({ open_ms: bar.at }));
-    const found = bubblesOf({ rows } as never, tape);
-    expect(found.length).toBeGreaterThan(0); expect(found.length).toBeLessThanOrEqual(5);
-    for (const item of found) expect(tape.bars[item.index].big![2]).toBe(item.volume_usdt);
-    expect(bubblesOf({ rows: rows.map(row => ({ open_ms: row.open_ms + 1 })) } as never, tape)).toEqual([]);
-  });
+
 });
 
 describe("Pannes", () => {
@@ -545,9 +531,9 @@ describe("Cryptos suivies par le Radar", () => {
   const rename = (name: string) => { for (const doc of Object.values(docs)) if (doc.symbol) doc.symbol = `${name}_USDT`; };
   it("lit les transactions d'une crypto que le serveur a fait entrer, et dit pourquoi", async () => {
     rename("FOGO"); docs.assets = assets("AT", "FOGO");
-    await open("microstructure/FOGO_USDT");
+    await open("microstructure/FOGO_USDT"); await diagnostics();
     expect(last("micro").get("symbol")).toBe("FOGO_USDT");
-    expect(text()).toMatch(/Suivie grâce au Radar depuis \d\d:\d\d UTC · n° 2 à /);
+    expect(text()).toMatch(/Suivie grâce au Radar depuis (\d\d\/\d\d )?\d\d:\d\d UTC · n° 2 à /);
     expect(screen.getByRole("region", { name: "Achats et ventes" })).toBeInTheDocument();
     clean();
   });
@@ -555,7 +541,7 @@ describe("Cryptos suivies par le Radar", () => {
     docs.assets = assets("AT");
     await open("microstructure/FOGO_USDT");
     expect(asked.some(url => url.includes("/tape/micro"))).toBe(false);
-    expect(text()).toContain("pas lus en ce moment. Une crypto est lue dès qu’elle entre dans les dix premières du Radar");
+    expect(text()).toContain("pas lues en ce moment. Une crypto est lue dès qu’elle entre dans les dix premières du Radar");
   });
   it("propose les cryptos fixes puis celles du Radar, et garde les fixes sans la liste", async () => {
     docs.assets = assets("AT");

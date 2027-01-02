@@ -9,21 +9,25 @@ import { ScannerUniverse, useScannerUniverse } from "./ScannerUniverse";
 import { admittedMexcSpot, admittedKeys, mexcSpotAssets } from "../lib/scannerUniverseClient";
 import { normalizeQuery, parseCoverage, withAssetSearch } from "../lib/scannerAssetSearch";
 import React, { useEffect, useState } from "react";
-import { MemoryRouter, Navigate, Route, Routes, useInRouterContext, useParams, useSearchParams } from "react-router-dom";
+import { MemoryRouter, Navigate, Route, Routes, useInRouterContext, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { MARKET_BASE } from "../lib/moduleNavigation";
 import { Microstructure } from "../market/Microstructure";
-import { booksPath, DEFAULT_PAIR, derivativesPath, exchangesPath, footprintPath, MACHINE_PATH, microPath, validPair } from "../market/paths";
+import { AssetPulse } from "../market/pulse/Asset";
+import { Pulse } from "../market/pulse/Pulse";
+import { booksPath, DEFAULT_PAIR, derivativesPath, exchangesPath, MACHINE_PATH, PULSE_PATH, pulsePath, STYLE_PARAM, validPair } from "../market/paths";
+import { useMarketSources } from "../market/sources";
 import { RadarBlock } from "../market/RadarBlock";
-import { Derivatives } from "../market/tape/Derivatives";
+import { ChooseAsset, Derivatives } from "../market/tape/Derivatives";
 import { Exchanges } from "../market/tape/Exchanges";
 import { Traders } from "../market/tape/Traders";
-import { Footprint } from "../market/tape/Footprint";
 import "../market-catalogue.css";
 import "../market-venues.css";
 import "../market-navigation.css";
 
 // EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec Microstructure en
 // second onglet.
+// 2027-01-01 (mandat MARCHÉ V3) : cinq onglets. Market Pulse remplace Microstructure, le Footprint est un style de Dérivés.
+// Les anciennes adresses y mènent avec leur actif et leurs réglages ; aucun actif demandé n'est remplacé par un autre.
 // 2026-12-26 (décision Mathieu) : plus de page MEO séparée. Ses carnets sont une vue d'Exchanges, et l'Accueil
 // est devenu la ligne Machine du Radar. Classement, historique et machine tiennent dans un seul bloc, sans favoris. Une seule vue est montée à la fois.
 
@@ -95,22 +99,33 @@ export const RadarPanel: React.FC = () => {
 const Panel: React.FC<{ view: string; children: React.ReactNode }> = ({ view, children }) =>
   <div id="market-panel" data-testid="market-panel" data-market-view={view}>{children}</div>;
 
-/** Vue d'un actif : une adresse illisible revient à l'actif proposé. */
-const Pair: React.FC<{ view: React.FC<{ symbol: string }>; path: (pair: string) => string }> = ({ view: View, path }) => {
+/** Vue d'un actif. Une adresse illisible n'ouvre jamais un autre actif à sa place. */
+const Pair: React.FC<{ view: React.FC<{ symbol: string }>; otherwise: React.ReactNode }> = ({ view: View, otherwise }) => {
   const { symbol } = useParams();
-  return validPair(symbol) ? <View key={symbol} symbol={symbol} /> : <Navigate to={path(DEFAULT_PAIR)} replace />;
+  return validPair(symbol) ? <View key={symbol} symbol={symbol} /> : <>{otherwise}</>;
 };
+/** Ancienne adresse : l'actif, l'exchange, la durée et la vue demandés suivent. */
+const Moved: React.FC<{ to: (pair: string | null) => string; set?: Record<string, string> }> = ({ to, set = {} }) => {
+  const { symbol } = useParams(), { search } = useLocation(), query = new URLSearchParams(search);
+  for (const [name, value] of Object.entries(set)) query.set(name, value);
+  return <Navigate to={{ pathname: to(validPair(symbol) ? symbol : null), search: query.toString() }} replace />;
+};
+const PulseHome: React.FC = () => useMarketSources().demo ? <Navigate to={pulsePath(DEFAULT_PAIR)} replace /> : <Panel view="pulse"><Pulse /></Panel>;
+const PulseAsset: React.FC<{ symbol: string }> = ({ symbol }) => useMarketSources().demo ? <Microstructure /> : <AssetPulse symbol={symbol} />;
 
 const MarketWorkspace: React.FC = () => <div className="market-workspace" data-testid="market-workspace">
   <Routes>
     <Route index element={<Panel view="scanner"><RadarBlock /></Panel>} />
-    <Route path="microstructure/:symbol" element={<Panel view="microstructure"><Microstructure /></Panel>} />
-    <Route path="microstructure" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
-    {([["footprint", Footprint, footprintPath], ["derives", Derivatives, derivativesPath], ["exchanges", Exchanges, exchangesPath]] as const).flatMap(([name, view, path]) => [
-      <Route key={name} path={`${name}/:symbol`} element={<Panel view={name}><Pair view={view} path={path} /></Panel>} />,
-      <Route key={`${name}/`} path={name} element={<Navigate to={path(DEFAULT_PAIR)} replace />} />])}
+    <Route path="pulse" element={<PulseHome />} />
+    <Route path="pulse/:symbol" element={<Panel view="pulse"><Pair view={PulseAsset} otherwise={<Navigate to={PULSE_PATH} replace />} /></Panel>} />
+    <Route path="derives" element={<Panel view="derives"><ChooseAsset /></Panel>} />
+    <Route path="derives/:symbol" element={<Panel view="derives"><Pair view={Derivatives} otherwise={<Navigate to={derivativesPath()} replace />} /></Panel>} />
+    <Route path="exchanges/:symbol" element={<Panel view="exchanges"><Pair view={Exchanges} otherwise={<Navigate to={exchangesPath(DEFAULT_PAIR)} replace />} /></Panel>} />
+    <Route path="exchanges" element={<Navigate to={exchangesPath(DEFAULT_PAIR)} replace />} />
+    {["microstructure", "microstructure/:symbol"].map(path => <Route key={path} path={path} element={<Moved to={pulsePath} />} />)}
+    {["footprint", "footprint/:symbol"].map(path => <Route key={path} path={path} element={<Moved to={derivativesPath} set={{ [STYLE_PARAM]: "footprint" }} />} />)}
     <Route path="traders" element={<Panel view="traders"><Traders /></Panel>} />
-    <Route path="lmi/*" element={<Navigate to={microPath(DEFAULT_PAIR)} replace />} />
+    <Route path="lmi/*" element={<Navigate to={PULSE_PATH} replace />} />
     <Route path="machine" element={<Navigate to={MACHINE_PATH} replace />} />
     {["meo/*", "venues/*", "flow/*"].map(path => <Route key={path} path={path} element={<Navigate to={booksPath(DEFAULT_PAIR)} replace />} />)}
     <Route path="*" element={<Navigate to={MARKET_BASE} replace />} />

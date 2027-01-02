@@ -1,0 +1,270 @@
+{
+ "schema": "market-pulse/1",
+ "decision_allowed": false,
+ "interval": "15m",
+ "step_ms": 900000,
+ "resolution_s": 60,
+ "weights": "equal",
+ "basket": {
+  "id": "CAT-PULSE-8",
+  "version": 1,
+  "product": "PERP",
+  "defined_ms": 1798840800000,
+  "instruments": [
+   "BTC",
+   "ETH",
+   "SOL",
+   "DOGE",
+   "LINK",
+   "XRP",
+   "ADA",
+   "AVAX"
+  ],
+  "weight_rule": "1/N",
+  "bases": [
+   {
+    "at_ms": 1798416000000,
+    "retrospective": true,
+    "prices": [
+     "101.1",
+     "200.9",
+     "300.7",
+     "400.5",
+     "500.3",
+     "600.1",
+     "701.6",
+     "801.4"
+    ],
+    "weights": [
+     0.125,
+     0.125,
+     0.125,
+     0.125,
+     0.125,
+     0.125,
+     0.125,
+     0.125
+    ],
+    "missing": {}
+   }
+  ]
+ },
+ "sources": [
+  {
+   "asset": "BTC",
+   "symbol": "BTC_USDT",
+   "venue": "OKX",
+   "contract": "BTC-USDT-SWAP",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  },
+  {
+   "asset": "ETH",
+   "symbol": "ETH_USDT",
+   "venue": "OKX",
+   "contract": "ETH-USDT-SWAP",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  },
+  {
+   "asset": "SOL",
+   "symbol": "SOL_USDT",
+   "venue": "MEXC",
+   "contract": "SOL_USDT",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  },
+  {
+   "asset": "DOGE",
+   "symbol": "DOGE_USDT",
+   "venue": "OKX",
+   "contract": "DOGE-USDT-SWAP",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  },
+  {
+   "asset": "LINK",
+   "symbol": "LINK_USDT",
+   "venue": "GATE",
+   "contract": "LINK_USDT",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  },
+  {
+   "asset": "XRP",
+   "symbol": "XRP_USDT",
+   "venue": "GATE",
+   "contract": "XRP_USDT",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  },
+  {
+   "asset": "ADA",
+   "symbol": "ADA_USDT",
+   "venue": "OKX",
+   "contract": "ADA-USDT-SWAP",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  },
+  {
+   "asset": "AVAX",
+   "symbol": "AVAX_USDT",
+   "venue": "GATE",
+   "contract": "AVAX_USDT",
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "observed_ms": 1798826539000,
+   "last_close_ms": 1798826460000,
+   "fault": null
+  }
+ ],
+ "bars": [
+  {
+   "start_ms": 1798823700000,
+   "end_ms": 1798824600000,
+   "base_ms": 1798416000000,
+   "state": "COMPLETE",
+   "ohlc": [
+    100.0583351431,
+    100.1104732864,
+    99.703372226,
+    100.0173025339
+   ],
+   "volume_usdt": 1388000.0,
+   "volume_read_usdt": 1388000.0,
+   "up": 4,
+   "down": 4,
+   "flat": 0,
+   "unknown": 0,
+   "contributions_pts": [
+    -0.0741839763,
+    0.055998009,
+    -0.0415696708,
+    0.0156054931,
+    0.0074955027,
+    0.0020829862,
+    -0.001781642,
+    -0.0046793112
+   ],
+   "leader": "BTC",
+   "top3": [
+    "ADA",
+    "LINK",
+    "AVAX"
+   ],
+   "top3_share_pct": 39.553314,
+   "usable": 8,
+   "reasons": {},
+   "available_at_ms": 1798826539000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "first_observed_ms": 1798826539000,
+   "observed_at_start": true,
+   "corrected_ms": null
+  },
+  {
+   "start_ms": 1798824600000,
+   "end_ms": 1798825500000,
+   "base_ms": 1798416000000,
+   "state": "INCOMPLETE",
+   "ohlc": null,
+   "volume_usdt": null,
+   "volume_read_usdt": 1470000.0,
+   "up": 3,
+   "down": 5,
+   "flat": 0,
+   "unknown": 0,
+   "contributions_pts": [
+    -0.0741839763,
+    -0.049776008,
+    0.0290987695,
+    -0.0374531835,
+    0.0074955027,
+    0.0020829862,
+    -0.001781642,
+    -0.0046793112
+   ],
+   "leader": "BTC",
+   "top3": [],
+   "top3_share_pct": null,
+   "usable": 7,
+   "reasons": {
+    "SOL": "MINUTE_MISSING"
+   },
+   "available_at_ms": null,
+   "collector_read_ms": null,
+   "published_ms": null,
+   "first_observed_ms": null,
+   "observed_at_start": null,
+   "corrected_ms": null
+  },
+  {
+   "start_ms": 1798825500000,
+   "end_ms": 1798826400000,
+   "base_ms": 1798416000000,
+   "state": "COMPLETE",
+   "ohlc": [
+    99.8881056713,
+    100.1104732864,
+    99.703372226,
+    100.0572609948
+   ],
+   "volume_usdt": 1426000.0,
+   "volume_read_usdt": 1426000.0,
+   "up": 5,
+   "down": 3,
+   "flat": 0,
+   "unknown": 0,
+   "contributions_pts": [
+    0.1360039565,
+    0.055998009,
+    -0.0415696708,
+    0.0156054931,
+    0.0074955027,
+    0.0020829862,
+    -0.001781642,
+    -0.0046793112
+   ],
+   "leader": "BTC",
+   "top3": [
+    "DOGE",
+    "ADA",
+    "ETH"
+   ],
+   "top3_share_pct": 38.990182,
+   "usable": 8,
+   "reasons": {},
+   "available_at_ms": 1798826539000,
+   "collector_read_ms": 1798826530000,
+   "published_ms": 1798826533000,
+   "first_observed_ms": 1798826539000,
+   "observed_at_start": true,
+   "corrected_ms": null
+  }
+ ],
+ "end_ms": 1798826400000,
+ "served_ms": 1798826540000,
+ "late": false,
+ "example": "Valeurs synthétiques de tests/test_market_pulse.py"
+}
