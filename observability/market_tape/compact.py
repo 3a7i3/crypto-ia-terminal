@@ -13,14 +13,11 @@ from array import array
 from bisect import bisect_left
 
 from . import shared
+from .cells import encode
 
 ROWS_AT_ONCE = 2_000  # liquidations mises en texte à la fois : pas de grosse liste passagère
 EXACT = 2**53  # au-delà, un entier ne tient pas dans un décimal de 64 bits
 ABSENT, DECIMAL, WHOLE = range(3)
-
-
-def encode(value) -> bytes:
-    return json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
 
 
 class _Rows:

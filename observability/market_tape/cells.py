@@ -10,6 +10,7 @@ zéro : elle est inconnue.
 
 from __future__ import annotations
 
+import json
 import math
 
 SCHEMA = "market-tape-hour/1"
@@ -29,12 +30,30 @@ def level(price: float, tick: float) -> int:
     return math.floor(price / tick + 1e-9)
 
 
+def encode(value) -> bytes:
+    """Texte JSON des fichiers du collecteur ; un nombre infini ou absent (NaN) est refusé."""
+    return json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+
+
+def published(row: list) -> list:
+    """Une minute telle qu'elle est écrite : niveaux par prix, montants au centième."""
+    levels = [[at, round(buy, 2), round(sell, 2)] for at, (buy, sell) in sorted(row[5].items())]
+    big = [[at, price, round(usdt, 2), side] for at, price, usdt, side in row[6]]
+    return [*row[:5], levels, big]
+
+
 class Hour:
-    """Une heure d'un actif, écrite telle quelle dans un fichier."""
+    """Une heure d'un actif, écrite telle quelle dans un fichier.
+
+    ``texts`` garde le texte des minutes déjà écrites, une entrée au plus par minute présente. Seules ``add`` et
+    ``biggest`` modifient une minute, et chacune oublie d'abord son texte : une transaction tardive, sur une minute close
+    ou dans l'heure d'avant, la fait donc recalculer. ``cover`` n'y est jamais gardé.
+    """
 
     def __init__(self, symbol: str, hour_ms: int, tick: float):
         self.symbol, self.hour_ms, self.tick = symbol, hour_ms, tick
         self.venues: dict[str, dict] = {}
+        self.texts: dict[tuple[str, str], bytes] = {}
 
     def _venue(self, venue: str) -> dict:
         return self.venues.setdefault(venue, {"cover": [], "minutes": {}})
@@ -42,6 +61,7 @@ class Hour:
     def add(self, venue: str, at_ms: int, price: float, usdt: float, buy: bool, count: int = 1) -> None:
         minutes = self._venue(venue)["minutes"]
         key = str((at_ms - self.hour_ms) // MINUTE_MS)
+        self.texts.pop((venue, key), None)
         row = minutes.get(key)
         if row is None:
             row = minutes[key] = [price, price, price, price, 0, {}, [], at_ms, at_ms]
@@ -56,7 +76,9 @@ class Hour:
         cell[0 if buy else 1] += usdt
 
     def biggest(self, venue: str, at_ms: int, price: float, usdt: float, buy: bool) -> None:
-        row = self._venue(venue)["minutes"][str((at_ms - self.hour_ms) // MINUTE_MS)]
+        key = str((at_ms - self.hour_ms) // MINUTE_MS)
+        self.texts.pop((venue, key), None)
+        row = self._venue(venue)["minutes"][key]
         row[6].append([at_ms, price, usdt, int(buy)])
         row[6].sort(key=lambda item: -item[2])
         del row[6][BIGGEST:]
@@ -73,15 +95,26 @@ class Hour:
             cover.append([start_ms, end_ms])
 
     def document(self) -> dict:
-        venues = {}
-        for name, venue in self.venues.items():
-            minutes = {}
-            for key, row in venue["minutes"].items():
-                levels = [[at, round(buy, 2), round(sell, 2)] for at, (buy, sell) in sorted(row[5].items())]
-                big = [[at, price, round(usdt, 2), side] for at, price, usdt, side in row[6]]
-                minutes[key] = [*row[:5], levels, big]
-            venues[name] = {"cover": venue["cover"], "minutes": minutes}
+        venues = {
+            name: {"cover": venue["cover"], "minutes": {key: published(row) for key, row in venue["minutes"].items()}}
+            for name, venue in self.venues.items()
+        }
         return {"schema": SCHEMA, "symbol": self.symbol, "hour_ms": self.hour_ms, "tick": self.tick, "venues": venues}
+
+    def text(self) -> bytes:
+        """Les octets exacts de ``encode(self.document())``, en ne recalculant que les minutes modifiées.
+
+        À appeler sous le verrou qui protège l'heure : minutes et ``cover`` datent alors du même instant."""
+        venues = []
+        for name, venue in self.venues.items():
+            minutes = []
+            for key, row in venue["minutes"].items():
+                if (text := self.texts.get((name, key))) is None:
+                    text = self.texts[name, key] = encode(key) + b":" + encode(published(row))
+                minutes.append(text)
+            venues.append(encode(name) + b':{"cover":' + encode(venue["cover"]) + b',"minutes":{' + b",".join(minutes) + b"}}")
+        head = encode({"schema": SCHEMA, "symbol": self.symbol, "hour_ms": self.hour_ms, "tick": self.tick})
+        return head[:-1] + b',"venues":{' + b",".join(venues) + b"}}"
 
     @classmethod
     def restore(cls, doc: dict) -> Hour:

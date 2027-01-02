@@ -219,3 +219,40 @@ def test_memory_per_row_stays_small():
     assert size < 600  # environ 2 000 avec des listes et des nombres Python
     rows = Liquidations([[T0 + n, "OKX", 1, 5.0, 9.0] for n in range(500)])
     assert sum(column.itemsize for column in rows._columns()) == 27
+
+
+def test_a_crypto_that_leaves_writes_its_last_hour_and_its_derivatives_then_comes_back(tmp_path, monkeypatch):
+    """A1 (textes des heures gardés) et rangement compact ensemble : dernière écriture, sortie, retour, même contenu."""
+    clock = [T0 // HOUR * HOUR + 10 * MIN]
+    monkeypatch.setattr(collect, "now_ms", lambda: clock[0])
+    for name in ("live", "state"):
+        (tmp_path / name).mkdir()
+    tape = collect.Tape(tmp_path / "state", tmp_path / "live", assets=("BTC",))
+    tape._follow({"NEW": {"since_ms": 0, "seen_ms": 0, "rank": 1, "window_ms": 0}})
+    book = tape.books["NEW"]
+    book.tick, start = 0.5, clock[0] // HOUR * HOUR
+    book._hour(clock[0]).add("OKX", clock[0], 100.0, 50.0, True)
+    first = book.hours[start].text()
+    book._hour(clock[0]).add("OKX", clock[0] + 1, 101.0, 70.0, False)  # après le premier texte : il ne doit pas resservir tel quel
+    tape.add_liquidations(book, "OKX", [Liquidation(clock[0], True, 5.0, 9.0)])
+    expected = plain(book.hours[start].document())
+    assert expected != first
+    tape._follow({})
+    assert (tmp_path / f"state/heures/NEW_USDT/{start}.json").read_bytes() == expected
+    assert not list((tmp_path / "live").glob("NEW_USDT*"))
+    tape._follow({"NEW": {"since_ms": 0, "seen_ms": 0, "rank": 1, "window_ms": 0}})
+    back = tape.books["NEW"]
+    assert back is not book and back.hours[start].text() == expected
+    assert back.derivatives["liquidations"] == [[clock[0], "OKX", 1, 5.0, 9.0]]
+
+
+def test_a_damaged_derivatives_file_does_not_cost_the_open_hour(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "now_ms", lambda: T0)
+    for name in ("live", "state/derives"):
+        (tmp_path / name).mkdir(parents=True)
+    hour = cells.Hour("BTC_USDT", T0 // HOUR * HOUR, 0.5)
+    hour.add("OKX", T0, 100.0, 50.0, True)
+    (tmp_path / f"live/BTC_USDT.{hour.hour_ms}.json").write_bytes(hour.text())
+    (tmp_path / "state/derives/BTC_USDT.json").write_bytes(b'{"samples":[[17990')
+    book = collect.Tape(tmp_path / "state", tmp_path / "live", assets=("BTC",)).books["BTC"]
+    assert book.hours[hour.hour_ms].text() == hour.text() and book.derivatives == Derivatives()
