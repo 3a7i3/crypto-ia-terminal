@@ -48,7 +48,7 @@ const said = (pane: Pane, bar: ChartBar, funding: FundingPoint | null | undefine
   if (pane === "flow") return <>Paris <b>{bar.oi_flow === null ? "non lus" : bar.oi_flow === 0 ? "stables" : `${signedAmount(bar.oi_flow)}${NBSP}$ ${bar.oi_flow > 0 ? "ouverts" : "fermés"}`}</b></>;
   if (pane === "exits") return <>Sorties : longs <b>{forced(bar.long_liq, bar.liq_known)}</b>, shorts <b>{forced(bar.short_liq, bar.liq_known)}</b></>;
   if (pane === "cvd") return <>Delta <b>{bar.delta === null ? "non lu" : `${signedAmount(bar.delta)}${NBSP}$`}</b> CVD <b>{bar.cvd === null ? "non lu" : `${signedAmount(bar.cvd)}${NBSP}$`}</b></>;
-  return !funding ? <>Coût <b>non lu</b></> : <>Coût <b>{signed(dollars(funding[0]))}{NBSP}$/jour</b> ({VENUE_LABEL[funding[2]]} {signed(dollars(funding[1]))}, {VENUE_LABEL[funding[4]]} {signed(dollars(funding[3]))})</>;
+  return !funding ? <>Coût estimé <b>non lu</b></> : <>Coût estimé <b>{signed(dollars(funding[0]))}{NBSP}$/jour</b> ({VENUE_LABEL[funding[2]]} {signed(dollars(funding[1]))}, {VENUE_LABEL[funding[4]]} {signed(dollars(funding[3]))})</>;
 };
 
 /** Bougie lue : celle du réticule, sinon la dernière visible. Puis le carnet au prix pointé. */
@@ -79,30 +79,32 @@ const Levers: React.FC<{ doc: DerivDoc; layers: Layers; frame: Frame; height: nu
 };
 
 const PaneChart: React.FC<{ pane: Pane; bars: ChartBar[]; funding: Map<number, FundingPoint>; slot: number; plot: number; width: number; top: number; height: number }> = ({ pane, bars, funding, slot, plot, width, top, height }) => {
-  const x = (i: number) => (i + 0.5) * slot, base = `M0 ${top - G / 2}H${width}`;
+  const x = (i: number) => (i + 0.5) * slot;
+  // 2026-12-28 (Mathieu) : le petit graphique a sa bande teintée au lieu d'une ligne de séparation.
+  const band = <rect x="0" y={top - G / 2 + 1} width={width} height={height + G / 2 - 1} className="mk-pane-band" />;
   const label = (y: number, text: string, fill?: string) => <text x={width - 3} y={y} textAnchor="end" className="mk-tick" style={fill ? { fill } : undefined}>{text}</text>;
-  const nothing = <><path d={base} className="mk-grid" /><text x="4" y={top + height / 2} className="mk-tick">aucun relevé sur cette période</text></>;
+  const nothing = <>{band}<text x="4" y={top + height / 2} className="mk-tick">aucun relevé sur cette période</text></>;
   /** Courbe par morceaux : elle s'interrompt là où une valeur manque. */
   const line = (values: (number | null)[], y: (value: number) => number) => { let pen = false; return values.map((value, i) => { if (value === null) { pen = false; return ""; } const mark = `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(value).toFixed(1)}`; pen = true; return mark; }).join(""); };
   if (pane === "funding") {
     const points = bars.map(bar => funding.get(bar.at) ?? null), known = points.filter((point): point is FundingPoint => point !== null);
     if (!known.length) return nothing;
     const high = Math.max(0, ...known.map(point => point[3])), low = Math.min(0, ...known.map(point => point[1])), y = (rate: number) => top + 4 + (height - 8) * (high - rate) / (high - low || 1);
-    return <><path d={base} className="mk-grid" />{points.map((point, i) => point && <rect key={bars[i].at} x={i * slot} width={slot + 0.5} y={y(point[3])} height={Math.max(1, y(point[1]) - y(point[3]))} fill="var(--mk-accent)" opacity=".2" />)}
+    return <>{band}{points.map((point, i) => point && <rect key={bars[i].at} x={i * slot} width={slot + 0.5} y={y(point[3])} height={Math.max(1, y(point[1]) - y(point[3]))} fill="var(--mk-accent)" opacity=".2" />)}
       <path d={`M0 ${y(0)}H${plot}`} className="mk-axis" opacity=".6" /><path d={line(points.map(point => point && point[0]), y)} className="mk-dv-line" />{label(top + 12, `${signed(dollars(high))} $`)}{low < 0 && label(top + height - 3, `${signed(dollars(low))} $`)}</>;
   }
   if (pane === "cvd") {
     const values = bars.map(bar => bar.cvd), known = values.filter((value): value is number => value !== null);
     if (!known.length) return nothing;
     const high = Math.max(0, ...known), low = Math.min(0, ...known), y = (value: number) => top + 4 + (height - 8) * (high - value) / (high - low || 1), most = Math.max(1, ...bars.map(bar => Math.abs(bar.delta ?? 0)));
-    return <><path d={base} className="mk-grid" />{bars.map((bar, i) => bar.delta ? <rect key={bar.at} x={(i + 0.15) * slot} width={slot * 0.7} y={bar.delta > 0 ? top + height / 2 - (height / 2 - 3) * bar.delta / most : top + height / 2} height={(height / 2 - 3) * Math.abs(bar.delta) / most} fill={bar.delta > 0 ? "var(--mk-up)" : "var(--mk-down)"} opacity=".45" /> : null)}
+    return <>{band}{bars.map((bar, i) => bar.delta ? <rect key={bar.at} x={(i + 0.15) * slot} width={slot * 0.7} y={bar.delta > 0 ? top + height / 2 - (height / 2 - 3) * bar.delta / most : top + height / 2} height={(height / 2 - 3) * Math.abs(bar.delta) / most} fill={bar.delta > 0 ? "var(--mk-up)" : "var(--mk-down)"} opacity=".45" /> : null)}
       <path d={line(values, y)} className="mk-dv-line" />{label(top + 12, usd(high))}{low < 0 && label(top + height - 3, usd(low))}</>;
   }
   const flow = pane === "flow", up = (bar: ChartBar) => flow ? Math.max(0, bar.oi_flow ?? 0) : bar.short_liq ?? 0, down = (bar: ChartBar) => flow ? Math.max(0, -(bar.oi_flow ?? 0)) : bar.long_liq ?? 0;
   if (bars.every(bar => flow ? bar.oi_flow === null : bar.long_liq === null)) return nothing;
   const most = Math.max(1, ...bars.flatMap(bar => [up(bar), down(bar)])), middle = top + height / 2, size = (value: number) => (height / 2 - 3) * value / most;
   const [high, low] = flow ? ["var(--mk-accent)", "var(--mk-amber)"] : ["var(--mk-up)", "var(--mk-down)"];
-  return <><path d={base} className="mk-grid" /><path d={`M0 ${middle}H${plot}`} className="mk-axis" opacity=".5" />
+  return <>{band}<path d={`M0 ${middle}H${plot}`} className="mk-axis" opacity=".5" />
     {bars.map((bar, i) => <g key={bar.at}>{up(bar) > 0 && <rect x={(i + 0.15) * slot} width={slot * 0.7} y={middle - size(up(bar))} height={size(up(bar))} fill={high} />}{down(bar) > 0 && <rect x={(i + 0.15) * slot} width={slot * 0.7} y={middle} height={size(down(bar))} fill={low} />}</g>)}
     {label(top + 13, flow ? "ouverts" : "shorts", high)}{label(top + height - 4, flow ? "fermés" : "longs", low)}</>;
 };

@@ -38,13 +38,43 @@ contrat comptant pour un. **Sans clé, rien n'est lu et l'écran le dit.**
 - **Retard** : un tour dure de une à cinq minutes selon le nombre de cryptos. La dernière quantité connue est gardée dix minutes
   au plus dans les relevés récents ; après, inconnu. La variation de la dernière bougie peut donc encore changer.
 - **Liquidations** : totaux par minute, sans prix ; elles comptent dans les barres, pas dans les points posés sur le prix.
-- **Durée de la période de financement** : non publiée. Elle est lue dans l'historique, le taux ne changeant qu'au règlement
-  (8, 4, 2 ou 1 h). Moins de six changements en cinq jours, ou un changement hors de l'heure juste : coût inconnu.
+- **Durée de la période de financement** : non publiée, lue dans l'historique de cinq jours, un taux réglé ne changeant qu'au
+  règlement (8, 4, 2 ou 1 h). Le taux de Binance arrive en retard chez Coinalyze (constaté le 2026-12-28 : même demande peu après
+  08:00Z, Bybit à jour, Binance pas encore pour ETH, SUI et TAO). Chaque changement est donc rattaché à l'échéance passée depuis
+  moins d'une heure, une demi-heure pour une période d'une heure ; plusieurs changements après la même échéance comptent pour un.
+  Il faut six échéances distinctes, dont quatre écarts d'exactement une période, et aucun changement ailleurs. Sous huit heures,
+  la dernière échéance attendue et la précédente doivent aussi avoir été vues : un taux identique ne se distingue pas d'une période
+  devenue plus longue. Sinon la durée et le coût restent inconnus. Après un allongement, l'ancienne durée peut rester affichée
+  jusqu'à une heure après la première échéance manquée. Ces bornes sont techniques, pas validées.
+- **Limite d'appels** : au plus 39 sur toute minute glissante. Sur un refus HTTP 429, aucun appel avant la fin du délai demandé par
+  Coinalyze (`Retry-After`, durée ou date), sans plafond et même après un redémarrage ; puis la même demande est refaite et le tour
+  continue. Un lot en échec pour une autre raison n'empêche pas de lire les suivants.
+- **Délai enregistré** : écrit dès le refus, avant toute attente, dans `coinalyze-delai.json` du dossier d'état (remplacement
+  atomique, forcé sur le disque), et recopié dans `etat.json` (`resume_ms`, `resume_saved`). Au démarrage, la copie la plus tardive
+  l'emporte ; un délai encore applicable n'est jamais raccourci.
+  - Écriture impossible : le délai tient en mémoire et dans `etat.json`, l'écriture est retentée chaque minute, un message va au
+    journal. Si les deux écritures échouent et que le service s'arrête, le délai est perdu.
+  - Copie illisible : le délai est inconnu, pas absent. Une heure est attendue, ou plus si l'autre copie le demande. Fichier absent :
+    aucun délai. Un `etat.json` illisible est ignoré quand le fichier d'état est lisible.
+  - Seuls Binance et Bybit attendent ; les autres exchanges ont leurs propres fils.
 - **Clé** : `sudo cat-cles ajouter coinalyze` (coffre, voir [SECURITY_SECRETS.md](../SECURITY_SECRETS.md)). Fichier lisible par root
   seul, remis au service par systemd, envoyé en en-tête. Ni dans GitHub, ni dans un journal, ni dans l'API. Elle ne donne accès à
   aucun compte d'exchange et ne permet aucun ordre : données de marché seulement.
 - **En service sur `cat-workers01` depuis le 2026-12-28** : clé acceptée, 26 cryptos lues chez Binance et 30 chez Bybit à la
   première lecture. Les totaux ne peuvent pas être comparés aux chiffres officiels depuis la machine, que Binance et Bybit refusent.
+
+## Taux de financement : prévu, réglé, observé
+
+| `rate_kind` | Ce que c'est | Exchanges |
+| --- | --- | --- |
+| `PREDICTED` | taux de la période en cours, qui bouge jusqu'au règlement | MEXC, OKX, Bitget, Gate, KuCoin, HTX, Hyperliquid |
+| `SETTLED` | dernier taux réglé, rendu par Coinalyze, période prouvée | Binance, Bybit |
+| `OBSERVED` | taux lu, nature non prouvée (période inconnue) ; moyenne des huit dernières heures (Deribit) ; taux de l'heure en cours, publié à côté d'une prévision (Kraken) | Binance, Bybit, Coinbase, Kraken |
+
+`per_day_pct` est une **extrapolation** (`funding.basis` = `EXTRAPOLATED`) : dernier taux × 24 h ÷ période, supposé constant. Ce n'est
+ni un coût payé, ni un historique de paiements. La médiane réunit des taux prévus et réglés ; elle décrit un ordre de grandeur.
+Le taux réglé des autres exchanges n'est pas affiché : F06 (`marks`, OKX et KuCoin) et son contrôle de recherche le lisent à part.
+Le passé de Binance et Bybit d'avant la mise en service n'a pas de taux : il reste absent, sans reconstitution.
 
 ## Vue `bookmap`
 

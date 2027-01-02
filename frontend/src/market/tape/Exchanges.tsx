@@ -45,7 +45,7 @@ export const Exchanges: React.FC<{ symbol: string }> = ({ symbol }) => {
       if (scope.view === "instruments") return <Block title="Contrats lus" note="Perpétuels en USDT, lus par les adresses publiques de chaque exchange.">
         <Table label="Contrats lus" head={["Exchange", "Contrat", "Produit", "Financement"]} rows={doc.rows.map(row => [VENUE_LABEL[row.venue], row.contract ?? "—", "Perpétuel USDT", row.hours === null ? "période non publiée" : `toutes les ${row.hours} h`])} /></Block>;
       return <Block title="Comparaison" note={minute}>
-        <Table label="Comparaison des exchanges" head={["Exchange", "Prix $", "Volume 1 h $", "Part", "Positions $", "Financement / j"]} rows={doc.rows.map(row => [VENUE_LABEL[row.venue], px(row.price), row.volume === null ? "—" : `${row.complete ? "" : "≥ "}${usd(row.volume)}`,
+        <Table label="Comparaison des exchanges" head={["Exchange", "Prix $", "Volume 1 h $", "Part", "Positions $", "Financement estimé / j"]} rows={doc.rows.map(row => [VENUE_LABEL[row.venue], px(row.price), row.volume === null ? "—" : `${row.complete ? "" : "≥ "}${usd(row.volume)}`,
           row.share_pct === null ? "—" : `${num(row.share_pct)} %`, usd(row.oi_usdt), row.per_day_pct === null ? "—" : signedPct(row.per_day_pct, 4)])} />
         {late.length > 0 && <p className="mk-gap" role="note">Dernière heure incomplète pour {names(late)} : volume minimum, exclu des parts.</p>}</Block>;
     }}</Ready>}</div>;

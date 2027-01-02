@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef } from "react";
 import type { CandleBlock, Interval } from "./microContract";
-import type { MicroTape, Source } from "./tape/contract";
+import type { HistoryDoc, MicroTape, Source } from "./tape/contract";
 import { mountStudies } from "./studies/chart";
 
 type Input = {
@@ -10,6 +10,8 @@ type Input = {
   venue: string;
   source: Source;
   flow?: MicroTape;
+  /** Passé public de l'actif : prix et volume de l'exchange des bougies, avant la collecte des transactions. */
+  past?: HistoryDoc;
   interrupted: boolean;
   onInterval: (value: string) => void;
   onSource: (value: string) => void;
@@ -20,7 +22,7 @@ const stepMinutes = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
 
 /** A candle and an execution window must describe the same UTC bucket. Never
  * borrow another venue's OHLC for a single-venue view, even during reload. */
-export function studyInput({ interval, candles, flow, source, symbol, interrupted, venue }: Input) {
+export function studyInput({ interval, candles, flow, past, source, symbol, interrupted, venue }: Input) {
   const step = stepMinutes[interval],
     ms = step * 60000;
   const tape =
@@ -36,7 +38,13 @@ export function studyInput({ interval, candles, flow, source, symbol, interrupte
   const native = reference === venue && candles.step_ms === ms;
   const prices = new Map((native ? candles.rows : []).map((c) => [c.open_ms, c]));
   const trades = new Map((tape?.bars ?? []).map((b) => [b.at, b]));
-  const stamps = [...new Set([...prices.keys(), ...trades.keys()])].sort((a, b) => a - b);
+  // Le passé ne vaut que pour le même exchange et la même durée de bougie : jamais le prix d'un autre exchange.
+  const older = new Map(
+    (past && past.symbol === symbol && past.interval === interval && past.step_ms === ms && past.price_venue === reference ? past.bars : [])
+      .filter((row) => row[1] !== null && row[2] !== null && row[3] !== null && row[4] !== null)
+      .map((row) => [row[0], row]),
+  );
+  const stamps = [...new Set([...prices.keys(), ...trades.keys(), ...older.keys()])].sort((a, b) => a - b);
   const end = stamps.at(-1);
   if (end == null) return { bars: [], step, reference, source };
   // Bound the time axis even when a provider has omitted a long interval.
@@ -44,7 +52,8 @@ export function studyInput({ interval, candles, flow, source, symbol, interrupte
   const bars = [];
   for (let t = start; t <= end; t += ms) {
     const candle = prices.get(t),
-      row = trades.get(t);
+      row = trades.get(t),
+      old = older.get(t);
     const aligned = tape?.reference === reference ? row : undefined;
     const gaps = row?.gaps ?? [];
     const pending = candle?.closed === false;
@@ -55,12 +64,15 @@ export function studyInput({ interval, candles, flow, source, symbol, interrupte
     const read = !!row && !pending && gaps.length > 0 && !!row.count && row.buy != null && row.sell != null;
     const big =
       valid && row.big && row.big[0] >= t && row.big[0] < t + ms ? [row.big[1], row.big[2], row.big[3]] : null;
+    // Sans transactions lues : le volume de l'exchange des bougies seul, montré à part, jamais compté dans les indicateurs.
+    const single = !valid && !read && !pending ? (candle ? candle.amount_usdt : (old?.[10] ?? null)) : null;
     bars.push({
       t,
-      o: candle?.open ?? aligned?.o ?? null,
-      h: candle?.high ?? aligned?.h ?? null,
-      l: candle?.low ?? aligned?.l ?? null,
-      c: candle?.close ?? aligned?.c ?? null,
+      o: candle?.open ?? aligned?.o ?? old?.[1] ?? null,
+      h: candle?.high ?? aligned?.h ?? old?.[2] ?? null,
+      l: candle?.low ?? aligned?.l ?? old?.[3] ?? null,
+      c: candle?.close ?? aligned?.c ?? old?.[4] ?? null,
+      pv: single != null && Number.isFinite(single) ? single : null,
       a,
       b,
       v: a == null || b == null ? null : a + b,
@@ -81,8 +93,8 @@ export function studyInput({ interval, candles, flow, source, symbol, interrupte
 export const LiveStudies: React.FC<Input> = (props) => {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<ReturnType<typeof mountStudies> | null>(null);
-  const { candles, interval, flow, source, venue, symbol, interrupted } = props;
-  const data = useMemo(() => studyInput(props), [candles, interval, flow, source, venue, symbol, interrupted]);
+  const { candles, interval, flow, past, source, venue, symbol, interrupted } = props;
+  const data = useMemo(() => studyInput(props), [candles, interval, flow, past, source, venue, symbol, interrupted]);
   useLayoutEffect(() => {
     const node = host.current!;
     const chart = mountStudies(node);

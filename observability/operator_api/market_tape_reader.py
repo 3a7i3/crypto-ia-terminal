@@ -721,7 +721,7 @@ def derivatives(ask: Request) -> dict:
         daily = views.per_day(rate, hours)
         venues.append({
             "venue": name, "read_ms": row[0] if fresh else None, "price": price, "oi_usdt": oi, "oi_day_pct": _change(day),
-            "rate_pct": rate, "hours": hours, "next_ms": due, "per_day_pct": daily,
+            "rate_pct": rate, "rate_kind": _rate_kind(name, rate, hours), "hours": hours, "next_ms": due, "per_day_pct": daily,
             "liquidations": bool(_published(doc, [name])),
         })  # fmt: skip
     totals = [row["oi_usdt"] for row in venues]
@@ -747,7 +747,8 @@ def derivatives(ask: Request) -> dict:
                "missing": [row["venue"] for row in venues if row["oi_usdt"] is None],
                "window_pct": oi_change, "changes_pct": changes, "sampled_ms": now if doc["samples"] else None},
         "price_change_pct": price_change, "venues": venues,
-        "funding": {"per_day_pct": funding, "level": _funding_level(funding), "base_pct": FUNDING_BASE, "history": history},
+        "funding": {"per_day_pct": funding, "level": _funding_level(funding), "base_pct": FUNDING_BASE, "history": history,
+                    "basis": "EXTRAPOLATED"},
         "liquidations": {
             "venues": published, "since_ms": since, "long": sum(bar["long_liq"] for bar in bars),
             "short": sum(bar["short_liq"] for bar in bars), "known": all(bar["liq_known"] for bar in bars),
@@ -777,7 +778,8 @@ def _past_rows(ask: Request, step: int) -> tuple[str | None, list[list]]:
 def history(ask: Request) -> dict:
     """Bougies closes de tout l'historique gardé. ``wide`` : tous les exchanges lus ; sinon OKX et Gate seulement.
 
-    Chaque ligne : ``[début, o, h, l, c, positions, ouvert ou fermé, longs sortis, shorts sortis, wide]``."""
+    Chaque ligne : ``[début, o, h, l, c, positions, ouvert ou fermé, longs sortis, shorts sortis, wide, volume]``. Le volume,
+    en USDT, est celui de l'exchange des bougies seul ; ``None`` à une minute (le ruban lu le donne déjà) ou s'il n'est pas lu."""
     interval = ask.choice("interval", INTERVALS, "5m")
     step = INTERVALS[interval][0] * MINUTE_MS
     asked = ask.choice("source", ("ALL", *VENUES), "ALL")
@@ -785,7 +787,7 @@ def history(ask: Request) -> dict:
     if step < SAMPLE_EVERY_MS:
         window = Window(ask, before=PAST_MINUTES - INTERVALS[interval][1], rows=None)
         venue = window.reference
-        rows = [[bar["at"], *(bar[key] for key in "ohlc"), None, None, None, None] for bar in window.bars]
+        rows = [[bar["at"], *(bar[key] for key in "ohlc"), None, None, None, None, None] for bar in window.bars]
         rows = rows[next((i for i, row in enumerate(rows) if row[1] is not None), len(rows)) :]
     else:
         venue, rows = _past_rows(ask, step)
@@ -800,7 +802,7 @@ def history(ask: Request) -> dict:
             forced.setdefault(at_ms // step * step, [0.0, 0.0])[0 if long else 1] += usdt
     public = [column - 5 for name, column in archive.POSITIONS.items() if name in sources]
     out, before = [], None
-    for i, (at, o, h, low, c, *positions, long, short) in enumerate(rows):
+    for i, (at, o, h, low, c, *positions, long, short, volume) in enumerate(rows):
         start, end = held["quantity"][2 * i], held["quantity"][2 * i + 1]
         wide = start is not None and end is not None
         if wide:
@@ -816,7 +818,7 @@ def history(ask: Request) -> dict:
                 long = short = None
         before = (at, positions)
         numbers = (None if value is None else round(value) for value in (usdt, flow, long, short))
-        out.append([at, o, h, low, c, *numbers, wide])
+        out.append([at, o, h, low, c, *numbers, wide, None if volume is None else round(volume)])
     return {"symbol": ask.symbol, "source": asked, "interval": interval, "step_ms": step, "price_venue": venue,
             "past_sources": [name for name in archive.POSITIONS if name in sources], "bars": out}  # fmt: skip
 
@@ -846,6 +848,7 @@ def venues(ask: Request) -> dict:
             "venue": name, "contract": _venue_state(ask.state, name)["contracts"].get(ask.symbol), "price": price,
             "volume": round(sum(c[1] + c[2] for m in own for c in m.cells)) if own else None, "complete": not gap,
             "oi_usdt": row[2] if fresh else None, "rate_pct": row[3] if fresh else None, "hours": row[4] if fresh else None,
+            "rate_kind": _rate_kind(name, row[3], row[4]) if fresh else None,
             "per_day_pct": views.per_day(row[3], row[4]) if fresh else None,
         })  # fmt: skip
     whole = [row for row in rows if row["complete"] and row["volume"]]
@@ -940,8 +943,21 @@ def _book_column(ask: Request, sources: list[str], unit: float, at: int, step: i
     return found
 
 
+def _rate_kind(name: str, rate: float | None, hours: int | None) -> str | None:
+    """Ce qu'est le taux lu. Aucun n'est un coût payé : cela dépend des règlements traversés par une position.
+
+    ``PREDICTED`` : période en cours, il bouge jusqu'au règlement. ``SETTLED`` : dernier taux réglé, rendu par Coinalyze.
+    ``OBSERVED`` : ni l'un ni l'autre n'est prouvé (période inconnue) ; moyenne des huit dernières heures
+    (Deribit) ; ou taux de l'heure en cours, que Kraken publie à côté de sa prévision."""
+    if rate is None:
+        return None
+    if name in shared.VENUES:
+        return "SETTLED" if hours else "OBSERVED"
+    return "OBSERVED" if name in ("COINBASE", "KRAKEN") else "PREDICTED"
+
+
 def _funding_curve(doc: dict, latest: dict, sources, ends: list[int]) -> list:
-    """``[médiane, plus bas, exchange, plus haut, exchange]`` en % par jour, à la fin de chaque bougie.
+    """``[médiane, plus bas, exchange, plus haut, exchange]`` en % par jour, à la fin de chaque bougie : taux extrapolés, pas des coûts payés.
 
     La durée de la période est celle publiée maintenant ; un exchange qui ne la publie pas n'entre pas dans la courbe."""
     samples, out, at = doc["samples"], [], 0

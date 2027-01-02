@@ -10,8 +10,11 @@ it("separates elapsed time from verdict",()=>{
   expect(screen.getByText("100 %")).toBeInTheDocument();
   expect(screen.getByText("À examiner")).toBeInTheDocument();
   expect(screen.queryByText("Réussi")).toBeNull();
-  fireEvent.click(screen.getByRole("button",{name:"En cours"}));
+  // Un seul choix des essais : une liste déroulante, plus quatre boutons.
+  expect(screen.queryByRole("button",{name:"En cours"})).toBeNull();
+  fireEvent.change(screen.getByRole("combobox",{name:"Essais affichés"}),{target:{value:"1"}});
   expect(screen.queryByText("Transactions")).toBeNull();
+  expect(screen.getByRole("option",{name:"À vérifier (1)"})).toBeInTheDocument();
 });
 it("freezes stopped tests at the last proof",()=>{
   render(<TrialList rows={[{...item,phase:"stale",proof:now-30000}]} at={now}/>);

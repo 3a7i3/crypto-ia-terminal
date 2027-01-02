@@ -63,8 +63,9 @@ export interface ProfileColumn {
 }
 export interface ProfileDoc extends Head { kind: "volume" | "tpo" | "delta"; range: string; price_step: number; columns: ProfileColumn[] }
 export interface DerivBar extends Ohlc { oi_usdt: number | null; /** ouvert ou fermé pendant la bougie, en dollars */ oi_flow: number | null; long_liq: number; short_liq: number; liq_known: boolean; delta: number | null; /** delta cumulé depuis la première bougie */ cvd: number | null }
+export type RateKind = "PREDICTED" | "SETTLED" | "OBSERVED";
 export interface DerivVenue {
-  venue: AnyVenue; read_ms: number | null; price: number | null; oi_usdt: number | null; oi_day_pct: number | null; rate_pct: number | null;
+  venue: AnyVenue; read_ms: number | null; price: number | null; oi_usdt: number | null; oi_day_pct: number | null; rate_pct: number | null; /** prévu, réglé, ou seulement observé */ rate_kind?: RateKind | null;
   hours: number | null; next_ms: number | null; per_day_pct: number | null; liquidations: boolean;
 }
 export type Camp = "long" | "short";
@@ -73,7 +74,7 @@ export interface DerivDoc extends Head, Bars {
   /** Sens lu par le serveur ; 0 : moins de la moitié du mouvement habituel. */ reading: { price: 1 | 0 | -1; oi: 1 | 0 | -1 } | null; usual_pct: Record<"price" | "oi", number | null>;
   price_change_pct: number | null;
   oi: { sources: AnyVenue[]; usdt: number | null; missing: AnyVenue[]; window_pct: number | null; changes_pct: Record<"1" | "4" | "24", number | null>; sampled_ms: number | null };
-  funding: { per_day_pct: number | null; level: "tiny" | "usual" | "raised" | "high" | null; base_pct: number; history: [number, Partial<Record<AnyVenue, number | null>>][] };
+  /** `per_day_pct` : taux connu étendu à une journée, jamais un coût payé */ funding: { per_day_pct: number | null; level: "tiny" | "usual" | "raised" | "high" | null; base_pct: number; history: [number, Partial<Record<AnyVenue, number | null>>][] };
   liquidations: { venues: AnyVenue[]; long: number; short: number; known: boolean; largest: [number, AnyVenue, 0 | 1, number, number][] };
   /** `zones` : estimation, côté, levier, bas, haut, depuis, force de 0 à 1. `real` : prix de liquidation publiés d'adresses Hyperliquid, avec montant, adresses et levier moyen. */
   levers: { step: number; zones: [Camp, number, number, number, number, number][]; real: [Camp, number, number, number, number, number][]; real_read_ms: number | null } | null;
@@ -90,7 +91,8 @@ export interface BookmapDoc {
   /** un point par bougie de `columns` */ funding: (FundingPoint | null)[]; funding_venues: AnyVenue[];
 }
 /** début, o, h, l, c, paris en dollars, ouvert ou fermé, longs et shorts sortis de force, tous les exchanges lus */
-export type PastRow = [number, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, boolean];
+/** … puis, depuis le 2026-12-28, le volume en USDT de l'exchange des bougies seul (absent d'une réponse plus ancienne). */
+export type PastRow = [number, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, boolean, (number | null)?];
 export interface HistoryDoc {
   symbol: string; source: Source; interval: TapeInterval; step_ms: number; late: boolean; served_ms: number;
   /** Exchange des bougies ; nul : passé pas encore lu. */ price_venue: Venue | null; past_sources: Venue[]; bars: PastRow[];
