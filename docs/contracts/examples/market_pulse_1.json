@@ -176,6 +176,7 @@
    "top3_share_pct": 39.553314,
    "usable": 8,
    "reasons": {},
+   "available_at_ms": 1798826539000,
    "collector_read_ms": 1798826530000,
    "published_ms": 1798826533000,
    "first_observed_ms": 1798826539000,
@@ -211,6 +212,7 @@
    "reasons": {
     "SOL": "MINUTE_MISSING"
    },
+   "available_at_ms": null,
    "collector_read_ms": null,
    "published_ms": null,
    "first_observed_ms": null,
@@ -253,6 +255,7 @@
    "top3_share_pct": 38.990182,
    "usable": 8,
    "reasons": {},
+   "available_at_ms": 1798826539000,
    "collector_read_ms": 1798826530000,
    "published_ms": 1798826533000,
    "first_observed_ms": 1798826539000,

@@ -55,6 +55,8 @@ try {
       {
         await page.waitForTimeout(150);
         assert(await page.locator(".app-topbar").count() === 1 && await page.getByRole("button", { name: "Paramètres de l’application" }).count() === 1, "Market lost the application header or its settings");
+        const tabs = await page.locator(".mk-tabs a").evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return [Math.round(r.top), r.height]; }));
+        assert(tabs.length === 5 && tabs.every(([top, height]) => top === tabs[0][0] && height >= 44), "the five Market tabs must stay on one 44 px line");
         assert(await page.getByText("DÉMO", { exact: true }).count() === 0, "demo badge in production");
         assert(await page.locator(".mk-card").count() === 0, "a card is shown without a source");
         assert([...new Set(requests)].sort().join(" ") === READS[reads].join(" "), `${reads}: Market screen read ${requests.join(" ")}`);

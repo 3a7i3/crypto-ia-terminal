@@ -43,8 +43,18 @@ de ses minutes change. Aucun cache sur disque, aucune écriture.
 
 ## Heures
 
-Cinq heures différentes, jamais confondues. Une bougie, sa base comprise, prend celles de sa valeur arrivée en dernier ;
-elles sont nulles tant qu'une valeur manque.
+**Une version calculée ne peut servir qu'à partir de `available_at_ms`. S'il est nul, elle ne doit pas servir.** C'est la seule
+règle, rejeu compris ; aucun autre champ ne la remplace, seul ou combiné.
+
+`available_at_ms` est le plus tardif des instants où ce serveur a observé chaque valeur **telle qu'il la tient**, corrigée ou
+non : toutes les clôtures et tous les montants de la bougie, les prix d'ancrage et, en poids `volume`, les 96 quarts d'heure
+qui fixent les poids. Il est nul si la bougie est `INCOMPLETE`, ou si une seule de ces heures n'est pas prouvée : fichier lu
+« avant » la lecture du collecteur, horloge du serveur qui recule, heure antérieure à la fin de la bougie ou postérieure à la
+réponse. Une valeur relue à l'identique sous une horloge cohérente redevient prouvée à partir de cette relecture, jamais avant.
+Par prudence, la correction d'un montant lu avec une clôture utile compte aussi : elle peut retarder l'instant, jamais l'avancer.
+
+Les autres heures décrivent la provenance. Une bougie, sa base comprise, prend celles de sa valeur arrivée en dernier ; elles
+sont nulles tant qu'une valeur manque.
 
 | Champ | Ce qu'il mesure |
 | --- | --- |
@@ -53,10 +63,12 @@ elles sont nulles tant qu'une valeur manque.
 | `published_ms` | écriture de ce fichier, d'après le système de fichiers ; `null` si elle précède la lecture du collecteur ou suit celle du serveur (fichier copié) |
 | `first_observed_ms` | première observation effective : horloge du serveur **après** lecture du fichier. Une republication ou une correction ne la change pas |
 | `observed_at_start` | `true` : la valeur était déjà dans le fichier au démarrage. Elle était disponible plus tôt, on ne sait pas depuis quand ; `first_observed_ms` reste l'heure du démarrage |
+| `available_at_ms` | disponibilité de la version servie, définie ci-dessus |
 | `corrected_ms` | dernière correction observée d'une valeur déjà servie ; `null` si aucune n'a été vue. Les corrections antérieures au démarrage sont inconnues |
 
-Pour rejouer sans regard vers l'avenir, la valeur servie n'est utilisable qu'à partir de `corrected_ms`, ou de
-`first_observed_ms` s'il n'y a pas eu de correction ; jamais à partir de `collector_read_ms`, `published_ms` ou `end_ms`.
+`corrected_ms` et `first_observed_ms` peuvent venir de deux valeurs différentes. Exemple : une composante observée à 62 000 ms,
+corrigée à 75 000 ms, et la dernière observée à 125 000 ms donnent `corrected_ms` = 75 000 et `first_observed_ms` = 125 000.
+`available_at_ms` vaut 125 000. La règle précédente, `corrected_ms` s'il existe, anticipait de 50 000 ms : elle est retirée.
 Le serveur lit les fichiers à la demande : sans visite, l'observation est plus tardive que la publication, jamais plus tôt.
 Rien n'est gardé sur disque : après un redémarrage, les observations passées sont perdues et toutes les heures repartent.
 

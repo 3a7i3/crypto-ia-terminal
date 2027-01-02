@@ -169,7 +169,7 @@
 .mk-frame .mk-chart, .mk-plot { border-radius: 10px; }
 .mk-plot { overflow: hidden; margin-top: 8px; }
 .mk-plot svg { display: block; }
-.mk-frame .mk-tabs, .mk-subtabs { display: flex; overflow-x: auto; scrollbar-width: none; }
+.mk-frame .mk-tabs, .mk-subtabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .mk-frame .mk-tabs a, .mk-subtabs a { flex: none; white-space: nowrap; }
 .mk-subtabs { gap: 4px; margin: 0 0 10px; border-bottom: 1px solid var(--mk-line); }
 .mk-frame .mk-subtabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 11px; border-bottom: 3px solid transparent; font-size: 14.5px; font-weight: 600; color: var(--mk-soft); }

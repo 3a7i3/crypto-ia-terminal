@@ -262,7 +262,8 @@ def test_an_impossible_publication_time_is_unknown(folder, written):
 
 def test_an_incomplete_bar_has_no_observation_time(folder):
     write(folder, 2, pulse.BASKET.instruments[2], NOW, lost={NOW // 900 * 900 - 300})
-    assert times(served(folder)["bars"][-1]) == (None,) * 5
+    last = served(folder)["bars"][-1]
+    assert times(last) == (None,) * 5 and last["available_at_ms"] is None
 
 
 def test_the_observation_is_dated_after_the_file_is_read(folder):
@@ -272,6 +273,191 @@ def test_the_observation_is_dated_after_the_file_is_read(folder):
     engine.refresh(NOW * 1000, lambda: next(ticks))
     last = engine.document("15m", "equal", (NOW + 120) * 1000)["bars"][-1]
     assert last["first_observed_ms"] == (NOW + 107) * 1000  # la huitième source, lue en dernier
+
+
+# Disponibilité de la version calculée : tests A à J de la contre-revue R2. Secondes comptées depuis la fin de la bougie.
+
+EDGE = NOW // 900 * 900 + 900
+VOLUME = NOW // 900 * 900 + 300  # une minute de la bougie observée
+
+
+def old_rule(item):
+    """Règle retirée du contrat : ``corrected_ms`` s'il existe, sinon ``first_observed_ms``."""
+    return item["first_observed_ms"] if item["corrected_ms"] is None else item["corrected_ms"]
+
+
+def more(k, at, plus):
+    o, h, low, c, v = row(k, at)
+    return {at: (o, h, low, c, v + plus)}
+
+
+class Scene:
+    """Serveur démarré avant la bougie, puis fichiers arrivant un par un à des instants choisis."""
+
+    def __init__(self, folder, mode="equal"):
+        self.folder, self.mode, self.engine = folder, mode, reader.Engine(folder)
+        self.engine.refresh((NOW + 5) * 1000)
+
+    def see(self, second, assets, read=None, clock=None, **other):
+        read = second - 2 if read is None else read
+        for k in assets:
+            write(self.folder, k, pulse.BASKET.instruments[k], EDGE + read, at=EDGE + read + 1, **other)
+        seen = None if clock is None else (lambda: (EDGE + clock) * 1000)
+        self.engine.refresh((EDGE + second) * 1000, seen)
+
+    def last(self, second=300):
+        found = self.engine.document("15m", self.mode, (EDGE + second) * 1000)["bars"][-1]
+        assert found["end_ms"] == EDGE * 1000
+        return found
+
+
+def after_edge(*seconds):
+    return tuple(None if value is None else (EDGE + value) * 1000 for value in seconds)
+
+
+def dates(item):
+    return item["first_observed_ms"], item["corrected_ms"], item["available_at_ms"]
+
+
+def test_a_the_reviewed_case_is_not_available_fifty_seconds_early(folder):
+    scene = Scene(folder)
+    scene.see(62, range(7))
+    scene.see(75, [0], changed=more(0, VOLUME, 1))
+    scene.see(125, [7])
+    last = scene.last()
+    assert dates(last) == after_edge(125, 75, 125)
+    assert last["available_at_ms"] - old_rule(last) == 50_000  # l'anticipation reproduite par GPT
+
+
+@pytest.mark.parametrize("fix,late", [(40, 60), (75, 125), (119, 125)])
+def test_b_a_correction_before_the_last_value_never_sets_the_time(folder, fix, late):
+    scene = Scene(folder)
+    scene.see(30, range(7))
+    scene.see(fix, [3], changed=more(3, VOLUME, 5))
+    scene.see(late, [7])
+    assert dates(scene.last()) == after_edge(late, fix, late)
+
+
+def test_c_a_correction_after_the_last_value_delays_the_version(folder):
+    scene = Scene(folder)
+    scene.see(62, range(7))
+    scene.see(125, [7])
+    assert dates(scene.last(126)) == after_edge(125, None, 125)
+    scene.see(140, [0], changed=more(0, VOLUME, 1))
+    assert dates(scene.last()) == after_edge(125, 140, 140)
+
+
+def test_d_several_corrections_keep_the_latest_even_when_one_undoes_another(folder):
+    scene = Scene(folder)
+    scene.see(62, range(8))
+    before = scene.last(63)
+    scene.see(75, [0], changed=more(0, VOLUME, 1))
+    scene.see(90, [4], changed=more(4, VOLUME, 2))
+    assert dates(scene.last(91)) == after_edge(62, 90, 90)
+    scene.see(110, [0])  # BTC revient à sa première valeur : c'est une troisième version, pas la première
+    scene.see(130, [4], changed=more(4, VOLUME, 2))  # republié sans changement
+    last = scene.last()
+    assert dates(last) == after_edge(62, 110, 110) and last["volume_usdt"] == before["volume_usdt"] + 2
+
+
+def edit_quarter(folder, at, column, factor):
+    path = folder / "BTC_USDT.json"
+    doc = json.loads(path.read_text())
+    for item in doc["series"]["15m"]:
+        if item[0] == at * 1000:
+            for one in column:
+                item[one] = str(D(item[one]) * factor)
+    path.write_text(json.dumps(doc))
+    os.utime(path, ns=((EDGE + 70) * 10**9,) * 2)
+
+
+def test_e_a_corrected_base_price_delays_every_bar_built_on_it(folder):
+    scene = Scene(folder)
+    scene.see(62, range(8))
+    before = scene.last(63)
+    edit_quarter(folder, MONDAY - 900, (2, 4), 2)
+    scene.engine.refresh((EDGE + 80) * 1000)
+    rows = scene.engine.document("15m", "equal", (EDGE + 81) * 1000)["bars"]
+    assert rows[-1]["ohlc"] != before["ohlc"] and dates(rows[-1]) == after_edge(62, 80, 80)
+    assert {item["available_at_ms"] for item in rows if item["base_ms"] == MONDAY * 1000} == set(after_edge(80))
+
+
+def test_f_a_corrected_weight_volume_delays_volume_weights_only(folder):
+    equal, volume = Scene(folder), Scene(folder, "volume")
+    equal.see(62, range(8))
+    volume.engine.refresh((EDGE + 62) * 1000)
+    before = volume.last(63)
+    edit_quarter(folder, MONDAY - DAY + 900, (5,), 3)
+    for scene in (equal, volume):
+        scene.engine.refresh((EDGE + 80) * 1000)
+    assert volume.last()["ohlc"] != before["ohlc"] and dates(volume.last()) == after_edge(62, 80, 80)
+    assert dates(equal.last()) == after_edge(62, None, 62)
+
+
+def test_g_a_restart_never_makes_a_version_available_earlier(folder):
+    scene = Scene(folder)
+    scene.see(62, range(8))
+    scene.see(75, [0], changed=more(0, VOLUME, 1))
+    again = reader.Engine(folder)
+    again.refresh((EDGE + 200) * 1000)
+    last = again.document("15m", "equal", (EDGE + 201) * 1000)["bars"][-1]
+    assert last["ohlc"] == scene.last()["ohlc"]
+    assert dates(last) == after_edge(200, None, 200) and last["observed_at_start"] is True
+
+
+def test_h_a_missing_value_gives_no_availability_until_it_is_seen(folder):
+    scene = Scene(folder)
+    scene.see(62, range(7))
+    scene.see(75, [0], changed=more(0, VOLUME, 1))
+    scene.see(100, [7], lost={VOLUME})
+    last = scene.last()
+    assert last["state"] == "INCOMPLETE" and dates(last) == after_edge(None, 75, None)
+    scene.see(310, [7])
+    assert dates(scene.last(311)) == after_edge(310, 75, 310)
+
+
+def test_h_an_unknown_weight_gives_no_availability(folder):
+    """Dernier quart d'heure avant l'ancrage absent : le prix vient de la minute, les poids restent inconnus."""
+    path = folder / "ADA_USDT.json"
+    doc = json.loads(path.read_text())
+    doc["series"]["15m"] = [item for item in doc["series"]["15m"] if item[0] != (MONDAY - 900) * 1000]
+    path.write_text(json.dumps(doc))
+    last = served(folder, mode="volume")["bars"][-1]
+    assert last["state"] == "INCOMPLETE" and last["first_observed_ms"] is None and last["available_at_ms"] is None
+
+
+def test_i_a_file_read_before_it_was_written_proves_nothing(folder):
+    scene = Scene(folder)
+    scene.see(62, range(7))
+    scene.see(70, [7], read=68, clock=40)  # l'horloge du serveur précède la lecture du collecteur
+    assert scene.last()["state"] == "COMPLETE" and scene.last()["available_at_ms"] is None
+    scene.see(150, [7])  # même valeur relue sous une horloge cohérente : prouvée à partir de là
+    assert scene.last()["available_at_ms"] == after_edge(150)[0]
+
+
+def test_i_a_clock_going_backwards_proves_nothing_for_the_correction(folder):
+    scene = Scene(folder)
+    scene.see(125, range(8))
+    scene.see(131, [0], read=60, clock=90, changed=more(0, VOLUME, 1))
+    assert scene.last()["corrected_ms"] is None  # publication plus ancienne : refusée
+    scene.see(140, [0], read=124, clock=124, changed=more(0, VOLUME, 1))
+    last = scene.last()
+    assert last["corrected_ms"] == after_edge(124)[0] and last["available_at_ms"] is None
+
+
+def test_i_an_answer_dated_before_its_own_values_offers_nothing(folder):
+    scene = Scene(folder)
+    scene.see(62, range(8))
+    assert scene.last(61)["available_at_ms"] is None and scene.last(62)["available_at_ms"] == after_edge(62)[0]
+
+
+def test_j_files_published_one_by_one_wait_for_the_last(folder):
+    scene = Scene(folder)
+    for k in range(8):
+        scene.see(20 + 13 * k, [k])
+    last = scene.last()
+    assert dates(last) == after_edge(111, None, 111)
+    assert last["published_ms"] == after_edge(110)[0]
 
 
 def test_an_older_publication_changes_nothing(folder):

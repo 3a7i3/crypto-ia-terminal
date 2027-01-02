@@ -52,6 +52,9 @@ class Engine:
         # Par série ("1m", "15m") puis par actif : première observation, et dernière correction observée.
         self.seen = {name: {asset: {} for asset in self.assets} for name in ("1m", "15m")}
         self.corrected = {name: {asset: {} for asset in self.assets} for name in ("1m", "15m")}
+        # Instant où la valeur tenue était prouvée disponible ici ; nul si l'horloge se contredit.
+        self.ready = {name: {asset: {} for asset in self.assets} for name in ("1m", "15m")}
+        self.clock_ms = 0
         self.published: dict[str, int | None] = dict.fromkeys(self.assets)
         self.observed: dict[str, int | None] = dict.fromkeys(self.assets)
         self.read_ms: dict[str, int | None] = dict.fromkeys(self.assets)
@@ -115,22 +118,30 @@ class Engine:
         # Un fichier copié, ou remplacé pendant la lecture, porte une heure qui ne dit rien de sa publication.
         published = written_ms if read_ms <= written_ms <= observed else None
         seen = Seen(read_ms, published, observed, before is None)
+        # Lu avant d'avoir été écrit, ou horloge qui recule : l'heure ne prouve aucune disponibilité.
+        ready = observed if observed >= max(read_ms, self.clock_ms) else None
+        self.clock_ms = max(self.clock_ms, observed)
         for at_ms, _, _, _, close, amount, done in doc["series"]["1m"]:
-            if done and self._keep("1m", self.closes[asset], asset, at_ms // 1000, close, amount, seen):
+            if done and self._keep("1m", self.closes[asset], asset, at_ms // 1000, close, amount, seen, ready):
                 self._touch(at_ms // 1000)
                 self._touch_base(at_ms // 1000)
         for at_ms, _, _, _, close, amount, done in doc["series"]["15m"]:
-            if done and self._keep("15m", self.quarters[asset], asset, at_ms // 1000, close, amount, seen):
+            if done and self._keep("15m", self.quarters[asset], asset, at_ms // 1000, close, amount, seen, ready):
                 self._touch_base(at_ms // 1000)
         self.read_ms[asset], self.published[asset], self.observed[asset] = read_ms, published, observed
         return None
 
-    def _keep(self, name: str, rows: dict, asset: str, at: int, close: str, amount: str, seen: Seen) -> bool:
+    def _keep(
+        self, name: str, rows: dict, asset: str, at: int, close: str, amount: str, seen: Seen, ready: int | None
+    ) -> bool:
         """Vrai si la valeur est nouvelle ou changée. Une correction garde l'heure de la première observation."""
         held, value = rows.get(at), (Decimal(close), Decimal(amount))
+        proven = self.ready[name][asset]
         if held == value:
+            if proven[at] is None:
+                proven[at] = ready  # même valeur relue sous une horloge cohérente : prouvée à partir de là seulement
             return False
-        rows[at] = value
+        rows[at], proven[at] = value, ready
         if held is None:
             self.seen[name][asset][at] = seen
         else:
@@ -158,6 +169,7 @@ class Engine:
                     del rows[asset][at]
                     self.seen[name][asset].pop(at, None)
                     self.corrected[name][asset].pop(at, None)
+                    self.ready[name][asset].pop(at, None)
         for key in [key for key in self.bars if key[2] < now_s - KEEP_S]:
             del self.bars[key]
 
@@ -179,16 +191,24 @@ class Engine:
         found = []
         for asset in self.assets:
             quarter = at_s - pulse.QUARTER_S
-            found.append(("15m", asset, quarter) if quarter in self.quarters[asset] else ("1m", asset, at_s - 60))
             if mode == "volume":
-                found += [("15m", asset, at) for at in range(at_s - pulse.DAY_S, quarter, pulse.QUARTER_S)]
+                found += [("15m", asset, at) for at in range(at_s - pulse.DAY_S, at_s, pulse.QUARTER_S)]
+            elif quarter in self.quarters[asset]:
+                found.append(("15m", asset, quarter))
+            else:
+                found.append(("1m", asset, at_s - 60))
         return found
 
-    def _times(self, inputs) -> tuple[Seen | None, int | None]:
-        """Heures d'un calcul : celles de sa valeur arrivée en dernier. ``None`` s'il manque une seule valeur."""
+    def _times(self, inputs) -> tuple[Seen | None, int | None, int | None]:
+        """Heures d'un calcul : valeur arrivée en dernier, dernière correction, disponibilité de la version calculée.
+
+        La disponibilité est le plus tardif des instants où chaque valeur tenue, corrigée ou non, a été observée.
+        ``None`` s'il manque une seule valeur, ou une seule preuve.
+        """
         seen = [self.seen[name][asset].get(at) for name, asset, at in inputs]
         corrected = [at_ms for name, asset, at in inputs if (at_ms := self.corrected[name][asset].get(at)) is not None]
-        return _latest(seen), max(corrected, default=None)
+        ready = [self.ready[name][asset].get(at) for name, asset, at in inputs]
+        return _latest(seen), max(corrected, default=None), None if None in ready else max(ready)
 
     def document(self, interval: str, mode: str, now_ms: int) -> dict:
         step = pulse.STEP_S[interval]
@@ -217,7 +237,7 @@ class Engine:
                 held = pulse.bar(bases[anchor], self.assets, self.closes, at, step, self.faults)
                 self.bars[key] = held
                 self.stats["bars_computed"] += 1
-            out.append(self._row(held, base_times[anchor]))
+            out.append(self._row(held, base_times[anchor], now_ms))
         # Le début de la fenêtre peut précéder la collecte : ce n'est pas un trou, il n'est pas montré.
         while out and out[0]["ohlc"] is None and not out[0]["volume_read_usdt"]:
             out.pop(0)
@@ -271,11 +291,16 @@ class Engine:
             "fault": self.faults.get(item.asset),
         }
 
-    def _row(self, found: dict, base_times: tuple) -> dict:
+    def _row(self, found: dict, base_times: tuple, now_ms: int) -> dict:
         minutes = range(found["start_s"] - 60, found["end_s"], 60)
         own = self._times([("1m", asset, at) for asset in self.assets for at in minutes])
         seen = _latest([own[0], base_times[0]])
         fixes = [value for value in (own[1], base_times[1]) if value is not None]
+        available = None
+        if found["state"] == "COMPLETE" and own[2] is not None and base_times[2] is not None:
+            available = max(own[2], base_times[2])
+            if not found["end_s"] * 1000 <= available <= now_ms:
+                available = None  # avant la fin de la bougie, ou après la réponse : heure impossible
         contributions = found["contributions"]
         return {
             "start_ms": found["start_s"] * 1000,
@@ -295,7 +320,9 @@ class Engine:
             "top3_share_pct": None if found["top3_share"] is None else _number(found["top3_share"] * 100, 6),
             "usable": found["usable"],
             "reasons": found["reasons"],
-            # end_ms est l'heure de l'évènement. Les quatre suivantes sont nulles si une valeur manque encore.
+            # Seul instant à partir duquel cette version peut servir, rejeu compris. Nul : ne pas s'en servir.
+            "available_at_ms": available,
+            # Provenance seulement. end_ms est l'heure de l'évènement ; les quatre suivantes sont nulles s'il manque une valeur.
             "collector_read_ms": seen and seen.collector_ms,
             "published_ms": seen and seen.published_ms,
             "first_observed_ms": seen and seen.observed_ms,

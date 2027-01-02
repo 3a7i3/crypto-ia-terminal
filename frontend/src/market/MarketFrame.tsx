@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import { MARKET_BASE } from "../lib/moduleNavigation";
 import { Icon } from "./icons";
@@ -27,12 +27,18 @@ export const MarketFrame: React.FC<{ children: React.ReactNode }> = ({ children 
   const derives = derivativesPath(pair ?? (demo ? go : null)) + kept.current.derives;
   const tabs: [string, string, string][] = [["radar", "Radar", scannerPath(pair)], ["pulse", "Market Pulse", demo ? pulsePath(go) : pulse], ["derives", "Dérivés", derives],
     ["traders", "Traders", `${TRADERS_PATH}?${PAIR_PARAM}=${go}`], ["exchanges", "Exchanges", exchangesPath(go)]];
+  // Cinq onglets sur une ligne : celui qu'on regarde reste visible quand la ligne déborde. La page, elle, ne bouge pas.
+  const line = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = line.current, tab = nav?.querySelector<HTMLElement>("[aria-current=page]");
+    if (nav && tab) nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2;
+  }, [domain]);
   return <div className="mk-frame" data-testid="market-frame">
     <header className="module-heading mk-heading">
       <h1>Marché{demo && <span className="mk-demo">DÉMO</span>}</h1>
       <Link className="mk-icon-button" to="/paper-live/events" aria-label="Journal des événements"><Icon name="bell" size={22} stroke={1.8} /></Link>
     </header>
-    <nav className="module-subnav mk-tabs" aria-label="Vues du marché">
+    <nav ref={line} className="module-subnav mk-tabs" aria-label="Vues du marché">
       {tabs.map(([key, label, to]) => <Link key={key} to={to} aria-current={key === domain ? "page" : undefined}>{label}</Link>)}
     </nav>
     {children}
