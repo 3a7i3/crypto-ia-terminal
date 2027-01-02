@@ -1,3 +1,4 @@
+import { solidsOf } from "./studio";
 import { describe, expect, it, vi } from "vitest";
 import { studyInput } from "../market/LiveStudies";
 import { mountStudies } from "../market/studies/chart";
@@ -43,10 +44,10 @@ describe("Microstructure V3", () => {
     expect(read("bias")).toContain("Flux incomplet · Hyperliquid, Kraken");
     expect(read("status")).toBe("Flux partiel");
     // Barres lues mais trouées : pâles. Le volume reste plus pâle que le delta, pour ne pas les confondre.
-    expect(root.querySelectorAll('#base rect[opacity="0.28"]')).toHaveLength(1);
-    expect(root.querySelectorAll('#base rect[opacity="0.42"]')).toHaveLength(1);
-    expect(root.querySelectorAll('#base rect[opacity="0.55"]')).toHaveLength(1);
-    expect(root.querySelectorAll('#base rect[opacity="0.9"]')).toHaveLength(1);
+    expect(solidsOf(root, '[opacity="0.28"]')).toBe(1);
+    expect(solidsOf(root, '[opacity="0.42"]')).toBe(1);
+    expect(solidsOf(root, '[opacity="0.55"]')).toBe(1);
+    expect(solidsOf(root, '[opacity="0.9"]')).toBe(1);
     // Ni grille horizontale ni grille verticale : seules restent les lignes des courbes et le dernier prix.
     expect(root.querySelectorAll('#base line[stroke-dasharray="3 2"]')).toHaveLength(0);
     expect(root.textContent).toContain("Vol · MA20");

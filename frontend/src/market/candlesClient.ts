@@ -7,7 +7,7 @@ import { INTERVALS, type Interval, type MicroDoc, type MicroFreshness, type Micr
 export const CANDLES_URL = "/api/operator/v1/market/candles";
 export const CANDLES_REFRESH_MS = 30_000;
 const MINUTE_MS = 60_000, TIMEOUT_MS = 15_000, LATE_AFTER_MS = 180_000, REFUSE_AFTER_MS = 2 * 3_600_000;
-const STEP_MS: Record<Interval, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000 };
+const STEP_MS: Record<Interval, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000 };
 
 interface Served { doc: MicroDoc; read_ms: number; served_ms: number; late: boolean; price_minute_ms: number; price_until_ms: number; price_late: boolean }
 class CandlesError extends Error { constructor(readonly code: string) { super(code); } }

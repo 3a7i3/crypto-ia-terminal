@@ -2,7 +2,8 @@
 
 La route recopie une série d'un contrat et y ajoute l'heure du serveur, la minute du prix et deux retards
 séparés : celui de la lecture (``late``) et celui du prix (``price_late``). Elle ne
-recalcule ni ne complète rien ; une panne reste une erreur, jamais une série vide.
+recalcule ni ne complète rien ; une panne reste une erreur, jamais une série vide. Seule exception : la durée
+30 min n'est pas publiée, elle réunit deux quarts d'heure publiés (ouverture, extrêmes, clôture, somme des montants).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from decimal import Decimal
 from pathlib import Path
 
 from observability.operator_api.bounded_file import read_regular_file
@@ -21,6 +23,8 @@ MAX_ROWS = 500
 LATE_AFTER_MS = 180_000
 REFUSE_AFTER_MS = 2 * 3_600_000
 CLOCK_TOLERANCE_MS = 60_000
+HALF_HOUR_MS, QUARTER_MS = 1_800_000, 900_000
+STEPS = {**STEP_S, "30m": 1800}  # 30 min : réuni ici depuis les quarts d'heure publiés
 
 
 class CandlesUnavailable(Exception):
@@ -29,8 +33,32 @@ class CandlesUnavailable(Exception):
         self.code, self.status, self.read_ms = code, status, read_ms
 
 
+def half_hours(quarters: list[list]) -> list[list]:
+    """Bougies de 30 min depuis les quarts d'heure publiés. Une moitié absente laisse un trou ; seule la dernière peut être en cours."""
+    held = {row[0]: row for row in quarters}
+    newest = quarters[-1][0] if quarters else None
+    out = []
+    for at in sorted({row[0] - row[0] % HALF_HOUR_MS for row in quarters}):
+        first, second = held.get(at), held.get(at + QUARTER_MS)
+        if first is None or (second is None and newest != at):
+            continue
+        pair = [first] if second is None else [first, second]
+        out.append(
+            [
+                at,
+                first[1],
+                max((row[2] for row in pair), key=Decimal),
+                min((row[3] for row in pair), key=Decimal),
+                pair[-1][4],
+                format(sum((Decimal(row[5]) for row in pair), Decimal(0)), "f"),
+                second is not None and first[6] and second[6],
+            ]
+        )
+    return out
+
+
 def read(symbol: str, interval: str, now_ms: int | None = None) -> dict:
-    if SYMBOL.fullmatch(symbol) is None or interval not in STEP_S:
+    if SYMBOL.fullmatch(symbol) is None or interval not in STEPS:
         raise CandlesUnavailable("CANDLES_BAD_REQUEST", 400)
     folder = os.environ.get(PATH_ENV, "").strip()
     if not folder:
@@ -57,12 +85,12 @@ def read(symbol: str, interval: str, now_ms: int | None = None) -> dict:
     return {
         **doc,
         "interval": interval,
-        "step_ms": STEP_S[interval] * 1000,
+        "step_ms": STEPS[interval] * 1000,
         "price": series["1m"][-1][4],
         "price_minute_ms": price_minute_ms,
         "price_until_ms": price_until_ms,
         "price_late": now - price_until_ms > LATE_AFTER_MS,
-        "rows": series[interval][-MAX_ROWS:],
+        "rows": (half_hours(series["15m"]) if interval == "30m" else series[interval])[-MAX_ROWS:],
         "served_ms": now,
         "late": age > LATE_AFTER_MS,
     }

@@ -169,7 +169,7 @@
 .mk-frame .mk-chart, .mk-plot { border-radius: 10px; }
 .mk-plot { overflow: hidden; margin-top: 8px; }
 .mk-plot svg { display: block; }
-.mk-frame .mk-tabs, .mk-subtabs { display: flex; overflow-x: auto; scrollbar-width: none; }
+.mk-frame .mk-tabs, .mk-subtabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .mk-frame .mk-tabs a, .mk-subtabs a { flex: none; white-space: nowrap; }
 .mk-subtabs { gap: 4px; margin: 0 0 10px; border-bottom: 1px solid var(--mk-line); }
 .mk-frame .mk-subtabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 11px; border-bottom: 3px solid transparent; font-size: 14.5px; font-weight: 600; color: var(--mk-soft); }
@@ -665,3 +665,35 @@
 .mk-frame .mk-wallet-head input { min-width: 0; flex: 0 1 220px; height: 44px; padding: 0 10px; border: 1px solid var(--mk-line); border-radius: 10px; background: var(--mk-card); color: var(--mk-text); font-size: 16px; }
 .mk-level { font-size: 12.5px; font-weight: 700; paint-order: stroke; stroke: var(--mk-card); stroke-width: 3px; stroke-linejoin: round; }
 .mk-anchor { scroll-margin-top: 70px; }
+
+/* MARCHÉ V3 : Market Pulse et Dérivés sur le même graphique. */
+.mk-frame .mk-pl-block { margin-top: 0; }
+.mk-pl-detail { padding: 10px 4px 2px; }
+.mk-frame .mk-pl-when { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 0; font-size: 14px; line-height: 20px; color: var(--mk-soft); font-variant-numeric: tabular-nums; }
+.mk-pl-when b { color: var(--mk-text); font-weight: 650; }
+.mk-frame .mk-pl-ohlc { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 0; font-size: 14px; line-height: 20px; color: var(--mk-soft); font-variant-numeric: tabular-nums; }
+.mk-pl-ohlc span b { color: var(--mk-text); font-weight: 600; }
+.mk-frame .mk-block dl.mk-pl-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mk-frame .mk-block .mk-pl-tiles > div { padding: 7px 4px; }
+.mk-pl-tiles dd { margin: 0; }
+.mk-pl-tiles b { display: block; color: var(--mk-text); font-size: 15px; overflow-wrap: anywhere; }
+.mk-frame .mk-pl-tiles small { display: block; font-size: 12.5px; line-height: 16px; color: var(--mk-soft); }
+.mk-frame .mk-pl-cover { margin: 8px 0 10px; font-size: 13px; line-height: 18px; color: var(--mk-soft); }
+.mk-pl-cover[data-warn] { color: var(--mk-amber); }
+.mk-pl-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.mk-pl-parts a { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 10px; border-radius: 9px; background: var(--mk-soft-bg); color: var(--mk-text); font-size: 15px; text-decoration: none; }
+.mk-pl-parts a > span { font-weight: 620; }
+.mk-pl-parts a b { margin-left: auto; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.mk-pl-parts a i { color: var(--mk-accent); font-style: normal; }
+.mk-pl-parts a span + i { margin-left: auto; }
+.mk-frame .mk-pl-about { margin-top: 10px; padding-bottom: 4px; }
+.mk-pl-about ul { margin: 0 0 10px; padding-left: 18px; font-size: 14px; line-height: 20px; }
+.mk-pl-about li { margin-bottom: 6px; }
+.mk-frame .mk-dv-when { margin: 8px 4px 0; }
+.mk-frame .mk-dv-when .mk-tool { display: inline-flex; align-items: center; min-height: 40px; }
+.mk-frame .mk-dv-heat { position: absolute; left: 0; }
+.mk-frame svg.mk-dv-front { display: block; background: none; }
+.mk-frame .fp-box thead th[data-aimed] { box-shadow: inset 0 -3px 0 var(--mk-amber); }
+.mk-frame .fp-stage .fp-auto { margin-top: 6px; }
+@media (max-width: 340px) { .mk-pl-parts { grid-template-columns: 1fr; } }
+.mk-frame .mk-dv-side > .mk-seg { display: flex; flex-wrap: wrap; overflow: visible; }

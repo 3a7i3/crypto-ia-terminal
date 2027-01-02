@@ -1,5 +1,6 @@
 // Market navigation. EX-MKT-04 (2026-12-24, décision Mathieu) : Marché s'ouvre sur le Scanner Radar, avec
 // Microstructure en second onglet. 2026-12-26 : les carnets du Terminal MEO sont une vue d'Exchanges, l'Accueil la ligne Machine du Radar, réuni en un seul bloc.
+// 2027-01-01 (mandat Marché V3) : cinq blocs ; Market Pulse remplace Microstructure, le Footprint devient un style des Dérivés.
 // Remplace le choix du 2026-12-08 (Terminal MEO seul). L'ancien Scanner spot reste archivé.
 // Les tests du Scanner tournent sur le composant archivé (ArchivedScanner).
 // LOCAL TEST FIXTURES ONLY: every response below is either a committed test
@@ -30,7 +31,7 @@ const CONTEXT_API = "/api/operator/v1/market/context";
 const CHAIN_API = "/api/operator/v1/chain-health", PILOTE_API = "/api/operator/v1/pilote/state", DEPTH_API = "/api/operator/v1/meo/perp-depth?contract=3";
 const BOOKS = MARKET + "/exchanges/BTC_USDT";
 const TAPE = "/api/operator/v1/market/tape/";
-const TAPE_VIEWS: Record<string, string[]> = { footprint: ["assets", "footprint", "live", "orders", "profile"], derives: ["assets", "bookmap", "derivatives", "history", "live", "orders"], exchanges: ["assets", "live", "venues"] };
+const TAPE_VIEWS: Record<string, string[]> = { footprint: ["assets", "derivatives", "live"], derives: ["assets", "bookmap", "derivatives", "history", "live", "micro"], exchanges: ["assets", "live", "venues"] };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const serve = (url: string): Response => {
@@ -58,19 +59,21 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const MICRO = MARKET + "/microstructure/BTC_USDT";
+const PULSE = MARKET + "/pulse", PULSE_API = "/api/operator/v1/market/pulse";
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges", () => {
+const SHOWN: Record<string, string> = { machine: "scanner", choix: "derives", footprint: "derives", actif: "pulse" };
+describe("Market = five blocks, MEO books inside Exchanges", () => {
   it.each([
     ["", MARKET, "scanner"], ["/", MARKET, "scanner"], ["/radar", MARKET, "scanner"], ["/radar?product=spot-radar", MARKET, "scanner"],
-    ["/inconnue", MARKET, "scanner"], ["/historique", MARKET, "scanner"], ["/traders", MARKET + "/traders", "traders"], ["/footprint", MARKET + "/footprint/BTC_USDT", "footprint"], ["/derives", MARKET + "/derives/BTC_USDT", "derives"],
-    ["/exchanges/..%2F", MARKET + "/exchanges/BTC_USDT", "exchanges"], ["/lmi", MICRO, "microstructure"], ["/microstructure", MICRO, "microstructure"],
-    ["/microstructure/..%2F", MICRO, "microstructure"], ["/meo", BOOKS, "exchanges"], ["/venues", BOOKS, "exchanges"], ["/flow", BOOKS, "exchanges"], ["/machine", MARKET, "machine"],
+    ["/inconnue", MARKET, "scanner"], ["/historique", MARKET, "scanner"], ["/traders", MARKET + "/traders", "traders"], ["/footprint", MARKET + "/derives", "choix"], ["/derives", MARKET + "/derives", "choix"],
+    ["/footprint/ETH_USDT", MARKET + "/derives/ETH_USDT", "footprint"], ["/derives/ETH_USDT", MARKET + "/derives/ETH_USDT", "derives"], ["/derives/..%2F", MARKET + "/derives", "choix"], ["/microstructure/ETH_USDT", PULSE + "/ETH_USDT", "actif"],
+    ["/exchanges/..%2F", MARKET + "/exchanges/BTC_USDT", "exchanges"], ["/lmi", PULSE, "pulse"], ["/microstructure", PULSE, "pulse"], ["/pulse", PULSE, "pulse"],
+    ["/microstructure/..%2F", PULSE, "pulse"], ["/meo", BOOKS, "exchanges"], ["/venues", BOOKS, "exchanges"], ["/flow", BOOKS, "exchanges"], ["/machine", MARKET, "machine"],
   ])("sends /paper-live/market%s to its view, reads only that view and adds no history entry", async (slug, target, view) => {
     at(MARKET + slug);
     const before = window.history.length;
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("market-panel")).toHaveAttribute("data-market-view", view === "machine" ? "scanner" : view));
+    await waitFor(() => expect(screen.getByTestId("market-panel")).toHaveAttribute("data-market-view", SHOWN[view] ?? view));
     await waitFor(() => expect(window.location.pathname.replace(/\/$/, "")).toBe(target));
     expect(window.history.length).toBe(before);
     await settle();
@@ -80,30 +83,32 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
       expect(window.location.search).toBe("?vue=carnets");
       expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set([DEPTH_API.split("?")[0], TAPE + "assets", TAPE + "live"]));
     }
-    else if (view === "microstructure") expect([...new Set(urls())].sort()).toEqual([CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "assets", TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT", "/f01/quality.json"].sort()); // le classement sert à la liste des paires
+    else if (view === "pulse") { expect(screen.getByTestId("pulse")).toBeInTheDocument(); expect([...new Set(urls())]).toEqual([PULSE_API + "?interval=5m&weights=equal"]); }
+    else if (view === "actif") expect([...new Set(urls())].sort()).toEqual([CANDLES_API.replace("BTC", "ETH"), TAPE + "assets", ...["history", "micro"].map(name => `${TAPE}${name}?interval=5m&source=ALL&symbol=ETH_USDT`)].sort()); // diagnostics repliés : rien n'est lu pour eux
+    else if (view === "choix") { expect(screen.getByTestId("choix-actif")).toHaveTextContent("Quel actif ouvrir ?"); expect([...new Set(urls())]).toEqual([TAPE + "assets"]); } // aucun actif ouvert d'office
     else if (view === "traders") expect(new Set(urls().map(url => url.split("?")[0]))).toEqual(new Set(["live", "traders"].map(name => `/api/operator/v1/market/tape/${name}`)));
-    else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual(TAPE_VIEWS[view].map(name => TAPE + name))
+    else if (view in TAPE_VIEWS) expect([...new Set(urls().map(url => url.replace(/\?.*$/, "")))].sort()).toEqual([...SHOWN[view] === "derives" || view === "derives" ? [CANDLES_API.replace(/\?.*$/, "")] : [], ...TAPE_VIEWS[view].map(name => TAPE + name)]); // ici les dérivés sont en panne : seuls les prix sont lus en plus
     else expect([...new Set(urls())]).toEqual([CONTEXT_API]);
   });
 
-  it("shows six tabs, one mounted view and no demo value without a source", async () => {
+  it("shows five tabs, one mounted view and no demo value without a source", async () => {
     at(MARKET);
     render(<App />);
     const tabs = within(screen.getByRole("navigation", { name: "Vues du marché" }));
     expect(tabs.getByRole("link", { name: "Radar" })).toHaveAttribute("aria-current", "page");
-    expect(tabs.getAllByRole("link").map(link => link.textContent)).toEqual(["Radar", "Microstructure", "Footprint", "Dérivés", "Traders", "Exchanges"]);
+    expect(tabs.getAllByRole("link").map(link => link.textContent)).toEqual(["Radar", "Market Pulse", "Dérivés", "Traders", "Exchanges"]);
     expect(await screen.findByText("Classement indisponible")).toBeInTheDocument();
     expect(screen.queryByText("DÉMO")).toBeNull();
     expect(screen.queryByText(/USDT$/)).toBeNull();
-    fireEvent.click(tabs.getByRole("link", { name: "Microstructure" }));
-    await waitFor(() => expect(window.location.pathname).toBe(MICRO));
+    fireEvent.click(tabs.getByRole("link", { name: "Market Pulse" }));
+    await waitFor(() => expect(window.location.pathname).toBe(PULSE));
     expect(screen.queryByTestId("scanner-radar")).toBeNull();
-    expect(await screen.findByText("Bougies indisponibles")).toBeInTheDocument();
+    expect(await screen.findByText("Market Pulse indisponible")).toBeInTheDocument();
     await settle();
-    expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CANDLES_API, CONTEXT_API, RADAR_API, TAPE + "assets", TAPE + "micro?interval=5m&source=ALL&symbol=BTC_USDT", PILOTE_API, "/f01/quality.json"].sort());
+    expect([...new Set(urls())].sort()).toEqual([CHAIN_API, CONTEXT_API, RADAR_API, PULSE_API + "?interval=5m&weights=equal", PILOTE_API].sort());
     fireEvent.click(tabs.getByRole("link", { name: "Radar" }));
     expect(await screen.findByText(/^Historique indisponible/)).toBeInTheDocument();
-    expect(screen.queryByTestId("microstructure")).toBeNull();
+    expect(screen.queryByTestId("pulse")).toBeNull();
     // 2026-12-26 (décision Mathieu) : un seul bloc, sans sous-onglets ni favoris.
     expect(screen.queryByRole("navigation", { name: "Vues du radar" })).toBeNull();
     expect(screen.queryByText(/favori/i)).toBeNull();
@@ -175,6 +180,10 @@ describe("Market = Scanner Radar and Microstructure, MEO books inside Exchanges"
     const chart = document.createElement("div"); chart.className = "mk-chart"; main.append(chart);
     swipe(chart, 380, 500); expect(side).not.toHaveClass("is-open");
     chart.remove();
+    // Le graphique commun vit dans son propre arbre : vu d'ici, le geste vient de son hôte.
+    const studies = document.createElement("div"); studies.className = "mk-studies"; main.append(studies);
+    swipe(studies, 380, 500); expect(side).not.toHaveClass("is-open");
+    studies.remove();
   });
 });
 
