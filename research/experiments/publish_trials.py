@@ -70,17 +70,16 @@ def micro(t):
     start = (p / "plan.json").stat().st_mtime_ns // 1000000
     stop = start + DAY
     last = max(stamps, default=start)
-    active = (
-        subprocess.run(
-            ["systemctl", "is-active", "--quiet", "cat-micro-01b-24h.service"],
-            timeout=4, check=False,
-        ).returncode
-        == 0
-    )
+    code = subprocess.run(
+        ["systemctl", "is-active", "--quiet", "cat-micro-01b-24h.service"],
+        timeout=4,
+        check=False,
+    ).returncode
+    active = code == 0
     phase = "running" if active and t - last < 75 * M else "stale"
     if t >= stop and last >= stop - 75 * M:
         phase = "review"
-    return row(
+    out = row(
         phase,
         last,
         [
@@ -90,6 +89,10 @@ def micro(t):
         start,
         stop,
     )
+    # 3 = unité connue et arrêtée. Tout autre code ne prouve pas un arrêt.
+    if code in (0, 3):
+        out["service"] = "active" if active else "inactive"
+    return out
 
 
 def retention(t):
@@ -108,8 +111,11 @@ def retention(t):
         db.execute("begin")
         results = verify(db, DISK, t)
     k = sum(x["passed"] for x in results.values())
+    # Un contrôle automatique n'est pas un verdict : la décision reste humaine (SYS-TRIALS-02).
     return row(
-        "passed" if k == 7 else "review", t, [f"{k} actifs sur 7 vérifiés à J+8."]
+        "review",
+        t,
+        [f"{k} actifs sur 7 vérifiés à J+8.", "Verdict humain attendu."],
     )
 
 
