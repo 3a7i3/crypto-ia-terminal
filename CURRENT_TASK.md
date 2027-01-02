@@ -1,6 +1,6 @@
 # Mission en cours : clôturer la V3
 
-Mis à jour le 2 janvier 2027, 06:30 UTC. Ce fichier dit où reprendre. Il n'autorise aucune fusion, installation ni
+Mis à jour le 2 janvier 2027, 06:15 UTC. Ce fichier dit où reprendre. Il n'autorise aucune fusion, installation ni
 changement de PAPER : chaque étape demande un accord distinct de Mathieu, seul signataire des verdicts.
 
 Priorités : [#568](https://github.com/3a7i3/crypto-ia-terminal/issues/568), `ACTIVE_CANONICAL` depuis le 11 novembre 2026.
@@ -37,6 +37,7 @@ Machine : `cat-workers01`. Versions lues le 2 janvier à 06:06 UTC ; les relire 
 | #753, #754, #759 à #764 | contenues dans #765 ; à fermer après sa fusion, avec accord |
 | #698, #767 | gardées sans fusion, en conflit avec main |
 | #695 | remplacée par l'Accueil V3 ; fermeture proposée, branche gardée |
+| #775 | suite de l'Accueil : publicateur sans relecture des archives, Market Pulse dans la fraîcheur ; brouillon |
 
 ## Essais sans verdict
 
