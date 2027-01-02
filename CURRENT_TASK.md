@@ -23,20 +23,20 @@ Machine : `cat-workers01`. Versions lues le 2 janvier à 06:06 UTC ; les relire 
 
 1. Bilan A1, après la fin du relevé à 18:32 UTC : un verdict de conformité, un verdict d'attribution. L'installation de
    l'Accueil et du Marché à 05:54 UTC y est notée comme facteur de confusion.
-2. Publicateur du Suivi des essais, installation séparée avec son retour arrière.
+2. Publicateur du Suivi des essais, installation séparée avec son retour arrière, avant le 4 janvier à 00:00 UTC.
 3. #769, puis 24 heures de mesure.
 4. #768, puis 24 heures : critères figés dans [deploy/market_radar/pr768](deploy/market_radar/pr768/CRITERES_PR768.md).
 5. `MALLOC_ARENA_MAX=2` sur le collecteur, mesuré seul.
 6. Décision sur #765, suspendue jusque-là.
 
-## PR ouvertes
+## PR
 
 | PR | État |
 | --- | --- |
 | #765 | F01 à F08 et laboratoire ; suspendue, mémoire en contre-revue |
 | #753, #754, #759 à #764 | contenues dans #765 ; à fermer après sa fusion, avec accord |
 | #698, #767 | gardées sans fusion, en conflit avec main |
-| #695 | remplacée par l'Accueil V3 ; fermeture proposée, branche gardée |
+| #695 | fermée le 2 janvier sans fusion, remplacée par l'Accueil V3 ; branche gardée |
 | #775 | suite de l'Accueil : publicateur sans relecture des archives, Market Pulse dans la fraîcheur ; brouillon |
 
 ## Essais sans verdict
