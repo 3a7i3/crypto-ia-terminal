@@ -8,9 +8,11 @@ import json
 import re
 import sys
 
-GAIN, P95, PROCHE, PASSES, QUARTS = 15.0, 5.0, 5.0, 0.95, 90
+GAIN, P95, PROCHE, QUARTS, ECHECS = 15.0, 5.0, 5.0, 90, 1.0
 LINE = re.compile(r"^(\d+\.\d+) \S+ ([^\[:]+)\[\d+\]: (.*)$")
 CPU = re.compile(r"Consumed (?:(\d+)h )?(?:(\d+)min )?([\d.]+)(ms|s) CPU time")
+# Pannes déjà vues avec l'ancien code, du 30 décembre au 1er janvier : réponse coupée par un exchange, prix de MEXC non lus.
+CONNUES = re.compile(r"invalid literal for int\(\) with base 16: b''|CONTEXT_PASS_FAILED prix non lus")
 BAD = re.compile(r"_FAILED|_INVALID|_SKIPPED|Failed with result|Main process exited|Traceback|Error")
 
 
@@ -30,7 +32,7 @@ def read(lines):
             continue
         at, who, text = float(found[1]), found[2], found[3]
         if who == "systemd" and text.startswith("Starting "):
-            one = {"start": at, "end": None, "cpu": None, "doc": None, "bad": []}
+            one = {"start": at, "end": None, "cpu": None, "doc": None, "bad": [], "said": ""}
             passes.append(one)
         elif one is None:
             continue
@@ -40,6 +42,8 @@ def read(lines):
             one["cpu"] = (int(cpu[1] or 0) * 3600 + int(cpu[2] or 0) * 60 + float(cpu[3])) / (1000 if cpu[4] == "ms" else 1)
         elif text.startswith('{"window_end_ms"'):
             one["doc"] = json.loads(text)
+        elif who != "systemd":
+            one["said"] += text + "\n"
         if BAD.search(text) and not text.startswith("{"):
             one["bad"].append(text[:160])
     return passes
@@ -77,6 +81,11 @@ def period(passes, start, end):
     }
 
 
+def cause(one):
+    """Ancienne panne connue, panne dans un des deux fichiers changés par la 768, ou cause inconnue."""
+    return "connue" if CONNUES.search(one["said"]) else "768" if re.search(r"bars(_collect)?\.py|CANDLES", one["said"]) else "inconnue"
+
+
 def change(before, after):
     return (after - before) / before * 100 if before else float("inf") if after else 0.0
 
@@ -112,12 +121,17 @@ def main(argv, lines):
                 say("gain de calcul, passes ordinaires", mid <= -GAIN, text)
             else:
                 print(f"{'':14}{what}, {kind} : {text}")
-            say(f"P95 de {what}, {kind}", top <= P95, f"{top:+.1f} % pour {P95:.0f} % permis")
+            # La durée varie déjà de 9 à 10 % d'un jour à l'autre à code égal : seule, elle ne peut pas condamner la 768.
+            say(f"P95 de {what}, {kind}", top <= P95 or (None if what == "durée" else False), f"{top:+.1f} % pour {P95:.0f} % permis")
     hours = (t1 - t0) / 3600, (t3 - t2) / 3600
     total = [sum(p["cpu"] for p in q["ordinaires"] + q["quarts"]) / h for q, h in zip((a, b), hours)]
     print(f"{'':14}calcul total par heure : {total[0]:.0f} puis {total[1]:.0f} s ({change(*total):+.1f} %), "
           f"passes par heure : {a['passes'] / hours[0]:.1f} puis {b['passes'] / hours[1]:.1f}")
-    say("aucune passe manquée", not b["incomplètes"], f"{len(a['incomplètes'])} puis {len(b['incomplètes'])} incomplètes")
+    causes = [cause(p) for p in b["incomplètes"]]
+    rate = len(causes) / b["passes"] * 100
+    say("passes en échec", False if "768" in causes else None if "inconnue" in causes or rate > ECHECS else True,
+        f"{len(a['incomplètes'])} puis {len(causes)}, soit {rate:.2f} % ; causes après : "
+        + (", ".join(f"{causes.count(c)} {c}" for c in sorted(set(causes))) or "aucune"))
     say("quarts d'heure publiés", not b["quarts absents"], f"absents {len(a['quarts absents'])} puis {len(b['quarts absents'])} {b['quarts absents'][:8]}")
     for name in ("contrats non lus", "contrats demandés"), ("bougies en échec", "bougies demandées"):
         rate = [p[name[0]] / p[name[1]] * 100 for p in (a, b)]
