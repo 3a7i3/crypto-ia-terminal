@@ -108,6 +108,37 @@ describe("causes",()=>{
   });
 });
 
+describe("Market Pulse dans la fraîcheur",()=>{
+  const row=()=>screen.getByRole("rowheader",{name:/^Market Pulse/}).closest("tr")!;
+  const basket=(faults:(string|null)[])=>({late_ms:240_000,sources:faults.map((fault,i)=>({asset:"A"+i,venue:"OKX",read_ms:Date.now(),fault}))});
+  it.each([
+    [[null,null,null],"Récente","Cryptos récentes : 3 sur 3"],[["LATE",null,null],"Retardée","Cryptos récentes : 2 sur 3"],
+    [["SOURCE_CHANGED","LATE",null],"Incomplète","Cryptos récentes : 1 sur 3"],
+  ] as [(string|null)[],string,string][])("%j : %s",async(faults,state,note)=>{
+    world["data-freshness"]=()=>freshness([],{pulse:basket(faults)});await ready();open("fresh");open("families");
+    expect(row()).toHaveTextContent(state);expect(row()).toHaveTextContent(note);expect(calls.some(u=>u.includes("market/pulse"))).toBe(false);
+  });
+  it.each([[undefined],[null]])("une API sans ce champ (%s) reste lisible et ne dit rien de faux",async pulse=>{
+    world["data-freshness"]=()=>freshness([],{pulse});await ready();open("fresh");open("families");
+    expect(row()).toHaveTextContent("Inconnu");expect(row()).toHaveTextContent("Lecture non publiée");expect(head("fresh")).toBe("Sources récentes");
+  });
+  it("refuse un champ mal formé",()=>expect(validFreshness({...freshness(),pulse:{late_ms:1,sources:[]}})).toBe(false));
+});
+
+describe("dernière heure, reprise d'Exchanges",()=>{
+  const doc=(symbol:string,holes:string[])=>({symbol,symbols:["BTC_USDT","ETH_USDT"],until_ms:Date.now(),rows:["OKX","GATE"].map(venue=>({venue,complete:!holes.includes(venue)}))});
+  it("n'est lue que si le pli est ouvert, puis suit la crypto choisie",async()=>{
+    world["tape/venues"]=()=>doc(calls[calls.length-1].includes("ETH")?"ETH_USDT":"BTC_USDT",calls[calls.length-1].includes("ETH")?["OKX"]:[]);
+    await ready();open("fresh");expect(calls.some(u=>u.includes("tape/venues"))).toBe(false);
+    const box=open("hours");await waitFor(()=>expect(box).toHaveTextContent("Aucun trou."));
+    fireEvent.change(box.querySelector("select")!,{target:{value:"ETH_USDT"}});
+    await waitFor(()=>expect(box).toHaveTextContent("1 sur 2 avec un trou."));expect(box).toHaveTextContent("OKXIncomplète");expect(box).toHaveTextContent("GateComplète");
+  });
+  it("une lecture impossible ne dit pas que l'heure est complète",async()=>{
+    await ready();open("fresh");const box=open("hours");await waitFor(()=>expect(box).toHaveTextContent("Cela ne prouve aucun arrêt."));expect(box).not.toHaveTextContent("Complète");
+  });
+});
+
 describe("interventions",()=>{
   const kinds=(v:Vitals|null,t:Parameters<typeof asks>[4]=[])=>asks(v,null,null,null,t).map(a=>a.level+":"+a.title);
   it("mémoire propre, pas le cache",()=>{

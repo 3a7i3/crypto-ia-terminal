@@ -95,6 +95,11 @@ def micro(t):
     return out
 
 
+# Une heure archivée ne change plus : chaque actif est relu une fois par démarrage, puis une fois par heure s'il échoue.
+RETRY = 60 * M
+_held = {}
+
+
 def retention(t):
     due = int(datetime(2027, 1, 4, tzinfo=timezone.utc).timestamp() * 1000)
     if t < due:
@@ -105,18 +110,35 @@ def retention(t):
                 "Contrôle prévu le 4 janvier 2027 à 00 h UTC, après expiration des sources."
             ],
         )
-    from check8 import DISK, verify
+    import check8
 
-    with closing(read("hist.db")) as db:
-        db.execute("begin")
-        results = verify(db, DISK, t)
-    k = sum(x["passed"] for x in results.values())
+    assets = _held.setdefault("assets", tuple(check8.ASSETS))
+    seen = _held.setdefault("seen", {})
+    todo = [
+        a for a in assets if a not in seen or not seen[a][1]["passed"] and t - seen[a][0] >= RETRY
+    ]
+    if todo:
+        # Un seul actif, soit 21 archives, par passage : les autres essais restent publiés à l'heure.
+        a = min(todo, key=lambda x: seen[x][0] if x in seen else 0)
+        check8.ASSETS = (a,)
+        with closing(read("hist.db")) as db:
+            db.execute("begin")
+            seen[a] = (t, check8.verify(db, check8.DISK, t)[a])
+    found = [x for _, x in seen.values()]
+    k, total = sum(x["passed"] for x in found), 21 * len(assets)
+    lines = [
+        f"{k} actifs sur {len(assets)} vérifiés à J+8.",
+        f"{sum(x['replayed'] for x in found)} heures rejouées sur {total}"
+        f" · {sum(x['present'] for x in found)} sources pas encore expirées · {sum(x['failed'] for x in found)} échecs",
+    ]
+    if len(found) < len(assets):
+        lines.insert(0, f"Relecture en cours, actifs lus : {len(found)} sur {len(assets)}.")
+    elif k < len(assets):
+        lines.append("Les actifs non vérifiés sont relus une fois par heure.")
     # Un contrôle automatique n'est pas un verdict : la décision reste humaine (SYS-TRIALS-02).
-    return row(
-        "review",
-        t,
-        [f"{k} actifs sur 7 vérifiés à J+8.", "Verdict humain attendu."],
-    )
+    lines.append("Verdict humain attendu.")
+    phase = "running" if len(found) < len(assets) else "review"
+    return row(phase, max(at for at, _ in seen.values()), lines)
 
 
 def build():

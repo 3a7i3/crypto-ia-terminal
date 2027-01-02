@@ -5,6 +5,7 @@ import {asks,CAUSES,factText,outdated,SERVICES,subject,validFreshness,validVital
 import {serverNow,useHeld,type Held} from "../lib/heldRead";
 import {absence} from "../lib/trialsClient";
 import {validQuality} from "../market/Quality";
+import {VENUE_LABEL} from "../market/tape/venues";
 import {reason,type Book} from "./useDepth";
 import {summaries,TrialBody,useTrials} from "./Trials";
 import "./accueil.css";
@@ -135,7 +136,10 @@ function Families({f,sure,now}:{f:Freshness;sure:boolean;now:number}){
   };
   const radar=f.radar_written_ms, traders=f.traders?.read_ms??null;
   const age=(at:number|null,limit:number):[string,Tone]=>!sure||at===null?["Inconnu","mut"]:[ago(at,now),now-at>limit?"warn":"ok"];
+  const basket=f.pulse?.sources, whole=basket?.filter(p=>p.fault===null).length;
+  const pulse:[string,Tone]=!sure||!basket?["Inconnu","mut"]:whole===basket.length?["Récente","ok"]:basket.some(p=>p.fault!==null&&p.fault!=="LATE")?["Incomplète","warn"]:["Retardée","warn"];
   const rows:[string,[string,Tone],string][]=[["Radar",age(radar,20*MINUTE),"Dernière publication du classement"],
+    ["Market Pulse",pulse,basket?`Cryptos récentes : ${whole} sur ${basket.length}`:"Lecture non publiée"],
     ...KINDS.map((k):[string,[string,Tone],string]=>{const [a,b,c]=count(k);return [k[1],[a,b],c]}),
     ["Traders",age(traders,10*MINUTE),f.traders?.accounts!=null?s(f.traders.accounts,"compte")+" Hyperliquid":"Hyperliquid"]];
   return <table><tbody>{rows.map(([name,[text,tone],note])=><tr key={name}><th scope="row">{name}<small>{note}</small></th><td data-tone={tone}>{text}</td></tr>)}</tbody></table>;
@@ -152,6 +156,20 @@ function Causes({f}:{f:Freshness}){
       <p data-tone={CAUSES[a.cause][1]}><b>{CAUSES[a.cause][0]}</b></p><p>{factText(a)}</p>
       <small>{a.checked_on?"Vérifié le "+a.checked_on.split("-").reverse().join("/"):a.at_ms?(a.active?"Depuis le ":"Survenue le ")+when(a.at_ms)+(a.active?"":", lectures reprises depuis"):"Heure de début inconnue"}</small></div>)}
     <p>Une connexion fermée ou un délai dépassé ne suffit jamais à accuser un exchange. Seule la dernière erreur de chaque source est gardée : le nombre et la durée des coupures précédentes ne sont pas connus.</p></>;
+}
+type Hour={symbol:string;symbols:string[];until_ms:number;rows:{venue:string;complete:boolean}[]};
+const hourly=(x:unknown):x is Hour=>{const d=x as Hour;return typeof d?.symbol==="string"&&Number.isSafeInteger(d.until_ms)&&Array.isArray(d.symbols)&&d.symbols.every(a=>typeof a==="string")&&Array.isArray(d.rows)&&d.rows.every(r=>typeof r?.venue==="string"&&typeof r.complete==="boolean")};
+/** Trous de la dernière heure, repris de l'écran Exchanges. Une crypto à la fois, lue seulement si le pli est ouvert. */
+function Hours(){
+  const [asked,pick]=useState("BTC_USDT");
+  const read=useHeld(`${API}market/tape/venues?symbol=${asked}`,hourly,5*MINUTE), d=read.doc;
+  const name=(v:string)=>VENUE_LABEL[v as keyof typeof VENUE_LABEL]??v, old=!!d&&outdated(read.readAt,serverNow(),5*MINUTE);
+  const all=d?.symbols.includes(asked)?d.symbols:[asked,...d?.symbols??[]], holes=d?.rows.filter(r=>!r.complete)??[];
+  return <><label>Crypto <select value={asked} onChange={e=>pick(e.target.value)}>{all.map(x=><option key={x} value={x}>{x.replace("_USDT","")}</option>)}</select></label>
+    <Trouble of={read} what="Dernière heure"/>{d&&<>
+    <p>Heure finissant à {hour(d.until_ms)}. {!d.rows.length?"Aucun exchange lu.":holes.length?`${holes.length} sur ${d.rows.length} avec un trou.`:"Aucun trou."}</p>
+    <table><tbody>{d.rows.map(r=><tr key={r.venue}><th scope="row">{name(r.venue)}</th><td data-tone={old?"mut":r.complete?"ok":"warn"}>{old?"Inconnue":r.complete?"Complète":"Incomplète"}</td></tr>)}</tbody></table>
+    <p>Incomplète : il manque au moins une partie des transactions de cette heure. La cause n'est pas connue ici. Relue toutes les 5 minutes.</p></>}</>;
 }
 const LEGEND:[string,Tone,string][]=[["Récente","ok","Dans le délai attendu"],["Retardée","warn","Délai dépassé"],["Interrompue","bad","Arrêt prouvé chez nous"],["Inconnue","mut","Pas assez de preuves pour juger"],["—","mut","Aucune collecte prévue pour cette source"]];
 
@@ -218,7 +236,8 @@ export function Accueil(){
     <Fold block id="fresh" title="Fraîcheur des données" folds={folds} sum={freshness[0]} tone={freshness[1]}>{()=><><Trouble of={fresh} what="Fraîcheur"/><div className="ac-two"><div>
       {f&&<><Fold id="families" title="Vue générale" folds={folds}>{()=><Families f={f} sure={fOk} now={now}/>}</Fold>
       <Fold id="causes" title="Anomalies et rétablissements" folds={folds} sum={fOk?`${f.anomalies.filter(a=>a.active).length} actives · ${f.anomalies.filter(a=>!a.active).length} rétablies`:"Inconnues"} tone={fOk&&active.length?"warn":"mut"}>{()=><Causes f={f}/>}</Fold>
-      <Fold id="venues" title="État des exchanges" folds={folds} sum={s(f.venues.length,"plateforme")}>{()=><Matrix f={f} sure={fOk} now={now}/>}</Fold></>}</div><div>
+      <Fold id="venues" title="État des exchanges" folds={folds} sum={s(f.venues.length,"plateforme")}>{()=><Matrix f={f} sure={fOk} now={now}/>}</Fold></>}
+      <Fold id="hours" title="Dernière heure sans trou ?" folds={folds} sum="une crypto">{()=><Hours/>}</Fold></div><div>
       <Fold id="f01" title="Transactions OKX (F01)" folds={folds} sum="7 cryptos">{()=><F01/>}</Fold>
       <Fold id="books" title="Carnets en direct" folds={folds} sum="5 cryptos">{()=><Books/>}</Fold>
       <Fold id="legend" title="Que veulent dire les états ?" folds={folds}>{()=><dl className="ac-legend">{LEGEND.map(([a,t,b])=><div key={a}><dt data-tone={t}>{a}</dt><dd>{b}</dd></div>)}</dl>}</Fold></div></div></>}</Fold>

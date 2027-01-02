@@ -21,10 +21,14 @@ import re
 import time
 from pathlib import Path
 
+from observability.market_pulse.index import BASKET
 from observability.operator_api.bounded_file import read_regular_file
 
 SCHEMA = "cat.operator.data-freshness/1"
 TAPE_ENV, BOOKS_ENV = "OPERATOR_MARKET_TAPE_LIVE_DIR", "OPERATOR_MARKET_BOOKS_LIVE_DIR"
+PULSE_ENV = "OPERATOR_MARKET_CANDLES_DIR"
+PULSE_LATE_MS = 240_000  # même délai que market_pulse_reader.LATE_AFTER_MS, contrôlé par un test
+HEAD_BYTES = 1024  # l'en-tête d'un fichier de bougies suffit : ses séries ne sont pas lues
 RADAR_ENV, DEPTH_ENV = "OPERATOR_SCANNER_RADAR_PATH", "MEO_PERP_DEPTH_PATH"
 MAX_BYTES = 500_000
 STOPPED_MS = 3 * 60_000  # état écrit chaque seconde ou chaque minute : au-delà, le programme n'écrit plus
@@ -74,6 +78,33 @@ def _stamp_of(env: str) -> int | None:
         return int(Path(path).stat().st_mtime * 1000) if path else None
     except OSError:
         return None
+
+
+def _pulse(now: int) -> dict | None:
+    """Huit sources fixes de Market Pulse, mêmes refus que son calcul. Seul l'en-tête de chaque fichier est lu."""
+    folder = os.environ.get(PULSE_ENV, "").strip()
+    if not folder:
+        return None
+    sources = []
+    for item in BASKET.instruments:
+        read, fault = None, None
+        try:
+            with (Path(folder) / f"{item.symbol}.json").open("rb") as stream:
+                head = stream.read(HEAD_BYTES).decode("utf-8", "replace")
+            doc = json.loads(head[:head.index('"series"')].rstrip().rstrip(",") + "}")
+            read = _number(doc["read_ms"])
+            if (doc["symbol"], doc["venue"], doc["contract"]) != (item.symbol, item.venue, item.contract):
+                fault = "SOURCE_CHANGED"
+            elif read is None or read > now + FUTURE_MS:
+                read, fault = None, "FILE_INVALID"
+            elif now - read > PULSE_LATE_MS:
+                fault = "LATE"
+        except OSError:
+            fault = "FILE_MISSING"
+        except (ValueError, KeyError, TypeError, RecursionError):
+            read, fault = None, "FILE_INVALID"
+        sources.append({"asset": item.asset, "venue": NAMES.get(item.venue, item.venue), "read_ms": read, "fault": fault})
+    return {"late_ms": PULSE_LATE_MS, "sources": sources}
 
 
 def read_fact(text: str) -> tuple[str, int | None]:
@@ -221,6 +252,11 @@ def read_freshness(now_ms: int | None = None, depth=_read_depth, vitals=None) ->
             anomalies.append(_row(None, "books", "LOCAL", True, "DISK_ERROR", at_ms=error[0]))
         anomalies += _venue_errors(books["venues"], "books", lambda _n, row, _e: row.get("connected") is not True, True)
 
+    pulse = _pulse(now)
+    for fault, fact in (("SOURCE_CHANGED", "SOURCE_CHANGED"), ("LATE", "SILENT"), ("FILE_MISSING", "SILENT"), ("FILE_INVALID", "UNREADABLE")):
+        if assets := [row["asset"] for row in (pulse or {"sources": []})["sources"] if row["fault"] == fault]:
+            anomalies.append(_row(None, "pulse", "UNKNOWN", True, fact, assets=assets))
+
     live = depth()
     anomalies += _depth(live, now)
     anomalies += [_row(NAMES[name], "access", "EXCHANGE", True, "HTTP", code=code, checked=REFUSALS_CHECKED) for name, code in REFUSALS]
@@ -236,4 +272,4 @@ def read_freshness(now_ms: int | None = None, depth=_read_depth, vitals=None) ->
     return {"schema": SCHEMA, "served_ms": now, "tape": tape_file, "books": books_file,
             "depth": "READ" if live else "UNAVAILABLE", "radar_written_ms": _stamp_of(RADAR_ENV),
             "late_ms": {**LATE_MS, "shared": SHARED_LATE_MS}, "symbols": len(tape["symbols"]) if tape and type(tape.get("symbols")) is list else None,
-            "venues": venues, "traders": traders, "anomalies": anomalies}
+            "venues": venues, "traders": traders, "pulse": pulse, "anomalies": anomalies}
