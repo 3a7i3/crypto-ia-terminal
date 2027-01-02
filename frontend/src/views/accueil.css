@@ -30,7 +30,7 @@
 .accueil :is(th,td){padding:8px 2px;border-top:1px solid var(--bg-border);text-align:end;font-weight:400;overflow-wrap:anywhere;vertical-align:top}
 .accueil thead :is(th,td){border-top:0;color:var(--text-muted);font-weight:600}.accueil :is(th,td):first-child{text-align:start}
 .accueil tbody th{font-weight:700}.accueil :is(th,td) small{display:block;margin:0;font-weight:400;font-size:12px}
-.accueil td:only-of-type{width:38%}.accueil .ac-tight{font-size:12.5px;letter-spacing:-.2px}.accueil .ac-tight th:first-child{width:27%}.accueil .ac-tight thead th{font-size:12px;overflow-wrap:normal}
+.accueil td:only-of-type{width:38%}.accueil .ac-tight{font-size:12.5px;letter-spacing:-.2px}.accueil .ac-tight th:first-child{width:25%}.accueil .ac-tight thead th{padding-inline:0;font-size:11.5px;overflow-wrap:normal}
 .accueil tr[data-on]{background:var(--bg-card-soft,var(--bg-dark))}.accueil th button{width:100%;min-height:44px;margin:-8px 0;padding:0 2px;text-align:start;font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .accueil .ac-anomaly{padding:9px 0;border-top:1px solid var(--bg-border)}.accueil .ac-anomaly:first-child{border-top:0}
 .accueil .ac-anomaly>div{display:flex;justify-content:space-between;gap:10px}.accueil .ac-anomaly strong{flex:none;font-size:13px}.accueil .ac-anomaly p{margin:2px 0;font-size:13px}.accueil .ac-anomaly p:not([data-tone]){color:var(--text-pri)}
