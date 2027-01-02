@@ -38,6 +38,7 @@ from observability.scanner_radar.venues import Listing
 
 from . import follow, orders, past, shared
 from .cells import HOUR_MS, MINUTE_MS, Hour, encode, nice_tick, validate
+from .compact import Derivatives, encode_document
 from .more import MORE, RADAR, READERS, VENUES, BitgetForced, HyperStream, agree
 from .sources import Liquidation, Trade
 from .traders import CHART_SCHEMA, Traders, journal
@@ -258,7 +259,7 @@ class Book:
         self.hours: dict[int, Hour] = {}
         self.tick: float | None = None
         self.recent: list[list] = []
-        self.derivatives: dict = {"samples": [], "liquidations": [], "liquidations_since": {}}
+        self.derivatives = Derivatives()
         self.changed = False
 
     def _hour(self, at_ms: int) -> Hour:
@@ -373,9 +374,10 @@ class Tape:
     def _leave(self, book: Book) -> None:
         with book.lock:
             texts = {start: hour.text() for start, hour in book.hours.items()}
+            held = bool(book.derivatives["samples"] or book.derivatives["liquidations"])  # vides un instant pendant un remplacement
         for start, text in texts.items():
             self.write_text(self.state / "heures" / book.symbol / f"{start}.json", text)
-        if book.derivatives["samples"] or book.derivatives["liquidations"]:
+        if held:
             self.write_derivatives(book)
         for path in (*self.live.glob(f"{book.symbol}.*json"), *self.live.glob(f"carnet*-{book.symbol}.json")):
             path.unlink(missing_ok=True)
@@ -691,10 +693,8 @@ class Tape:
             return
         with book.lock:
             held, since = book.derivatives, now_ms() - KEEP_DAYS * 24 * HOUR_MS
-            known = {tuple(row) for row in held["liquidations"]}
             rows = {(x.at_ms, name, int(x.long), x.price, round(x.usdt, 2)) for x in found if x.at_ms >= since}
-            held["liquidations"].extend(list(row) for row in rows - known)
-            held["liquidations"] = sorted(row for row in held["liquidations"] if row[0] >= since)
+            held["liquidations"].add(rows, since)
             first = min((x.at_ms for x in found), default=now_ms())
             held["liquidations_since"].setdefault(name, first)
 
@@ -854,14 +854,14 @@ class Tape:
             latest[item.venue] = [asked, price, last * item.per * price, rate, hours, None]
             self.shared[item.venue]["read_ms"] = asked
         with book.lock:
-            shared.fill(book.derivatives["samples"], item.venue, shared.openings(held), item.per, rate, asked - 2 * SAMPLE_MS)
+            book.derivatives["samples"].fill(item.venue, shared.openings(held), item.per, rate, asked - 2 * SAMPLE_MS)
             doc = book.derivatives
             before = doc.setdefault("liquidations_until", {}).get(item.venue)
             if lost is None and before is None:
                 return  # aucune liquidation jamais reçue pour ce contrat : on ne sait pas si elles sont publiées
-            rows = [row for row in doc["liquidations"] if row[1] != item.venue or row[0] < forced_from]
-            oldest = now_ms() - KEEP_DAYS * 24 * HOUR_MS
-            doc["liquidations"] = sorted(rows + [row for row in shared.forced(lost or [], item.venue, until) if row[0] >= max(oldest, forced_from)])
+            oldest = max(now_ms() - KEEP_DAYS * 24 * HOUR_MS, forced_from)
+            rows = [row for row in shared.forced(lost or [], item.venue, until) if row[0] >= oldest]
+            doc["liquidations"].replace(item.venue, forced_from, rows)
             doc["liquidations_since"].setdefault(item.venue, forced_from)
             doc["liquidations_until"][item.venue] = until
         if before is not None and before < forced_from:
@@ -875,13 +875,13 @@ class Tape:
             return
         for asset, book in self.books.items():
             rows = book.derivatives["samples"]
-            if rows and rows[-1][0] >= slot:
+            if len(rows) and rows.at[-1] >= slot:
                 continue
             fresh = {name: row[1:4] for name, row in dict(self.latest[asset]).items() if row[0] >= slot and name in VENUES}
             if fresh:
-                rows.append([slot, fresh])
-                oldest = at_ms - KEEP_DAYS * 24 * HOUR_MS
-                book.derivatives["samples"] = [row for row in rows if row[0] >= oldest]
+                with book.lock:  # « fill » peut récrire un relevé au même moment
+                    rows.append([slot, fresh])
+                    rows.forget(at_ms - KEEP_DAYS * 24 * HOUR_MS)
                 self.write_derivatives(book)
 
     def write_orders(self, asset: str, at_ms: int) -> None:
@@ -952,7 +952,7 @@ class Tape:
     def write_derivatives(self, book: Book) -> None:
         with book.lock:
             doc = {"schema": "market-tape-derivatives/1", "symbol": book.symbol, **book.derivatives}
-            self.write(self.state / "derives" / f"{book.symbol}.json", doc)
+            self.write_text(self.state / "derives" / f"{book.symbol}.json", encode_document(doc))
 
     def flush(self, everything: bool = False) -> None:
         at_ms = now_ms()
@@ -1072,11 +1072,11 @@ class Tape:
                 book.hours.setdefault(hour.hour_ms, hour)
         try:
             held = json.loads((self.state / "derives" / f"{book.symbol}.json").read_bytes())
-            book.derivatives = {name: held[name] for name in ("samples", "liquidations", "liquidations_since")}
+            book.derivatives = Derivatives(**{name: held[name] for name in ("samples", "liquidations", "liquidations_since")})
             book.derivatives["liquidations_holes"] = held.get("liquidations_holes", [])
             book.derivatives["heard"] = held.get("heard", {})
             book.derivatives["liquidations_until"] = held.get("liquidations_until", {})
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError):  # une ligne vide, un nombre qui ne tient pas
             pass
 
     def _restore_orders(self, book: Book) -> None:
