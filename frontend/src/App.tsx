@@ -1,7 +1,7 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import "./tokens.css";
-import { Trials } from "./views/Trials";
+import { Accueil } from "./views/Accueil";
 import "./operator.css";
 import "./clarity.css";
 import "./mobile-operator.css";
@@ -46,7 +46,7 @@ const App: React.FC = () => (
     <Routes>
       <Route element={<AppFrame />}>
         <Route path="/" element={<HomeRedirect />} />
-        <Route path="/accueil" element={<Trials />} />
+        <Route path="/accueil" element={<Accueil />} />
         <Route path="/paper-live" element={<PaperLiveShell />}>
           <Route index element={<HomeRedirect />} />
           {/* 2026-12-26 : un ancien favori ouvre la vue Machine du Marché. */}

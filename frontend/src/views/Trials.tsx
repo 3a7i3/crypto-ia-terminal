@@ -31,19 +31,27 @@ function honest(r:Row):Row{
 const label=(r:Row)=>r.phase==="stale"&&r.service==="inactive"?"Interrompu":states[r.phase];
 const filters=["Tous","En cours","À vérifier","Terminés"];
 const matches=(i:number,p:Phase)=>i===0 || [[],["running","continuous"],["stale","unknown","review","failed","waiting"],["review","failed","passed"]][i].includes(p);
-export function TrialList({rows:published,at}:{rows:Row[];at:number}){
+/** `target` : fiche demandée depuis un autre bloc de l'Accueil. Le filtre s'efface pour qu'elle soit visible. */
+export function TrialList({rows:published,at,target}:{rows:Row[];at:number;target?:{id:string}|null}){
   const rows=published.map(honest);
   const [filter,setFilter]=useState(0);
   const selected=rows.filter(r=>matches(filter,r.phase));
+  const list=useRef<HTMLDivElement>(null), due=useRef<string|null>(null);
+  useEffect(()=>{if(target){due.current=target.id;setFilter(0)}},[target]);
+  useEffect(()=>{
+    const card=due.current!==null&&Array.from(list.current?.querySelectorAll("details")??[]).find(x=>x.dataset.id===due.current);
+    if(!card)return;
+    due.current=null;card.open=true;card.scrollIntoView?.({block:"start"});card.querySelector("summary")?.focus({preventScroll:true});
+  });
   // 2026-12-28 (Mathieu) : un seul bloc. Le choix des essais tient dans une seule commande, à côté du compte.
   return <>
     <div className="trial-filters"><label>Afficher <select aria-label="Essais affichés" value={filter} onChange={e=>setFilter(Number(e.target.value))}>
       {filters.map((f,i)=><option key={f} value={i}>{f} ({rows.filter(r=>matches(i,r.phase)).length})</option>)}</select></label></div>
-    <div className="trial-list">{!selected.length && <p>Aucun essai dans cette catégorie.</p>}
+    <div className="trial-list" ref={list}>{!selected.length && <p>Aucun essai dans cette catégorie.</p>}
     {selected.map(r=>{
       const end=Math.min(r.phase==="stale" ? r.proof||0 : at, r.stop||at);
       const pct=r.start && r.stop && r.phase!=="unknown" && end>=r.start ? Math.floor(100*(end-r.start)/(r.stop-r.start)):null;
-      return <details key={r.id} data-phase={r.phase}>
+      return <details key={r.id} data-id={r.id} data-phase={r.phase}>
         <summary><div><small>{r.id}</small><strong>{label(r)}</strong></div>
           <div><b>{r.title}</b>{pct!==null && <span className="trial-meter" aria-label={"Durée écoulée "+pct+" %"}>
           {Array.from({length:10},(_,i)=><i key={i} style={{height:4+i*1.6,opacity:(i+1)*10<=pct?1:0.18}}/>)} {pct} %</span>}</div>
@@ -94,7 +102,8 @@ export function paperRow(last:Held["pilote"],read:PiloteRead,now:number|null):Ro
     "Début et verdict non publiés."]};
 }
 
-export function Trials(){
+/** Lecture des essais et du pilote, partagée par tous les blocs de l'Accueil. */
+export function useTrials(){
   const [read,setRead]=useState<TrialsRead|null>(null);
   const [pilote,setPilote]=useState<PiloteRead>({kind:"loading"});
   const offset=useRef<number|null>(null);
@@ -133,11 +142,22 @@ export function Trials(){
   const message=cause?MESSAGES[cause]+(snap?" Derniers états connus, relevé du "+stamp(snap.at)+(now!==null&&cause!=="undated"?" (il y a "+absence(now-snap.at)+")":"")+
       ". Cette panne ne prouve aucun arrêt d'essai.":" Aucun état connu à afficher."):
     snap?"Relevé du "+stamp(snap.at)+" · Heure locale":"Lecture des essais…";
-  return <section data-testid="trial-register" className="trial-register">
-    <header><h1>Suivi des essais</h1>
-    <p role="status" data-cause={cause??undefined}>{message}</p></header>
-    {skew&&<p className="trial-clock">Horloge du téléphone décalée de {absence(Math.abs(offset.current!))}. L'âge des relevés suit l'heure du serveur.</p>}
-    <TrialList rows={[...(snap?.rows||[]),paperRow(held.pilote,pilote,now)]} at={snap?.at??now??Date.now()}/>
+  const rows=[...(snap?.rows||[]),paperRow(held.pilote,pilote,now)];
+  return {rows,at:snap?.at??now??Date.now(),message,cause,skew:skew?Math.abs(offset.current!):null,known:!!snap};
+}
+export type TrialsState=ReturnType<typeof useTrials>;
+/** Ce que les autres blocs ont besoin de savoir d'un essai, avec les mots de la fiche. */
+export const summaries=(rows:Row[])=>rows.map(honest).map(r=>({id:r.id,title:r.title,state:label(r),next:r.next,evidence:r.evidence}));
+
+export function TrialBody({trials:t,target}:{trials:TrialsState;target?:{id:string}|null}){
+  return <>
+    <p role="status" data-cause={t.cause??undefined}>{t.message}</p>
+    {t.skew!==null&&<p className="trial-clock">Horloge du téléphone décalée de {absence(t.skew)}. L'âge des relevés suit l'heure du serveur.</p>}
+    <TrialList rows={t.rows} at={t.at} target={target}/>
     <p className="trial-note">Les barres indiquent la durée écoulée. À 100 %, les résultats restent à examiner tant que le verdict manque.</p>
-  </section>;
+  </>;
+}
+/** Le suivi seul, sans les autres blocs. */
+export function Trials(){
+  return <section className="trial-register"><header><h1>Suivi des essais</h1></header><TrialBody trials={useTrials()}/></section>;
 }
