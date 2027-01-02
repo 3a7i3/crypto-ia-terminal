@@ -7,7 +7,7 @@ Exchanges reste en place : son retrait est une seconde PR, après vérification 
 | --- | --- | --- |
 | Interventions nécessaires | les quatre suivantes | aucun de plus |
 | Santé de la machine | `/host-vitals`, `/hosts`, `/chain-health` | 60 s |
-| Fraîcheur des données | `/data-freshness` ; `/f01/quality.json` et `/meo/perp-depth` si leur pli est ouvert | 30 s ; 10 s et 30 s |
+| Fraîcheur des données | `/data-freshness` ; `/f01/quality.json` et `/meo/perp-depth` et `/market/tape/venues` si leur pli est ouvert | 30 s ; 10 s, 30 s et 5 min |
 | Suivi des essais et Burn-in | `/experiments/status.json`, `/pilote/state` | inchangé |
 
 Aucune lecture quand la page est cachée. Une lecture ratée garde les dernières valeurs avec leur heure ; après trois
@@ -28,6 +28,21 @@ Recopie des `etat.json` que les collecteurs écrivent déjà. Aucun exchange n'e
 « fermée par l'exchange » n'est jamais une preuve : `market_books/socket_client.py` l'écrit aussi sur une coupure muette.
 Le texte brut d'une erreur n'est jamais rendu. Seule la dernière erreur de chaque source existe.
 Les refus de Binance (451) et de Bybit (403) sont des constats manuels datés du 2026-12-27, pas des mesures.
+
+### Market Pulse (`pulse`)
+
+Les huit sources fixes du panier `CAT-PULSE-8`, lues dans l'en-tête (1 Kio au plus) des bougies déjà publiées par le
+Radar. Les séries ne sont pas relues, le calcul de l'indice n'est pas lancé et le rythme de lecture ne change pas.
+
+| `fault` | Sens | Fait affiché |
+| --- | --- | --- |
+| `null` | lue depuis moins de 240 s, même limite que Market Pulse | aucun |
+| `LATE`, `FILE_MISSING` | trop ancienne ou absente | aucune lecture récente |
+| `FILE_INVALID` | en-tête illisible | réponse illisible |
+| `SOURCE_CHANGED` | le Radar sert la crypto par un autre exchange que celui du panier | dit tel quel |
+
+La cause reste `UNKNOWN` : aucun de ces faits ne prouve d'où vient le retard. L'état des séries elles-mêmes se lit dans
+Market Pulse. Une API plus ancienne n'envoie pas ce champ : l'écran écrit « Lecture non publiée ».
 
 ## `cat.host-vitals/1`
 

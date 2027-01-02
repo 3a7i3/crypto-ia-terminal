@@ -13,6 +13,7 @@ import pytest
 SOURCE = Path(__file__).resolve().parents[1] / "research/experiments/publish_trials.py"
 DUE = 1_799_020_800_000  # 2027-01-04T00:00:00Z
 M = 60_000
+ASSETS = ("ADA", "BTC", "DOGE", "ETH", "LINK", "SOL", "XRP")
 DAY = 1440 * M
 
 
@@ -29,12 +30,29 @@ def pub(monkeypatch, tmp_path):
 
 
 def check8(monkeypatch, good):
-    results = {i: {"passed": i < good} for i in range(7)}
-    monkeypatch.setitem(
-        sys.modules,
-        "check8",
-        types.SimpleNamespace(DISK=None, verify=lambda *_: results),
-    )
+    """``good`` : premiers actifs vérifiés. Rend la liste des relectures faites."""
+    reads = []
+    stub = types.SimpleNamespace(DISK=None, ASSETS=ASSETS, good=good)
+
+    def verify(_db, _disk, t):
+        reads.extend((a, t) for a in stub.ASSETS)
+        return {
+            a: {
+                "passed": ASSETS.index(a) < stub.good,
+                "replayed": 21,
+                "present": 0 if ASSETS.index(a) < stub.good else 21,
+                "failed": 0,
+            }
+            for a in stub.ASSETS
+        }
+
+    stub.verify = verify
+    monkeypatch.setitem(sys.modules, "check8", stub)
+    return stub, reads
+
+
+def passes(pub, start, count):
+    return [pub.retention(start + i * 30_000) for i in range(count)]
 
 
 def test_j8_waits_before_its_date(pub):
@@ -45,10 +63,45 @@ def test_j8_waits_before_its_date(pub):
 @pytest.mark.parametrize("good", [0, 6, 7])
 def test_j8_never_passes_by_itself(pub, monkeypatch, good):
     check8(monkeypatch, good)
-    for t in (DUE, DUE + 30 * DAY):
-        out = pub.retention(t)
+    for start in (DUE, DUE + 30 * DAY):
+        out = passes(pub, start, 7)[-1]
         assert out["phase"] == "review"
         assert out["evidence"][0] == f"{good} actifs sur 7 vérifiés à J+8."
+        assert out["evidence"][-1] == "Verdict humain attendu."
+
+
+def test_j8_reads_one_asset_per_pass_then_never_again(pub, monkeypatch):
+    _, reads = check8(monkeypatch, 7)
+    first = passes(pub, DUE, 7)
+    assert [a for a, _ in reads] == list(ASSETS)
+    assert [r["phase"] for r in first] == ["running"] * 6 + ["review"]
+    assert first[0]["evidence"][0] == "Relecture en cours, actifs lus : 1 sur 7."
+    later = passes(pub, DUE + DAY, 200)[-1]
+    assert len(reads) == 7
+    # La preuve garde l'heure de la lecture, jamais celle du passage.
+    assert later["proof"] == first[-1]["proof"] == DUE + 6 * 30_000
+
+
+def test_j8_retries_only_what_failed_and_once_an_hour(pub, monkeypatch):
+    stub, reads = check8(monkeypatch, 5)
+    passes(pub, DUE, 7)
+    del reads[:]
+    passes(pub, DUE + 7 * 30_000, 100)
+    assert reads == []
+    stub.good = 7
+    out = passes(pub, DUE + 65 * M, 10)[-1]
+    assert sorted(a for a, _ in reads) == list(ASSETS[5:])
+    assert out["evidence"][0] == "7 actifs sur 7 vérifiés à J+8."
+
+
+def test_j8_keeps_trying_after_an_unreadable_archive(pub, monkeypatch):
+    stub, reads = check8(monkeypatch, 7)
+    good, stub.verify = stub.verify, lambda *_: 1 / 0
+    with pytest.raises(ZeroDivisionError):
+        pub.retention(DUE)
+    stub.verify = good
+    assert passes(pub, DUE + M, 7)[-1]["phase"] == "review"
+    assert len(reads) == 7
 
 
 @pytest.mark.parametrize(

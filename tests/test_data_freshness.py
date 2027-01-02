@@ -3,7 +3,9 @@ import json
 
 import pytest
 
+from observability.market_pulse.index import BASKET
 from observability.operator_api import data_freshness_reader as r
+from observability.operator_api.market_pulse_reader import LATE_AFTER_MS
 
 T = 1_798_862_000_000
 SEC = 1000
@@ -142,3 +144,38 @@ def test_coinalyze_is_never_the_exchange(world):
     world.tape["shared"]["BINANCE"]["error"] = [T - SEC, "Refused: HTTP 503"]
     row = one(world.read())
     assert (row["cause"], row["scope"]) == ("UNKNOWN", "shared")
+
+
+def candles(folder, now=T, **change):
+    """Fichiers de bougies réduits à leur en-tête, écrits comme le fait le Radar."""
+    folder.mkdir(exist_ok=True)
+    for item in BASKET.instruments:
+        doc = {"schema": "market-candles/2", "venue": item.venue, "contract": item.contract, "product": "PERP", "symbol": item.symbol,
+               "read_ms": now - 60 * SEC, "change_24h_pct": None, **change.get(item.asset, {}), "series": {"1m": [[1, "1", "1", "1", "1", "1", True]] * 500}}
+        (folder / f"{item.symbol}.json").write_text(json.dumps(doc, separators=(",", ":")) + "\n")
+
+
+def test_pulse_reads_only_the_heads(world, tmp_path, monkeypatch):
+    monkeypatch.setenv(r.PULSE_ENV, str(tmp_path / "candles"))
+    candles(tmp_path / "candles")
+    assert world.read() == []
+    assert [row["fault"] for row in world.doc["pulse"]["sources"]] == [None] * 8
+    assert r.PULSE_LATE_MS == LATE_AFTER_MS
+    (tmp_path / "candles" / "BTC_USDT.json").write_bytes((tmp_path / "candles" / "BTC_USDT.json").read_bytes()[:r.HEAD_BYTES])
+    assert world.read() == []  # la fin du fichier n'est jamais lue
+
+
+def test_pulse_faults_accuse_nobody(world, tmp_path, monkeypatch):
+    monkeypatch.setenv(r.PULSE_ENV, str(tmp_path / "candles"))
+    candles(tmp_path / "candles", BTC={"read_ms": T - r.PULSE_LATE_MS - 1}, ETH={"venue": "GATE"}, SOL={"read_ms": T + 2 * r.FUTURE_MS}, ADA={"read_ms": T - r.PULSE_LATE_MS})
+    (tmp_path / "candles" / "XRP_USDT.json").write_text("{")
+    (tmp_path / "candles" / "AVAX_USDT.json").unlink()
+    rows = world.read()
+    assert {(row["fact"], tuple(row["assets"])) for row in rows} == {
+        ("SILENT", ("BTC",)), ("SILENT", ("AVAX",)), ("SOURCE_CHANGED", ("ETH",)), ("UNREADABLE", ("SOL", "XRP"))}
+    assert {row["cause"] for row in rows} == {"UNKNOWN"} and {row["scope"] for row in rows} == {"pulse"}
+
+
+def test_pulse_not_configured_is_not_an_anomaly(world, monkeypatch):
+    monkeypatch.delenv(r.PULSE_ENV, raising=False)
+    assert world.read() == [] and world.doc["pulse"] is None
