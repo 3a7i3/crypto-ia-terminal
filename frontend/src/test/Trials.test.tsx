@@ -124,4 +124,26 @@ describe("PAPER",()=>{
   it("garde son dernier état hors ligne",async()=>{await thenFail(()=>{w.offline=true});
     await back();await waitFor(()=>expect(screen.getByText(/Pilote non joint/)).toBeInTheDocument());
     expect(state("PAPER · MDL-PAPER-05")).toBe("En cours");expect(screen.getByText(/Dernier état connu, lu le/)).toBeInTheDocument()});
+  it.each([["réseau coupé",()=>{w.offline=true}],["état du pilote illisible, essais lisibles",()=>{w.pilote=()=>json({error_code:"PILOTE_STATE_UNAVAILABLE"},503)}]])(
+    "actif puis illisible durablement (%s) : au-delà de 75 minutes, plus jamais « En cours »",async(_,cut)=>{
+    vi.useFakeTimers({shouldAdvanceTime:true});
+    try{
+      await loaded();const id="PAPER · MDL-PAPER-05", at=screen.getByText(id).closest("details")!.textContent!.match(/Dernière preuve · (.*?)Étape/)![1];
+      expect(state(id)).toBe("En cours");cut();
+      // Dernier passage il y a 20 min à la lecture : la limite tombe 55 min plus tard.
+      await act(async()=>{await vi.advanceTimersByTimeAsync(53*M)});expect(state(id)).toBe("En cours");
+      await act(async()=>{await vi.advanceTimersByTimeAsync(4*M)});expect(state(id)).toBe("Sans preuve récente");
+      await act(async()=>{await vi.advanceTimersByTimeAsync(6*H)});expect(state(id)).toBe("Sans preuve récente");
+      const card=screen.getByText(id).closest("details")!.textContent!;
+      expect(card).toContain("Dernière preuve · "+at);expect(card).toMatch(/Dernier état connu, lu le \d/);
+      expect(card).toMatch(/Activité actuelle non vérifiée/);expect(card).not.toMatch(/Aucun passage enregistré/);
+      w.offline=false;w.pilote=()=>json(pilote(Date.now()-M));await back();
+      expect(state(id)).toBe("En cours");
+    }finally{vi.useRealTimers()}
+  },20000);
+  it("au réveil du téléphone, n'affiche pas « En cours » pendant la relecture",async()=>{
+    await loaded();const id="PAPER · MDL-PAPER-05", later=Date.now()+2*H;
+    vi.stubGlobal("fetch",vi.fn(()=>new Promise(()=>{})));vi.spyOn(Date,"now").mockReturnValue(later);
+    await back();expect(state(id)).toBe("Sans preuve récente");
+  });
 });

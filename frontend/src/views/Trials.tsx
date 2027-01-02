@@ -72,7 +72,8 @@ const held:Held={snap:null,pilote:null};
 export function forgetTrials(){held.snap=null;held.pilote=null}
 
 const PILOTE_LATE_MS=75*60000; // même limite que chain_health_reader (passage horaire)
-export function paperRow(last:Held["pilote"],read:PiloteRead):Row{
+// La preuve vieillit même quand la lecture échoue : l'âge se compte jusqu'à maintenant, heure du serveur.
+export function paperRow(last:Held["pilote"],read:PiloteRead,now:number|null):Row{
   const base={id:"PAPER",title:"Comportement de la machine",start:null,stop:null,
     goal:"Suivre les passages horaires du pilote PAPER et ses positions simulées.",
     next:"Fixer la durée et le critère de fin de cette campagne."};
@@ -82,12 +83,13 @@ export function paperRow(last:Held["pilote"],read:PiloteRead):Row{
     "Relevé du pilote refusé ("+read.code+")."];
   if(!last)return {...base,phase:"unknown",proof:null,evidence:trouble.length?trouble:["Lecture du pilote…"]};
   const {state,readAt}=last, proof=time(state.written_ms)&&state.written_ms?state.written_ms:null;
-  const age=proof&&readAt?readAt-proof:null;
+  const age=proof&&now!==null?now-proof:null;
   const phase:Phase=age===null||age<-30000?"unknown":age>PILOTE_LATE_MS?"stale":"running";
   return {...base,id:"PAPER · "+state.paper_epoch_id,phase,proof,evidence:[...trouble,
     ...(trouble.length&&readAt?["Dernier état connu, lu le "+stamp(readAt)+"."]:[]),
     state.positions.length+" positions ouvertes · "+(state.pending_orders?state.pending_orders.length+" ordres en attente":"ordres en attente non publiés"),
-    ...(phase==="stale"?["Aucun passage enregistré depuis "+span(age!)+" à la lecture. Un arrêt du pilote n'est pas prouvé pour autant."]:[]),
+    ...(phase!=="stale"?[]:[trouble.length?"Activité actuelle non vérifiée : dernière preuve vieille de "+span(age!)+". Un arrêt n'est pas prouvé.":
+      "Aucun passage enregistré depuis "+span(age!)+". Un arrêt du pilote n'est pas prouvé pour autant."]),
     ...(phase==="unknown"?["Âge du dernier passage non vérifiable."]:[]),
     "Début et verdict non publiés."]};
 }
@@ -120,7 +122,7 @@ export function Trials(){
       id=setTimeout(poll,failed?10000:30000);
     };
     // Retour du réseau ou de l'application au premier plan : relecture immédiate.
-    const wake=()=>{if(document.visibilityState!=="hidden"){paperDue=0;void poll()}};
+    const wake=()=>{if(document.visibilityState!=="hidden"){paperDue=0;setRead(r=>r&&{...r});void poll()}};
     const events:[EventTarget,string][]=[[window,"online"],[document,"visibilitychange"]];
     events.forEach(([t,e])=>t.addEventListener(e,wake));
     void poll();
@@ -135,7 +137,7 @@ export function Trials(){
     <header><h1>Suivi des essais</h1>
     <p role="status" data-cause={cause??undefined}>{message}</p></header>
     {skew&&<p className="trial-clock">Horloge du téléphone décalée de {absence(Math.abs(offset.current!))}. L'âge des relevés suit l'heure du serveur.</p>}
-    <TrialList rows={[...(snap?.rows||[]),paperRow(held.pilote,pilote)]} at={snap?.at??now??Date.now()}/>
+    <TrialList rows={[...(snap?.rows||[]),paperRow(held.pilote,pilote,now)]} at={snap?.at??now??Date.now()}/>
     <p className="trial-note">Les barres indiquent la durée écoulée. À 100 %, les résultats restent à examiner tant que le verdict manque.</p>
   </section>;
 }
